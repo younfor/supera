@@ -46,7 +46,7 @@
           <p id="empty-directory" class="empty-directory" hidden><span>工作目录</span> <code></code></p>
         </div>
       </div>
-      <section id="active-workspace" class="active-workspace" aria-label="当前终端" hidden>
+      <section id="active-workspace" class="active-workspace" aria-label="当前会话" hidden>
         <header class="session-bar">
           <div class="session-identity">
             <span id="active-symbol" class="tool-symbol" aria-hidden="true">›_</span>
@@ -56,18 +56,42 @@
             </div>
           </div>
           <div class="session-actions">
-            <span id="connection" class="connection" data-state="closed" role="status"></span>
-            <button id="reconnect" class="button subtle" type="button" hidden>重新连接</button>
+            <div id="mode-tabs" class="mode-tabs" role="tablist" aria-label="会话模式">
+              <button id="terminal-tab" type="button" role="tab" aria-selected="true" aria-controls="terminal-panel">终端</button>
+              <button id="chat-tab" type="button" role="tab" aria-selected="false" aria-controls="chat-panel" tabindex="-1" title="此会话仅支持原生终端" disabled>聊天</button>
+            </div>
+            <div id="terminal-actions" class="terminal-actions">
+              <span id="connection" class="connection" data-state="closed" role="status"></span>
+              <button id="reconnect" class="button subtle" type="button" hidden>重新连接</button>
+            </div>
           </div>
         </header>
-        <div id="terminal-frame" class="terminal-frame">
-          <div id="terminal-surface" class="terminal-surface" aria-label="原生终端输入输出"></div>
-          <p id="connection-error" class="connection-error" role="status" hidden></p>
-        </div>
-        <footer class="terminal-footer">
-          <span><span id="process-state" class="process-state"></span><span class="footer-divider" aria-hidden="true"></span><span id="terminal-size"></span></span>
-          <span class="terminal-keys"><kbd>Ctrl</kbd>+<kbd>C</kbd><span>中断</span><kbd>Tab</kbd><span>补全</span></span>
-        </footer>
+        <section id="terminal-panel" class="terminal-panel" role="tabpanel" aria-labelledby="terminal-tab">
+          <div id="terminal-frame" class="terminal-frame">
+            <div id="terminal-surface" class="terminal-surface" aria-label="原生终端输入输出"></div>
+            <p id="connection-error" class="connection-error" role="status" hidden></p>
+          </div>
+          <footer class="terminal-footer">
+            <span><span id="process-state" class="process-state"></span><span class="footer-divider" aria-hidden="true"></span><span id="terminal-size"></span></span>
+            <span class="terminal-keys"><kbd>Ctrl</kbd>+<kbd>C</kbd><span>中断</span><kbd>Tab</kbd><span>补全</span></span>
+          </footer>
+        </section>
+        <section id="chat-panel" class="chat-panel" role="tabpanel" aria-labelledby="chat-tab" hidden inert>
+          <div id="chat-scroll" class="chat-scroll">
+            <p id="chat-empty" class="chat-empty" hidden>还没有聊天消息。</p>
+            <div id="chat-history" class="chat-history" role="log" aria-label="聊天记录" aria-relevant="additions"></div>
+          </div>
+          <form id="chat-form" class="chat-composer">
+            <p id="chat-state" class="chat-state" role="status"></p>
+            <p id="chat-error" class="chat-error" role="alert" hidden></p>
+            <div class="chat-input-row">
+              <label for="chat-draft" class="sr-only">聊天消息</label>
+              <textarea id="chat-draft" name="text" rows="2" maxlength="60000" placeholder="输入消息…" aria-describedby="chat-state"></textarea>
+              <button id="send-chat" class="button primary" type="submit" disabled>发送</button>
+            </div>
+            <span class="chat-key-tip"><kbd>Enter</kbd> 发送，<kbd>Shift</kbd> + <kbd>Enter</kbd> 换行</span>
+          </form>
+        </section>
       </section>
     </main>
   </div>

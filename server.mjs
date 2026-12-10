@@ -1,17 +1,21 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, lstat, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { basename, delimiter, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
 import { HerdrClient } from './herdr.mjs';
+import { chatSocket, createChat } from './chat.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const loopback = '127.0.0.1';
 const ownerLabels = { 'supera.owner': 'native' };
 const thisUser = process.getuid();
+const execute = promisify(execFile);
 const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/app.mjs', ['public/app.mjs', 'text/javascript; charset=utf-8']],
@@ -80,6 +84,16 @@ async function findExecutable(name, path) {
   return null;
 }
 
+async function supportsCodexChat(executable) {
+  if (!executable) return false;
+  try {
+    const { stdout } = await execute(executable, ['app-server', '--help'], { timeout: 4000, maxBuffer: 128 * 1024 });
+    return stdout.includes('unix://PATH');
+  } catch {
+    return false;
+  }
+}
+
 function sessionView(terminal) {
   const labels = terminal.labels || {};
   return {
@@ -88,6 +102,7 @@ function sessionView(terminal) {
     harness: labels['supera.harness'],
     cwd: terminal.cwd,
     state: terminal.state === 'finished' ? 'finished' : (terminal.status?.state || 'live'),
+    chat: terminal.state !== 'finished' && labels['supera.harness'] === 'codex' && Boolean(chatSocket('', labels)),
   };
 }
 
@@ -104,7 +119,7 @@ function sendJson(response, status, body) {
   response.end(JSON.stringify(body));
 }
 
-async function readJson(request) {
+async function readJson(request, maxBytes = 8192) {
   if (request.headers['content-type']?.split(';', 1)[0] !== 'application/json') {
     throw new RequestError(415, '请求必须使用 JSON。');
   }
@@ -112,7 +127,7 @@ async function readJson(request) {
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > 8192) throw new RequestError(413, '请求过长。');
+    if (size > maxBytes) throw new RequestError(413, '请求过长。');
     pieces.push(chunk);
   }
   try {
@@ -220,12 +235,15 @@ export async function createSuperA({
     XDG_STATE_HOME: process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'),
   };
   if (process.env.XDG_RUNTIME_DIR) harnessEnv.XDG_RUNTIME_DIR = process.env.XDG_RUNTIME_DIR;
+  if (process.env.CODEX_HOME) harnessEnv.CODEX_HOME = process.env.CODEX_HOME;
   const harnesses = await Promise.all([
-    ['codex', 'Codex', 'codex'],
+    ['codex', 'Codex', process.env.SUPERA_CODEX || 'codex'],
     ['claude', 'Claude Code', 'claude'],
     ['pi', 'Pi', 'pi'],
     ['shell', 'Shell', process.env.SHELL || '/bin/sh'],
   ].map(async ([id, label, name]) => ({ id, label, executable: await findExecutable(name, path) })));
+  const chat = createChat();
+  const codexChat = await supportsCodexChat(harnesses.find(choice => choice.id === 'codex').executable);
 
   const newClient = () => new HerdrClient({ executable: hc, env, cwd: localCwd });
   async function query(method, params) {
@@ -252,11 +270,15 @@ export async function createSuperA({
     if (title != null && typeof title !== 'string') throw new RequestError(400, '会话名称无效。');
     const name = title?.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() || choice.label + ' · ' + (basename(directory) || directory);
     if (Array.from(name).length > 80) throw new RequestError(400, '会话名称最多 80 个字符。');
+    const labels = { ...ownerLabels, 'supera.title': name, 'supera.harness': choice.id };
+    if (choice.id === 'codex' && codexChat) labels['supera.chat'] = randomUUID().replaceAll('-', '').slice(0, 20);
+    const socket = chatSocket(env.XDG_RUNTIME_DIR, labels);
+    const argv = socket ? [process.execPath, join(root, 'codex-native.mjs'), choice.executable, socket] : [choice.executable];
     const result = await query('terminal.run', {
-      argv: [choice.executable],
+      argv,
       cwd: directory,
       name: 'supera-' + randomUUID().slice(0, 12),
-      labels: { ...ownerLabels, 'supera.title': name, 'supera.harness': choice.id },
+      labels,
       env: harnessEnv,
       no_parent: true,
       no_notify: true,
@@ -302,6 +324,22 @@ export async function createSuperA({
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       const session = await launch(await readJson(request));
       sendJson(response, 201, { session });
+      return;
+    }
+    const chatRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/chat$/i);
+    if (chatRoute && ['GET', 'POST'].includes(request.method)) {
+      if (request.method === 'POST' && request.headers.origin !== origin) {
+        throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      }
+      const terminal = await query('terminal.get', { terminal: chatRoute[1] });
+      if (!owned(terminal)) throw new RequestError(404, '找不到会话。');
+      const socket = sessionView(terminal).chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
+      if (request.method === 'GET') {
+        sendJson(response, 200, await chat.read(socket));
+      } else {
+        const { threadId, text } = await readJson(request, 256 * 1024);
+        sendJson(response, 200, await chat.send(socket, threadId, text));
+      }
       return;
     }
     throw new RequestError(404, '页面或操作不存在。');

@@ -15,14 +15,21 @@ npm start
 
 - `SUPERA_PORT` 设置本地端口，默认 `4317`。
 - `SUPERA_HC` 可以指定 `hc` 的绝对路径。
+- `SUPERA_CODEX` 可以指定 Codex CLI 的绝对路径，适用于同时安装了多个版本的机器。
 - `SUPERA_HOME` 设置独立状态目录，默认 `${XDG_STATE_HOME:-~/.local/state}/supera`。SuperA 在自己的 core 配置里禁用自动备注，使用独立的会话、状态和 socket。
+
+## 聊天与原生终端
+
+用支持 App Server Unix socket 的 Codex 新建会话。终端栏的「聊天 / 终端」可原地切换，两个视图共享同一个 PTY 和 Codex 线程。聊天通过 [Codex App Server](https://learn.chatgpt.com/docs/app-server#connect-the-cli-terminal-ui) 读消息，并以 `turn/start` 发送用户原文。SuperA 不安装 hooks，也不修改 harness 提示词。
+
+启动确认、审批和原生斜杠命令在终端里处理。已有的普通 PTY、Claude Code、Pi 和 Shell 使用原生终端。聊天模式只发给当前会话，Qwen4 跨会话归线为独立功能。
 
 ## 引擎行为
 
 - 启动传入原生 harness 的可执行文件路径。按键字节通过 [herdr-core 附着流](https://github.com/herdrdev/herdr-core/blob/v0.1.23/schema/README.md#attach-streams) 直达终端。
 - 页面仅监听回环地址。新建会话与 WebSocket 接管要求来自同一个本地页面。
 - 同一页面一次附着一个终端。关闭 SuperA 的 HTTP 服务后仍可再次启动并附着现存会话。终端退出后，列表显示其退出状态。
-- 本阶段通过侧栏选择终端。Qwen4 自动归线是后续接入项。
+- 通过侧栏选择会话。状态和 PTY 仍由 herdr-core 托管，Codex 聊天经会话自己的本地 App Server 连接。
 
 ## 验证
 
@@ -31,3 +38,5 @@ SUPERA_TEST_NATIVE=1 npm test
 ```
 
 测试使用独立的 herdr-core 实例和两个临时 Shell，核对原始输入、Ctrl+C、调整尺寸、状态隔离及重启 SuperA 后重新附着。测试结束时清理该实例。
+
+聊天联调用 Codex 0.175.0、本地模型模拟器和 Chromium 核对原文提交、同一线程回读及切回原生终端。
