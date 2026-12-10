@@ -32,6 +32,7 @@ const routeModel = byId('route-model');
 const routeHarness = byId('route-harness');
 const routeChoices = byId('route-choices');
 const routeTarget = byId('route-target');
+const routeReason = byId('route-reason');
 const routeHandoff = byId('route-handoff');
 const routeOriginal = byId('route-original');
 const terminalTab = byId('terminal-tab');
@@ -125,7 +126,7 @@ function renderToolOptions(harnesses) {
   routeHarness.replaceChildren(new Option('自动', ''), ...routeTools.map(item => new Option(item.label, item.id)));
   routeHarness.value = routeTools.some(item => item.id === chosenHarness) ? chosenHarness : '';
   byId('new-session').disabled = !first;
-  byId('empty-message').textContent = first ? '从下方发送消息，或直接启动终端。' : '当前没有可用工具。';
+  byId('empty-message').textContent = first ? '输入任务，或直接启动终端。' : '当前没有可用工具。';
   const presets = harnesses.map(item => {
     const button = element('button', 'preset');
     button.type = 'button';
@@ -141,6 +142,31 @@ function renderToolOptions(harnesses) {
   directory.querySelector('code').textContent = defaultCwd;
 }
 
+function sessionRow(session) {
+  const [state, tone] = stateLabel(session);
+  const button = element('button', 'session-row');
+  button.type = 'button';
+  button.title = session.title;
+  button.dataset.sessionId = session.id;
+  button.setAttribute('aria-current', String(selected?.id === session.id));
+  const copy = element('span', 'row-copy');
+  const metadata = element('span', 'row-metadata');
+  metadata.append(element('span', 'row-state', state));
+  if (session.chat) metadata.append(element('span', 'row-chat-badge', '可聊天'));
+  copy.append(element('span', 'row-title', session.title), metadata);
+  const status = element('span', 'status-dot');
+  status.dataset.tone = tone;
+  status.setAttribute('aria-hidden', 'true');
+  button.append(toolSymbol(session.harness), copy, status);
+  button.addEventListener('click', () => {
+    if (selected?.id !== session.id) openSession(session, selected ? button : null);
+    else if (mode === 'route') routeInput.focus();
+    else if (mode === 'chat') chatInput.focus();
+    else if (attachment?.attached) attachment.terminal.focus();
+  });
+  return button;
+}
+
 function renderSessions(force = false) {
   const fingerprint = JSON.stringify([selected?.id, sessions, [...tools.values()].map(item => [item.id, item.label])]);
   if (!force && fingerprint === listFingerprint) return;
@@ -148,7 +174,12 @@ function renderSessions(force = false) {
   byId('session-count').textContent = sessions.length;
   byId('session-count').hidden = false;
   const sessionGroups = new Map();
+  const finished = [];
   for (const session of sessions) {
+    if (session.state === 'finished') {
+      finished.push(session);
+      continue;
+    }
     const key = session.category ? 'category:' + session.category : 'harness:' + session.harness;
     const group = sessionGroups.get(key) ?? { label: session.category || toolLabel(session.harness), sessions: [] };
     group.sessions.push(session);
@@ -156,37 +187,25 @@ function renderSessions(force = false) {
   }
   const sections = [...sessionGroups.values()].map(group => {
     const section = element('section', 'session-group');
-    section.append(element('h3', 'group-heading', group.label));
-    for (const session of group.sessions) {
-      const [state, tone] = stateLabel(session);
-      const button = element('button', 'session-row');
-      button.type = 'button';
-      button.title = session.title;
-      button.dataset.sessionId = session.id;
-      button.setAttribute('aria-current', String(selected?.id === session.id));
-      const copy = element('span', 'row-copy');
-      const metadata = element('span', 'row-metadata');
-      metadata.append(element('span', 'row-state', state));
-      if (session.chat) metadata.append(element('span', 'row-chat-badge', '可聊天'));
-      copy.append(element('span', 'row-title', session.title), metadata);
-      const status = element('span', 'status-dot');
-      status.dataset.tone = tone;
-      status.setAttribute('aria-hidden', 'true');
-      button.append(toolSymbol(session.harness), copy, status);
-      button.addEventListener('click', () => {
-        if (selected?.id !== session.id) openSession(session, selected ? button : null);
-        else if (mode === 'route') routeInput.focus();
-        else if (mode === 'chat') chatInput.focus();
-        else if (attachment?.attached) attachment.terminal.focus();
-      });
-      section.append(button);
-    }
+    section.append(element('h3', 'group-heading', group.label), ...group.sessions.map(sessionRow));
     return section;
   });
+  if (finished.length) {
+    const previous = list.querySelector('.finished-sessions');
+    const details = element('details', 'finished-sessions');
+    details.open = previous?.open ?? finished.some(session => session.id === selected?.id);
+    const summary = element('summary', '', '已退出 ');
+    summary.append(element('span', 'session-count', finished.length));
+    details.append(summary, ...finished.map(sessionRow));
+    sections.push(details);
+  }
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.sessionId : null;
+  const summaryFocused = list.contains(document.activeElement) && document.activeElement.matches('.finished-sessions > summary');
   list.replaceChildren(...(sections.length ? sections : [element('p', 'rail-message', '还没有会话')]));
   if (focused) {
     [...list.querySelectorAll('[data-session-id]')].find(button => button.dataset.sessionId === focused)?.focus({ preventScroll: true });
+  } else if (summaryFocused) {
+    list.querySelector('.finished-sessions > summary')?.focus({ preventScroll: true });
   }
 }
 
@@ -528,13 +547,16 @@ function renderRouter(router) {
   routeModel.textContent = configured ? (router.model || '路由模型') + ' · 已配置' : '路由模型未配置 · 手动选择';
 }
 
-function showRouteFeedback(text, tone = '', target = null) {
+function showRouteFeedback(text, tone = '', target = null, reason = '') {
   const feedback = byId('route-feedback');
   feedback.dataset.tone = tone;
   feedback.textContent = text;
   feedback.hidden = !text;
   routeTargetResult = target;
   routeTarget.hidden = !target;
+  routeReason.querySelector('p').textContent = reason;
+  routeReason.open = false;
+  routeReason.hidden = !reason;
 }
 
 function routeSessionTitle(session) {
@@ -570,8 +592,8 @@ function showRouteChoices(plan, text) {
   }));
   routeChoices.append(create);
   routeChoices.hidden = false;
-  const label = plan.mode === 'model' ? '模型建议进一步确认，请选择去向。' : '本次使用手动归线，请选择去向。';
-  showRouteFeedback(plan.reason ? label + ' · ' + plan.reason : label, 'notice');
+  const label = plan.mode === 'model' ? '请选择目标会话' : '手动选择会话';
+  showRouteFeedback(label, 'notice', null, plan.reason);
 }
 
 async function routeRequest(endpoint, body) {
@@ -590,11 +612,10 @@ function saveRouteOriginal(text, status, session = null) {
   routeHandoff.hidden = false;
 }
 
-function describeRouteResult(plan, result, place) {
-  const source = plan.mode === 'model' ? '模型归线' : '手动归线';
+function describeRouteResult(result, place) {
   const name = routeSessionTitle(result.session);
   const delivery = result.delivery === 'sent' ? '原文已发送' : (result.message || '原文待提交');
-  return [source, place + name, delivery, plan.mode === 'model' && plan.reason].filter(Boolean).join(' · ');
+  return place + name + ' · ' + delivery;
 }
 
 function openRouteTarget(session) {
@@ -618,7 +639,7 @@ async function dispatchRoute(plan, text, revision, selection = {}) {
       canNavigate ? (selected ? '已切换到 ' : '已打开 ') : '已归线到 ';
     const tone = delivery === 'draft' ? 'notice' : 'ok';
     const target = !alreadyActive && !canNavigate ? { plan, result, tone } : null;
-    showRouteFeedback(describeRouteResult(plan, result, place), tone, target);
+    showRouteFeedback(describeRouteResult(result, place), tone, target, plan.reason);
     if (delivery === 'draft') {
       saveRouteOriginal(text, '待提交到 ' + routeSessionTitle(session), session);
     }
@@ -922,7 +943,7 @@ routeTarget.addEventListener('click', () => {
   const { plan, result, tone } = routeTargetResult;
   const session = sessions.find(item => item.id === result.session.id) ?? result.session;
   const place = selected?.id === session.id ? '留在当前会话 ' : selected ? '已切换到 ' : '已打开 ';
-  showRouteFeedback(describeRouteResult(plan, result, place), tone);
+  showRouteFeedback(describeRouteResult(result, place), tone, null, plan.reason);
   if (selected?.id !== session.id) openRouteTarget(session);
 });
 byId('route-copy').addEventListener('click', async () => {
