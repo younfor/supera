@@ -14,16 +14,13 @@
 </head>
 <body>
   <div class="workspace">
-    <header class="topbar">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">A</span>
-        <strong>SuperA</strong>
-      </div>
-      <span class="top-divider" aria-hidden="true"></span>
-      <span class="workspace-name">终端工作区</span>
-      <div class="engine"><span class="engine-indicator" aria-hidden="true"></span>herdr-core</div>
-    </header>
     <aside class="rail" aria-label="任务会话">
+      <header class="sidebar-brand">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">A</span>
+          <strong>SuperA</strong>
+        </div>
+      </header>
       <div class="rail-heading">
         <div class="rail-caption">
           <h2>会话</h2>
@@ -32,16 +29,18 @@
         <button id="refresh" class="button subtle icon-button" type="button" aria-label="刷新会话" title="刷新会话">↻</button>
       </div>
       <button id="new-session" type="button" class="button create-button" disabled><span aria-hidden="true">+</span> 新建会话</button>
-      <nav id="session-list" class="session-list" aria-label="按工具查看会话"><p class="rail-message">读取会话中…</p></nav>
+      <nav id="session-list" class="session-list" aria-label="会话列表"><p class="rail-message">读取会话中…</p></nav>
       <p id="list-error" class="rail-error" role="status" hidden></p>
+      <footer class="rail-footer">
+        <div class="engine" title="终端引擎"><span class="engine-indicator" aria-hidden="true"></span>herdr-core</div>
+      </footer>
     </aside>
     <main class="main-area">
       <div id="empty" class="empty">
-        <div class="empty-decoration" aria-hidden="true"></div>
         <div class="empty-content">
           <div class="prompt-mark" aria-hidden="true">›<span>_</span></div>
           <h1>开始一个任务</h1>
-          <p id="empty-message">从下方发送消息，或直接启动终端。</p>
+          <p id="empty-message">输入任务，或直接启动终端。</p>
           <div id="session-presets" class="preset-grid" aria-label="选择工具"></div>
           <p id="empty-directory" class="empty-directory" hidden><span>工作目录</span> <code></code></p>
         </div>
@@ -75,7 +74,7 @@
           </div>
           <footer class="terminal-footer">
             <span><span id="process-state" class="process-state"></span><span class="footer-divider" aria-hidden="true"></span><span id="terminal-size"></span></span>
-            <span id="terminal-readonly" class="terminal-keys">只读输出 · 选择「终端」接管键盘</span>
+            <span id="terminal-readonly" class="terminal-keys">终端预览 · 点「终端」接管</span>
             <span id="terminal-keys" class="terminal-keys" hidden><kbd>Ctrl</kbd>+<kbd>C</kbd><span>中断</span><kbd>Tab</kbd><span>补全</span></span>
           </footer>
         </section>
@@ -98,19 +97,13 @@
       </section>
       <section id="route-panel" class="route-panel" aria-label="智能归线">
         <form id="route-form" class="route-composer">
-          <div class="route-header">
-            <div class="route-title">
-              <h2 id="route-title"><span aria-hidden="true">✦</span> 智能归线</h2>
-              <span id="route-model" class="route-model" role="status">读取路由配置…</span>
-            </div>
-            <label class="route-harness" for="route-harness">
-              <span>新会话工具</span>
-              <select id="route-harness"><option value="">自动</option></select>
-            </label>
-          </div>
           <div class="route-result">
             <p id="route-feedback" class="route-feedback" role="status" hidden></p>
             <button id="route-target" class="button subtle" type="button" hidden>查看目标会话</button>
+            <details id="route-reason" class="route-reason" hidden>
+              <summary>归线依据</summary>
+              <p></p>
+            </details>
           </div>
           <div id="route-choices" class="route-choices" role="group" aria-label="选择消息去向" hidden></div>
           <div id="route-handoff" class="route-handoff" hidden>
@@ -123,10 +116,22 @@
             </div>
             <pre id="route-original"></pre>
           </div>
-          <div class="chat-input-row">
+          <div class="route-entry">
             <label for="route-draft" class="sr-only">智能归线消息</label>
-            <textarea id="route-draft" name="text" rows="2" maxlength="60000" placeholder="说说你想做什么…" aria-describedby="route-model"></textarea>
-            <button id="route-send" class="button primary" type="submit" disabled>发送</button>
+            <textarea id="route-draft" name="text" rows="2" maxlength="60000" placeholder="输入任务，或接着聊…" aria-describedby="route-model"></textarea>
+            <div class="route-toolbar">
+              <div class="route-header">
+                <div class="route-title">
+                  <h2 id="route-title"><span aria-hidden="true">✦</span> 智能归线</h2>
+                  <span id="route-model" class="route-model" role="status">读取路由配置…</span>
+                </div>
+                <label class="route-harness" for="route-harness">
+                  <span>新会话工具</span>
+                  <select id="route-harness"><option value="">自动</option></select>
+                </label>
+              </div>
+              <button id="route-send" class="button primary" type="submit" disabled>发送 <span aria-hidden="true">↵</span></button>
+            </div>
           </div>
         </form>
       </section>
