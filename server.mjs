@@ -1,0 +1,354 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { access, lstat, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { homedir } from 'node:os';
+import { basename, delimiter, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { WebSocket, WebSocketServer } from 'ws';
+import { HerdrClient } from './herdr.mjs';
+
+const root = fileURLToPath(new URL('.', import.meta.url));
+const loopback = '127.0.0.1';
+const ownerLabels = { 'supera.owner': 'native' };
+const thisUser = process.getuid();
+const assets = new Map([
+  ['/', ['public/index.html', 'text/html; charset=utf-8']],
+  ['/app.mjs', ['public/app.mjs', 'text/javascript; charset=utf-8']],
+  ['/styles.css', ['public/styles.css', 'text/css; charset=utf-8']],
+  ['/vendor/xterm.js', ['node_modules/@xterm/xterm/lib/xterm.js', 'text/javascript; charset=utf-8']],
+  ['/vendor/xterm.css', ['node_modules/@xterm/xterm/css/xterm.css', 'text/css; charset=utf-8']],
+  ['/vendor/addon-fit.js', ['node_modules/@xterm/addon-fit/lib/addon-fit.js', 'text/javascript; charset=utf-8']],
+]);
+
+class RequestError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function privateDirectory(path) {
+  await mkdir(path, { recursive: true, mode: 0o700 });
+  const info = await lstat(path);
+  if (!info.isDirectory() || info.uid !== thisUser || (info.mode & 0o077) !== 0) {
+    throw new Error('SuperA 的状态目录必须由当前用户独占。请检查 ' + path);
+  }
+}
+
+export async function coreEnvironment(home, environment = process.env) {
+  home = resolve(home);
+  await privateDirectory(home);
+  const configHome = join(home, 'config');
+  const configDir = join(configHome, 'herdr-core');
+  const stateHome = join(home, 'state');
+  const suffix = createHash('sha256').update(await realpath(home)).digest('hex').slice(0, 12);
+  const runtime = join('/tmp', 'supera-' + thisUser + '-' + suffix);
+  for (const path of [configHome, configDir, stateHome, runtime]) await privateDirectory(path);
+  const config = join(configDir, 'config.toml');
+  try {
+    await writeFile(config, 'notes = false\n', { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  const configInfo = await lstat(config);
+  if (!configInfo.isFile() || configInfo.uid !== thisUser) throw new Error('SuperA 的 core 配置不是当前用户拥有的文件。');
+  const topLevel = (await readFile(config, 'utf8')).split(/^\s*\[/m, 1)[0];
+  if (!/^\s*notes\s*=\s*false\s*(?:#.*)?$/m.test(topLevel)) {
+    throw new Error('请在 SuperA 独立的 herdr-core 配置中设置 notes = false。');
+  }
+  const env = {
+    ...environment,
+    HC_SESSION: 'supera',
+    XDG_CONFIG_HOME: configHome,
+    XDG_STATE_HOME: stateHome,
+    XDG_RUNTIME_DIR: runtime,
+  };
+  delete env.HC_SOCKET;
+  delete env.HC_TERMINAL_ID;
+  return env;
+}
+
+async function findExecutable(name, path) {
+  const candidates = isAbsolute(name) ? [name] : path.split(delimiter).filter(isAbsolute).map(dir => join(dir, name));
+  for (const candidate of candidates) {
+    try {
+      await access(candidate, constants.X_OK);
+      if ((await stat(candidate)).isFile()) return candidate;
+    } catch { /* Try the next executable on PATH. */ }
+  }
+  return null;
+}
+
+function sessionView(terminal) {
+  const labels = terminal.labels || {};
+  return {
+    id: terminal.address,
+    title: labels['supera.title'] || terminal.name,
+    harness: labels['supera.harness'],
+    cwd: terminal.cwd,
+    state: terminal.state === 'finished' ? 'finished' : (terminal.status?.state || 'live'),
+  };
+}
+
+function owned(terminal) {
+  return terminal?.labels?.['supera.owner'] === ownerLabels['supera.owner'];
+}
+
+function errorMessage(error) {
+  return String(error?.message || '终端服务不可用。').slice(0, 400);
+}
+
+function sendJson(response, status, body) {
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  response.end(JSON.stringify(body));
+}
+
+async function readJson(request) {
+  if (request.headers['content-type']?.split(';', 1)[0] !== 'application/json') {
+    throw new RequestError(415, '请求必须使用 JSON。');
+  }
+  const pieces = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 8192) throw new RequestError(413, '请求过长。');
+    pieces.push(chunk);
+  }
+  try {
+    const value = JSON.parse(Buffer.concat(pieces).toString('utf8'));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
+    return value;
+  } catch {
+    throw new RequestError(400, '请求格式无效。');
+  }
+}
+
+function grid(cols, rows) {
+  if (!Number.isInteger(cols) || cols < 2 || cols > 500 || !Number.isInteger(rows) || rows < 2 || rows > 300) {
+    throw new RequestError(400, '终端尺寸无效。');
+  }
+  return { cols, rows };
+}
+
+function relayTerminal(ws, client, terminal, size) {
+  let stream;
+  let closed = false;
+  let outstanding = 0;
+  function cleanup() {
+    if (closed) return;
+    closed = true;
+    try { stream?.close(); } catch { /* Disconnecting also detaches the stream. */ }
+    client.close();
+  }
+  function event(type, fields) {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type, ...fields }));
+  }
+  function fail(error) {
+    if (closed) return;
+    event('error', { error: errorMessage(error) });
+    cleanup();
+    ws.close(1011, 'Terminal connection failed');
+  }
+  ws.on('close', cleanup);
+  ws.on('error', cleanup);
+  ws.on('message', (payload, binary) => {
+    if (!stream || closed) return;
+    try {
+      if (binary) {
+        stream.send(payload);
+        return;
+      }
+      const message = JSON.parse(payload.toString('utf8'));
+      if (message.type === 'credit' && Number.isInteger(message.bytes) && message.bytes > 0 && message.bytes <= outstanding) {
+        outstanding -= message.bytes;
+        stream.credit(message.bytes);
+      } else if (message.type === 'resize') {
+        const { cols, rows } = grid(message.cols, message.rows);
+        stream.resize(cols, rows);
+      } else if (message.type === 'focus') {
+        stream.focus();
+      }
+    } catch (error) {
+      fail(error);
+    }
+  });
+  void (async () => {
+    await client.connect();
+    const result = await client.request('terminal.get', { terminal });
+    if (!owned(result) || result.state === 'finished') throw new Error('会话不存在或已经结束。');
+    const attachment = await client.attach(terminal, {
+      ...size,
+      onData(data) {
+        if (closed || ws.readyState !== WebSocket.OPEN) return;
+        outstanding += data.length;
+        ws.send(data, { binary: true });
+      },
+      onClose(details) {
+        if (closed) return;
+        if (details?.reason === 'disconnected') {
+          fail(new Error('与 herdr-core 的连接已中断。可以重新附着。'));
+          return;
+        }
+        event('status', { status: 'closed' });
+        cleanup();
+        ws.close(1000, 'Terminal stream closed');
+      },
+    });
+    if (closed) {
+      attachment.close();
+      return;
+    }
+    stream = attachment;
+    event('status', { status: 'attached' });
+  })().catch(fail);
+}
+
+export async function createSuperA({
+  port = 4317,
+  defaultCwd = process.cwd(),
+  home = process.env.SUPERA_HOME || join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'supera'),
+} = {}) {
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('SUPERA_PORT 必须是有效的本地端口。');
+  const path = process.env.PATH || '';
+  const hc = await findExecutable(process.env.SUPERA_HC || 'hc', path);
+  if (!hc) throw new Error('找不到 herdr-core 的 hc。请安装 hc 或设置 SUPERA_HC。');
+  const localCwd = await realpath(defaultCwd);
+  const env = await coreEnvironment(home);
+  const harnessEnv = {
+    XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
+    XDG_STATE_HOME: process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'),
+  };
+  if (process.env.XDG_RUNTIME_DIR) harnessEnv.XDG_RUNTIME_DIR = process.env.XDG_RUNTIME_DIR;
+  const harnesses = await Promise.all([
+    ['codex', 'Codex', 'codex'],
+    ['claude', 'Claude Code', 'claude'],
+    ['pi', 'Pi', 'pi'],
+    ['shell', 'Shell', process.env.SHELL || '/bin/sh'],
+  ].map(async ([id, label, name]) => ({ id, label, executable: await findExecutable(name, path) })));
+
+  const newClient = () => new HerdrClient({ executable: hc, env, cwd: localCwd });
+  async function query(method, params) {
+    const client = newClient();
+    try {
+      await client.connect();
+      return await client.request(method, params);
+    } finally {
+      client.close();
+    }
+  }
+  async function launch({ harness, title, cwd }) {
+    const choice = harnesses.find(item => item.id === harness);
+    if (!choice?.executable) throw new RequestError(400, '所选 harness 尚未安装或不在 PATH 中。');
+    const enteredCwd = cwd || localCwd;
+    if (typeof enteredCwd !== 'string' || !isAbsolute(enteredCwd)) throw new RequestError(400, '请填写绝对工作目录。');
+    let directory;
+    try {
+      directory = await realpath(enteredCwd);
+      if (!(await stat(directory)).isDirectory()) throw new Error();
+    } catch {
+      throw new RequestError(400, '工作目录不存在。');
+    }
+    if (title != null && typeof title !== 'string') throw new RequestError(400, '会话名称无效。');
+    const name = title?.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() || choice.label + ' · ' + (basename(directory) || directory);
+    if (Array.from(name).length > 80) throw new RequestError(400, '会话名称最多 80 个字符。');
+    const result = await query('terminal.run', {
+      argv: [choice.executable],
+      cwd: directory,
+      name: 'supera-' + randomUUID().slice(0, 12),
+      labels: { ...ownerLabels, 'supera.title': name, 'supera.harness': choice.id },
+      env: harnessEnv,
+      no_parent: true,
+      no_notify: true,
+      size: { cols: 100, rows: 30 },
+    });
+    return sessionView(result);
+  }
+
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024, perMessageDeflate: false });
+  function expectedOrigin(request) {
+    const activePort = server.address()?.port;
+    const host = request.headers.host;
+    if (host !== loopback + ':' + activePort && host !== 'localhost:' + activePort) {
+      throw new RequestError(403, 'SuperA 仅接受本机连接。');
+    }
+    return 'http://' + host;
+  }
+  async function handle(request, response) {
+    const origin = expectedOrigin(request);
+    const { pathname } = new URL(origin + request.url);
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Content-Security-Policy',
+      "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+      "connect-src 'self' " + origin.replace('http:', 'ws:') + "; frame-ancestors 'none'; base-uri 'none'");
+    if (request.method === 'GET' && assets.has(pathname)) {
+      const [path, type] = assets.get(pathname);
+      const content = await readFile(join(root, path));
+      response.writeHead(200, { 'Content-Type': type });
+      response.end(content);
+      return;
+    }
+    if (request.method === 'GET' && pathname === '/api/sessions') {
+      const result = await query('terminal.list', { all: true, labels: ownerLabels });
+      sendJson(response, 200, {
+        sessions: result.terminals.filter(owned).map(sessionView),
+        harnesses: harnesses.map(({ id, label, executable }) => ({ id, label, available: Boolean(executable) })),
+        defaultCwd: localCwd,
+      });
+      return;
+    }
+    if (request.method === 'POST' && pathname === '/api/sessions') {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const session = await launch(await readJson(request));
+      sendJson(response, 201, { session });
+      return;
+    }
+    throw new RequestError(404, '页面或操作不存在。');
+  }
+  const server = createServer((request, response) => {
+    void handle(request, response).catch(error => {
+      if (!response.destroyed && !response.headersSent) sendJson(response, error.status || 502, { error: errorMessage(error) });
+    });
+  });
+  server.on('upgrade', (request, socket, head) => {
+    try {
+      const origin = expectedOrigin(request);
+      const url = new URL(origin + request.url);
+      const terminal = url.searchParams.get('sessionId');
+      if (request.headers.origin !== origin || url.pathname !== '/terminal' || !/^t[0-9a-z]+$/i.test(terminal || '')) {
+        throw new RequestError(403, '无效的终端连接。');
+      }
+      const size = grid(Number(url.searchParams.get('cols')), Number(url.searchParams.get('rows')));
+      sockets.handleUpgrade(request, socket, head, ws => relayTerminal(ws, newClient(), terminal, size));
+    } catch {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    }
+  });
+  await new Promise((ready, failed) => {
+    server.once('error', failed);
+    server.listen(port, loopback, () => {
+      server.off('error', failed);
+      ready();
+    });
+  });
+  return {
+    url: 'http://' + loopback + ':' + server.address().port,
+    async close() {
+      for (const ws of sockets.clients) ws.terminate();
+      sockets.close();
+      await new Promise(done => server.close(done));
+    },
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    const app = await createSuperA({ port: Number(process.env.SUPERA_PORT || 4317) });
+    console.log('SuperA ' + app.url);
+    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { void app.close(); });
+  } catch (error) {
+    console.error(errorMessage(error));
+    process.exitCode = 1;
+  }
+}
