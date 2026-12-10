@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="SuperA 原生终端工作区">
+  <title>SuperA · 终端工作区</title>
+  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/vendor/xterm.js" defer></script>
+  <script src="/vendor/addon-fit.js" defer></script>
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <div class="workspace">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">A</span>
+        <strong>SuperA</strong>
+      </div>
+      <span class="top-divider" aria-hidden="true"></span>
+      <span class="workspace-name">终端工作区</span>
+      <div class="engine"><span class="engine-indicator" aria-hidden="true"></span>herdr-core</div>
+    </header>
+    <aside class="rail" aria-label="任务会话">
+      <div class="rail-heading">
+        <div class="rail-caption">
+          <h2>会话</h2>
+          <span id="session-count" class="session-count" hidden></span>
+        </div>
+        <button id="refresh" class="button subtle icon-button" type="button" aria-label="刷新会话" title="刷新会话">↻</button>
+      </div>
+      <button id="new-session" type="button" class="button create-button" disabled><span aria-hidden="true">+</span> 新建会话</button>
+      <nav id="session-list" class="session-list" aria-label="按工具查看会话"><p class="rail-message">读取会话中…</p></nav>
+      <p id="list-error" class="rail-error" role="status" hidden></p>
+    </aside>
+    <main class="main-area">
+      <div id="empty" class="empty">
+        <div class="empty-decoration" aria-hidden="true"></div>
+        <div class="empty-content">
+          <div class="prompt-mark" aria-hidden="true">›<span>_</span></div>
+          <h1>开启终端会话</h1>
+          <p id="empty-message">选择常用工具，开启一个原生会话。</p>
+          <div id="session-presets" class="preset-grid" aria-label="选择工具"></div>
+          <p id="empty-directory" class="empty-directory" hidden><span>工作目录</span> <code></code></p>
+        </div>
+      </div>
+      <section id="active-workspace" class="active-workspace" aria-label="当前终端" hidden>
+        <header class="session-bar">
+          <div class="session-identity">
+            <span id="active-symbol" class="tool-symbol" aria-hidden="true">›_</span>
+            <div class="session-details">
+              <h1 id="active-title"></h1>
+              <p class="session-meta"><span id="active-harness"></span><span aria-hidden="true">/</span><code id="active-cwd"></code></p>
+            </div>
+          </div>
+          <div class="session-actions">
+            <span id="connection" class="connection" data-state="closed" role="status"></span>
+            <button id="reconnect" class="button subtle" type="button" hidden>重新连接</button>
+          </div>
+        </header>
+        <div id="terminal-frame" class="terminal-frame">
+          <div id="terminal-surface" class="terminal-surface" aria-label="原生终端输入输出"></div>
+          <p id="connection-error" class="connection-error" role="status" hidden></p>
+        </div>
+        <footer class="terminal-footer">
+          <span><span id="process-state" class="process-state"></span><span class="footer-divider" aria-hidden="true"></span><span id="terminal-size"></span></span>
+          <span class="terminal-keys"><kbd>Ctrl</kbd>+<kbd>C</kbd><span>中断</span><kbd>Tab</kbd><span>补全</span></span>
+        </footer>
+      </section>
+    </main>
+  </div>
+  <dialog id="session-dialog" class="session-dialog" aria-labelledby="dialog-title">
+    <form id="session-form">
+      <div class="dialog-header">
+        <div class="prompt-mark small" aria-hidden="true">›<span>_</span></div>
+        <div><h2 id="dialog-title">新建会话</h2><p>在指定工作目录启动原生终端。</p></div>
+      </div>
+      <div class="dialog-fields">
+        <label for="harness">工具</label>
+        <select id="harness" name="harness" required></select>
+        <label for="session-title">会话名称 <span>可选</span></label>
+        <input id="session-title" name="title" maxlength="80" placeholder="例如，登录回归" autocomplete="off">
+        <label for="cwd">工作目录 <span>可选</span></label>
+        <input id="cwd" name="cwd" class="directory-input" placeholder="使用当前工作目录" autocomplete="off" spellcheck="false">
+      </div>
+      <p id="create-error" class="create-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="cancel" type="button" class="button subtle">取消</button>
+        <button id="launch" type="submit" class="button primary">启动终端</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
