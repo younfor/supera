@@ -23,12 +23,31 @@ const form = byId('session-form');
 const harnessPicker = byId('harness');
 const surface = byId('terminal-surface');
 const terminalFrame = byId('terminal-frame');
+const terminalTab = byId('terminal-tab');
+const chatTab = byId('chat-tab');
+const chatPanel = byId('chat-panel');
+const chatForm = byId('chat-form');
+const chatInput = byId('chat-draft');
+const chatSend = byId('send-chat');
+const chatHistory = byId('chat-history');
+const chatScroll = byId('chat-scroll');
 const engineIndicator = document.querySelector('.engine');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const chatStates = new Map();
+const chatLabels = {
+  ready: '可以发送',
+  starting: '正在启动聊天',
+  busy: '正在回复',
+  approval: '等待终端确认',
+  unavailable: '聊天暂不可用',
+};
 
 let sessions = [];
 let selected = null;
 let attachment = null;
+let mode = 'terminal';
+let activeChat = null;
+let composing = false;
 let switchMotion = null;
 let defaultCwd = '';
 let listRequest = 0;
@@ -59,10 +78,11 @@ function toolSymbol(id) {
 }
 
 async function request(path, init) {
+  const timeout = AbortSignal.timeout(12000);
   const response = await fetch(path, {
     ...init,
     headers: { Accept: 'application/json', ...init?.headers },
-    signal: AbortSignal.timeout(12000),
+    signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
   });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || '请求失败');
@@ -128,6 +148,7 @@ function renderSessions(force = false) {
       button.append(toolSymbol(session.harness), copy, status);
       button.addEventListener('click', () => {
         if (selected?.id !== session.id) openTerminal(session, selected ? button : null);
+        else if (mode === 'chat') chatInput.focus();
         else if (attachment?.attached) attachment.terminal.focus();
       });
       section.append(button);
@@ -157,6 +178,7 @@ async function refreshSessions({ interactive = false } = {}) {
     if (selected) {
       selected = sessions.find(item => item.id === selected.id) ?? selected;
       renderSessionHeader();
+      if (mode === 'chat' && !selected.chat) switchMode('terminal', false);
     }
     renderSessions();
   } catch (error) {
@@ -181,6 +203,8 @@ function renderSessionHeader() {
   byId('active-cwd').title = selected.cwd;
   byId('process-state').textContent = '进程 ' + stateLabel(selected)[0];
   if (selected.state === 'finished') byId('reconnect').hidden = true;
+  chatTab.disabled = !selected.chat;
+  chatTab.title = selected.chat ? '' : '此会话仅支持原生终端';
 }
 
 function setConnection(state, error = '') {
@@ -199,7 +223,7 @@ function control(view, message) {
 }
 
 function input(view, bytes) {
-  if (attachment !== view || !view.attached || view.ws.readyState !== WebSocket.OPEN) return;
+  if (mode !== 'terminal' || attachment !== view || !view.attached || view.ws.readyState !== WebSocket.OPEN) return;
   // Keep each websocket message small while preserving the input byte stream.
   for (let start = 0; start < bytes.length; start += 16 * 1024) {
     view.ws.send(bytes.subarray(start, start + 16 * 1024));
@@ -219,7 +243,7 @@ function stopTerminal() {
 }
 
 function fitTerminal(view) {
-  if (attachment !== view) return;
+  if (mode !== 'terminal' || attachment !== view) return;
   fitGrid(view.terminal, view.fit);
   const { cols, rows } = view.terminal;
   byId('terminal-size').textContent = cols + ' × ' + rows;
@@ -288,15 +312,22 @@ function playSwitchMotion({ origin, card }) {
 }
 
 function openTerminal(session, source) {
+  stopChat();
   stopTerminal();
+  mode = 'terminal';
   const motion = source && !reducedMotion.matches && typeof source.animate === 'function' ? captureFlight(source) : null;
   selected = session;
   renderSessions();
   renderSessionHeader();
+  renderMode();
   byId('empty').hidden = true;
   byId('active-workspace').hidden = false;
   byId('terminal-size').textContent = '';
   if (motion) playSwitchMotion(motion);
+  attachTerminal(session);
+}
+
+function attachTerminal(session) {
   if (session.state === 'finished') {
     setConnection('closed', '进程已退出。');
     return;
@@ -339,7 +370,7 @@ function openTerminal(session, source) {
   terminal.onData(data => input(view, encoder.encode(data)));
   terminal.onBinary(data => input(view, Uint8Array.from(data, character => character.charCodeAt(0))));
   terminal.textarea?.addEventListener('focus', () => {
-    if (view.attached) control(view, { type: 'focus' });
+    if (mode === 'terminal' && view.attached) control(view, { type: 'focus' });
   });
 
   view.resize = new ResizeObserver(() => {
@@ -368,10 +399,10 @@ function openTerminal(session, source) {
       setConnection('error', view.error);
     } else if (message.type === 'status' && message.status === 'attached') {
       view.attached = true;
-      terminal.options.disableStdin = false;
+      terminal.options.disableStdin = mode !== 'terminal';
       setConnection('attached');
       fitTerminal(view);
-      if (!dialog.open && (document.activeElement === launchFocus || document.activeElement === document.body)) terminal.focus();
+      if (mode === 'terminal' && !dialog.open && (document.activeElement === launchFocus || document.activeElement === document.body)) terminal.focus();
     } else if (message.type === 'status' && message.status === 'closed') {
       view.attached = false;
       terminal.options.disableStdin = true;
@@ -390,6 +421,186 @@ function openTerminal(session, source) {
     if (!view.error) setConnection('closed');
     void refreshSessions();
   });
+}
+
+function renderMode() {
+  const chatting = mode === 'chat';
+  if (attachment) {
+    attachment.terminal.options.disableStdin = chatting || !attachment.attached;
+    if (chatting) attachment.terminal.textarea?.blur();
+  }
+  const terminalPanel = byId('terminal-panel');
+  terminalPanel.inert = chatting;
+  terminalPanel.hidden = chatting;
+  byId('terminal-actions').hidden = chatting;
+  chatPanel.inert = !chatting;
+  chatPanel.hidden = !chatting;
+  terminalTab.setAttribute('aria-selected', String(!chatting));
+  terminalTab.tabIndex = chatting ? -1 : 0;
+  chatTab.setAttribute('aria-selected', String(chatting));
+  chatTab.tabIndex = chatting ? 0 : -1;
+}
+
+function switchMode(next, moveFocus = true) {
+  if (!selected || next === mode || (next === 'chat' && !selected.chat)) return;
+  mode = next;
+  cancelSwitchMotion();
+  renderMode();
+  if (mode === 'chat') {
+    startChat();
+    if (moveFocus) chatInput.focus();
+    return;
+  }
+  stopChat();
+  if (attachment) {
+    fitTerminal(attachment);
+    if (moveFocus && attachment.attached) attachment.terminal.focus();
+  } else {
+    attachTerminal(selected);
+  }
+}
+
+function startChat() {
+  let state = chatStates.get(selected.id);
+  if (!state) {
+    state = { draft: '', snapshot: null, sending: false, sendError: '' };
+    chatStates.set(selected.id, state);
+  }
+  const view = {
+    path: '/api/sessions/' + encodeURIComponent(selected.id) + '/chat',
+    author: toolLabel(selected.harness),
+    state,
+    verified: false,
+    readError: '',
+    read: null,
+    timer: null,
+    messages: new Map(),
+  };
+  activeChat = view;
+  chatInput.value = state.draft;
+  chatHistory.replaceChildren();
+  renderChat(view);
+  void readChat(view);
+}
+
+function stopChatRead(view) {
+  clearTimeout(view.timer);
+  view.read?.abort();
+  view.read = null;
+}
+
+function stopChat() {
+  const view = activeChat;
+  activeChat = null;
+  composing = false;
+  if (view) stopChatRead(view);
+}
+
+async function readChat(view) {
+  if (activeChat !== view || view.read || view.state.sending) return;
+  const read = new AbortController();
+  view.read = read;
+  try {
+    const snapshot = await request(view.path, { signal: read.signal });
+    if (activeChat !== view || view.read !== read) return;
+    view.state.snapshot = snapshot;
+    view.verified = true;
+    view.readError = '';
+  } catch (error) {
+    if (activeChat !== view || view.read !== read) return;
+    view.verified = false;
+    view.readError = error.message;
+  } finally {
+    if (activeChat === view && view.read === read) {
+      view.read = null;
+      renderChat(view);
+      view.timer = setTimeout(() => void readChat(view), 1500);
+    }
+  }
+}
+
+function renderChat(view) {
+  const records = view.state.snapshot?.messages ?? [];
+  const pinned = chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight < 45;
+  const current = new Map();
+  for (const [index, message] of records.entries()) {
+    let row = view.messages.get(message.id);
+    if (!row) {
+      row = element('article', 'chat-message ' + message.role);
+      row.append(element('span', 'chat-message-author', message.role === 'user' ? '你' : view.author));
+      row.append(element('p'));
+    }
+    const text = row.lastElementChild;
+    if (text.textContent !== message.text) text.textContent = message.text;
+    if (chatHistory.children[index] !== row) chatHistory.insertBefore(row, chatHistory.children[index] || null);
+    current.set(message.id, row);
+  }
+  for (const [id, row] of view.messages) {
+    if (!current.has(id)) row.remove();
+  }
+  view.messages = current;
+  byId('chat-empty').hidden = records.length > 0 || !view.verified;
+  if (pinned) chatScroll.scrollTop = chatScroll.scrollHeight;
+  renderChatControls(view);
+}
+
+function canSendChat(view) {
+  const { state } = view;
+  return view === activeChat && mode === 'chat' && view.verified && !state.sending && !composing
+    && state.snapshot?.status === 'ready' && Boolean(state.snapshot.threadId) && Boolean(state.draft.trim());
+}
+
+function renderChatControls(view) {
+  const { state } = view;
+  const status = byId('chat-state');
+  const snapshot = view.verified ? state.snapshot : null;
+  const phase = state.sending ? 'busy' : view.readError ? 'unavailable' : snapshot?.status || 'starting';
+  const label = state.sending ? '正在提交消息'
+    : !view.verified && !view.readError ? '读取聊天状态'
+    : chatLabels[phase] || chatLabels.unavailable;
+  const detail = state.sending ? '' : view.readError || snapshot?.message;
+  const text = detail && detail !== label ? label + ' · ' + detail : label;
+  status.dataset.state = phase;
+  if (status.textContent !== text) status.textContent = text;
+  const error = byId('chat-error');
+  if (error.textContent !== state.sendError) error.textContent = state.sendError;
+  error.hidden = !state.sendError;
+  chatSend.disabled = !canSendChat(view);
+}
+
+async function sendChat(view) {
+  if (!canSendChat(view)) return;
+  const { state } = view;
+  const text = state.draft;
+  const threadId = state.snapshot.threadId;
+  state.sending = true;
+  state.sendError = '';
+  stopChatRead(view);
+  renderChatControls(view);
+  try {
+    const { accepted } = await request(view.path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId, text }),
+    });
+    if (!accepted) throw new Error('服务未确认发送结果。请查看聊天记录后再决定是否重发。');
+    if (state.draft === text) {
+      state.draft = '';
+      if (activeChat?.state === state) chatInput.value = '';
+    }
+    state.snapshot = { ...state.snapshot, status: 'busy', message: '' };
+  } catch (error) {
+    state.sendError = error.name === 'TimeoutError' || error instanceof TypeError
+      ? '发送结果未确认。草稿已保留，请先查看聊天记录。'
+      : error.message;
+  } finally {
+    state.sending = false;
+    if (activeChat?.state === state) {
+      activeChat.verified = false;
+      renderChatControls(activeChat);
+      void readChat(activeChat);
+    }
+  }
 }
 
 function showCreate(harness) {
@@ -442,15 +653,53 @@ form.addEventListener('submit', async event => {
 dialog.addEventListener('cancel', event => {
   if (creating) event.preventDefault();
 });
+terminalTab.addEventListener('click', () => switchMode('terminal'));
+chatTab.addEventListener('click', () => switchMode('chat'));
+byId('mode-tabs').addEventListener('keydown', event => {
+  if (!selected?.chat || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const next = event.key === 'Home' ? 'terminal'
+    : event.key === 'End' ? 'chat'
+    : mode === 'chat' ? 'terminal' : 'chat';
+  switchMode(next, false);
+  (next === 'chat' ? chatTab : terminalTab).focus();
+});
+chatInput.addEventListener('input', () => {
+  if (!activeChat) return;
+  activeChat.state.draft = chatInput.value;
+  renderChatControls(activeChat);
+});
+chatInput.addEventListener('compositionstart', () => {
+  composing = true;
+  if (activeChat) renderChatControls(activeChat);
+});
+chatInput.addEventListener('compositionend', () => {
+  composing = false;
+  if (activeChat) renderChatControls(activeChat);
+});
+chatInput.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || composing || event.keyCode === 229) return;
+  event.preventDefault();
+  chatForm.requestSubmit();
+});
+chatForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (activeChat) void sendChat(activeChat);
+});
 byId('cancel').addEventListener('click', () => dialog.close());
 byId('reconnect').addEventListener('click', () => {
   if (selected) openTerminal(selected);
 });
 byId('refresh').addEventListener('click', () => void refreshSessions({ interactive: true }));
 byId('new-session').addEventListener('click', () => showCreate());
-window.addEventListener('pagehide', stopTerminal);
+window.addEventListener('pagehide', () => {
+  stopChat();
+  stopTerminal();
+});
 window.addEventListener('pageshow', event => {
-  if (event.persisted && selected && !attachment) setConnection('closed');
+  if (!event.persisted || !selected || attachment) return;
+  setConnection('closed');
+  if (mode === 'chat') startChat();
 });
 void refreshSessions();
 setInterval(() => {
