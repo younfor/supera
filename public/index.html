@@ -108,7 +108,10 @@
               <select id="route-harness"><option value="">自动</option></select>
             </label>
           </div>
-          <p id="route-feedback" class="route-feedback" role="status" hidden></p>
+          <div class="route-result">
+            <p id="route-feedback" class="route-feedback" role="status" hidden></p>
+            <button id="route-target" class="button subtle" type="button" hidden>查看目标会话</button>
+          </div>
           <div id="route-choices" class="route-choices" role="group" aria-label="选择消息去向" hidden></div>
           <div id="route-handoff" class="route-handoff" hidden>
             <div class="route-handoff-actions">
