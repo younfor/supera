@@ -466,6 +466,9 @@ code, kbd { font-family: var(--mono); }
   background: var(--terminal);
   color: var(--ink);
 }
+.route-result { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 8px; }
+.route-result:has(> [hidden] + [hidden]) { display: none; }
+.route-result .button { padding-block: 4px; font-size: 11px; }
 .route-feedback { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .route-feedback[data-tone="ok"] { color: var(--lime); }
 .route-feedback[data-tone="notice"] { color: var(--warn); }

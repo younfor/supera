@@ -8,10 +8,11 @@ const claude = { id: 't2', title: '晚饭', harness: 'claude', cwd: '/work', sta
 const shell = { id: 't3', title: 'Shell', harness: 'shell', cwd: '/work', state: 'live' };
 const stopped = { id: 't4', title: '旧任务', harness: 'codex', cwd: '/work', state: 'finished' };
 
-function fixture(decision) {
+function fixture(decision, delivery = 'draft') {
   let seen;
   const launches = [];
   const deliveries = [];
+  const remembered = [];
   const entries = [pi, claude, shell, stopped];
   const api = createRouteControl({
     router: { async decide(input) { seen = input; return decision; } }, harnesses,
@@ -22,11 +23,11 @@ function fixture(decision) {
     },
     async deliver(session, text) {
       deliveries.push({ session, text });
-      return { delivery: 'draft' };
+      return { delivery };
     },
-    async remember() {},
+    async remember(id, summary) { remembered.push({ id, summary }); },
   });
-  return { api, launches, deliveries, entries, get seen() { return seen; } };
+  return { api, launches, deliveries, remembered, entries, get seen() { return seen; } };
 }
 
 test('plan never delivers and continuation immediately binds the selected harness to the original text', async () => {
@@ -42,6 +43,14 @@ test('plan never delivers and continuation immediately binds the selected harnes
   assert.equal(first.session.id, claude.id);
   assert.equal(first.session.summary, undefined);
   assert.deepEqual(state.deliveries, [{ session: claude, text }]);
+  assert.deepEqual(state.remembered, []);
+});
+
+test('only confirmed delivery becomes future routing context', async () => {
+  const state = fixture({ mode: 'model', action: 'continue', sessionId: claude.id, candidates: [] }, 'sent');
+  const { routeId } = await state.api.plan({ text: '晚饭吃什么' });
+  assert.equal((await state.api.dispatch({ routeId })).delivery, 'sent');
+  assert.deepEqual(state.remembered, [{ id: claude.id, summary: '我刚饿了 · 晚饭吃什么' }]);
 });
 
 test('a new task creates one isolated target and returns the unsent original as a user draft', async () => {

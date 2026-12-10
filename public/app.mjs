@@ -31,6 +31,7 @@ const routeSend = byId('route-send');
 const routeModel = byId('route-model');
 const routeHarness = byId('route-harness');
 const routeChoices = byId('route-choices');
+const routeTarget = byId('route-target');
 const routeHandoff = byId('route-handoff');
 const routeOriginal = byId('route-original');
 const terminalTab = byId('terminal-tab');
@@ -62,6 +63,7 @@ let viewRevision = 0;
 let routeBusy = false;
 let routeComposing = false;
 let routePlan = null;
+let routeTargetResult = null;
 let routeDraftSession = null;
 let activeChat = null;
 let composing = false;
@@ -350,6 +352,7 @@ function openSession(session, source) {
   stopTerminal();
   chatNotice.hidden = true;
   if (mode === 'chat') mode = 'route';
+  source?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   const motion = source && !reducedMotion.matches && typeof source.animate === 'function' ? captureFlight(source) : null;
   selected = session;
   renderSessions();
@@ -525,11 +528,19 @@ function renderRouter(router) {
   routeModel.textContent = configured ? (router.model || '路由模型') + ' · 已配置' : '路由模型未配置 · 手动选择';
 }
 
-function showRouteFeedback(text, tone = '') {
+function showRouteFeedback(text, tone = '', target = null) {
   const feedback = byId('route-feedback');
   feedback.dataset.tone = tone;
   feedback.textContent = text;
   feedback.hidden = !text;
+  routeTargetResult = target;
+  routeTarget.hidden = !target;
+}
+
+function routeSessionTitle(session) {
+  return sessions.some(other => other.id !== session.id && other.title === session.title)
+    ? session.title + '（' + session.id + '）'
+    : session.title;
 }
 
 function renderRouteControls() {
@@ -546,7 +557,7 @@ function clearRouteChoices() {
 function showRouteChoices(plan, text) {
   routePlan = { plan, text };
   for (const candidate of plan.candidates || []) {
-    const button = element('button', 'button subtle', candidate.title + ' · ' + toolLabel(candidate.harness));
+    const button = element('button', 'button subtle', routeSessionTitle(candidate) + ' · ' + toolLabel(candidate.harness));
     button.type = 'button';
     button.addEventListener('click', () => void chooseRoute({ sessionId: candidate.id }));
     routeChoices.append(button);
@@ -579,6 +590,18 @@ function saveRouteOriginal(text, status, session = null) {
   routeHandoff.hidden = false;
 }
 
+function describeRouteResult(plan, result, place) {
+  const source = plan.mode === 'model' ? '模型归线' : '手动归线';
+  const name = routeSessionTitle(result.session);
+  const delivery = result.delivery === 'sent' ? '原文已发送' : (result.message || '原文待提交');
+  return [source, place + name, delivery, plan.mode === 'model' && plan.reason].filter(Boolean).join(' · ');
+}
+
+function openRouteTarget(session) {
+  const row = [...list.querySelectorAll('[data-session-id]')].find(item => item.dataset.sessionId === session.id);
+  openSession(session, row);
+}
+
 async function dispatchRoute(plan, text, revision, selection = {}) {
   showRouteFeedback('正在投递…');
   try {
@@ -589,24 +612,24 @@ async function dispatchRoute(plan, text, revision, selection = {}) {
     const existing = sessions.some(item => item.id === session.id);
     sessions = existing ? sessions.map(item => item.id === session.id ? session : item) : [session, ...sessions];
     if (routeInput.value === text) routeInput.value = '';
+    const alreadyActive = selected?.id === session.id;
     const canNavigate = mode === 'route' && revision === viewRevision && !dialog.open;
-    if (canNavigate && selected?.id !== session.id) {
-      if (!existing) renderSessions();
-      const row = [...list.querySelectorAll('[data-session-id]')].find(item => item.dataset.sessionId === session.id);
-      openSession(session, row);
+    const place = alreadyActive ? '留在当前会话 ' :
+      canNavigate ? (selected ? '已切换到 ' : '已打开 ') : '已归线到 ';
+    const tone = delivery === 'draft' ? 'notice' : 'ok';
+    const target = !alreadyActive && !canNavigate ? { plan, result, tone } : null;
+    showRouteFeedback(describeRouteResult(plan, result, place), tone, target);
+    if (delivery === 'draft') {
+      saveRouteOriginal(text, '待提交到 ' + routeSessionTitle(session), session);
+    }
+    renderSessions();
+    if (!alreadyActive && canNavigate) {
+      openRouteTarget(session);
     } else {
-      if (selected?.id === session.id) {
+      if (alreadyActive) {
         selected = session;
         renderSessionHeader();
       }
-      renderSessions();
-    }
-    const source = plan.mode === 'model' ? '模型归线' : '手动归线';
-    if (delivery === 'draft') {
-      showRouteFeedback(source + ' · ' + session.title + ' · ' + (result.message || '请复制原文，切到目标会话的终端提交。'), 'notice');
-      saveRouteOriginal(text, '待提交到 ' + session.title, session);
-    } else {
-      showRouteFeedback(source + ' · 已发往 ' + session.title, 'ok');
     }
     void refreshSessions();
   } catch (error) {
@@ -813,6 +836,7 @@ function showCreate(harness) {
   byId('cwd').placeholder = defaultCwd || '使用当前工作目录';
   byId('create-error').hidden = true;
   dialog.showModal();
+  ++viewRevision;
   harnessPicker.focus();
 }
 
@@ -892,6 +916,14 @@ routeInput.addEventListener('keydown', event => {
 routeForm.addEventListener('submit', event => {
   event.preventDefault();
   void planRoute();
+});
+routeTarget.addEventListener('click', () => {
+  if (!routeTargetResult) return;
+  const { plan, result, tone } = routeTargetResult;
+  const session = sessions.find(item => item.id === result.session.id) ?? result.session;
+  const place = selected?.id === session.id ? '留在当前会话 ' : selected ? '已切换到 ' : '已打开 ';
+  showRouteFeedback(describeRouteResult(plan, result, place), tone);
+  if (selected?.id !== session.id) openRouteTarget(session);
 });
 byId('route-copy').addEventListener('click', async () => {
   const text = routeOriginal.textContent;

@@ -305,9 +305,10 @@ export async function createSuperA({
       const terminals = await ownedTerminals();
       return terminals.map(terminal => {
         const session = sessionView(terminal);
-        const nativeTitle = typeof terminal.title === 'string' && terminal.title !== session.title
-          ? terminal.title.slice(0, 120) : '';
-        const summary = [nativeTitle, terminal.labels?.['supera.routeSummary']].filter(Boolean).join(' · ');
+        const titles = [terminal.status?.title, terminal.title].filter(title =>
+          typeof title === 'string' && title && title !== session.title);
+        const summary = [...new Set(titles.map(title => title.trim().slice(0, 120))),
+          terminal.labels?.['supera.lastDelivered']].filter(Boolean).join(' · ');
         return { ...session, summary };
       });
     },
@@ -316,7 +317,7 @@ export async function createSuperA({
       const terminal = await query('terminal.get', { terminal: session.id });
       if (!owned(terminal) || terminal.state === 'finished') throw new RequestError(409, '目标会话已经结束，请重新归线。');
       const socket = session.chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
-      if (!socket) return { delivery: 'draft', message: '已切到目标终端。可以复制下方原文，接管终端后发送。' };
+      if (!socket) return { delivery: 'draft', message: '原文待在终端提交。' };
       if (terminal.status?.state === 'blocked') {
         return { delivery: 'draft', message: '目标终端在等待确认。原文已保留。' };
       }
@@ -331,7 +332,7 @@ export async function createSuperA({
       }
     },
     async remember(terminal, summary) {
-      await query('terminal.label', { terminal, labels: { 'supera.routeSummary': summary } });
+      await query('terminal.label', { terminal, labels: { 'supera.lastDelivered': summary } });
     },
   });
 

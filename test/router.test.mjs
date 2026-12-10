@@ -21,7 +21,7 @@ test('sends the exact message and only routing metadata to Qwen4', async () => {
     environment: { ...localEnvironment, SUPERA_ROUTE_API_KEY: 'fixture-key' },
     fetchImpl: async (url, options) => {
       call = { url, options };
-      return completion({ action: 'continue', sessionId: 't2', reason: '承接当前会话' });
+      return completion({ action: 'continue', sessionId: 't2', match: 'followup', reason: '承接当前会话' });
     },
   });
 
@@ -50,6 +50,25 @@ test('sends the exact message and only routing metadata to Qwen4', async () => {
     ],
   });
   assert.doesNotMatch(call.options.body, /fixture-key|\/private\/project/);
+});
+
+test('requires task evidence to change sessions and rejects invented topic matches', async () => {
+  let decision = { action: 'continue', sessionId: 't2', match: 'topic', evidence: '晚饭' };
+  const router = createRouter({ environment: localEnvironment, fetchImpl: async () => completion(decision) });
+  const next = { ...context, currentSessionId: 't1', text: '晚饭吃什么？' };
+  assert.equal((await router.decide(next)).sessionId, 't2');
+
+  for (const unsupported of [
+    { action: 'continue', sessionId: 't2', match: 'followup' },
+    { action: 'continue', sessionId: 't1', match: 'topic', evidence: '晚饭' },
+    { action: 'continue', sessionId: 't1', match: 'topic' },
+  ]) {
+    decision = unsupported;
+    const result = await router.decide(next);
+    assert.equal(result.action, 'clarify');
+    assert.equal(result.mode, 'model');
+    assert.deepEqual(result.candidates.map(item => item.id), ['t1', 't2']);
+  }
 });
 
 test('creates an independent task with a model title, category and eligible harness', async () => {
