@@ -71,6 +71,27 @@ async function history(rpc, thread) {
 
 export function createChat({ open = openCodex } = {}) {
   const sending = new Set();
+  async function submit(socket, threadId, text) {
+    if ((threadId !== null && !uuid.test(threadId || '')) || typeof text !== 'string' || !text.trim() || text.length > 60_000) {
+      throw Object.assign(new Error('聊天内容或会话标识无效。'), { status: 400 });
+    }
+    if (!socket || sending.has(socket)) {
+      throw Object.assign(new Error('当前会话无法发送，请保留草稿并刷新会话状态。'), { status: 409 });
+    }
+    sending.add(socket);
+    let rpc;
+    try {
+      rpc = await open(socket);
+      const { thread, view } = await identifyThread(rpc);
+      if (!thread || (threadId !== null && thread.id !== threadId) || view.status !== 'ready') {
+        throw Object.assign(new Error(view.message || 'Codex 已切换会话，请检查当前会话再发送。'), { status: 409 });
+      }
+      await rpc.request('turn/start', { threadId: thread.id, input: [{ type: 'text', text }] });
+      return { accepted: true };
+    } finally {
+      try { rpc?.close(); } finally { sending.delete(socket); }
+    }
+  }
   return {
     async read(socket) {
       if (!socket) return blocked('unavailable', '此终端使用原生输入。新建支持聊天的 Codex 会话即可切换视图。');
@@ -89,26 +110,7 @@ export function createChat({ open = openCodex } = {}) {
         rpc.close();
       }
     },
-    async send(socket, threadId, text) {
-      if (!uuid.test(threadId || '') || typeof text !== 'string' || !text.trim() || text.length > 60_000) {
-        throw Object.assign(new Error('聊天内容或会话标识无效。'), { status: 400 });
-      }
-      if (!socket || sending.has(socket)) {
-        throw Object.assign(new Error('当前会话无法发送，请保留草稿并刷新会话状态。'), { status: 409 });
-      }
-      sending.add(socket);
-      let rpc;
-      try {
-        rpc = await open(socket);
-        const { thread, view } = await identifyThread(rpc);
-        if (thread?.id !== threadId || view.status !== 'ready') {
-          throw Object.assign(new Error(view.message || 'Codex 已切换会话，请检查当前会话再发送。'), { status: 409 });
-        }
-        await rpc.request('turn/start', { threadId, input: [{ type: 'text', text }] });
-        return { accepted: true };
-      } finally {
-        try { rpc?.close(); } finally { sending.delete(socket); }
-      }
-    },
+    send: (socket, threadId, text) => submit(socket, threadId ?? '', text),
+    sendCurrent: (socket, text) => submit(socket, null, text),
   };
 }

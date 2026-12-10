@@ -18,11 +18,27 @@ npm start
 - `SUPERA_CODEX` 可以指定 Codex CLI 的绝对路径，适用于同时安装了多个版本的机器。
 - `SUPERA_HOME` 设置独立状态目录，默认 `${XDG_STATE_HOME:-~/.local/state}/supera`。SuperA 在自己的 core 配置里禁用自动备注，使用独立的会话、状态和 socket。
 
+## 智能归线
+
+进入页面后，在底部「智能归线」输入。路由模型根据当前会话、候选标题和简短任务摘要决定续聊、切换到其他会话或新建。新会话自动命名，并按任务分类显示在侧栏。多个会话都可能匹配时，输入框旁会显示候选。「好吧」这类承接语会优先考虑当前会话。
+
+路由连接 OpenAI 兼容的 Chat Completions 接口。例如，本机运行 Qwen4 时可以这样启动。
+
+```sh
+SUPERA_ROUTE_BASE_URL=http://127.0.0.1:8000/v1 \
+SUPERA_ROUTE_MODEL=qwen4-35b-a3b \
+npm start
+```
+
+- 默认路由模型为 `qwen4-35b-a3b`。需要认证的接口可通过环境变量 `SUPERA_ROUTE_API_KEY` 提供密钥。
+- 模型接收消息原文和有限的会话信息。终端滚屏留在本地。未配置路由或模型不可用时，页面会保留原文并显示可选会话。
+- 已就绪的 Codex 聊天会话可直接接收原文。新开的会话和原生 Claude Code、Pi 等终端会保留草稿，可用「复制原文」和「接管终端」在原生界面提交。
+
 ## 聊天与原生终端
 
-用支持 App Server Unix socket 的 Codex 新建会话。终端栏的「聊天 / 终端」可原地切换，两个视图共享同一个 PTY 和 Codex 线程。聊天通过 [Codex App Server](https://learn.chatgpt.com/docs/app-server#connect-the-cli-terminal-ui) 读消息，并以 `turn/start` 发送用户原文。SuperA 不安装 hooks，也不修改 harness 提示词。
+用支持 App Server Unix socket 的 Codex 新建会话。终端栏的「聊天 / 终端」可原地切换，两个视图共享同一个 PTY 和 Codex 线程。聊天读取会话消息，并以 `turn/start` 发送用户原文。SuperA 使用 harness 原生接口，不安装 hooks 或修改 harness 提示词。[Codex App Server](https://learn.chatgpt.com/docs/app-server#connect-the-cli-terminal-ui)
 
-启动确认、审批和原生斜杠命令在终端里处理。已有的普通 PTY、Claude Code、Pi 和 Shell 使用原生终端。聊天模式只发给当前会话，Qwen4 跨会话归线为独立功能。
+启动确认、审批和原生斜杠命令在终端里处理。切到「聊天」或「终端」后，输入只交给当前会话。切回「智能归线」可让模型选择目标。
 
 ## 引擎行为
 
@@ -40,3 +56,5 @@ SUPERA_TEST_NATIVE=1 npm test
 测试使用独立的 herdr-core 实例和两个临时 Shell，核对原始输入、Ctrl+C、调整尺寸、状态隔离及重启 SuperA 后重新附着。测试结束时清理该实例。
 
 聊天联调用 Codex 0.175.0、本地模型模拟器和 Chromium 核对原文提交、同一线程回读及切回原生终端。
+
+路由单测覆盖模型决策校验、不可用时手动选择和重复请求去重。另用本机 Qwen4、Chromium 和隔离的 herdr-core 测试了短句续接、跨会话切换、自动命名及原生草稿保留。

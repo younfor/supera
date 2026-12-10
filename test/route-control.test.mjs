@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createRouteControl } from '../route-control.mjs';
+
+const harnesses = ['codex', 'claude', 'pi', 'shell'].map(id => ({ id, executable: '/' + id }));
+const pi = { id: 't1', title: '登录回归', harness: 'pi', cwd: '/work', state: 'idle', summary: '登录超时' };
+const claude = { id: 't2', title: '晚饭', harness: 'claude', cwd: '/work', state: 'idle', summary: '我刚饿了' };
+const shell = { id: 't3', title: 'Shell', harness: 'shell', cwd: '/work', state: 'live' };
+const stopped = { id: 't4', title: '旧任务', harness: 'codex', cwd: '/work', state: 'finished' };
+
+function fixture(decision) {
+  let seen;
+  const launches = [];
+  const deliveries = [];
+  const entries = [pi, claude, shell, stopped];
+  const api = createRouteControl({
+    router: { async decide(input) { seen = input; return decision; } }, harnesses,
+    async inventory() { return entries; },
+    async launch(input) {
+      launches.push(input);
+      return { id: 't5', title: input.title, harness: input.harness, cwd: input.cwd, state: 'live' };
+    },
+    async deliver(session, text) {
+      deliveries.push({ session, text });
+      return { delivery: 'draft' };
+    },
+    async remember() {},
+  });
+  return { api, launches, deliveries, entries, get seen() { return seen; } };
+}
+
+test('plan never delivers and continuation immediately binds the selected harness to the original text', async () => {
+  const state = fixture({ mode: 'model', action: 'continue', sessionId: claude.id, candidates: [] });
+  const text = '  我晚饭吃什么？\n  ';
+  const { routeId } = await state.api.plan({ text, currentSessionId: pi.id });
+  assert.deepEqual(state.seen.sessions.map(item => item.id), [pi.id, claude.id]);
+  assert.equal(state.seen.currentSessionId, pi.id);
+  assert.equal(state.seen.defaultHarness, 'pi');
+  assert.equal(state.deliveries.length, 0);
+  const [first, second] = await Promise.all([state.api.dispatch({ routeId }), state.api.dispatch({ routeId })]);
+  assert.deepEqual(first, second);
+  assert.equal(first.session.id, claude.id);
+  assert.equal(first.session.summary, undefined);
+  assert.deepEqual(state.deliveries, [{ session: claude, text }]);
+});
+
+test('a new task creates one isolated target and returns the unsent original as a user draft', async () => {
+  const state = fixture({ mode: 'model', action: 'create', title: '徒步路线', harness: 'pi', category: '生活', candidates: [] });
+  const { routeId } = await state.api.plan({ text: '规划徒步', currentSessionId: claude.id });
+  const result = await state.api.dispatch({ routeId });
+  assert.equal((await state.api.dispatch({ routeId })).session.id, result.session.id);
+  assert.equal(result.delivery, 'draft');
+  assert.deepEqual(state.launches, [{ harness: 'pi', title: '徒步路线', cwd: '/work', category: '生活' }]);
+  assert.equal(state.deliveries.length, 0);
+});
+
+test('only an eligible candidate or explicit new task can resolve clarification', async () => {
+  const state = fixture({ mode: 'manual', action: 'clarify', candidates: [{ id: pi.id, title: pi.title, harness: pi.harness }] });
+  const { routeId } = await state.api.plan({ text: '那个怎么样', currentSessionId: pi.id });
+  await assert.rejects(state.api.dispatch({ routeId, sessionId: shell.id }), { status: 400 });
+  assert.equal((await state.api.dispatch({ routeId, sessionId: pi.id })).session.id, pi.id);
+  await assert.rejects(state.api.dispatch({ routeId, create: true, harness: 'claude' }), { status: 409 });
+  assert.equal(state.deliveries.length, 1);
+});

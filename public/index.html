@@ -40,8 +40,8 @@
         <div class="empty-decoration" aria-hidden="true"></div>
         <div class="empty-content">
           <div class="prompt-mark" aria-hidden="true">›<span>_</span></div>
-          <h1>开启终端会话</h1>
-          <p id="empty-message">选择常用工具，开启一个原生会话。</p>
+          <h1>开始一个任务</h1>
+          <p id="empty-message">从下方发送消息，或直接启动终端。</p>
           <div id="session-presets" class="preset-grid" aria-label="选择工具"></div>
           <p id="empty-directory" class="empty-directory" hidden><span>工作目录</span> <code></code></p>
         </div>
@@ -57,14 +57,16 @@
           </div>
           <div class="session-actions">
             <div id="mode-tabs" class="mode-tabs" role="tablist" aria-label="会话模式">
-              <button id="terminal-tab" type="button" role="tab" aria-selected="true" aria-controls="terminal-panel">终端</button>
-              <button id="chat-tab" type="button" role="tab" aria-selected="false" aria-controls="chat-panel" tabindex="-1" title="此会话仅支持原生终端" disabled>聊天</button>
+              <button id="route-tab" type="button" role="tab" aria-selected="true" aria-controls="route-panel">智能归线</button>
+              <button id="terminal-tab" type="button" role="tab" aria-selected="false" aria-controls="terminal-panel" tabindex="-1">终端</button>
+              <button id="chat-tab" type="button" role="tab" aria-selected="false" aria-controls="chat-panel" tabindex="-1">聊天</button>
             </div>
             <div id="terminal-actions" class="terminal-actions">
               <span id="connection" class="connection" data-state="closed" role="status"></span>
               <button id="reconnect" class="button subtle" type="button" hidden>重新连接</button>
             </div>
           </div>
+          <p id="chat-unavailable" class="chat-unavailable" role="status" hidden>此会话只支持原生终端。请选择带「可聊天」的会话，或新建 Codex 会话。</p>
         </header>
         <section id="terminal-panel" class="terminal-panel" role="tabpanel" aria-labelledby="terminal-tab">
           <div id="terminal-frame" class="terminal-frame">
@@ -73,7 +75,8 @@
           </div>
           <footer class="terminal-footer">
             <span><span id="process-state" class="process-state"></span><span class="footer-divider" aria-hidden="true"></span><span id="terminal-size"></span></span>
-            <span class="terminal-keys"><kbd>Ctrl</kbd>+<kbd>C</kbd><span>中断</span><kbd>Tab</kbd><span>补全</span></span>
+            <span id="terminal-readonly" class="terminal-keys">只读输出 · 选择「终端」接管键盘</span>
+            <span id="terminal-keys" class="terminal-keys" hidden><kbd>Ctrl</kbd>+<kbd>C</kbd><span>中断</span><kbd>Tab</kbd><span>补全</span></span>
           </footer>
         </section>
         <section id="chat-panel" class="chat-panel" role="tabpanel" aria-labelledby="chat-tab" hidden inert>
@@ -92,6 +95,37 @@
             <span class="chat-key-tip"><kbd>Enter</kbd> 发送，<kbd>Shift</kbd> + <kbd>Enter</kbd> 换行</span>
           </form>
         </section>
+      </section>
+      <section id="route-panel" class="route-panel" aria-label="智能归线">
+        <form id="route-form" class="route-composer">
+          <div class="route-header">
+            <div class="route-title">
+              <h2 id="route-title"><span aria-hidden="true">✦</span> 智能归线</h2>
+              <span id="route-model" class="route-model" role="status">读取路由配置…</span>
+            </div>
+            <label class="route-harness" for="route-harness">
+              <span>新会话工具</span>
+              <select id="route-harness"><option value="">自动</option></select>
+            </label>
+          </div>
+          <p id="route-feedback" class="route-feedback" role="status" hidden></p>
+          <div id="route-choices" class="route-choices" role="group" aria-label="选择消息去向" hidden></div>
+          <div id="route-handoff" class="route-handoff" hidden>
+            <div class="route-handoff-actions">
+              <span id="route-copy-status" role="status">原文待提交</span>
+              <div class="route-handoff-buttons">
+                <button id="route-copy" class="button subtle" type="button">复制原文</button>
+                <button id="route-takeover" class="button subtle" type="button" hidden>接管终端</button>
+              </div>
+            </div>
+            <pre id="route-original"></pre>
+          </div>
+          <div class="chat-input-row">
+            <label for="route-draft" class="sr-only">智能归线消息</label>
+            <textarea id="route-draft" name="text" rows="2" maxlength="60000" placeholder="说说你想做什么…" aria-describedby="route-model"></textarea>
+            <button id="route-send" class="button primary" type="submit" disabled>发送</button>
+          </div>
+        </form>
       </section>
     </main>
   </div>

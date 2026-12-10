@@ -10,6 +10,8 @@ import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
 import { HerdrClient } from './herdr.mjs';
 import { chatSocket, createChat } from './chat.mjs';
+import { createRouter } from './router.mjs';
+import { createRouteControl } from './route-control.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const loopback = '127.0.0.1';
@@ -70,6 +72,7 @@ export async function coreEnvironment(home, environment = process.env) {
   };
   delete env.HC_SOCKET;
   delete env.HC_TERMINAL_ID;
+  delete env.SUPERA_ROUTE_API_KEY;
   return env;
 }
 
@@ -103,6 +106,7 @@ function sessionView(terminal) {
     cwd: terminal.cwd,
     state: terminal.state === 'finished' ? 'finished' : (terminal.status?.state || 'live'),
     chat: terminal.state !== 'finished' && labels['supera.harness'] === 'codex' && Boolean(chatSocket('', labels)),
+    ...(labels['supera.category'] ? { category: labels['supera.category'] } : {}),
   };
 }
 
@@ -243,6 +247,7 @@ export async function createSuperA({
     ['shell', 'Shell', process.env.SHELL || '/bin/sh'],
   ].map(async ([id, label, name]) => ({ id, label, executable: await findExecutable(name, path) })));
   const chat = createChat();
+  const router = createRouter();
   const codexChat = await supportsCodexChat(harnesses.find(choice => choice.id === 'codex').executable);
 
   const newClient = () => new HerdrClient({ executable: hc, env, cwd: localCwd });
@@ -255,7 +260,7 @@ export async function createSuperA({
       client.close();
     }
   }
-  async function launch({ harness, title, cwd }) {
+  async function launch({ harness, title, cwd, category }) {
     const choice = harnesses.find(item => item.id === harness);
     if (!choice?.executable) throw new RequestError(400, '所选 harness 尚未安装或不在 PATH 中。');
     const enteredCwd = cwd || localCwd;
@@ -271,6 +276,7 @@ export async function createSuperA({
     const name = title?.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() || choice.label + ' · ' + (basename(directory) || directory);
     if (Array.from(name).length > 80) throw new RequestError(400, '会话名称最多 80 个字符。');
     const labels = { ...ownerLabels, 'supera.title': name, 'supera.harness': choice.id };
+    if (typeof category === 'string' && category && Array.from(category).length <= 24) labels['supera.category'] = category;
     if (choice.id === 'codex' && codexChat) labels['supera.chat'] = randomUUID().replaceAll('-', '').slice(0, 20);
     const socket = chatSocket(env.XDG_RUNTIME_DIR, labels);
     const argv = socket ? [process.execPath, join(root, 'codex-native.mjs'), choice.executable, socket] : [choice.executable];
@@ -286,6 +292,48 @@ export async function createSuperA({
     });
     return sessionView(result);
   }
+
+  async function ownedTerminals() {
+    const result = await query('terminal.list', { all: true, labels: ownerLabels });
+    return result.terminals.filter(owned);
+  }
+
+  const routing = createRouteControl({
+    router,
+    harnesses,
+    async inventory() {
+      const terminals = await ownedTerminals();
+      return terminals.map(terminal => {
+        const session = sessionView(terminal);
+        const nativeTitle = typeof terminal.title === 'string' && terminal.title !== session.title
+          ? terminal.title.slice(0, 120) : '';
+        const summary = [nativeTitle, terminal.labels?.['supera.routeSummary']].filter(Boolean).join(' · ');
+        return { ...session, summary };
+      });
+    },
+    launch,
+    async deliver(session, text) {
+      const terminal = await query('terminal.get', { terminal: session.id });
+      if (!owned(terminal) || terminal.state === 'finished') throw new RequestError(409, '目标会话已经结束，请重新归线。');
+      const socket = session.chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
+      if (!socket) return { delivery: 'draft', message: '已切到目标终端。可以复制下方原文，接管终端后发送。' };
+      if (terminal.status?.state === 'blocked') {
+        return { delivery: 'draft', message: '目标终端在等待确认。原文已保留。' };
+      }
+      try {
+        await chat.sendCurrent(socket, text);
+        return { delivery: 'sent' };
+      } catch (error) {
+        if (error.status === 409 || error.code === 'CODEX_SOCKET_UNAVAILABLE') {
+          return { delivery: 'draft', message: error.status === 409 ? error.message : '目标 Codex 尚未启动完成，原文已保留。' };
+        }
+        throw new RequestError(502, 'Codex 未确认投递结果。请检查目标会话，原文已保留。');
+      }
+    },
+    async remember(terminal, summary) {
+      await query('terminal.label', { terminal, labels: { 'supera.routeSummary': summary } });
+    },
+  });
 
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024, perMessageDeflate: false });
   function expectedOrigin(request) {
@@ -312,11 +360,12 @@ export async function createSuperA({
       return;
     }
     if (request.method === 'GET' && pathname === '/api/sessions') {
-      const result = await query('terminal.list', { all: true, labels: ownerLabels });
+      const terminals = await ownedTerminals();
       sendJson(response, 200, {
-        sessions: result.terminals.filter(owned).map(sessionView),
+        sessions: terminals.map(sessionView),
         harnesses: harnesses.map(({ id, label, executable }) => ({ id, label, available: Boolean(executable) })),
         defaultCwd: localCwd,
+        router: { configured: router.configured, model: router.model },
       });
       return;
     }
@@ -324,6 +373,13 @@ export async function createSuperA({
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       const session = await launch(await readJson(request));
       sendJson(response, 201, { session });
+      return;
+    }
+    if (request.method === 'POST' && (pathname === '/api/route/plan' || pathname === '/api/route/dispatch')) {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const body = await readJson(request, pathname === '/api/route/plan' ? 256 * 1024 : 8192);
+      const result = pathname === '/api/route/plan' ? await routing.plan(body) : await routing.dispatch(body);
+      sendJson(response, 200, result);
       return;
     }
     const chatRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/chat$/i);

@@ -23,8 +23,19 @@ const form = byId('session-form');
 const harnessPicker = byId('harness');
 const surface = byId('terminal-surface');
 const terminalFrame = byId('terminal-frame');
+const routeTab = byId('route-tab');
+const routePanel = byId('route-panel');
+const routeForm = byId('route-form');
+const routeInput = byId('route-draft');
+const routeSend = byId('route-send');
+const routeModel = byId('route-model');
+const routeHarness = byId('route-harness');
+const routeChoices = byId('route-choices');
+const routeHandoff = byId('route-handoff');
+const routeOriginal = byId('route-original');
 const terminalTab = byId('terminal-tab');
 const chatTab = byId('chat-tab');
+const chatNotice = byId('chat-unavailable');
 const chatPanel = byId('chat-panel');
 const chatForm = byId('chat-form');
 const chatInput = byId('chat-draft');
@@ -33,6 +44,7 @@ const chatHistory = byId('chat-history');
 const chatScroll = byId('chat-scroll');
 const engineIndicator = document.querySelector('.engine');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const modes = new Map([['route', routeTab], ['terminal', terminalTab], ['chat', chatTab]]);
 const chatStates = new Map();
 const chatLabels = {
   ready: '可以发送',
@@ -45,7 +57,12 @@ const chatLabels = {
 let sessions = [];
 let selected = null;
 let attachment = null;
-let mode = 'terminal';
+let mode = 'route';
+let viewRevision = 0;
+let routeBusy = false;
+let routeComposing = false;
+let routePlan = null;
+let routeDraftSession = null;
 let activeChat = null;
 let composing = false;
 let switchMotion = null;
@@ -77,8 +94,8 @@ function toolSymbol(id) {
   return symbol;
 }
 
-async function request(path, init) {
-  const timeout = AbortSignal.timeout(12000);
+async function request(path, init, timeoutMs = 12000) {
+  const timeout = AbortSignal.timeout(timeoutMs);
   const response = await fetch(path, {
     ...init,
     headers: { Accept: 'application/json', ...init?.headers },
@@ -101,8 +118,12 @@ function renderToolOptions(harnesses) {
   harnessPicker.replaceChildren(...options);
   const first = harnesses.find(item => item.available);
   harnessPicker.value = tools.get(previous)?.available ? previous : first?.id ?? '';
+  const chosenHarness = routeHarness.value;
+  const routeTools = harnesses.filter(item => item.available && ['codex', 'claude', 'pi'].includes(item.id));
+  routeHarness.replaceChildren(new Option('自动', ''), ...routeTools.map(item => new Option(item.label, item.id)));
+  routeHarness.value = routeTools.some(item => item.id === chosenHarness) ? chosenHarness : '';
   byId('new-session').disabled = !first;
-  byId('empty-message').textContent = first ? '选择常用工具，开启一个原生会话。' : '当前没有可用工具。';
+  byId('empty-message').textContent = first ? '从下方发送消息，或直接启动终端。' : '当前没有可用工具。';
   const presets = harnesses.map(item => {
     const button = element('button', 'preset');
     button.type = 'button';
@@ -126,14 +147,15 @@ function renderSessions(force = false) {
   byId('session-count').hidden = false;
   const sessionGroups = new Map();
   for (const session of sessions) {
-    const group = sessionGroups.get(session.harness) ?? [];
-    group.push(session);
-    sessionGroups.set(session.harness, group);
+    const key = session.category ? 'category:' + session.category : 'harness:' + session.harness;
+    const group = sessionGroups.get(key) ?? { label: session.category || toolLabel(session.harness), sessions: [] };
+    group.sessions.push(session);
+    sessionGroups.set(key, group);
   }
-  const sections = [...sessionGroups].map(([id, group]) => {
+  const sections = [...sessionGroups.values()].map(group => {
     const section = element('section', 'session-group');
-    section.append(element('h3', 'group-heading', toolLabel(id)));
-    for (const session of group) {
+    section.append(element('h3', 'group-heading', group.label));
+    for (const session of group.sessions) {
       const [state, tone] = stateLabel(session);
       const button = element('button', 'session-row');
       button.type = 'button';
@@ -141,13 +163,17 @@ function renderSessions(force = false) {
       button.dataset.sessionId = session.id;
       button.setAttribute('aria-current', String(selected?.id === session.id));
       const copy = element('span', 'row-copy');
-      copy.append(element('span', 'row-title', session.title), element('span', 'row-state', state));
+      const metadata = element('span', 'row-metadata');
+      metadata.append(element('span', 'row-state', state));
+      if (session.chat) metadata.append(element('span', 'row-chat-badge', '可聊天'));
+      copy.append(element('span', 'row-title', session.title), metadata);
       const status = element('span', 'status-dot');
       status.dataset.tone = tone;
       status.setAttribute('aria-hidden', 'true');
       button.append(toolSymbol(session.harness), copy, status);
       button.addEventListener('click', () => {
-        if (selected?.id !== session.id) openTerminal(session, selected ? button : null);
+        if (selected?.id !== session.id) openSession(session, selected ? button : null);
+        else if (mode === 'route') routeInput.focus();
         else if (mode === 'chat') chatInput.focus();
         else if (attachment?.attached) attachment.terminal.focus();
       });
@@ -173,17 +199,20 @@ async function refreshSessions({ interactive = false } = {}) {
     const changed = JSON.stringify([...tools.values()]) !== JSON.stringify(data.harnesses) || defaultCwd !== data.defaultCwd;
     defaultCwd = data.defaultCwd ?? '';
     if (changed) renderToolOptions(data.harnesses);
+    renderRouter(data.router);
     engineIndicator.dataset.ready = 'true';
     byId('list-error').hidden = true;
     if (selected) {
       selected = sessions.find(item => item.id === selected.id) ?? selected;
       renderSessionHeader();
-      if (mode === 'chat' && !selected.chat) switchMode('terminal', false);
+      if (mode === 'chat' && !selected.chat) switchMode('route', false);
     }
     renderSessions();
   } catch (error) {
     if (requestId !== listRequest) return;
     engineIndicator.dataset.ready = 'false';
+    routeModel.dataset.configured = 'false';
+    routeModel.textContent = '无法读取路由配置';
     const message = byId('list-error');
     message.textContent = '读取会话失败 · ' + error.message;
     message.hidden = false;
@@ -203,8 +232,12 @@ function renderSessionHeader() {
   byId('active-cwd').title = selected.cwd;
   byId('process-state').textContent = '进程 ' + stateLabel(selected)[0];
   if (selected.state === 'finished') byId('reconnect').hidden = true;
-  chatTab.disabled = !selected.chat;
-  chatTab.title = selected.chat ? '' : '此会话仅支持原生终端';
+  if (selected.chat) {
+    chatTab.removeAttribute('aria-describedby');
+    chatNotice.hidden = true;
+  } else {
+    chatTab.setAttribute('aria-describedby', chatNotice.id);
+  }
 }
 
 function setConnection(state, error = '') {
@@ -243,7 +276,7 @@ function stopTerminal() {
 }
 
 function fitTerminal(view) {
-  if (mode !== 'terminal' || attachment !== view) return;
+  if (mode === 'chat' || attachment !== view) return;
   fitGrid(view.terminal, view.fit);
   const { cols, rows } = view.terminal;
   byId('terminal-size').textContent = cols + ' × ' + rows;
@@ -311,10 +344,12 @@ function playSwitchMotion({ origin, card }) {
   }, () => {});
 }
 
-function openTerminal(session, source) {
+function openSession(session, source) {
+  ++viewRevision;
   stopChat();
   stopTerminal();
-  mode = 'terminal';
+  chatNotice.hidden = true;
+  if (mode === 'chat') mode = 'route';
   const motion = source && !reducedMotion.matches && typeof source.animate === 'function' ? captureFlight(source) : null;
   selected = session;
   renderSessions();
@@ -325,6 +360,18 @@ function openTerminal(session, source) {
   byId('terminal-size').textContent = '';
   if (motion) playSwitchMotion(motion);
   attachTerminal(session);
+  if (mode === 'route') routeInput.focus({ preventScroll: true });
+}
+
+function syncTerminalInput(view) {
+  const enabled = mode === 'terminal' && view.attached;
+  view.terminal.options.disableStdin = !enabled;
+  const field = view.terminal.textarea;
+  if (field) {
+    field.disabled = !enabled;
+    field.tabIndex = enabled ? 0 : -1;
+    if (!enabled) field.blur();
+  }
 }
 
 function attachTerminal(session) {
@@ -366,6 +413,7 @@ function attachTerminal(session) {
   const view = { terminal, fit, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
   const launchFocus = document.activeElement;
   attachment = view;
+  syncTerminalInput(view);
 
   terminal.onData(data => input(view, encoder.encode(data)));
   terminal.onBinary(data => input(view, Uint8Array.from(data, character => character.charCodeAt(0))));
@@ -395,17 +443,17 @@ function attachTerminal(session) {
     if (message.type === 'error') {
       view.error = message.error || '终端连接失败';
       view.attached = false;
-      terminal.options.disableStdin = true;
+      syncTerminalInput(view);
       setConnection('error', view.error);
     } else if (message.type === 'status' && message.status === 'attached') {
       view.attached = true;
-      terminal.options.disableStdin = mode !== 'terminal';
+      syncTerminalInput(view);
       setConnection('attached');
       fitTerminal(view);
       if (mode === 'terminal' && !dialog.open && (document.activeElement === launchFocus || document.activeElement === document.body)) terminal.focus();
     } else if (message.type === 'status' && message.status === 'closed') {
       view.attached = false;
-      terminal.options.disableStdin = true;
+      syncTerminalInput(view);
       setConnection('closed');
     }
   });
@@ -417,7 +465,7 @@ function attachTerminal(session) {
   ws.addEventListener('close', () => {
     if (attachment !== view) return;
     view.attached = false;
-    terminal.options.disableStdin = true;
+    syncTerminalInput(view);
     if (!view.error) setConnection('closed');
     void refreshSessions();
   });
@@ -425,24 +473,34 @@ function attachTerminal(session) {
 
 function renderMode() {
   const chatting = mode === 'chat';
-  if (attachment) {
-    attachment.terminal.options.disableStdin = chatting || !attachment.attached;
-    if (chatting) attachment.terminal.textarea?.blur();
-  }
+  const routing = mode === 'route';
+  if (attachment) syncTerminalInput(attachment);
   const terminalPanel = byId('terminal-panel');
   terminalPanel.inert = chatting;
   terminalPanel.hidden = chatting;
   byId('terminal-actions').hidden = chatting;
+  byId('terminal-readonly').hidden = !routing;
+  byId('terminal-keys').hidden = routing;
   chatPanel.inert = !chatting;
   chatPanel.hidden = !chatting;
-  terminalTab.setAttribute('aria-selected', String(!chatting));
-  terminalTab.tabIndex = chatting ? -1 : 0;
-  chatTab.setAttribute('aria-selected', String(chatting));
-  chatTab.tabIndex = chatting ? 0 : -1;
+  routePanel.inert = !routing;
+  routePanel.hidden = !routing;
+  for (const [name, tab] of modes) {
+    tab.setAttribute('aria-selected', String(mode === name));
+    tab.tabIndex = mode === name ? 0 : -1;
+  }
 }
 
 function switchMode(next, moveFocus = true) {
-  if (!selected || next === mode || (next === 'chat' && !selected.chat)) return;
+  if (!selected) return;
+  const unavailable = next === 'chat' && !selected.chat;
+  chatNotice.hidden = !unavailable;
+  if (unavailable) return;
+  if (next === mode) {
+    if (moveFocus && mode === 'route') routeInput.focus();
+    return;
+  }
+  ++viewRevision;
   mode = next;
   cancelSwitchMotion();
   renderMode();
@@ -454,9 +512,153 @@ function switchMode(next, moveFocus = true) {
   stopChat();
   if (attachment) {
     fitTerminal(attachment);
-    if (moveFocus && attachment.attached) attachment.terminal.focus();
+    if (moveFocus && mode === 'terminal' && attachment.attached) attachment.terminal.focus();
   } else {
     attachTerminal(selected);
+  }
+  if (moveFocus && mode === 'route') routeInput.focus({ preventScroll: true });
+}
+
+function renderRouter(router) {
+  const configured = router?.configured === true;
+  routeModel.dataset.configured = String(configured);
+  routeModel.textContent = configured ? (router.model || '路由模型') + ' · 已配置' : '路由模型未配置 · 手动选择';
+}
+
+function showRouteFeedback(text, tone = '') {
+  const feedback = byId('route-feedback');
+  feedback.dataset.tone = tone;
+  feedback.textContent = text;
+  feedback.hidden = !text;
+}
+
+function renderRouteControls() {
+  routeSend.disabled = routeBusy || routeComposing || !routeInput.value.trim();
+  for (const button of routeChoices.querySelectorAll('button')) button.disabled = routeBusy;
+}
+
+function clearRouteChoices() {
+  routePlan = null;
+  routeChoices.replaceChildren();
+  routeChoices.hidden = true;
+}
+
+function showRouteChoices(plan, text) {
+  routePlan = { plan, text };
+  for (const candidate of plan.candidates || []) {
+    const button = element('button', 'button subtle', candidate.title + ' · ' + toolLabel(candidate.harness));
+    button.type = 'button';
+    button.addEventListener('click', () => void chooseRoute({ sessionId: candidate.id }));
+    routeChoices.append(button);
+  }
+  const create = element('button', 'button subtle', '新建会话');
+  create.type = 'button';
+  create.addEventListener('click', () => void chooseRoute({
+    create: true,
+    ...(routeHarness.value && { harness: routeHarness.value }),
+  }));
+  routeChoices.append(create);
+  routeChoices.hidden = false;
+  const label = plan.mode === 'model' ? '模型建议进一步确认，请选择去向。' : '本次使用手动归线，请选择去向。';
+  showRouteFeedback(plan.reason ? label + ' · ' + plan.reason : label, 'notice');
+}
+
+async function routeRequest(endpoint, body) {
+  return request('/api/route/' + endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }, 28000);
+}
+
+function saveRouteOriginal(text, status, session = null) {
+  routeOriginal.textContent = text;
+  byId('route-copy-status').textContent = status;
+  routeDraftSession = session;
+  byId('route-takeover').hidden = !session;
+  routeHandoff.hidden = false;
+}
+
+async function dispatchRoute(plan, text, revision, selection = {}) {
+  showRouteFeedback('正在投递…');
+  try {
+    const result = await routeRequest('dispatch', { routeId: plan.routeId, ...selection });
+    const { session, delivery } = result;
+    if (!session?.id || !['sent', 'draft'].includes(delivery)) throw new Error('服务未确认投递结果。');
+    ++listRequest;
+    const existing = sessions.some(item => item.id === session.id);
+    sessions = existing ? sessions.map(item => item.id === session.id ? session : item) : [session, ...sessions];
+    if (routeInput.value === text) routeInput.value = '';
+    const canNavigate = mode === 'route' && revision === viewRevision && !dialog.open;
+    if (canNavigate && selected?.id !== session.id) {
+      if (!existing) renderSessions();
+      const row = [...list.querySelectorAll('[data-session-id]')].find(item => item.dataset.sessionId === session.id);
+      openSession(session, row);
+    } else {
+      if (selected?.id === session.id) {
+        selected = session;
+        renderSessionHeader();
+      }
+      renderSessions();
+    }
+    const source = plan.mode === 'model' ? '模型归线' : '手动归线';
+    if (delivery === 'draft') {
+      showRouteFeedback(source + ' · ' + session.title + ' · ' + (result.message || '请复制原文，切到目标会话的终端提交。'), 'notice');
+      saveRouteOriginal(text, '待提交到 ' + session.title, session);
+    } else {
+      showRouteFeedback(source + ' · 已发往 ' + session.title, 'ok');
+    }
+    void refreshSessions();
+  } catch (error) {
+    if (routeInput.value !== text) saveRouteOriginal(text, '本次投递的原文');
+    showRouteFeedback('投递未确认。请先查看目标会话，再决定是否重新发送。' +
+      (error.message ? ' · ' + error.message : ''), 'error');
+  }
+}
+
+async function planRoute() {
+  const text = routeInput.value;
+  if (mode !== 'route' || routeBusy || routeComposing || !text.trim()) return;
+  const revision = viewRevision;
+  routeBusy = true;
+  clearRouteChoices();
+  renderRouteControls();
+  routeInput.focus({ preventScroll: true });
+  showRouteFeedback(routeModel.dataset.configured === 'true' ? '正在判断消息去向…' : '正在读取可用的会话…');
+  const body = { text };
+  if (selected) body.currentSessionId = selected.id;
+  if (routeHarness.value) body.defaultHarness = routeHarness.value;
+  try {
+    const plan = await routeRequest('plan', body);
+    if (!plan.routeId) throw new Error('服务未返回可用的路由计划。');
+    if (plan.mode === 'model' && ['continue', 'create'].includes(plan.action)) {
+      await dispatchRoute(plan, text, revision);
+    } else if (routeInput.value === text) {
+      showRouteChoices(plan, text);
+    } else {
+      showRouteFeedback('草稿已更新。再次发送时会按新内容判断去向。', 'notice');
+    }
+  } catch (error) {
+    if (routeInput.value !== text) saveRouteOriginal(text, '本次归线的原文');
+    showRouteFeedback('无法取得路由计划 · ' + error.message, 'error');
+  } finally {
+    routeBusy = false;
+    renderRouteControls();
+  }
+}
+
+async function chooseRoute(selection) {
+  if (mode !== 'route' || routeBusy || !routePlan) return;
+  const { plan, text } = routePlan;
+  routeBusy = true;
+  clearRouteChoices();
+  renderRouteControls();
+  routeInput.focus({ preventScroll: true });
+  try {
+    await dispatchRoute(plan, text, viewRevision, selection);
+  } finally {
+    routeBusy = false;
+    renderRouteControls();
   }
 }
 
@@ -637,7 +839,7 @@ form.addEventListener('submit', async event => {
     ++listRequest;
     sessions = [session, ...sessions.filter(item => item.id !== session.id)];
     dialog.close();
-    openTerminal(session);
+    openSession(session);
     void refreshSessions();
   } catch (error) {
     byId('create-error').textContent = error.message;
@@ -653,16 +855,62 @@ form.addEventListener('submit', async event => {
 dialog.addEventListener('cancel', event => {
   if (creating) event.preventDefault();
 });
-terminalTab.addEventListener('click', () => switchMode('terminal'));
-chatTab.addEventListener('click', () => switchMode('chat'));
+for (const [name, tab] of modes) tab.addEventListener('click', () => switchMode(name));
 byId('mode-tabs').addEventListener('keydown', event => {
-  if (!selected?.chat || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  if (!selected || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  const order = [...modes.keys()];
+  const current = order.findIndex(name => modes.get(name) === event.target);
+  if (current < 0) return;
   event.preventDefault();
-  const next = event.key === 'Home' ? 'terminal'
-    : event.key === 'End' ? 'chat'
-    : mode === 'chat' ? 'terminal' : 'chat';
+  const step = event.key === 'ArrowRight' ? 1 : -1;
+  const next = event.key === 'Home' ? order[0]
+    : event.key === 'End' ? order.at(-1)
+    : order[(current + step + order.length) % order.length];
   switchMode(next, false);
-  (next === 'chat' ? chatTab : terminalTab).focus();
+  modes.get(next).focus();
+});
+routeInput.addEventListener('input', () => {
+  if (routePlan && routePlan.text !== routeInput.value) {
+    clearRouteChoices();
+    showRouteFeedback('草稿已更新。再次发送时会按新内容判断去向。', 'notice');
+  }
+  renderRouteControls();
+});
+routeInput.addEventListener('compositionstart', () => {
+  routeComposing = true;
+  renderRouteControls();
+});
+routeInput.addEventListener('compositionend', () => {
+  routeComposing = false;
+  renderRouteControls();
+});
+routeInput.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || routeComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  routeForm.requestSubmit();
+});
+routeForm.addEventListener('submit', event => {
+  event.preventDefault();
+  void planRoute();
+});
+byId('route-copy').addEventListener('click', async () => {
+  const text = routeOriginal.textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    if (routeOriginal.textContent === text) byId('route-copy-status').textContent = '原文已复制';
+  } catch {
+    if (routeOriginal.textContent === text) byId('route-copy-status').textContent = '无法自动复制，可选中下方原文复制。';
+  }
+});
+byId('route-takeover').addEventListener('click', () => {
+  if (!routeDraftSession) return;
+  const session = sessions.find(item => item.id === routeDraftSession.id) ?? routeDraftSession;
+  if (session.state === 'finished') {
+    byId('route-copy-status').textContent = '目标会话已退出，仍可复制原文。';
+    return;
+  }
+  if (selected?.id !== session.id) openSession(session);
+  switchMode('terminal');
 });
 chatInput.addEventListener('input', () => {
   if (!activeChat) return;
@@ -688,7 +936,7 @@ chatForm.addEventListener('submit', event => {
 });
 byId('cancel').addEventListener('click', () => dialog.close());
 byId('reconnect').addEventListener('click', () => {
-  if (selected) openTerminal(selected);
+  if (selected) openSession(selected);
 });
 byId('refresh').addEventListener('click', () => void refreshSessions({ interactive: true }));
 byId('new-session').addEventListener('click', () => showCreate());
