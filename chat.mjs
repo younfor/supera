@@ -2,6 +2,9 @@ import { join } from 'node:path';
 import { openCodex } from './codex-rpc.mjs';
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+const TITLE_TURN_LIMIT = 3;
+const TITLE_ITEM_LIMIT = 24;
+const TITLE_HINT_LIMIT = 160;
 
 export function chatSocket(runtime, labels) {
   const token = labels?.['supera.chat'];
@@ -69,6 +72,19 @@ async function history(rpc, thread) {
   }
 }
 
+function titleHint(entries, turnId) {
+  if (!Array.isArray(entries)) return '';
+  for (const entry of entries.slice(0, TITLE_ITEM_LIMIT)) {
+    const item = entry?.item;
+    if (entry?.turnId !== turnId || item?.type !== 'reasoning' || !Array.isArray(item.summary)) continue;
+    const text = item.summary.slice(0, 4).filter(part => typeof part === 'string')
+      .map(part => part.slice(0, TITLE_HINT_LIMIT * 2)).join(' ')
+      .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (text) return Array.from(text).slice(0, TITLE_HINT_LIMIT).join('');
+  }
+  return '';
+}
+
 export function createChat({ open = openCodex } = {}) {
   const sending = new Set();
   async function submit(socket, threadId, text) {
@@ -93,6 +109,38 @@ export function createChat({ open = openCodex } = {}) {
     }
   }
   return {
+    async readTitleHint(socket, { signal } = {}) {
+      if (!socket || signal?.aborted) return '';
+      let rpc;
+      const close = () => {
+        rpc?.close();
+        rpc = undefined;
+      };
+      try {
+        rpc = await open(socket);
+        if (signal?.aborted) return '';
+        signal?.addEventListener('abort', close, { once: true });
+        const { thread, view } = await identifyThread(rpc);
+        if (view.status !== 'ready' || signal?.aborted) return '';
+        const turns = await rpc.request('thread/turns/list', {
+          threadId: thread.id, limit: TITLE_TURN_LIMIT, itemsView: 'notLoaded', sortDirection: 'desc',
+        });
+        if (!Array.isArray(turns?.data) || signal?.aborted) return '';
+        const turn = turns.data.slice(0, TITLE_TURN_LIMIT).find(item => item?.status === 'completed' &&
+          typeof item.id === 'string' && item.id);
+        if (!turn) return '';
+        const page = await rpc.request('thread/items/list', {
+          threadId: thread.id, turnId: turn.id, limit: TITLE_ITEM_LIMIT, sortDirection: 'desc',
+          deferOutput: { commandExecution: true, mcpToolCall: true },
+        });
+        return signal?.aborted ? '' : titleHint(page?.data, turn.id);
+      } catch {
+        return '';
+      } finally {
+        signal?.removeEventListener('abort', close);
+        close();
+      }
+    },
     async read(socket) {
       if (!socket) return blocked('unavailable', '此终端使用原生输入。新建支持聊天的 Codex 会话即可切换视图。');
       let rpc;

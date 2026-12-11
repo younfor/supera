@@ -176,6 +176,49 @@ test('asks the configured local Qwen4 for a concise title using only the supplie
   assert.equal(await router.generateTitle(hint), '提示词注入排查');
 });
 
+test('compares the new topic against the current title and preserves ongoing tasks', async () => {
+  const currentTitle = '修复登录跳转';
+  const hints = [
+    'Recap: 登录回归已通过，用户问失败时会显示什么。思考摘要: 复核登录错误提示。',
+    '用户请继续检查同一登录流程。',
+    'Recap: 用户结束登录排查，转而排查 CSV 导出乱码。',
+  ];
+  const responses = [{ title: null }, { title: ` ${currentTitle} ` }, { title: '排查 CSV 导出乱码' }];
+  let calls = 0;
+  const router = createRouter({
+    environment: localEnvironment,
+    fetchImpl: async (_, options) => {
+      const { messages } = JSON.parse(options.body);
+      assert.match(messages[0].content, /优先依据会话 recap 和用户实际提出的事项/);
+      assert.match(messages[0].content, /原生思考摘要只补充任务线索/);
+      assert.match(messages[0].content, /只在会话明确转到另一个主题时改名/);
+      assert.deepEqual(JSON.parse(messages[1].content), { context: hints[calls], currentTitle });
+      return completion(responses[calls++]);
+    },
+  });
+  assert.equal(await router.generateTitle(hints[0], { currentTitle }), null);
+  assert.equal(await router.generateTitle(hints[1], { currentTitle }), null);
+  assert.equal(await router.generateTitle(hints[2], { currentTitle }), '排查 CSV 导出乱码');
+  assert.equal(calls, 3);
+});
+
+test('bounds the existing label and recognizes unchanged titles longer than new labels', async () => {
+  const longTitle = '字'.repeat(64);
+  let calls = 0;
+  const router = createRouter({
+    environment: localEnvironment,
+    fetchImpl: async () => {
+      calls++;
+      return completion({ title: longTitle });
+    },
+  });
+  assert.equal(await router.generateTitle('登录回归，继续原事项', { currentTitle: '字'.repeat(81) }), undefined);
+  assert.equal(await router.generateTitle('登录回归，继续原事项', { currentTitle: '含\n控制字符' }), undefined);
+  assert.equal(calls, 0);
+  assert.equal(await router.generateTitle('登录回归，继续原事项', { currentTitle: longTitle }), null);
+  assert.equal(calls, 1);
+});
+
 test('never sends title hints to an unconfigured or non-loopback endpoint', async () => {
   for (const baseUrl of [undefined, 'https://router.example.test/v1', 'https://localhost.example.test/v1']) {
     let calls = 0;
@@ -184,27 +227,30 @@ test('never sends title hints to an unconfigured or non-loopback endpoint', asyn
       fetchImpl: async () => { calls++; return completion({ title: '提示词排查' }); },
     });
     assert.equal(router.canGenerateTitle, false);
-    assert.equal(await router.generateTitle('排查提示词来源'), null);
+    assert.equal(await router.generateTitle('排查提示词来源'), undefined);
     assert.equal(calls, 0);
   }
 });
 
-test('skips blank, oversized, or cancelled hints and rejects invalid model titles', async () => {
+test('distinguishes intentional no title from invalid input, cancellations and failures', async () => {
   let response = completion({ title: null });
   let calls = 0;
   const router = createRouter({ environment: localEnvironment, fetchImpl: async () => { calls++; return response; } });
-  assert.equal(await router.generateTitle('   '), null);
-  assert.equal(await router.generateTitle('字'.repeat(361)), null);
-  assert.equal(await router.generateTitle('排查提示词来源', { signal: AbortSignal.abort() }), null);
+  assert.equal(await router.generateTitle('   '), undefined);
+  assert.equal(await router.generateTitle('字'.repeat(361)), undefined);
+  assert.equal(await router.generateTitle('排查提示词来源', { signal: AbortSignal.abort() }), undefined);
   assert.equal(calls, 0);
 
+  assert.equal(await router.generateTitle('收到'), null);
   for (const invalid of [
-    { title: null }, { title: '新会话' }, { title: 'https://example.test' }, { title: '两\n行' },
-    { title: '字'.repeat(29) }, { title: '标题', extra: 'unexpected' },
+    {}, { unrelated: null }, { title: '新会话' }, { title: 'https://example.test' }, { title: '两\n行' },
+    { title: '字'.repeat(29) }, { title: '标题', extra: 'unexpected' }, { title: null, extra: 'unexpected' },
   ]) {
     response = completion(invalid);
-    assert.equal(await router.generateTitle('排查提示词来源'), null);
+    assert.equal(await router.generateTitle('排查提示词来源'), undefined);
   }
+  response = Response.json({ choices: [{ message: { content: '{' } }] });
+  assert.equal(await router.generateTitle('排查提示词来源'), undefined);
   response = new Response('provider error', { status: 429 });
-  assert.equal(await router.generateTitle('排查提示词来源'), null);
+  assert.equal(await router.generateTitle('排查提示词来源'), undefined);
 });
