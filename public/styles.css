@@ -359,6 +359,7 @@ code, kbd { font-family: var(--mono); }
 }
 .terminal-surface { width: 100%; height: 100%; }
 .terminal-surface .xterm { height: 100%; }
+.terminal-surface .xterm-helper-textarea:disabled { pointer-events: none; }
 .terminal-surface .xterm-viewport { background: var(--terminal); scrollbar-width: thin; }
 .session-flight, .session-wave { pointer-events: none; }
 .session-flight {
