@@ -13,6 +13,7 @@ import { chatSocket, createChat } from './chat.mjs';
 import { createRouter } from './router.mjs';
 import { createRouteControl } from './route-control.mjs';
 import { canSubmitClaude, hasEmptyClaudePrompt } from './native-submit.mjs';
+import { createSessionTitles } from './session-titles.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const loopback = '127.0.0.1';
@@ -113,6 +114,10 @@ function sessionView(terminal) {
 
 function owned(terminal) {
   return terminal?.labels?.['supera.owner'] === ownerLabels['supera.owner'];
+}
+
+function defaultSessionTitle(label, directory) {
+  return label + ' · ' + (basename(directory) || directory);
 }
 
 function errorMessage(error) {
@@ -309,9 +314,15 @@ export async function createSuperA({
       throw new RequestError(400, '工作目录不存在。');
     }
     if (title != null && typeof title !== 'string') throw new RequestError(400, '会话名称无效。');
-    const name = title?.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() || choice.label + ' · ' + (basename(directory) || directory);
+    const suppliedName = title?.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+    const name = suppliedName || defaultSessionTitle(choice.label, directory);
     if (Array.from(name).length > 80) throw new RequestError(400, '会话名称最多 80 个字符。');
-    const labels = { ...ownerLabels, 'supera.title': name, 'supera.harness': choice.id };
+    const labels = {
+      ...ownerLabels,
+      'supera.title': name,
+      'supera.harness': choice.id,
+      'supera.titleSource': suppliedName ? 'provided' : 'default',
+    };
     if (typeof category === 'string' && category && Array.from(category).length <= 24) labels['supera.category'] = category;
     if (choice.id === 'codex' && codexChat) labels['supera.chat'] = randomUUID().replaceAll('-', '').slice(0, 20);
     const socket = chatSocket(env.XDG_RUNTIME_DIR, labels);
@@ -409,6 +420,16 @@ export async function createSuperA({
     },
   });
 
+  const titles = createSessionTitles({
+    router,
+    query,
+    owned,
+    defaultTitle(terminal) {
+      const harness = harnesses.find(choice => choice.id === terminal.labels?.['supera.harness']);
+      return harness && typeof terminal.cwd === 'string' ? defaultSessionTitle(harness.label, terminal.cwd) : null;
+    },
+  });
+
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024, perMessageDeflate: false });
   function expectedOrigin(request) {
     const activePort = server.address()?.port;
@@ -420,7 +441,7 @@ export async function createSuperA({
   }
   async function handle(request, response) {
     const origin = expectedOrigin(request);
-    const { pathname } = new URL(origin + request.url);
+    const { pathname, searchParams } = new URL(origin + request.url);
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Content-Security-Policy',
@@ -441,6 +462,7 @@ export async function createSuperA({
         defaultCwd: localCwd,
         router: { configured: router.configured, model: router.model },
       });
+      titles.observe(terminals, searchParams.get('active'));
       return;
     }
     if (request.method === 'POST' && pathname === '/api/sessions') {
@@ -509,6 +531,7 @@ export async function createSuperA({
   return {
     url: 'http://' + loopback + ':' + server.address().port,
     async close() {
+      titles.close();
       for (const ws of sockets.clients) ws.terminate();
       sockets.close();
       await new Promise(done => server.close(done));
