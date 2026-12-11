@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
+import { WebSocket } from 'ws';
 import { canSubmitClaude, hasEmptyClaudePrompt } from '../native-submit.mjs';
-import { deliverNative, prefillNativeClaude } from '../server.mjs';
+import { deliverNative, prefillNativeClaude, relayTerminal } from '../server.mjs';
 
 const terminal = {
   address: 't2',
@@ -164,6 +166,67 @@ test('an uncertain Claude write retains the browser draft', async () => {
   }, () => true, () => { throw new Error('transport lost'); }, locked);
   assert.equal(result.status, 'unknown');
   assert.equal(locked.size, 0);
+});
+
+test('the attached stream distinguishes a resize from newer keyboard input during prefill', async () => {
+  const routeId = 'd984e046-7f0b-4373-81ed-b3f515bbfd16';
+  for (const typed of [false, true]) {
+    const ws = new EventEmitter();
+    const attached = Promise.withResolvers();
+    const result = Promise.withResolvers();
+    const checked = Promise.withResolvers();
+    const sent = [];
+    const sizes = [];
+    const stream = {
+      send(bytes) { sent.push(bytes.toString()); },
+      resize(cols, rows) { sizes.push([cols, rows]); },
+      close() {},
+    };
+    ws.readyState = WebSocket.OPEN;
+    ws.send = data => {
+      const message = JSON.parse(data);
+      if (message.status === 'attached') attached.resolve();
+      if (message.type === 'route-prefill') result.resolve(message);
+    };
+    relayTerminal(ws, {
+      async connect() {},
+      async request() { return terminal; },
+      async attach() { return stream; },
+      close() {},
+    }, terminal.address, { cols: 113, rows: 32 }, async (_, ready, write) => {
+      await checked.promise;
+      assert.equal(ready(), !typed);
+      const wrote = write(Buffer.from('prefilled'));
+      return { status: wrote ? 'filled' : 'draft' };
+    });
+    await attached.promise;
+    ws.emit('message', JSON.stringify({ type: 'route-prefill', routeId }), false);
+    ws.emit('message', JSON.stringify({ type: 'resize', cols: 113, rows: 30 }), false);
+    if (typed) ws.emit('message', Buffer.from('typed'), true);
+    checked.resolve();
+    assert.deepEqual(await result.promise, { type: 'route-prefill', routeId, status: typed ? 'draft' : 'filled' });
+    assert.deepEqual(sizes, [[113, 30]]);
+    assert.deepEqual(sent, typed ? ['typed'] : ['prefilled']);
+    ws.emit('close');
+  }
+});
+
+test('Claude prefill verifies the latest prompt after the terminal is resized', async () => {
+  const done = { ...terminal, status: { ...terminal.status, state: 'done' } };
+  const resized = { ...done, cols: 120, rows: 30 };
+  const resizedRule = '─'.repeat(resized.cols);
+  let gets = 0;
+  let writes = 0;
+  const text = '还在吗？';
+  const result = await prefillNativeClaude(done.address, text, async method => {
+    if (method === 'terminal.get') return ++gets === 1 ? done : resized;
+    assert.equal(method, 'terminal.read');
+    const currentRule = gets === 1 ? ruler : resizedRule;
+    return screen([currentRule, writes ? '❯ ' + text : '❯', currentRule, footer]);
+  }, () => true, () => { ++writes; return true; }, new Set());
+  assert.deepEqual(result, { status: 'filled' });
+  assert.equal(gets, 3);
+  assert.equal(writes, 1);
 });
 
 test('native delivery distinguishes a successful working-terminal write from a new turn', async () => {
