@@ -21,6 +21,9 @@ const list = byId('session-list');
 const dialog = byId('session-dialog');
 const form = byId('session-form');
 const activeRename = byId('active-rename');
+const activeModel = byId('active-model');
+const activeModelName = byId('active-model-name');
+const activeModelSource = byId('active-model-source');
 const renameDialog = byId('rename-dialog');
 const renameTitle = byId('rename-title');
 const renameError = byId('rename-error');
@@ -107,6 +110,7 @@ try {
 
 let sessions = [];
 let selected = null;
+let activeModelState = null;
 let attachment = null;
 let mode = 'terminal';
 let viewRevision = 0;
@@ -353,6 +357,7 @@ async function refreshSessions({ interactive = false } = {}) {
       if (selected.archived) clearSessionSelection();
       else {
         renderSessionHeader();
+        void refreshActiveModel();
         if (mode === 'chat' && !selected.chat) switchMode('terminal');
       }
     }
@@ -372,6 +377,52 @@ async function refreshSessions({ interactive = false } = {}) {
   } finally {
     --pendingReads;
     if (interactive) byId('refresh').disabled = false;
+  }
+}
+
+function renderActiveModel() {
+  activeModel.hidden = activeModelState === null;
+  if (!activeModelState) {
+    activeModelName.textContent = '';
+    activeModelSource.textContent = '';
+    activeModelSource.hidden = true;
+    activeModel.removeAttribute('title');
+    activeModel.removeAttribute('aria-label');
+    return;
+  }
+  const { model, recent } = activeModelState;
+  const text = model ?? (model === undefined ? '—' : '模型未知');
+  const label = model ? (recent ? '终端最近使用的模型 ' : '当前会话模型 ') + model
+    : model === undefined ? '正在读取当前会话模型' : '当前会话模型未知';
+  const source = model && recent ? '最近使用' : '';
+  activeModel.dataset.known = String(Boolean(model));
+  if (activeModelName.textContent !== text) activeModelName.textContent = text;
+  if (activeModelSource.textContent !== source) activeModelSource.textContent = source;
+  activeModelSource.hidden = !source;
+  activeModel.title = label;
+  activeModel.setAttribute('aria-label', label);
+}
+
+async function refreshActiveModel() {
+  const id = selected && ['codex', 'claude', 'pi'].includes(selected.harness) ? selected.id : null;
+  if ((activeModelState?.id ?? null) !== id) {
+    activeModelState?.pending?.abort();
+    activeModelState = id ? { id, model: undefined, recent: false, pending: null } : null;
+    renderActiveModel();
+  }
+  const state = activeModelState;
+  if (!state || state.pending) return;
+  state.pending = new AbortController();
+  try {
+    const { model, source } = await request('/api/sessions/' + encodeURIComponent(id) + '/model', { signal: state.pending.signal }, 6000);
+    state.model = typeof model === 'string' ? model.trim() || null : null;
+    state.recent = source === 'recent';
+  } catch {
+    state.model = null;
+    state.recent = false;
+  } finally {
+    state.pending = null;
+    if (state === activeModelState && selected?.id === id) renderActiveModel();
   }
 }
 
@@ -513,6 +564,7 @@ function clearSessionSelection() {
   stopChat();
   stopTerminal();
   selected = null;
+  void refreshActiveModel();
   byId('active-workspace').hidden = true;
   byId('empty').hidden = false;
 }
@@ -529,6 +581,7 @@ function openSession(session, source, { animate = false } = {}) {
   selected = session;
   renderSessions();
   renderSessionHeader();
+  void refreshActiveModel();
   renderMode();
   byId('empty').hidden = true;
   byId('active-workspace').hidden = false;
