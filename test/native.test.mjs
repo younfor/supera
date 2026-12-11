@@ -100,6 +100,7 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
       body: '{"harness":"shell"}',
     });
     assert.equal(blocked.status, 403);
+    assert.equal((await fetch(app.url + '/api/sessions/tzzzzzz/model')).status, 404);
     function directories(body, origin = app.url) {
       return fetch(app.url + '/api/directories', {
         method: 'POST',
@@ -176,6 +177,9 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
       });
     }
     assert.equal((await archive(alpha.id, true, 'https://example.invalid')).status, 403);
+    const shellModel = await fetch(app.url + '/api/sessions/' + alpha.id + '/model');
+    assert.equal(shellModel.status, 200);
+    assert.deepEqual(await shellModel.json(), { model: null });
     assert.equal((await archive(alpha.id, 'yes')).status, 400);
     assert.equal((await archive('tzzzzzz', true)).status, 404);
     const archiveResponse = await archive(alpha.id, true);

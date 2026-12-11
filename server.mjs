@@ -14,6 +14,7 @@ import { chatSocket, createChat } from './chat.mjs';
 import { readPrivateCodexSocket } from './codex-rpc.mjs';
 import { categoryLabel, createRouter } from './router.mjs';
 import { createRouteControl } from './route-control.mjs';
+import { readClaudeModel, readPiModel } from './native-model.mjs';
 import { canSubmitClaude, hasEmptyClaudePrompt } from './native-submit.mjs';
 import { createProjectReader } from './project-context.mjs';
 import { claudeRecap, createSessionTitles, MANUAL_TITLE } from './session-titles.mjs';
@@ -531,6 +532,42 @@ export async function createSuperA({
     return result.terminals.filter(owned);
   }
 
+  async function sessionModel(id) {
+    return withCore(async request => {
+      const target = { terminal: id };
+      const terminal = await request('terminal.get', target, 1000).catch(error => {
+        if (error.kind === 'not_found') return null;
+        throw error;
+      });
+      if (!owned(terminal)) throw new RequestError(404, '找不到会话。');
+      if (terminal.state !== 'live' || archiveState(terminal) || archiving.has(terminal.address)) return { model: null };
+
+      let model = null;
+      let source = 'current';
+      switch (terminal.labels['supera.harness']) {
+        case 'codex': {
+          const socket = chatSocket(env.XDG_RUNTIME_DIR, terminal.labels);
+          model = await chat.readModel(socket, { signal: AbortSignal.timeout(2200) });
+          break;
+        }
+        case 'claude': {
+          const foreground = terminal.foreground;
+          if (foreground?.name === 'claude' || foreground?.name === 'claude.exe') {
+            model = await readClaudeModel(foreground.pid, terminal.cwd);
+            source = 'recent';
+          }
+          break;
+        }
+        case 'pi': {
+          const screen = await request('terminal.read', { ...target, lines: 0 }, 1000).catch(() => null);
+          model = readPiModel(screen);
+          break;
+        }
+      }
+      return model ? { model, source } : { model: null };
+    });
+  }
+
   async function renameSession(id, value) {
     const title = cleanSessionTitle(value);
     if (!title) throw new RequestError(400, '请输入会话名称。');
@@ -760,6 +797,11 @@ export async function createSuperA({
       const body = await readJson(request, pathname === '/api/route/plan' ? 256 * 1024 : IMAGE_DISPATCH_LIMIT);
       const result = pathname === '/api/route/plan' ? await routing.plan(body) : await routing.dispatch(body);
       sendJson(response, 200, result);
+      return;
+    }
+    const modelRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/model$/i);
+    if (request.method === 'GET' && modelRoute) {
+      sendJson(response, 200, await sessionModel(modelRoute[1].toLowerCase()));
       return;
     }
     const chatRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/chat$/i);

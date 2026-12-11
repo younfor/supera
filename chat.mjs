@@ -6,6 +6,7 @@ const TITLE_TURN_LIMIT = 3;
 const TITLE_ITEM_LIMIT = 24;
 const TITLE_CLUE_LIMIT = 160;
 const MAX_LIMITED_CHAT_HISTORIES = 128;
+const MODEL_ID = /^[\p{L}\p{N}][\p{L}\p{N}._/:@+-]{0,119}$/u;
 const TITLE_SMALL_TALK = /^(?:好(?:的|吧|啊)?|可以|嗯+|行|继续|收到|谢谢|你好(?:呀|啊)?|您好|嗨|在吗|打个招呼|ok(?:ay)?|yes|thanks|thank you|continue|hi|hello)[\s。！!？?.,，~～]*$/iu;
 
 export function chatSocket(runtime, labels) {
@@ -222,6 +223,27 @@ export function createChat({ open = openCodex } = {}) {
   return {
     archive,
     unarchive,
+    async readModel(socket, { signal } = {}) {
+      if (!socket || signal?.aborted) return null;
+      let rpc;
+      const close = () => {
+        rpc?.close();
+        rpc = undefined;
+      };
+      try {
+        rpc = await open(socket);
+        if (signal?.aborted) return null;
+        signal?.addEventListener('abort', close, { once: true });
+        const { thread } = await identifyThread(rpc);
+        const model = thread?.model;
+        return !signal?.aborted && typeof model === 'string' && MODEL_ID.test(model) ? model : null;
+      } catch {
+        return null;
+      } finally {
+        signal?.removeEventListener('abort', close);
+        close();
+      }
+    },
     async readTitleClues(socket, { signal } = {}) {
       const empty = { task: '', reasoning: '' };
       if (!socket || signal?.aborted) return empty;
