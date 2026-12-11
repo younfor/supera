@@ -76,6 +76,7 @@ let selected = null;
 let attachment = null;
 let mode = 'terminal';
 let terminalControlled = false;
+let previewPointerStart = null;
 let viewRevision = 0;
 let routeBusy = false;
 let routeComposing = false;
@@ -592,7 +593,11 @@ function attachTerminal(session) {
 
 function renderTerminalControl() {
   const takingOver = mode === 'terminal' && terminalControlled && selected?.state !== 'finished';
+  const preview = selected && mode === 'terminal' && !takingOver;
   if (attachment) syncTerminalInput(attachment);
+  surface.tabIndex = preview ? 0 : -1;
+  if (preview) surface.setAttribute('aria-describedby', 'terminal-readonly');
+  else surface.removeAttribute('aria-describedby');
   terminalControl.disabled = mode !== 'terminal' || selected?.state === 'finished' ||
     (!takingOver && (!attachment?.attached || Boolean(attachment.error) || attachment.ws.readyState !== WebSocket.OPEN));
   terminalControl.textContent = takingOver ? '退出接管' : '接管终端';
@@ -1057,6 +1062,29 @@ dialog.addEventListener('cancel', event => {
 });
 for (const [name, tab] of modes) tab.addEventListener('click', () => switchMode(name));
 terminalControl.addEventListener('click', () => setTerminalControl(!terminalControlled));
+surface.addEventListener('pointerdown', event => {
+  previewPointerStart = surface.tabIndex === 0 && event.isPrimary && event.button === 0
+    ? { x: event.clientX, y: event.clientY }
+    : null;
+});
+surface.addEventListener('click', event => {
+  const start = previewPointerStart;
+  previewPointerStart = null;
+  if (surface.tabIndex !== 0 || event.defaultPrevented || event.button !== 0 || event.detail > 1 ||
+      event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+      event.target.closest('.xterm-viewport, .scrollbar, a, button') ||
+      attachment?.terminal.hasSelection()) return;
+  if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return;
+  const selection = document.getSelection();
+  if (selection && !selection.isCollapsed && surface.contains(selection.anchorNode)) return;
+  routeInput.focus({ preventScroll: true });
+});
+surface.addEventListener('keydown', event => {
+  if (surface.tabIndex !== 0 || event.target !== surface || event.key !== 'Enter' || event.repeat ||
+      event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+  event.preventDefault();
+  routeInput.focus({ preventScroll: true });
+});
 byId('mode-tabs').addEventListener('keydown', event => {
   if (!selected || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
   const order = [...modes.keys()];
