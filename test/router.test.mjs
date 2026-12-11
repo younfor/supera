@@ -65,9 +65,12 @@ test('requires task evidence to change sessions and rejects invented topic match
   ]) {
     decision = unsupported;
     const result = await router.decide(next);
-    assert.equal(result.action, 'clarify');
+    assert.equal(result.action, 'create');
     assert.equal(result.mode, 'model');
-    assert.deepEqual(result.candidates.map(item => item.id), ['t1', 't2']);
+    assert.equal(result.title, '晚饭吃什么？');
+    assert.equal(result.harness, 'codex');
+    assert.equal(result.sessionId, undefined);
+    assert.deepEqual(result.candidates, []);
   }
 });
 
@@ -128,16 +131,38 @@ test('only local routing receives bounded project clues for categorizing a new s
   }
 });
 
-test('maps clarification candidates from the allowlist in model order', async () => {
+test('continues the current chat when the model explicitly includes it among plausible chats', async () => {
+  const text = '看不到代码咋规划啊';
   const router = createRouter({
     environment: localEnvironment,
-    fetchImpl: async () => completion({ action: 'clarify', candidateIds: ['t1', 't2'] }),
+    fetchImpl: async (_, options) => {
+      const { messages } = JSON.parse(options.body);
+      assert.match(messages[0].content, /依赖上文的追问/);
+      assert.equal(JSON.parse(messages[1].content).text, text);
+      return completion({ action: 'clarify', candidateIds: ['t1', 't2'] });
+    },
   });
-  assert.deepEqual(await router.decide({ ...context, text: '那个弄好了吗？' }), {
-    mode: 'model', action: 'clarify', candidates: [
-      { id: 't1', title: '登录回归', harness: 'codex' }, { id: 't2', title: '晚饭', harness: 'claude' },
-    ],
+  assert.deepEqual(await router.decide({ ...context, text, sessions: [sessions[0], { ...sessions[1], title: '飞书文档阅读与总结' }] }), {
+    mode: 'model', action: 'continue', sessionId: 't2',
+    reason: '模型认为当前会话可能相关，继续在这里处理。', candidates: [],
   });
+});
+
+test('creates an isolated draft instead of guessing a destination from ungrounded candidates', async () => {
+  const text = '\u200b \n 海报\0好了没   ' + '😀'.repeat(32);
+  for (const candidateIds of [['t1'], [], undefined]) {
+    const router = createRouter({
+      environment: localEnvironment,
+      fetchImpl: async () => completion({ action: 'clarify', candidateIds }),
+    });
+    const result = await router.decide({ ...context, text });
+    assert.equal(result.mode, 'model');
+    assert.equal(result.action, 'create');
+    assert.equal(result.harness, 'codex');
+    assert.equal(result.sessionId, undefined);
+    assert.equal(result.title, '海报 好了没 ' + '😀'.repeat(21));
+    assert.deepEqual(result.candidates, []);
+  }
 });
 
 test('rejects unknown IDs, duplicate candidates, unavailable harnesses and unknown fields', async () => {
@@ -147,6 +172,7 @@ test('rejects unknown IDs, duplicate candidates, unavailable harnesses and unkno
     { action: 'clarify', candidateIds: ['t1', 't9'] },
     { action: 'create', harness: 'pi', title: '周末徒步' },
     { action: 'continue', sessionId: 't2', command: 'unexpected' },
+    { action: 'continue', sessionId: 't2', match: 'unknown' },
   ]) {
     const router = createRouter({ environment: localEnvironment, fetchImpl: async () => completion(decision) });
     const result = await router.decide(context);

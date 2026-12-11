@@ -33,7 +33,7 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
     const id = randomUUID();
     jobs.set(id, { inProgress: true });
     try {
-      const eligible = (await inventory()).filter(session =>
+      const eligible = (await inventory({ currentSessionId })).filter(session =>
         session.state !== 'finished' && allowedHarnesses.some(harness => harness.id === session.harness));
       const foreground = eligible.find(session => session.id === currentSessionId);
       const sessions = [foreground, ...eligible.slice().reverse().filter(session => session.id !== foreground?.id)]
