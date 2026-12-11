@@ -30,7 +30,7 @@ function fixture(decision, delivery = 'draft', readProject, recaps = {}) {
     },
     async deliver(session, text) {
       deliveries.push({ session, text });
-      return { delivery };
+      return typeof delivery === 'string' ? { delivery } : delivery;
     },
     async remember(id, summary) { remembered.push({ id, summary }); },
   });
@@ -58,6 +58,18 @@ test('only confirmed delivery becomes future routing context', async () => {
   const { routeId } = await state.api.plan({ text: '晚饭吃什么' });
   assert.equal((await state.api.dispatch({ routeId })).delivery, 'sent');
   assert.deepEqual(state.remembered, [{ id: claude.id, summary: '我刚饿了 · 晚饭吃什么' }]);
+});
+
+test('native queue receipts are replayable without treating a queued message as processed', async () => {
+  const receipt = { delivery: 'sent', queued: true, message: '等待 Claude 处理。' };
+  const state = fixture({ mode: 'model', action: 'continue', sessionId: claude.id, candidates: [] }, receipt);
+  const text = '  搞的咋样了  ';
+  const { routeId } = await state.api.plan({ text, currentSessionId: claude.id });
+  const result = await state.api.dispatch({ routeId });
+  assert.deepEqual(result, { session: { id: claude.id, title: claude.title, harness: claude.harness, cwd: claude.cwd, state: claude.state }, ...receipt });
+  assert.deepEqual(await state.api.dispatch({ routeId }), result);
+  assert.deepEqual(state.deliveries, [{ session: claude, text }]);
+  assert.deepEqual(state.remembered, []);
 });
 
 test('planning includes a nonactive candidate recap without carrying it into delivery or history', async () => {
