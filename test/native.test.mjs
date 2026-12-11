@@ -58,7 +58,7 @@ async function openTerminal(url, id, cols = 93, rows = 27) {
   };
 }
 
-test('real herdr-core preserves isolated PTYs through attach, resize, detach and server restart', {
+test('real herdr-core preserves isolated PTYs and manual titles through a server restart', {
   skip: process.env.SUPERA_TEST_NATIVE !== '1',
   timeout: 45_000,
 }, async () => {
@@ -144,6 +144,25 @@ test('real herdr-core preserves isolated PTYs through attach, resize, detach and
     await first.wait(/RESIZED:34 102/);
     first.send('export SUPERA_MARKER="终端还在"; printf "SCOPED:%s\\n" "$SUPERA_MARKER"\r');
     await first.wait(/SCOPED:终端还在/);
+    function rename(id, title, origin = app.url) {
+      return fetch(app.url + '/api/sessions/' + id, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Origin: origin },
+        body: JSON.stringify({ title }),
+      });
+    }
+    assert.equal((await rename(alpha.id, '外部改名', 'https://example.invalid')).status, 403);
+    assert.equal((await rename(alpha.id, '  ')).status, 400);
+    assert.equal((await rename(alpha.id, 42)).status, 400);
+    assert.equal((await rename(alpha.id, '🪴'.repeat(81))).status, 400);
+    assert.equal((await rename('tzzzzzz', '找不到的会话')).status, 404);
+    const renameResponse = await rename(alpha.id, '  终端甲 🪴  ');
+    const renamed = await renameResponse.json();
+    assert.equal(renameResponse.status, 200, JSON.stringify(renamed));
+    assert.deepEqual(renamed.session, { ...alpha, title: '终端甲 🪴' });
+    await execute(process.env.SUPERA_HC || 'hc', [
+      'label', alpha.id, 'supera.title=过时的自动标题', 'supera.titleSource=generated',
+    ], { env, timeout: 8000 });
     first.send('sleep 40\r');
     await delay(150);
     first.send('\x03');
@@ -163,9 +182,24 @@ test('real herdr-core preserves isolated PTYs through attach, resize, detach and
     app = await createSuperA({ port: 0, home, defaultCwd: work });
     const resumed = await (await fetch(app.url + '/api/sessions')).json();
     assert.deepEqual(new Set(resumed.sessions.map(session => session.id)), new Set([alpha.id, beta.id]));
+    assert.equal(resumed.sessions.find(session => session.id === alpha.id).title, '终端甲 🪴');
+    assert.equal(resumed.sessions.find(session => session.id === beta.id).title, '终端乙');
     first = await openTerminal(app.url, alpha.id);
     first.send('printf "RESUMED:%s\\n" "$SUPERA_MARKER"\r');
     await first.wait(/RESUMED:终端还在/);
+    first.send('exit\r');
+    let finished;
+    for (let attempt = 0; attempt < 20; ++attempt) {
+      const { sessions } = await (await fetch(app.url + '/api/sessions')).json();
+      finished = sessions.find(session => session.id === alpha.id);
+      if (finished?.state === 'finished') break;
+      await delay(50);
+    }
+    assert.equal(finished?.state, 'finished');
+    const finishedRename = await rename(alpha.id, '已完成的终端');
+    const updated = await finishedRename.json();
+    assert.equal(finishedRename.status, 200, JSON.stringify(updated));
+    assert.deepEqual(updated.session, { ...finished, title: '已完成的终端' });
   } finally {
     await first?.close();
     await second?.close();
