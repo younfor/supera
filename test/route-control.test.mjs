@@ -8,14 +8,14 @@ const claude = { id: 't2', title: '晚饭', harness: 'claude', cwd: '/work', sta
 const shell = { id: 't3', title: 'Shell', harness: 'shell', cwd: '/work', state: 'live' };
 const stopped = { id: 't4', title: '旧任务', harness: 'codex', cwd: '/work', state: 'finished' };
 
-function fixture(decision, delivery = 'draft') {
+function fixture(decision, delivery = 'draft', readProject) {
   let seen;
   const launches = [];
   const deliveries = [];
   const remembered = [];
   const entries = [pi, claude, shell, stopped];
   const api = createRouteControl({
-    router: { async decide(input) { seen = input; return decision; } }, harnesses,
+    router: { async decide(input) { seen = input; return decision; } }, harnesses, readProject,
     async inventory() { return entries; },
     async launch(input, options) {
       launches.push({ input, options });
@@ -64,6 +64,21 @@ test('a new task creates one isolated target and returns the unsent original as 
     options: { automaticTitle: true },
   }]);
   assert.equal(state.deliveries.length, 0);
+});
+
+test('new-task classification uses the same workspace project as session launch', async () => {
+  const project = { name: 'SuperA', purpose: '管理原生终端会话' };
+  const paths = [];
+  const state = fixture({ mode: 'model', action: 'create', title: '修复终端重连', harness: 'pi', category: 'SuperA' }, 'draft', async cwd => {
+    paths.push(cwd);
+    return project;
+  });
+  const { routeId } = await state.api.plan({ text: '修一下终端断线重连', currentSessionId: claude.id });
+  assert.deepEqual(state.seen.project, project);
+  assert.deepEqual(paths, [claude.cwd]);
+  await state.api.dispatch({ routeId });
+  assert.equal(state.launches[0].input.cwd, claude.cwd);
+  assert.equal(state.launches[0].input.category, 'SuperA');
 });
 
 test('only an eligible candidate or explicit new task can resolve clarification', async () => {

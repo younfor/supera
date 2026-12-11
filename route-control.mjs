@@ -12,7 +12,7 @@ function routeSummary(text, max) {
   return Array.from(text.replace(/\s+/g, ' ').trim()).slice(0, max).join('');
 }
 
-export function createRouteControl({ router, harnesses, inventory, launch, deliver, remember }) {
+export function createRouteControl({ router, harnesses, inventory, launch, deliver, remember, readProject }) {
   const jobs = new Map();
   const allowedHarnesses = harnesses.filter(item => item.executable && item.id !== 'shell');
 
@@ -40,12 +40,14 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
         .filter(Boolean).slice(0, MAX_SESSIONS);
       const harnessIds = allowedHarnesses.map(harness => harness.id);
       const preferred = harnessIds.includes(defaultHarness) ? defaultHarness : (foreground?.harness || harnessIds[0]);
+      const project = await readProject?.(foreground?.cwd);
       const decision = await router.decide({
         text,
         currentSessionId: foreground?.id,
         defaultHarness: preferred,
         harnesses: harnessIds,
         sessions,
+        ...(project && { project }),
       });
       jobs.set(id, { text, decision, preferred, cwd: foreground?.cwd, expiresAt: Date.now() + PLAN_LIFETIME_MS });
       return { routeId: id, ...decision };
