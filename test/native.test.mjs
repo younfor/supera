@@ -168,6 +168,24 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
     first.send('\x03');
     first.send('printf "INTERRUPTED:%s\\n" "$SUPERA_MARKER"\r');
     await first.wait(/INTERRUPTED:终端还在/);
+    function archive(id, archived, origin = app.url) {
+      return fetch(app.url + '/api/sessions/' + id + '/archive', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Origin: origin },
+        body: JSON.stringify({ archived }),
+      });
+    }
+    assert.equal((await archive(alpha.id, true, 'https://example.invalid')).status, 403);
+    assert.equal((await archive(alpha.id, 'yes')).status, 400);
+    assert.equal((await archive('tzzzzzz', true)).status, 404);
+    const archiveResponse = await archive(alpha.id, true);
+    const archived = await archiveResponse.json();
+    assert.equal(archiveResponse.status, 200, JSON.stringify(archived));
+    assert.deepEqual(archived.session, { ...renamed.session, archived: true, archiveScope: 'workspace' });
+    assert.deepEqual(await (await archive(alpha.id, true)).json(), archived);
+    await assert.rejects(openTerminal(app.url, alpha.id), /会话不可连接/);
+    first.send('printf "ARCHIVED:%s\\n" "$SUPERA_MARKER"\r');
+    await first.wait(/ARCHIVED:终端还在/);
     await first.close();
     first = null;
 
@@ -182,8 +200,11 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
     app = await createSuperA({ port: 0, home, defaultCwd: work });
     const resumed = await (await fetch(app.url + '/api/sessions')).json();
     assert.deepEqual(new Set(resumed.sessions.map(session => session.id)), new Set([alpha.id, beta.id]));
-    assert.equal(resumed.sessions.find(session => session.id === alpha.id).title, '终端甲 🪴');
+    assert.deepEqual(resumed.sessions.find(session => session.id === alpha.id), archived.session);
     assert.equal(resumed.sessions.find(session => session.id === beta.id).title, '终端乙');
+    const restore = await archive(alpha.id, false);
+    assert.equal(restore.status, 200);
+    assert.deepEqual(await restore.json(), renamed);
     first = await openTerminal(app.url, alpha.id);
     first.send('printf "RESUMED:%s\\n" "$SUPERA_MARKER"\r');
     await first.wait(/RESUMED:终端还在/);
