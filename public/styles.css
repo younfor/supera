@@ -22,47 +22,50 @@
   background: var(--terminal);
 }
 :root, .theme-swatch[data-preview="black"] {
+  /* Codex-aligned: one accent, everything else is the terminal background plus opacity steps. */
   color-scheme: dark;
-  --shell: #111113;
-  --rail: #151517;
-  --panel: #1e1e21;
+  --shell: #0b0b0c;
+  --rail: #0e0e0f;
+  --panel: #151516;
   --terminal: #000000;
-  --line: #303034;
-  --line-strong: #81818c;
-  --ink: #f2f2f3;
-  --muted: #b0b0b7;
-  --accent: #e4e4e8;
-  --accent-fg: #17171a;
-  --accent-surface: #2c2c31;
-  --success: #a4d9be;
-  --warn: #f0ca90;
-  --danger: #f1aaa3;
-  --shadow: #000000ad;
-  --scrim: #060607a6;
-  --codex: #c7d8e5;
-  --claude: #f1bea0;
-  --pi: #d3c5f4;
-  --shell-mark: #d6e2b6;
-  --terminal-ink: #ededf0;
-  --terminal-cursor: #e4e4e8;
-  --terminal-selection: #454750;
-  --ansi-black: #73757d;
-  --ansi-red: #f38b8b;
-  --ansi-green: #9bd8a6;
-  --ansi-yellow: #e6c585;
-  --ansi-blue: #8fb7f7;
-  --ansi-magenta: #c9a3f6;
-  --ansi-cyan: #8ed4d1;
-  --ansi-white: #e4e5e7;
-  --ansi-bright-black: #a0a4ad;
-  --ansi-bright-red: #ffadad;
-  --ansi-bright-green: #bee8bf;
-  --ansi-bright-yellow: #f9da9e;
-  --ansi-bright-blue: #b2cfff;
-  --ansi-bright-magenta: #e2c4ff;
-  --ansi-bright-cyan: #b5eeec;
+  --line: #ffffff12;
+  --line-strong: #ffffff3d;
+  --ink: #ececed;
+  --muted: #ffffff9c;
+  --accent: #63a8f8;
+  --accent-ink: #63a8f8;
+  --accent-fg: #0b0b0c;
+  --accent-surface: #63a8f81f;
+  --success: #4ec98a;
+  --warn: #c4a767;
+  --danger: #f0736a;
+  --shadow: #000000cc;
+  --scrim: #000000b3;
+  --codex: #ffffff9c;
+  --claude: #ffffff9c;
+  --pi: #ffffff9c;
+  --shell-mark: #ffffff9c;
+  --terminal-ink: #e9e9ea;
+  --terminal-cursor: #63a8f8;
+  --terminal-selection: #ffffff26;
+  --ansi-black: #6b6d75;
+  --ansi-red: #f0736a;
+  --ansi-green: #4ec98a;
+  --ansi-yellow: #c4a767;
+  --ansi-blue: #63a8f8;
+  --ansi-magenta: #b48ef0;
+  --ansi-cyan: #56c8c8;
+  --ansi-white: #d8d8db;
+  --ansi-bright-black: #9a9ca4;
+  --ansi-bright-red: #ff9a92;
+  --ansi-bright-green: #7fe0ad;
+  --ansi-bright-yellow: #e0c78f;
+  --ansi-bright-blue: #8fc2ff;
+  --ansi-bright-magenta: #cfb0ff;
+  --ansi-bright-cyan: #86e0e0;
   --ansi-bright-white: #ffffff;
 }
+
 /* Herdr Paper v0.1.21 uses its working color as the SuperA accent. */
 html[data-theme="herdr-yellow"], .theme-swatch[data-preview="herdr-yellow"] {
   color-scheme: light;
@@ -1488,4 +1491,151 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   .rail, .drawer-backdrop { transition: none; }
   .session-flight, .session-wave { display: none; }
+}
+
+/* ------------------------------------------------------------------
+   Codex-aligned surface pass
+   One accent (ChatGPT blue), opacity steps for hierarchy, 1px rules,
+   no shadows on chrome, tighter radii. Shapes apply to every theme.
+   ------------------------------------------------------------------ */
+
+.rail {
+  border-right: 1px solid var(--line);
+  box-shadow: none;
+}
+
+.session-row {
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+}
+.session-row:hover { background: #ffffff08; }
+.session-row[aria-current="true"] {
+  border-color: var(--line-strong);
+  background: var(--accent-surface);
+}
+.session-row[aria-current="true"]::before { background: var(--accent); }
+
+.tool-symbol {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+.session-row[aria-current="true"] .tool-symbol { border-color: var(--line-strong); color: var(--ink); }
+
+.folder-toggle { border-radius: 6px; }
+.folder-toggle:hover { background: #ffffff08; }
+
+.button { border-radius: 7px; }
+.button.subtle {
+  border-color: transparent;
+  color: var(--muted);
+}
+.button.subtle:hover:not(:disabled) {
+  border-color: var(--line);
+  background: #ffffff0d;
+  color: var(--ink);
+}
+.button.primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+.create-button { border-radius: 7px; border-color: var(--line); }
+
+.prompt-mark {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  border-color: var(--line-strong);
+  background: transparent;
+  color: var(--ink);
+  font-size: 21px;
+}
+.empty h1 {
+  margin: 12px 0 6px;
+  font-size: clamp(22px, 3.2vw, 28px);
+  font-weight: 640;
+  letter-spacing: -.02em;
+}
+.preset-grid { gap: 6px; margin: 16px 0 10px; }
+.preset {
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: transparent;
+}
+.preset:hover:not(:disabled) { border-color: var(--line-strong); background: #ffffff08; }
+.preset strong { font-weight: 600; font-size: 13px; }
+.preset-action { display: none; }
+
+.route-composer { border-radius: 10px; }
+.route-entry textarea { font-family: var(--mono); font-size: 14px; }
+.route-send, #route-send { border-radius: 7px; }
+
+.chat-message {
+  border-radius: 10px;
+  background: transparent;
+}
+.chat-message.user {
+  border-color: var(--line-strong);
+  background: #ffffff0a;
+  border-radius: 10px;
+}
+
+.session-dialog, .model-picker {
+  border-radius: 12px;
+  box-shadow: 0 24px 80px #00000099;
+}
+.command-option { border-radius: 6px; }
+.command-option[aria-selected="true"] { border-color: var(--line-strong); background: var(--accent-surface); color: var(--ink); }
+
+.mobile-bar { background: var(--shell); }
+.mode-tabs button[aria-selected="true"] {
+  background: var(--accent-surface);
+  color: var(--ink);
+}
+.brand-mark { filter: grayscale(1) contrast(0.2) brightness(2.1); }
+html[data-theme="herdr-yellow"] .brand-mark,
+html[data-theme="mint"] .brand-mark { filter: grayscale(1) contrast(0.6); }
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font: 600 14px/1 var(--mono);
+  filter: none;
+}
+.rail #session-command {
+  justify-content: space-between;
+  padding-inline: 9px;
+  color: var(--muted);
+}
+.rail #session-command kbd {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.create-button {
+  justify-content: flex-start;
+  gap: 6px;
+  padding-inline: 9px;
+  border-color: var(--line);
+  background: transparent;
+  color: var(--ink);
+  font-weight: 600;
+}
+.create-button > span { color: var(--muted); font-size: 14px; }
+.create-button:hover:not(:disabled) { border-color: var(--line-strong); background: #ffffff08; }
+.session-entry > :is(.session-rename, .session-archive) { opacity: .35; }
+.session-entry:hover > :is(.session-rename, .session-archive),
+.session-entry:focus-within > :is(.session-rename, .session-archive) { opacity: 1; }
+@media (max-width: 768px) {
+  .session-entry > :is(.session-rename, .session-archive) { opacity: .5; }
 }
