@@ -156,3 +156,55 @@ test('cancels an in-flight request and makes no follow-up calls', async () => {
   assert.equal(result.action, 'clarify');
   assert.equal(calls, 1);
 });
+
+test('asks the configured local Qwen4 for a concise title using only the supplied hint', async () => {
+  const hint = '核对终端启动时注入的提示词';
+  const router = createRouter({
+    environment: { ...localEnvironment, SUPERA_ROUTE_MODEL: 'qwen4-local' },
+    fetchImpl: async (url, options) => {
+      assert.equal(url, 'http://127.0.0.1:8000/v1/chat/completions');
+      assert.equal(options.redirect, 'error');
+      const body = JSON.parse(options.body);
+      assert.equal(body.model, 'qwen4-local');
+      assert.equal(body.reasoning_effort, 'off');
+      assert.match(body.messages[0].content, /会话生成标题/);
+      assert.deepEqual(JSON.parse(body.messages[1].content), { context: hint });
+      return completion({ title: ' 提示词注入排查 ' });
+    },
+  });
+  assert.equal(router.canGenerateTitle, true);
+  assert.equal(await router.generateTitle(hint), '提示词注入排查');
+});
+
+test('never sends title hints to an unconfigured or non-loopback endpoint', async () => {
+  for (const baseUrl of [undefined, 'https://router.example.test/v1', 'https://localhost.example.test/v1']) {
+    let calls = 0;
+    const router = createRouter({
+      environment: { SUPERA_ROUTE_BASE_URL: baseUrl },
+      fetchImpl: async () => { calls++; return completion({ title: '提示词排查' }); },
+    });
+    assert.equal(router.canGenerateTitle, false);
+    assert.equal(await router.generateTitle('排查提示词来源'), null);
+    assert.equal(calls, 0);
+  }
+});
+
+test('skips blank, oversized, or cancelled hints and rejects invalid model titles', async () => {
+  let response = completion({ title: null });
+  let calls = 0;
+  const router = createRouter({ environment: localEnvironment, fetchImpl: async () => { calls++; return response; } });
+  assert.equal(await router.generateTitle('   '), null);
+  assert.equal(await router.generateTitle('字'.repeat(361)), null);
+  assert.equal(await router.generateTitle('排查提示词来源', { signal: AbortSignal.abort() }), null);
+  assert.equal(calls, 0);
+
+  for (const invalid of [
+    { title: null }, { title: '新会话' }, { title: 'https://example.test' }, { title: '两\n行' },
+    { title: '字'.repeat(29) }, { title: '标题', extra: 'unexpected' },
+  ]) {
+    response = completion(invalid);
+    assert.equal(await router.generateTitle('排查提示词来源'), null);
+  }
+  response = new Response('provider error', { status: 429 });
+  assert.equal(await router.generateTitle('排查提示词来源'), null);
+});
