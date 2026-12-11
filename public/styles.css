@@ -74,14 +74,12 @@ code, kbd { font-family: var(--mono); }
   border-right: 1px solid var(--line);
   background: var(--rail);
 }
-.rail-heading, .rail-caption, .rail-controls { display: flex; align-items: center; }
+.rail-heading, .rail-caption { display: flex; align-items: center; }
 .rail-heading { justify-content: space-between; min-height: 26px; padding: 0 3px 0 8px; }
 .rail-caption { gap: 7px; }
-.rail-controls { gap: 2px; }
-#toggle-archives[aria-pressed="true"] { background: var(--lime-dim); color: var(--lime); }
 .rail h2 { margin: 0; color: var(--muted); font-size: 12px; font-weight: 650; }
 .session-count { color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
-.rail-footer { margin-top: auto; padding: 10px 7px 2px; border-top: 1px solid var(--line); }
+.rail-footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: auto; padding: 7px 5px 0; border-top: 1px solid var(--line); }
 .button {
   display: inline-flex;
   align-items: center;
@@ -98,6 +96,8 @@ code, kbd { font-family: var(--mono); }
 .button.subtle { border-color: var(--line); color: var(--muted); }
 .button.subtle:hover:not(:disabled) { border-color: var(--line-strong); color: var(--ink); background: var(--panel); }
 .button.icon-button { width: 26px; height: 26px; padding: 0; border-color: transparent; font-size: 16px; }
+.button.settings-button { gap: 5px; padding: 4px 6px; color: var(--muted); font-size: 12px; }
+.button.settings-button:hover { color: var(--ink); background: var(--panel); }
 .create-button {
   justify-content: flex-start;
   width: 100%;
@@ -589,6 +589,9 @@ code, kbd { font-family: var(--mono); }
 .dialog-header { display: flex; align-items: center; gap: 11px; margin-bottom: 18px; }
 .dialog-header h2 { margin: 0 0 2px; font-size: 18px; }
 .dialog-header p { margin: 0; font-size: 12px; color: var(--muted); }
+.settings-dialog { width: min(345px, calc(100vw - 26px)); }
+.settings-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.settings-option input { width: 16px; height: 16px; margin: 0; accent-color: var(--lime); cursor: pointer; }
 .archive-session-title { margin: 0 0 5px; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
 .archive-description { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .dialog-fields { display: grid; gap: 6px; }
@@ -738,8 +741,8 @@ code, kbd { font-family: var(--mono); }
   .workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .rail {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-areas: "brand heading create" "sessions sessions sessions" "error error error";
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    grid-template-areas: "brand heading create settings" "sessions sessions sessions sessions" "error error error error";
     align-items: center;
     gap: 4px 6px;
     padding: 8px 9px 3px;
@@ -749,7 +752,9 @@ code, kbd { font-family: var(--mono); }
   .sidebar-brand { grid-area: brand; padding: 0; }
   .brand strong { font-size: 16px; }
   .rail-heading { grid-area: heading; padding: 0; }
-  .rail-heading .rail-caption, .rail-footer { display: none; }
+  .rail-heading .rail-caption, .rail-footer .engine, .settings-button span { display: none; }
+  .rail-footer { grid-area: settings; margin: 0; padding: 0; border: 0; }
+  .button.settings-button { width: 28px; height: 28px; padding: 0; }
   .create-button { grid-area: create; width: auto; padding-block: 5px; }
   .session-list {
     grid-area: sessions;

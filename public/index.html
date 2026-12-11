@@ -26,15 +26,16 @@
           <h2>会话</h2>
           <span id="session-count" class="session-count" hidden></span>
         </div>
-        <div class="rail-controls">
-          <button id="toggle-archives" class="button subtle icon-button" type="button" aria-label="显示已归档" aria-pressed="false" aria-controls="session-list" title="显示已归档" hidden></button>
-          <button id="refresh" class="button subtle icon-button" type="button" aria-label="刷新会话" title="刷新会话">↻</button>
-        </div>
+        <button id="refresh" class="button subtle icon-button" type="button" aria-label="刷新会话" title="刷新会话">↻</button>
       </div>
       <button id="new-session" type="button" class="button create-button" disabled><span aria-hidden="true">+</span> 新建会话</button>
       <nav id="session-list" class="session-list" aria-label="会话列表"><p class="rail-message">读取会话中…</p></nav>
       <p id="list-error" class="rail-error" role="status" hidden></p>
       <footer class="rail-footer">
+        <button id="open-settings" class="button settings-button" type="button" aria-label="设置" aria-haspopup="dialog" aria-controls="settings-dialog" title="设置">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.7 2.5 2 .9 2.3-1.2 2 3.5-1.9 1.8v2.3l1.9 1.8-2 3.5-2.3-1.2-2 .9L14 21h-4l-.7-2.5-2-.9-2.3 1.2-2-3.5 1.9-1.8v-2.3L3 8.7l2-3.5 2.3 1.2 2-.9z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>设置</span>
+        </button>
         <div class="engine" title="终端引擎"><span class="engine-indicator" aria-hidden="true"></span>herdr-core</div>
       </footer>
     </aside>
@@ -151,6 +152,13 @@
   <template id="restore-icon">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a7 7 0 1 1 2 5M5 6v6h6"/></svg>
   </template>
+  <dialog id="settings-dialog" class="session-dialog settings-dialog" aria-labelledby="settings-heading">
+    <form method="dialog">
+      <div class="dialog-header"><h2 id="settings-heading">设置</h2></div>
+      <label class="settings-option"><span>显示已归档会话</span><input id="toggle-archives" type="checkbox" aria-controls="session-list" autofocus></label>
+      <div class="dialog-actions"><button id="settings-close" class="button primary" type="submit">完成</button></div>
+    </form>
+  </dialog>
   <dialog id="archive-dialog" class="session-dialog" aria-labelledby="archive-heading" aria-describedby="archive-session-title archive-description">
     <form id="archive-form">
       <div class="dialog-header"><h2 id="archive-heading">归档会话</h2></div>
