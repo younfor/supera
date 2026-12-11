@@ -5,6 +5,7 @@ const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const TITLE_TURN_LIMIT = 3;
 const TITLE_ITEM_LIMIT = 24;
 const TITLE_CLUE_LIMIT = 160;
+const MAX_LIMITED_CHAT_HISTORIES = 128;
 const TITLE_SMALL_TALK = /^(?:好(?:的|吧|啊)?|可以|嗯+|行|继续|收到|谢谢|你好(?:呀|啊)?|您好|嗨|在吗|打个招呼|ok(?:ay)?|yes|thanks|thank you|continue|hi|hello)[\s。！!？?.,，~～]*$/iu;
 
 export function chatSocket(runtime, labels) {
@@ -48,18 +49,22 @@ function displayMessages(turns) {
     }
     if (item.type === 'userMessage' && Array.isArray(item.content)) {
       const text = item.content.filter(part => part.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\n');
-      return text ? [{ id: item.id, role: 'user', text }] : [];
+      if (text) return [{ id: item.id, role: 'user', text }];
+      const imageCount = item.content.filter(part => part.type === 'image' || part.type === 'localImage').length;
+      return imageCount ? [{ id: item.id, role: 'user', text: `[图片 ×${imageCount}]` }] : [];
     }
     return [];
   }));
 }
 
+async function recentHistory(rpc, threadId, limit) {
+  const result = await rpc.request('thread/turns/list', { threadId, limit, itemsView: 'full', sortDirection: 'desc' });
+  return displayMessages((result.data || []).slice().reverse());
+}
+
 async function history(rpc, thread) {
   try {
-    const result = await rpc.request('thread/turns/list', {
-      threadId: thread.id, limit: 24, itemsView: 'full', sortDirection: 'desc',
-    });
-    return displayMessages((result.data || []).slice().reverse());
+    return await recentHistory(rpc, thread.id, 24);
   } catch (error) {
     if (error.reason === 'unmaterialized') return [];
     if (error.code !== -32601 && error.code !== -32602) throw error;
@@ -101,8 +106,9 @@ function titleClues(entries, turnId, limit = TITLE_ITEM_LIMIT) {
 
 export function createChat({ open = openCodex } = {}) {
   const mutating = new Set();
-  async function submit(socket, threadId, text) {
-    if ((threadId !== null && !uuid.test(threadId || '')) || typeof text !== 'string' || !text.trim() || text.length > 60_000) {
+  const limitedHistories = new Map();
+  async function submit(socket, threadId, text, images = []) {
+    if ((threadId !== null && !uuid.test(threadId || '')) || typeof text !== 'string' || text.length > 60_000 || (!text.trim() && images.length === 0)) {
       throw Object.assign(new Error('聊天内容或会话标识无效。'), { status: 400 });
     }
     if (!socket || mutating.has(socket)) {
@@ -110,14 +116,26 @@ export function createChat({ open = openCodex } = {}) {
     }
     mutating.add(socket);
     let rpc;
+    let turnRequestStarted = false;
     try {
       rpc = await open(socket);
       const { thread, view } = await identifyThread(rpc);
       if (!thread || (threadId !== null && thread.id !== threadId) || view.status !== 'ready') {
-        throw Object.assign(new Error(view.message || 'Codex 已切换会话，请检查当前会话再发送。'), { status: 409 });
+        const error = Object.assign(new Error(view.message || 'Codex 已切换会话，请检查当前会话再发送。'), { status: 409 });
+        if (images.length && view.status === 'starting') error.starting = true;
+        throw error;
       }
-      await rpc.request('turn/start', { threadId: thread.id, input: [{ type: 'text', text }] });
+      const input = text.trim() ? [{ type: 'text', text }] : [];
+      for (const { type, data } of images) input.push({ type: 'image', url: `data:${type};base64,${data}` });
+      turnRequestStarted = true;
+      await rpc.request('turn/start', { threadId: thread.id, input });
       return { accepted: true };
+    } catch (error) {
+      if (images.length) {
+        if (turnRequestStarted) error.turnRequestStarted = true;
+        else if (!rpc && error.code === 'CODEX_SOCKET_UNAVAILABLE') error.starting = true;
+      }
+      throw error;
     } finally {
       try { rpc?.close(); } finally { mutating.delete(socket); }
     }
@@ -268,12 +286,37 @@ export function createChat({ open = openCodex } = {}) {
       try {
         const { thread, view } = await identifyThread(rpc);
         if (!thread) return view;
-        return { ...view, threadId: thread.id, messages: await history(rpc, thread) };
+        const snapshot = { ...view, threadId: thread.id };
+        if (limitedHistories.get(socket) !== thread.id) {
+          limitedHistories.delete(socket);
+          try {
+            return { ...snapshot, messages: await history(rpc, thread) };
+          } catch (error) {
+            if (error.code !== 'CODEX_RPC_OVERSIZE') throw error;
+          }
+          if (limitedHistories.size >= MAX_LIMITED_CHAT_HISTORIES) {
+            limitedHistories.delete(limitedHistories.keys().next().value);
+          }
+          limitedHistories.set(socket, thread.id);
+          // The receive limit closes the old socket. Fetch only the latest turn on a new connection.
+          rpc.close();
+          rpc = undefined;
+          rpc = await open(socket);
+        }
+        let messages = [];
+        let hint = '聊天中仅显示最近一轮，可在终端查看完整记录。';
+        try {
+          messages = await recentHistory(rpc, thread.id, 1);
+        } catch (error) {
+          if (error.reason !== 'unmaterialized' && !['CODEX_RPC_OVERSIZE', -32601, -32602].includes(error.code)) throw error;
+          hint = '请在终端查看聊天记录。';
+        }
+        return { ...snapshot, messages, message: [view.message, hint].filter(Boolean).join(' ') };
       } finally {
-        rpc.close();
+        rpc?.close();
       }
     },
     send: (socket, threadId, text) => submit(socket, threadId ?? '', text),
-    sendCurrent: (socket, text) => submit(socket, null, text),
+    sendCurrent: (socket, text, images = []) => submit(socket, null, text, images),
   };
 }

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { access, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -26,6 +26,10 @@ const archiveHomeLabel = 'supera.archiveCodexHome';
 const nativeArchive = /^(codex|pending):([\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i;
 const ROUTE_RECAP_TIMEOUT_MS = 650;
 const MAX_ROUTE_RECAPS = 4;
+const IMAGE_DISPATCH_LIMIT = 14 * 1024 * 1024;
+const NATIVE_IMAGE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const NATIVE_IMAGE_STORAGE_LIMIT = 128 * 1024 * 1024;
+const IMAGE_EXTENSION = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp']]);
 const thisUser = process.getuid();
 const execute = promisify(execFile);
 const assets = new Map([
@@ -50,6 +54,47 @@ async function privateDirectory(path) {
   if (!info.isDirectory() || info.uid !== thisUser || (info.mode & 0o077) !== 0) {
     throw new Error('SuperA 的状态目录必须由当前用户独占。请检查 ' + path);
   }
+}
+
+function createNativeImageFiles(runtime) {
+  const directory = join(runtime, 'clipboard-images');
+  let previousWrite = Promise.resolve();
+  return images => {
+    const write = previousWrite.then(async () => {
+      await privateDirectory(directory);
+      const expiresBefore = Date.now() - NATIVE_IMAGE_RETENTION_MS;
+      let used = 0;
+      for (const name of await readdir(directory)) {
+        if (!/^[0-9a-f-]{36}\.(?:png|jpg|webp)$/.test(name)) continue;
+        const path = join(directory, name);
+        const info = await lstat(path).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+          return null;
+        });
+        if (!info?.isFile() || info.uid !== thisUser) continue;
+        if (info.mtimeMs < expiresBefore) await rm(path, { force: true });
+        else used += info.size;
+      }
+      if (used + images.reduce((sum, image) => sum + Buffer.byteLength(image.data, 'base64'), 0) > NATIVE_IMAGE_STORAGE_LIMIT) {
+        throw new RequestError(507, '本地图片缓存已满。原文和图片已保留。');
+      }
+      const files = [];
+      try {
+        for (const image of images) {
+          const path = join(directory, randomUUID() + '.' + IMAGE_EXTENSION.get(image.type));
+          const file = await open(path, 'wx', 0o600);
+          files.push(path);
+          try { await file.writeFile(image.data, 'base64'); } finally { await file.close(); }
+        }
+        return files;
+      } catch (error) {
+        await Promise.allSettled(files.map(path => rm(path, { force: true })));
+        throw error;
+      }
+    });
+    previousWrite = write.catch(() => {});
+    return write;
+  };
 }
 
 export async function coreEnvironment(home, environment = process.env) {
@@ -426,6 +471,7 @@ export async function createSuperA({
   const codexChat = await supportsCodexChat(harnesses.find(choice => choice.id === 'codex').executable);
   const nativeSubmitting = new Set();
   const archiving = new Set();
+  const stageImages = createNativeImageFiles(env.XDG_RUNTIME_DIR);
 
   const newClient = () => new HerdrClient({ executable: hc, env, cwd: localCwd });
   async function withCore(run) {
@@ -561,6 +607,13 @@ export async function createSuperA({
     }
   }
 
+  async function prepareImageDraft(session, text, images) {
+    if (session.harness !== 'claude' && session.harness !== 'pi') return {};
+    const paths = await stageImages(images);
+    const references = session.harness === 'claude' ? paths.map(path => '@' + path) : paths;
+    return { nativeInput: [text, ...references].filter(Boolean).join(' ') };
+  }
+
   const routing = createRouteControl({
     router,
     harnesses,
@@ -582,23 +635,39 @@ export async function createSuperA({
       });
     },
     launch,
-    async deliver(session, text) {
+    prepareDraft: prepareImageDraft,
+    async deliver(session, text, images = [], { created = false } = {}) {
       const terminal = await query('terminal.get', { terminal: session.id });
       if (!owned(terminal) || terminal.state === 'finished') throw new RequestError(409, '目标会话已经结束，请重新归线。');
       if (archiveState(terminal) || archiving.has(session.id)) throw new RequestError(409, '目标会话已归档或正在归档，请重新归线。');
       const socket = session.chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
-      if (!socket) return deliverNative(terminal, text, query, nativeSubmitting);
+      if (!socket) {
+        if (!images.length) return deliverNative(terminal, text, query, nativeSubmitting);
+        const draft = await prepareImageDraft(session, text, images);
+        if (session.harness !== 'claude') {
+          return { delivery: 'draft', message: draft.nativeInput ? '图片已准备，可填入终端提交。' : '图片已保留，请在原生终端粘贴。', ...draft };
+        }
+        const result = await deliverNative(terminal, draft.nativeInput, query, nativeSubmitting);
+        return result.delivery === 'draft' ? { ...result, ...draft } : result;
+      }
       if (terminal.status?.state === 'blocked') {
         return { delivery: 'draft', message: '目标终端在等待确认。原文已保留。' };
       }
-      try {
-        await chat.sendCurrent(socket, text);
-        return { delivery: 'sent' };
-      } catch (error) {
-        if (error.status === 409 || error.code === 'CODEX_SOCKET_UNAVAILABLE') {
-          return { delivery: 'draft', message: error.status === 409 ? error.message : '目标 Codex 尚未启动完成，原文已保留。' };
+      const startupDeadline = Date.now() + 5000;
+      for (;;) {
+        try {
+          await chat.sendCurrent(socket, text, images);
+          return { delivery: 'sent' };
+        } catch (error) {
+          if (!error.turnRequestStarted && created && error.starting && Date.now() < startupDeadline) {
+            await delay(200);
+            continue;
+          }
+          if (!error.turnRequestStarted && (error.status === 409 || error.code === 'CODEX_SOCKET_UNAVAILABLE')) {
+            return { delivery: 'draft', message: error.status === 409 ? error.message : '目标 Codex 尚未启动完成，原文已保留。' };
+          }
+          throw new RequestError(502, 'Codex 未确认投递结果。请检查目标会话，原文已保留。');
         }
-        throw new RequestError(502, 'Codex 未确认投递结果。请检查目标会话，原文已保留。');
       }
     },
     async remember(terminal, summary) {
@@ -687,7 +756,7 @@ export async function createSuperA({
     }
     if (request.method === 'POST' && (pathname === '/api/route/plan' || pathname === '/api/route/dispatch')) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
-      const body = await readJson(request, pathname === '/api/route/plan' ? 256 * 1024 : 8192);
+      const body = await readJson(request, pathname === '/api/route/plan' ? 256 * 1024 : IMAGE_DISPATCH_LIMIT);
       const result = pathname === '/api/route/plan' ? await routing.plan(body) : await routing.dispatch(body);
       sendJson(response, 200, result);
       return;
