@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "SuperA",
+  "short_name": "SuperA",
+  "description": "一个输入框，省心归线，原生照旧。",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#101115",
+  "theme_color": "#101115",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

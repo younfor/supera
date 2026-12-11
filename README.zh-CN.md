@@ -48,6 +48,19 @@ npm start
 
 底部输入框在两个视图都可用，按回车会智能归线。切换会话后会聚焦这个全局输入框。终端附着后，点击终端可直接输入、粘贴和操作审批，滚轮也可直接使用。
 
+## 手机端
+
+没有单独的移动版：同一台机器上用手机打开 `http://<机器地址>:4317` 即可，768px 以下自动切换布局。
+
+- 会话列表变成抽屉：点左上角按钮，或从屏幕左缘右滑打开；左滑或点遮罩关闭。抽屉顶部是会话搜索。
+- 输入框固定在底部、避开手势条；键盘弹出时用 `visualViewport` 收缩终端高度，不会把输入区顶出屏幕。
+- 终端有独立查找栏（xterm.js search addon），支持上一条 / 下一条。
+- `↵` 发送、`⇧↵` 换行、`↑` 取回上一条消息；图片按钮直接调系统相册。
+- 三套主题（Herdr 黄 / 纯黑 / 浅绿）都会同步状态栏配色。
+- 在 Safari 或 Chrome 里「分享 → 添加到主屏幕」即可全屏运行，manifest 与图标由 SuperA 自己提供，不需要 Service Worker。
+
+效果图见 [README.md](README.md#mobile) 的 Mobile 一节。
+
 ## 引擎行为
 
 - 启动传入原生 harness 的可执行文件路径。按键字节通过 [herdr-core 附着流](https://github.com/herdrdev/herdr-core/blob/v0.1.23/schema/README.md#attach-streams) 直达终端。

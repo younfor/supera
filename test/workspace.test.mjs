@@ -1,0 +1,163 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  compactWorkspaceQuery, visualFrame, drawerAction, atChatEnd, sessionTransitions,
+  matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines,
+} from '../public/workspace.mjs';
+
+test('compact query targets phones and landscape phones', () => {
+  assert.match(compactWorkspaceQuery, /max-width:\s*768px/u);
+  assert.match(compactWorkspaceQuery, /max-height:\s*500px/u);
+  assert.match(compactWorkspaceQuery, /pointer:\s*coarse/u);
+});
+
+test('visualFrame follows the keyboard only in compact mode', () => {
+  assert.deepEqual(visualFrame({ height: 500.4, offsetTop: 12.6 }, true), { height: 500, top: 13 });
+  assert.equal(visualFrame({ height: 800, offsetTop: 0 }, false), null);
+  assert.equal(visualFrame({ height: 800, offsetTop: 0, scale: 1.4 }, true), null);
+  assert.equal(visualFrame({ height: 0 }, true), null);
+  assert.equal(visualFrame(null, true), null);
+  assert.deepEqual(visualFrame({ height: 400, offsetTop: -5 }, true), { height: 400, top: 0 });
+});
+
+test('drawerAction needs a deliberate horizontal swipe', () => {
+  assert.equal(drawerAction(false, 60, 4), 'open');
+  assert.equal(drawerAction(true, -60, 4), 'close');
+  assert.equal(drawerAction(false, -60, 4), null);
+  assert.equal(drawerAction(true, 60, 4), null);
+  assert.equal(drawerAction(false, 30, 0), null);
+  assert.equal(drawerAction(false, 60, 50), null);
+});
+
+test('atChatEnd tolerates the last line', () => {
+  assert.equal(atChatEnd({ scrollHeight: 1000, scrollTop: 600, clientHeight: 400 }), true);
+  assert.equal(atChatEnd({ scrollHeight: 1000, scrollTop: 560, clientHeight: 400 }), true);
+  assert.equal(atChatEnd({ scrollHeight: 1000, scrollTop: 400, clientHeight: 400 }), false);
+});
+
+test('sessionTransitions reports running sessions that finish or start waiting', () => {
+  const previous = new Map([['a', 'working'], ['b', 'running'], ['c', 'idle'], ['d', 'live']]);
+  const next = [
+    { id: 'a', state: 'done', title: 'A' },
+    { id: 'b', state: 'blocked', title: 'B' },
+    { id: 'c', state: 'done', title: 'C' },
+    { id: 'd', state: 'running', title: 'D' },
+  ];
+  const transitions = sessionTransitions(previous, next);
+  assert.deepEqual(transitions.map(item => [item.session.id, item.kind]), [['a', 'done'], ['b', 'waiting']]);
+});
+
+test('sessionTransitions is quiet on first load and for archived sessions', () => {
+  assert.deepEqual(sessionTransitions(null, [{ id: 'a', state: 'done' }]), []);
+  const previous = new Map([['a', 'working']]);
+  assert.deepEqual(sessionTransitions(previous, [{ id: 'a', state: 'done', archived: true }]), []);
+});
+
+test('matchingSessions ranks title hits above project and content hits', () => {
+  const sessions = [
+    { id: 'content', title: '日常', category: '其它', cwd: '/tmp' },
+    { id: 'project', title: '日常', category: 'Nera', cwd: '/tmp' },
+    { id: 'title', title: 'Nera 发布', category: '其它', cwd: '/tmp' },
+  ];
+  const content = session => (session.id === 'content' ? '上次说到 nera 发布' : '');
+  assert.deepEqual(matchingSessions(sessions, 'nera', [], content).map(item => item.id), ['title', 'project', 'content']);
+});
+
+test('matchingSessions requires every word and normalizes case and width', () => {
+  const sessions = [
+    { id: 'a', title: 'ＮＥＲＡ 发布预检', category: '发布' },
+    { id: 'b', title: 'Nera 发布', category: '其他' },
+  ];
+  assert.deepEqual(matchingSessions(sessions, 'nera 预检').map(item => item.id), ['a']);
+  assert.deepEqual(matchingSessions(sessions, '').map(item => item.id), ['a', 'b']);
+  assert.deepEqual(matchingSessions(sessions, '不存在'), []);
+});
+
+test('matchingSessions keeps recency order for equal scores', () => {
+  const sessions = [{ id: 'a', title: '同' }, { id: 'b', title: '同' }, { id: 'c', title: '同' }];
+  assert.deepEqual(matchingSessions(sessions, '同', ['c', 'a']).map(item => item.id), ['c', 'a', 'b']);
+});
+
+test('rememberInput only records confirmed deliveries', () => {
+  const history = new Map();
+  rememberInput(history, 's1', '  hello  ', { delivery: 'sent' });
+  assert.deepEqual(history.get('s1'), ['hello']);
+  rememberInput(history, 's1', 'queued', { delivery: 'sent', queued: true });
+  rememberInput(history, 's1', 'draft', { delivery: 'draft' });
+  rememberInput(history, 's1', '   ', { delivery: 'sent' });
+  rememberInput(history, '', 'orphan', { delivery: 'sent' });
+  assert.deepEqual(history.get('s1'), ['hello']);
+  assert.equal(history.has(''), false);
+});
+
+test('rememberInput deduplicates and caps history', () => {
+  const history = new Map();
+  rememberInput(history, 's', 'same', { delivery: 'sent' });
+  rememberInput(history, 's', 'same', { delivery: 'sent' });
+  assert.deepEqual(history.get('s'), ['same']);
+  for (let index = 0; index < 40; index += 1) rememberInput(history, 's', 'm' + index, { delivery: 'sent' });
+  assert.equal(history.get('s').length, 30);
+  assert.equal(history.get('s')[0], 'm39');
+});
+
+test('stepInputHistory walks back, then restores the draft', () => {
+  const entries = ['newest', 'older'];
+  const first = stepInputHistory(null, entries, 'ArrowUp', 'draft');
+  assert.deepEqual(first, { cursor: { index: 0, draft: 'draft' }, text: 'newest' });
+  const second = stepInputHistory(first.cursor, entries, 'ArrowUp', 'ignored');
+  assert.deepEqual(second, { cursor: { index: 1, draft: 'draft' }, text: 'older' });
+  const third = stepInputHistory(second.cursor, entries, 'ArrowUp', 'ignored');
+  assert.deepEqual(third, { cursor: { index: 1, draft: 'draft' }, text: 'older' });
+  const back = stepInputHistory(third.cursor, entries, 'ArrowDown', 'ignored');
+  assert.deepEqual(back, { cursor: { index: 0, draft: 'draft' }, text: 'newest' });
+  const draft = stepInputHistory(back.cursor, entries, 'ArrowDown', 'ignored');
+  assert.deepEqual(draft, { cursor: null, text: 'draft' });
+  assert.deepEqual(stepInputHistory(draft.cursor, entries, 'ArrowUp', 'draft'), first);
+});
+
+test('stepInputHistory ignores other keys and empty history', () => {
+  assert.equal(stepInputHistory(null, ['a'], 'Enter', 'draft'), null);
+  assert.equal(stepInputHistory(null, [], 'ArrowUp', 'draft'), null);
+  assert.equal(stepInputHistory(null, ['a'], 'ArrowDown', 'draft'), null);
+});
+
+test('chatBlocks separates fenced code from text', () => {
+  const blocks = chatBlocks('先说一句\n\n```js\nconst a = 1;\n```\n收尾');
+  assert.deepEqual(blocks.map(block => block.kind), ['text', 'code', 'text']);
+  assert.equal(blocks[0].text, '先说一句\n');
+  assert.equal(blocks[1].text, 'const a = 1;');
+  assert.equal(blocks[2].text, '收尾');
+});
+
+test('chatBlocks keeps an unterminated fence as code', () => {
+  const blocks = chatBlocks('说明\n```\n未结束');
+  assert.deepEqual(blocks.map(block => block.kind), ['text', 'code']);
+  assert.equal(blocks[1].text, '未结束');
+});
+
+test('chatBlocks normalizes CRLF and empty input', () => {
+  assert.deepEqual(chatBlocks('a\r\nb').map(block => block.text), ['a\nb']);
+  assert.deepEqual(chatBlocks(''), []);
+});
+
+test('chatInlines marks code, links and bare URLs, and never accepts raw HTML', () => {
+  const tokens = chatInlines('跑 `npm test` 然后看 https://example.com/a 和 [文档](https://example.com/b)');
+  assert.deepEqual(tokens.map(token => token.kind), ['text', 'code', 'text', 'link', 'text', 'link']);
+  assert.equal(tokens[1].text, 'npm test');
+  assert.equal(tokens[3].href, 'https://example.com/a');
+  assert.equal(tokens[5].text, '文档');
+  const html = chatInlines('<img src=x onerror=alert(1)>');
+  assert.deepEqual(html, [{ kind: 'text', text: '<img src=x onerror=alert(1)>' }]);
+});
+
+test('chatInlines refuses non-http and credentialed links', () => {
+  const tokens = chatInlines('[坏](javascript:alert(1)) [也坏](https://user:pw@example.com/)');
+  assert.deepEqual(tokens.map(token => token.kind), ['text', 'text', 'text']);
+  assert.equal(tokens.map(token => token.text).join(''), '[坏](javascript:alert(1)) [也坏](https://user:pw@example.com/)');
+});
+
+test('chatInlines trims trailing punctuation from bare URLs', () => {
+  const tokens = chatInlines('见 https://example.com/x。');
+  assert.equal(tokens[1].href, 'https://example.com/x');
+  assert.equal(tokens[2].text, '。');
+});

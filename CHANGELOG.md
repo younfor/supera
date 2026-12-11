@@ -4,6 +4,27 @@ All notable changes to SuperA are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- Mobile workspace below 768px: swipeable session drawer with backdrop, drawer search, and a mobile top bar that carries the active session title and a waiting badge.
+- Command palette (`⌘K` / `Ctrl K`) to search sessions by title, project or recently read chat content.
+- Terminal find bar backed by `@xterm/addon-search`, with next/previous and a match counter.
+- Photo-library image input next to the send button (`<input type="file" accept="image/*">`), in addition to paste.
+- Input history per session: `↑` recalls the last delivered message, `↓` and `Esc` return to the draft.
+- Chat messages render code fences, inline code and links instead of one flat text block, plus a "back to latest" button when you scroll up.
+- Optional notifications when a session finishes or starts waiting, with a settings toggle.
+- Web app manifest, 180/192/512 icons, `theme-color` per theme, and `viewport-fit=cover` for home-screen installs.
+
+### Changed
+
+- The composer, session header and tabs collapse to one compact row each on phones, freeing vertical space for the terminal.
+- Terminal font drops to 12px in the compact layout and refits on rotation.
+- Empty state copy now describes routing instead of asking you to pick a tool first.
+
+### Fixed
+
+- Bare URLs in chat no longer swallow trailing full-width punctuation.
+
 ## [0.1.0] - 2026-12-11
 
 First standalone release. SuperA was developed as a directory inside a personal wiki and is published here with its full history.
