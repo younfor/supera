@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="dark light">
   <meta name="description" content="SuperA 原生终端工作区">
   <title>SuperA · 终端工作区</title>
   <link rel="icon" type="image/png" href="/supera-mark.png">
@@ -212,6 +212,26 @@
   <dialog id="settings-dialog" class="session-dialog settings-dialog" aria-labelledby="settings-heading">
     <form method="dialog">
       <div class="dialog-header"><h2 id="settings-heading">设置</h2></div>
+      <fieldset class="theme-settings">
+        <legend>外观</legend>
+        <div class="theme-options">
+          <label class="theme-option">
+            <input class="sr-only" type="radio" name="appearance-theme" value="herdr-yellow">
+            <span class="theme-swatch" data-preview="herdr-yellow" aria-hidden="true"></span>
+            <span>Herdr 黄</span>
+          </label>
+          <label class="theme-option">
+            <input class="sr-only" type="radio" name="appearance-theme" value="black" checked>
+            <span class="theme-swatch" data-preview="black" aria-hidden="true"></span>
+            <span>纯黑</span>
+          </label>
+          <label class="theme-option">
+            <input class="sr-only" type="radio" name="appearance-theme" value="mint">
+            <span class="theme-swatch" data-preview="mint" aria-hidden="true"></span>
+            <span>浅绿</span>
+          </label>
+        </div>
+      </fieldset>
       <label class="settings-option"><span>显示已归档会话</span><input id="toggle-archives" type="checkbox" aria-controls="session-list" autofocus></label>
       <div class="dialog-actions"><button id="settings-close" class="button primary" type="submit">完成</button></div>
     </form>
