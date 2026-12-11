@@ -8,6 +8,8 @@ const PROBE_INTERVAL_MS = 20_000;
 const MODEL_RETRY_MS = 180_000;
 const TITLE_RECHECK_MS = 30 * 60_000;
 const TITLE_CHECKED_AT = 'supera.titleCheckedAt';
+// Keep manual titles separate so an in-flight automatic write cannot overwrite them.
+export const MANUAL_TITLE = 'supera.manualTitle';
 const CATEGORY_EVIDENCE = 'supera.categoryEvidence';
 const PROJECT_EVIDENCE_PREFIX = 'project:';
 const MAX_PROBES_PER_OBSERVATION = 8;
@@ -86,6 +88,7 @@ export function createSessionTitles({ router, query, defaultTitle, owned, readTi
   function eligible(terminal) {
     if (!owned(terminal) || terminal.state !== 'live' || !AGENT_HARNESSES.has(terminal.labels?.['supera.harness'])) return false;
     const labels = terminal.labels;
+    if (labels[MANUAL_TITLE]) return false;
     return labels['supera.titleSource'] === 'default' || labels['supera.titleSource'] === 'generated' ||
       (labels['supera.titleSource'] === undefined && labels['supera.title'] === defaultTitle(terminal));
   }
@@ -228,10 +231,10 @@ export function createSessionTitles({ router, query, defaultTitle, owned, readTi
     const evidence = labels[CATEGORY_EVIDENCE];
     const canRefine = readProject && evidence && !evidence.startsWith(PROJECT_EVIDENCE_PREFIX);
     if (labels['supera.category'] && !canRefine) return '';
-    const title = compactHint(labels['supera.title'], 80);
+    const title = compactHint(labels[MANUAL_TITLE] || labels['supera.title'], 80);
     const task = compactHint(labels['supera.lastDelivered'], 220).split(' · ')
       .filter(part => !ACKNOWLEDGEMENT.test(part)).join(' · ');
-    const hasTitle = title && title !== defaultTitle(terminal) && labels['supera.titleSource'] !== 'default';
+    const hasTitle = title && (labels[MANUAL_TITLE] || (title !== defaultTitle(terminal) && labels['supera.titleSource'] !== 'default'));
     return [hasTitle ? title : '', task].filter(Boolean).join('\n');
   }
 
