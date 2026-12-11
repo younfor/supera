@@ -6,6 +6,8 @@ const TITLE_LEASE = 'supera-title-worker';
 const LEASE_MS = 20_000;
 const PROBE_INTERVAL_MS = 20_000;
 const MODEL_RETRY_MS = 180_000;
+const TITLE_RECHECK_MS = 30 * 60_000;
+const TITLE_CHECKED_AT = 'supera.titleCheckedAt';
 const MAX_PROBES_PER_OBSERVATION = 8;
 const MAX_CONTEXT = 360;
 const MAX_REASONING = 160;
@@ -73,7 +75,7 @@ function digest(context) {
   return createHash('sha256').update(context).digest('hex');
 }
 
-export function createSessionTitles({ router, query, defaultTitle, owned, readTitleClues }) {
+export function createSessionTitles({ router, query, defaultTitle, owned, readTitleClues, now = Date.now }) {
   const tried = new Map();
   let pending;
   let stopped = false;
@@ -85,13 +87,24 @@ export function createSessionTitles({ router, query, defaultTitle, owned, readTi
       (labels['supera.titleSource'] === undefined && labels['supera.title'] === defaultTitle(terminal));
   }
 
-  async function unchanged(terminal, key, signal, lease) {
+  function coolingDown(terminal) {
+    const labels = terminal.labels;
+    if (labels['supera.titleSource'] !== 'generated') return false;
+    const value = labels[TITLE_CHECKED_AT];
+    const timestamp = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
+    const checkedAt = Number.isSafeInteger(timestamp) ? timestamp : terminal.created_ms;
+    return Number.isFinite(checkedAt) && now() - checkedAt < TITLE_RECHECK_MS;
+  }
+
+  async function readUnchanged(terminal, key, signal, lease) {
     const current = await query('terminal.get', { terminal: terminal.address }, 2000);
     const labels = terminal.labels;
-    return eligible(current) && !signal.aborted && Date.now() < lease.until &&
+    const unchanged = eligible(current) && !signal.aborted && now() < lease.until &&
       current.labels['supera.title'] === labels['supera.title'] &&
       current.labels['supera.titleSource'] === labels['supera.titleSource'] &&
-      current.labels['supera.titleEvidence'] === labels['supera.titleEvidence'] && evidenceKey(current) === key;
+      current.labels['supera.titleEvidence'] === labels['supera.titleEvidence'] &&
+      current.labels[TITLE_CHECKED_AT] === labels[TITLE_CHECKED_AT] && evidenceKey(current) === key;
+    return unchanged ? current : null;
   }
 
   async function titleContext(terminal, signal) {
@@ -122,9 +135,9 @@ export function createSessionTitles({ router, query, defaultTitle, owned, readTi
 
   async function claim() {
     const doc = await query('doc.get', { name: TITLE_LEASE }, 2000);
-    const now = Date.now();
-    if (doc.value?.until > now) return null;
-    const until = now + LEASE_MS;
+    const claimedAt = now();
+    if (doc.value?.until > claimedAt) return null;
+    const until = claimedAt + LEASE_MS;
     try {
       const updated = await query('doc.set', { name: TITLE_LEASE, value: { until }, version: doc.version }, 2000);
       return { until, version: updated.version };
@@ -139,14 +152,22 @@ export function createSessionTitles({ router, query, defaultTitle, owned, readTi
     if (!lease) return;
     try {
       const id = terminal.address;
-      if (signal.aborted || !await unchanged(terminal, probe.key, signal, lease)) return;
-      const labels = terminal.labels;
-      const currentTitle = labels['supera.titleSource'] === 'generated' ? labels['supera.title'] : undefined;
+      let expected = await readUnchanged(terminal, probe.key, signal, lease);
+      if (!expected || coolingDown(expected)) return;
+      const labels = expected.labels;
+      const generated = labels['supera.titleSource'] === 'generated';
+      if (generated) {
+        const checkedAt = { [TITLE_CHECKED_AT]: String(now()) };
+        await query('terminal.label', { terminal: id, labels: checkedAt }, 2000);
+        expected = { ...expected, labels: { ...labels, ...checkedAt } };
+      }
+      if (signal.aborted || now() >= lease.until) return;
+      const currentTitle = generated ? labels['supera.title'] : undefined;
       const title = await router.generateTitle(context, { currentTitle, signal });
-      if (signal.aborted || Date.now() >= lease.until) return;
+      if (signal.aborted || now() >= lease.until) return;
       if (title !== null && (typeof title !== 'string' || !title)) {
         probe.failedEvidence = fingerprint;
-        probe.retryAfter = Date.now() + MODEL_RETRY_MS;
+        probe.retryAfter = now() + MODEL_RETRY_MS;
         return;
       }
       // Recaps and summaries can finish after the harness reports its turn
@@ -155,17 +176,18 @@ export function createSessionTitles({ router, query, defaultTitle, owned, readTi
         probe.until = 0;
         return;
       }
-      if (!await unchanged(terminal, probe.key, signal, lease)) return;
+      if (!await readUnchanged(expected, probe.key, signal, lease)) return;
       delete probe.failedEvidence;
       delete probe.retryAfter;
       const changes = { 'supera.titleEvidence': fingerprint };
       if (title && title !== labels['supera.title']) {
         changes['supera.title'] = title;
         changes['supera.titleSource'] = 'generated';
+        if (!generated) changes[TITLE_CHECKED_AT] = String(now());
       }
       await query('terminal.label', { terminal: id, labels: changes }, 2000);
     } finally {
-      if (Date.now() < lease.until) {
+      if (now() < lease.until) {
         await query('doc.set', { name: TITLE_LEASE, value: null, version: lease.version }, 2000).catch(() => {});
       }
     }
@@ -175,18 +197,19 @@ export function createSessionTitles({ router, query, defaultTitle, owned, readTi
     let attempts = 0;
     for (const terminal of candidates) {
       if (signal.aborted || attempts >= MAX_PROBES_PER_OBSERVATION) return;
+      if (coolingDown(terminal)) continue;
       const id = terminal.address;
       const key = evidenceKey(terminal);
       const last = tried.get(id);
-      if (last?.key === key && last.until > Date.now()) continue;
+      if (last?.key === key && last.until > now()) continue;
       attempts++;
-      const probe = { ...last, key, until: Date.now() + PROBE_INTERVAL_MS };
+      const probe = { ...last, key, until: now() + PROBE_INTERVAL_MS };
       tried.set(id, probe);
       const context = await titleContext(terminal, signal);
       if (!context || signal.aborted) continue;
       const fingerprint = digest(context);
       if (terminal.labels['supera.titleEvidence'] === fingerprint ||
-          (probe.failedEvidence === fingerprint && probe.retryAfter > Date.now())) continue;
+          (probe.failedEvidence === fingerprint && probe.retryAfter > now())) continue;
       await generate(terminal, context, fingerprint, probe, signal);
       return;
     }
