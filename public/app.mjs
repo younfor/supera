@@ -20,6 +20,12 @@ const encoder = new TextEncoder();
 const list = byId('session-list');
 const dialog = byId('session-dialog');
 const form = byId('session-form');
+const activeRename = byId('active-rename');
+const renameDialog = byId('rename-dialog');
+const renameTitle = byId('rename-title');
+const renameError = byId('rename-error');
+const renameCancel = byId('rename-cancel');
+const renameSave = byId('rename-save');
 const harnessPicker = byId('harness');
 const chooseDirectory = byId('choose-directory');
 const directoryDialog = byId('directory-dialog');
@@ -90,6 +96,8 @@ let pendingReads = 0;
 let listFingerprint = '';
 let revealedSession = '';
 let creating = false;
+let renameTarget = null;
+let savingTitle = false;
 let workingDirectory = '';
 let directoryView = null;
 let directoryRequest = null;
@@ -164,6 +172,7 @@ function renderToolOptions(harnesses) {
 function sessionRow(session) {
   const [state, tone] = stateLabel(session);
   const harness = toolLabel(session.harness);
+  const entry = element('div', 'session-entry');
   const button = element('button', 'session-row');
   button.type = 'button';
   button.title = session.title;
@@ -183,7 +192,15 @@ function sessionRow(session) {
     if (selected?.id !== session.id) openSession(session, button);
     else routeInput.focus({ preventScroll: true });
   });
-  return button;
+  const rename = element('button', 'session-rename');
+  rename.type = 'button';
+  rename.dataset.renameSessionId = session.id;
+  rename.title = '重命名会话';
+  rename.setAttribute('aria-label', '重命名：' + session.title);
+  rename.append(activeRename.firstElementChild.cloneNode(true));
+  rename.addEventListener('click', () => showRename(session, false));
+  entry.append(button, rename);
+  return entry;
 }
 
 function sessionFolderKey(session) {
@@ -243,13 +260,15 @@ function renderSessions(force = false) {
     if (folder) folders.push(renderSessionFolder(key, folder.label, folder.items, reveal && activeKey === key));
   }
   const focused = document.activeElement;
-  const focusedId = list.contains(focused) ? focused.dataset.sessionId : null;
+  const renameFocused = list.contains(focused) && focused.matches('[data-rename-session-id]');
+  const focusedId = list.contains(focused) ? focused.dataset.sessionId || focused.dataset.renameSessionId : null;
   const focusedFolder = list.contains(focused) && focused.matches('summary') ? focused.parentElement.dataset.folder : null;
   list.replaceChildren(...(folders.length ? folders : [element('p', 'rail-message', '还没有会话')]));
   if (focusedId) {
     const row = findSessionRow(focusedId);
     const folder = row?.closest('details');
-    (folder?.open ? row : folder?.querySelector('summary'))?.focus({ preventScroll: true });
+    const control = renameFocused ? row?.parentElement.querySelector('.session-rename') : row;
+    (folder?.open ? control : folder?.querySelector('summary'))?.focus({ preventScroll: true });
   } else if (focusedFolder) {
     folders.find(folder => folder.dataset.folder === focusedFolder)?.querySelector('summary').focus({ preventScroll: true });
   }
@@ -568,7 +587,7 @@ function attachTerminal(session) {
       syncTerminalInput(view);
       setConnection('attached');
       fitTerminal(view);
-      if (terminalControlled && mode === 'terminal' && !dialog.open &&
+      if (terminalControlled && mode === 'terminal' && !dialog.open && !renameDialog.open &&
           (document.activeElement === launchFocus || document.activeElement === terminalControl ||
             document.activeElement === document.body)) terminal.focus();
     } else if (message.type === 'status' && message.status === 'closed') {
@@ -1006,6 +1025,88 @@ directoryConfirm.addEventListener('click', () => {
 directoryDialog.addEventListener('close', () => {
   directoryRequest?.abort();
   directoryRequest = null;
+});
+
+function showRename(session, fromHeader) {
+  if (renameTarget) return;
+  renameTarget = { id: session.id, fromHeader };
+  renameTitle.value = session.title;
+  renameTitle.removeAttribute('aria-invalid');
+  renameError.hidden = true;
+  renameError.textContent = '';
+  renameDialog.showModal();
+  ++viewRevision;
+  renameTitle.select();
+}
+
+activeRename.addEventListener('click', () => {
+  if (selected) showRename(selected, true);
+});
+renameTitle.addEventListener('input', () => {
+  renameTitle.removeAttribute('aria-invalid');
+  renameError.hidden = true;
+  renameError.textContent = '';
+});
+renameCancel.addEventListener('click', () => renameDialog.close());
+renameDialog.addEventListener('cancel', event => {
+  if (savingTitle) event.preventDefault();
+});
+renameDialog.addEventListener('close', () => {
+  const target = renameTarget;
+  renameTarget = null;
+  if (!target) return;
+  const row = findSessionRow(target.id);
+  const folder = row?.closest('details');
+  const trigger = target.fromHeader
+    ? activeRename
+    : folder?.open ? row.parentElement.querySelector('.session-rename') : folder?.querySelector('summary');
+  (trigger ?? routeInput).focus({ preventScroll: true });
+});
+byId('rename-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (savingTitle || !renameTarget) return;
+  const id = renameTarget.id;
+  const title = renameTitle.value.trim();
+  if (!title || Array.from(title).length > 80) {
+    renameTitle.setAttribute('aria-invalid', 'true');
+    renameError.textContent = title ? '会话标题最多 80 个字符。' : '请输入会话标题。';
+    renameError.hidden = false;
+    renameTitle.focus();
+    return;
+  }
+  savingTitle = true;
+  renameTitle.readOnly = true;
+  renameCancel.disabled = true;
+  renameSave.disabled = true;
+  renameSave.textContent = '保存中…';
+  renameError.hidden = true;
+  renameError.textContent = '';
+  try {
+    const { session } = await request('/api/sessions/' + encodeURIComponent(id), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title }),
+    });
+    if (session?.id !== id || typeof session.title !== 'string') throw new Error('服务未确认标题更新。');
+    ++listRequest;
+    sessions = sessions.map(item => item.id === id ? { ...item, title: session.title } : item);
+    if (selected?.id === id) {
+      selected = { ...selected, title: session.title };
+      renderSessionHeader();
+    }
+    renderSessions();
+    renameDialog.close();
+  } catch (error) {
+    renameError.textContent = error.message;
+    renameError.hidden = false;
+    renameTitle.focus();
+  } finally {
+    savingTitle = false;
+    renameTitle.readOnly = false;
+    renameCancel.disabled = false;
+    renameSave.disabled = false;
+    renameSave.textContent = '保存';
+  }
 });
 
 function showCreate(harness) {

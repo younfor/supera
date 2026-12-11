@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { setImmediate as nextTick } from 'node:timers/promises';
-import { claudeRecap, createSessionTitles } from '../session-titles.mjs';
+import { claudeRecap, createSessionTitles, MANUAL_TITLE } from '../session-titles.mjs';
 
 const START = 1_800_000_000_000;
 const HALF_HOUR = 30 * 60_000;
@@ -431,23 +431,33 @@ test('a transport failure records no evidence and an outdated recap cannot chang
 test('the shared lease prevents competing jobs and the write rechecks for manual changes', async () => {
   const terminal = fixtureTerminal('t6', 'codex', { title: '修复选择器 | supera' });
   const result = Promise.withResolvers();
-  const state = fixtures([terminal], { generateTitle: () => result.promise });
+  const categories = [];
+  const state = fixtures([terminal], {
+    generateTitle: () => result.promise,
+    generateCategory: async context => {
+      categories.push(context);
+      return '项目维护';
+    },
+  });
   const first = createSessionTitles(state.dependencies);
   const second = createSessionTitles(state.dependencies);
   first.observe([terminal]);
   second.observe([terminal]);
   await nextTick();
   assert.deepEqual(state.generated, ['修复选择器']);
-  state.current.get('t6').labels['supera.title'] = '我手填的标题';
-  state.current.get('t6').labels['supera.titleSource'] = 'manual';
+  state.current.get('t6').labels[MANUAL_TITLE] = '我手填的标题';
   result.resolve('自动标题');
   await nextTick();
   assert.deepEqual(state.published, []);
-  assert.equal(state.current.get('t6').labels['supera.title'], '我手填的标题');
+  assert.equal(state.current.get('t6').labels[MANUAL_TITLE], '我手填的标题');
   const writes = state.calls.filter(call => call.method === 'doc.set');
   assert.equal(writes[0].params.name, 'supera-title-worker');
   assert.deepEqual(Object.keys(writes[0].params.value), ['until']);
   assert.equal(writes.at(-1).params.value, null);
+  first.observe([...state.current.values()]);
+  await nextTick();
+  assert.deepEqual(state.generated, ['修复选择器']);
+  assert.deepEqual(categories, ['我手填的标题']);
   first.close();
   second.close();
 });

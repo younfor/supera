@@ -50,7 +50,12 @@
           <div class="session-identity">
             <span id="active-symbol" class="tool-symbol" aria-hidden="true">›_</span>
             <div class="session-details">
-              <h1 id="active-title"></h1>
+              <div class="session-heading">
+                <h1 id="active-title"></h1>
+                <button id="active-rename" class="session-rename" type="button" aria-label="重命名当前会话" title="重命名会话">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15z"/></svg>
+                </button>
+              </div>
               <p class="session-meta"><span id="active-harness"></span><span aria-hidden="true">/</span><code id="active-cwd"></code></p>
             </div>
           </div>
@@ -137,6 +142,20 @@
       </section>
     </main>
   </div>
+  <dialog id="rename-dialog" class="session-dialog" aria-labelledby="rename-heading">
+    <form id="rename-form">
+      <div class="dialog-header"><h2 id="rename-heading">重命名会话</h2></div>
+      <div class="dialog-fields">
+        <label for="rename-title">会话标题</label>
+        <input id="rename-title" name="title" type="text" autocomplete="off" aria-describedby="rename-error" autofocus>
+      </div>
+      <p id="rename-error" class="create-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="rename-cancel" type="button" class="button subtle">取消</button>
+        <button id="rename-save" type="submit" class="button primary">保存</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="session-dialog" class="session-dialog" aria-labelledby="dialog-title">
     <form id="session-form">
       <div class="dialog-header">

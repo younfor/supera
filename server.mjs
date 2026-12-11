@@ -14,7 +14,7 @@ import { categoryLabel, createRouter } from './router.mjs';
 import { createRouteControl } from './route-control.mjs';
 import { canSubmitClaude, hasEmptyClaudePrompt } from './native-submit.mjs';
 import { createProjectReader } from './project-context.mjs';
-import { claudeRecap, createSessionTitles } from './session-titles.mjs';
+import { claudeRecap, createSessionTitles, MANUAL_TITLE } from './session-titles.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const loopback = '127.0.0.1';
@@ -106,7 +106,7 @@ function sessionView(terminal) {
   const labels = terminal.labels || {};
   return {
     id: terminal.address,
-    title: labels['supera.title'] || terminal.name,
+    title: labels[MANUAL_TITLE] || labels['supera.title'] || terminal.name,
     harness: labels['supera.harness'],
     cwd: terminal.cwd,
     state: terminal.state === 'finished' ? 'finished' : (terminal.status?.state || 'live'),
@@ -136,6 +136,13 @@ export async function readClaudeRoutingRecaps(terminals, currentSessionId, reque
 
 function defaultSessionTitle(label, directory) {
   return label + ' · ' + (basename(directory) || directory);
+}
+
+function cleanSessionTitle(value) {
+  if (typeof value !== 'string') throw new RequestError(400, '会话名称无效。');
+  const title = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim();
+  if (Array.from(title).length > 80) throw new RequestError(400, '会话名称最多 80 个字符。');
+  return title;
 }
 
 function errorMessage(error) {
@@ -335,8 +342,7 @@ export async function createSuperA({
     } catch {
       throw new RequestError(400, '工作目录不存在。');
     }
-    if (title != null && typeof title !== 'string') throw new RequestError(400, '会话名称无效。');
-    const suppliedName = title?.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+    const suppliedName = title == null ? undefined : cleanSessionTitle(title);
     const name = suppliedName || defaultSessionTitle(choice.label, directory);
     if (Array.from(name).length > 80) throw new RequestError(400, '会话名称最多 80 个字符。');
     const labels = {
@@ -366,6 +372,24 @@ export async function createSuperA({
   async function ownedTerminals(request = query) {
     const result = await request('terminal.list', { all: true, labels: ownerLabels });
     return result.terminals.filter(owned);
+  }
+
+  async function renameSession(id, value) {
+    const title = cleanSessionTitle(value);
+    if (!title) throw new RequestError(400, '请输入会话名称。');
+    return withCore(async request => {
+      const target = { terminal: id };
+      const labels = { [MANUAL_TITLE]: title };
+      try {
+        const terminal = await request('terminal.get', target);
+        if (!owned(terminal)) throw new RequestError(404, '找不到会话。');
+        await request('terminal.label', { ...target, labels });
+        return sessionView({ ...terminal, labels: { ...terminal.labels, ...labels } });
+      } catch (error) {
+        if (error.kind === 'not_found') throw new RequestError(404, '找不到会话。');
+        throw error;
+      }
+    });
   }
 
   async function deliverNative(terminal, text) {
@@ -510,6 +534,14 @@ export async function createSuperA({
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       const session = await launch(await readJson(request));
       sendJson(response, 201, { session });
+      return;
+    }
+    const sessionRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)$/i);
+    if (request.method === 'PATCH' && sessionRoute) {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const { title } = await readJson(request);
+      const session = await renameSession(sessionRoute[1], title);
+      sendJson(response, 200, { session });
       return;
     }
     if (request.method === 'POST' && pathname === '/api/directories') {
