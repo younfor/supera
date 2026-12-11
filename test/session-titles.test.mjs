@@ -25,7 +25,7 @@ const nativeScreen = {
     '     发现终端环境不同。 (turn off recaps in /config)', '', '❯ unrelated command'].join('\n'),
 };
 
-function fixtures(terminals, { screen = nativeScreen, generateTitle = async () => '检查会话环境', canGenerateTitle = true, readReasoning } = {}) {
+function fixtures(terminals, { screen = nativeScreen, generateTitle = async () => '检查会话环境', canGenerateTitle = true, readTitleClues } = {}) {
   const current = new Map(terminals.map(terminal => [terminal.address, structuredClone(terminal)]));
   const calls = [];
   const generated = [];
@@ -42,7 +42,7 @@ function fixtures(terminals, { screen = nativeScreen, generateTitle = async () =
       },
     },
     defaultTitle,
-    readReasoning,
+    readTitleClues,
     owned: terminal => terminal?.labels?.['supera.owner'] === 'native',
     async query(method, params) {
       calls.push({ method, params });
@@ -183,7 +183,7 @@ test('structured reasoning backs up the recap within a shared context limit', as
   const reasoning = '检查登录回调。' + '字'.repeat(180);
   const state = fixtures([claude, codex], {
     screen: { ...nativeScreen, text: '※ recap: 排查会话环境' + '字'.repeat(350) + ' (turn off recaps in /config)' },
-    readReasoning: async () => reasoning,
+    readTitleClues: async () => ({ reasoning }),
   });
   const jobs = createSessionTitles(state.dependencies);
   jobs.observe([claude, codex], 't2');
@@ -193,6 +193,21 @@ test('structured reasoning backs up the recap within a shared context limit', as
   jobs.observe([structuredClone(state.current.get('t2')), codex], 't6');
   await nextTick();
   assert.equal(state.generated[1], Array.from(reasoning).slice(0, 160).join(''));
+  jobs.close();
+});
+
+test('a recent Codex task replaces the default title even without a reasoning summary', async () => {
+  const terminal = fixtureTerminal('t6', 'codex', { title: '打个招呼 | supera' });
+  terminal.labels['supera.titleEvidence'] = fingerprint('打个招呼');
+  const state = fixtures([terminal], {
+    readTitleClues: async () => ({ task: '图画得咋样？', previousTask: '修复登录回调后页面空白', reasoning: '' }),
+    generateTitle: async () => '修复登录回调',
+  });
+  const jobs = createSessionTitles(state.dependencies);
+  jobs.observe([terminal]);
+  await nextTick();
+  assert.deepEqual(state.generated, ['最近请求：图画得咋样？\n上一条请求：修复登录回调后页面空白']);
+  assert.equal(state.current.get('t6').labels['supera.title'], '修复登录回调');
   jobs.close();
 });
 

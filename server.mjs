@@ -428,9 +428,9 @@ export async function createSuperA({
       const harness = harnesses.find(choice => choice.id === terminal.labels?.['supera.harness']);
       return harness && typeof terminal.cwd === 'string' ? defaultSessionTitle(harness.label, terminal.cwd) : null;
     },
-    readReasoning(terminal, options) {
+    readTitleClues(terminal, options) {
       const socket = terminal.labels?.['supera.harness'] === 'codex' ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
-      return socket ? chat.readTitleHint(socket, options) : '';
+      if (socket) return chat.readTitleClues(socket, options);
     },
   });
 

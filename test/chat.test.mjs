@@ -26,7 +26,7 @@ function fixture({ threads = [threadId], status = { type: 'idle' }, metadata = {
             ] };
             if (method === 'thread/items/list') {
               if (itemError) throw itemError;
-              return { data: items };
+              return typeof items === 'function' ? items(params) : { data: items };
             }
             if (method === 'turn/start') return { turn: { id: 'turn' } };
             throw new Error('unexpected RPC ' + method);
@@ -81,7 +81,7 @@ test('raw, starting, ambiguous and approval states cannot dispatch a turn', asyn
   assert.equal(chatSocket('/owned', { 'supera.chat': 'a'.repeat(20) }), '/owned/codex-' + 'a'.repeat(20) + '.sock');
 });
 
-test('title hints read only the published reasoning summary in the latest completed turn', async () => {
+test('title clues read the user task and only the published reasoning summary', async () => {
   const state = fixture({
     threads: [threadId, otherId],
     metadata: { [otherId]: { threadSource: 'thread_title', ephemeral: true } },
@@ -91,25 +91,65 @@ test('title hints read only the published reasoning summary in the latest comple
       { turnId: 'complete', item: { type: 'agentMessage', text: 'Transcript', summary: ['Not reasoning'] } },
       { turnId: 'complete', item: { type: 'reasoning', summary: [], content: ['Internal reasoning'] } },
       { turnId: 'complete', item: { type: 'reasoning', summary: [' 检查\n 流水线 ', '回归失败'], content: ['Internal reasoning'] } },
+      { turnId: 'complete', item: { type: 'userMessage', content: [
+        { type: 'text', text: ' 检查\n 回归 ' }, { type: 'image', text: 'Not user text' },
+      ] } },
     ],
   });
-  assert.equal(await state.chat.readTitleHint('/managed.sock'), '检查 流水线 回归失败');
-  assert.deepEqual(state.calls.slice(-2), [
+  assert.deepEqual(await state.chat.readTitleClues('/managed.sock'), { task: '检查 回归', reasoning: '检查 流水线 回归失败' });
+  assert.deepEqual(state.calls.slice(-3), [
     { method: 'thread/turns/list', params: { threadId, limit: 3, itemsView: 'notLoaded', sortDirection: 'desc' } },
     { method: 'thread/items/list', params: { threadId, turnId: 'complete', limit: 24, sortDirection: 'desc', deferOutput: { commandExecution: true, mcpToolCall: true } } },
+    { method: 'thread/items/list', params: { threadId, turnId: 'older', limit: 24, sortDirection: 'desc', deferOutput: { commandExecution: true, mcpToolCall: true } } },
   ]);
   assert.equal(state.closed, 1);
 });
 
-test('title hints bound Unicode length and skip reasoning outside the item window', async () => {
+test('title clues bound Unicode length and skip reasoning outside the item window', async () => {
   const turns = [{ id: 'complete', status: 'completed' }];
   const reasoning = { turnId: 'complete', item: { type: 'reasoning', summary: ['🧪'.repeat(200)] } };
-  assert.equal(await fixture({ turns, items: [reasoning] }).chat.readTitleHint('/managed.sock'), '🧪'.repeat(160));
-  const items = [...Array.from({ length: 24 }, () => ({ turnId: 'complete', item: { type: 'agentMessage' } })), reasoning];
-  assert.equal(await fixture({ turns, items }).chat.readTitleHint('/managed.sock'), '');
+  const task = { turnId: 'complete', item: { type: 'userMessage', content: [{ type: 'text', text: '🍋'.repeat(200) }] } };
+  assert.deepEqual(await fixture({ turns, items: [reasoning, task] }).chat.readTitleClues('/managed.sock'), {
+    task: '🍋'.repeat(160), reasoning: '🧪'.repeat(160),
+  });
+  const items = [task, ...Array.from({ length: 23 }, () => ({ turnId: 'complete', item: { type: 'agentMessage' } })), reasoning];
+  assert.deepEqual(await fixture({ turns, items }).chat.readTitleClues('/managed.sock'), { task: '🍋'.repeat(160), reasoning: '' });
 });
 
-test('title hints are optional for older servers, missing summaries, and cancelled work', async () => {
+test('title clues prefer the most recent completed user request over an acknowledgement', async () => {
+  const turns = ['active', 'ack', 'latest-task', 'unqueried'].map(id => ({ id, status: id === 'active' ? 'inProgress' : 'completed' }));
+  const state = fixture({ turns, items: ({ turnId }) => ({ data: [
+    { turnId, item: { type: 'reasoning', summary: turnId === 'ack' ? ['Conversation ended'] : [], content: ['Hidden'] } },
+    { turnId, item: { type: 'userMessage', content: [{ type: 'text', text: turnId === 'ack' ? '好吧。' : '图片画得怎么样了？' }] } },
+  ] }) });
+  assert.deepEqual(await state.chat.readTitleClues('/managed.sock'), { task: '图片画得怎么样了？', reasoning: '' });
+  assert.deepEqual(state.calls.filter(call => call.method === 'thread/items/list').map(call => call.params.turnId), ['ack', 'latest-task']);
+});
+
+test('title clues retain the preceding task when the latest request needs context', async () => {
+  const turns = ['latest', 'prior'].map(id => ({ id, status: 'completed' }));
+  const state = fixture({ turns, items: ({ turnId }) => ({ data: [
+    { turnId, item: { type: 'userMessage', content: [{ type: 'text', text: turnId === 'latest' ? '图画得咋样？' : '运行 whoami' }] } },
+  ] }) });
+  assert.deepEqual(await state.chat.readTitleClues('/managed.sock'), {
+    task: '图画得咋样？', reasoning: '', previousTask: '运行 whoami',
+  });
+});
+
+test('title clues use a bounded first page for the request in a tool-heavy turn', async () => {
+  const turns = [{ id: 'complete', status: 'completed' }];
+  const state = fixture({ turns, items: ({ turnId, sortDirection }) => sortDirection === 'desc' ? {
+    nextCursor: 'previous-items', data: [{ turnId, item: { type: 'reasoning', summary: ['图片已经导出'] } }],
+  } : {
+    data: [{ turnId, item: { type: 'userMessage', content: [{ type: 'text', text: '画一张草图' }] } }],
+  } });
+  assert.deepEqual(await state.chat.readTitleClues('/managed.sock'), { task: '画一张草图', reasoning: '图片已经导出' });
+  assert.deepEqual(state.calls.filter(call => call.method === 'thread/items/list').map(call => [call.params.sortDirection, call.params.limit]), [
+    ['desc', 24], ['asc', 4],
+  ]);
+});
+
+test('title clues are optional for older servers, missing summaries, and cancelled work', async () => {
   const turns = [{ id: 'complete', status: 'completed' }];
   const states = [
     fixture({ threads: [threadId, otherId] }),
@@ -118,10 +158,10 @@ test('title hints are optional for older servers, missing summaries, and cancell
     fixture({ turns, items: [{ turnId: 'complete', item: { type: 'reasoning', content: ['Internal reasoning'] } }] }),
   ];
   for (const state of states) {
-    assert.equal(await state.chat.readTitleHint('/managed.sock'), '');
+    assert.deepEqual(await state.chat.readTitleClues('/managed.sock'), { task: '', reasoning: '' });
     assert.equal(state.closed, 1);
   }
   const state = fixture();
-  assert.equal(await state.chat.readTitleHint('/managed.sock', { signal: AbortSignal.abort() }), '');
+  assert.deepEqual(await state.chat.readTitleClues('/managed.sock', { signal: AbortSignal.abort() }), { task: '', reasoning: '' });
   assert.equal(state.calls.length, 0);
 });
