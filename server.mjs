@@ -357,6 +357,12 @@ export async function createSuperA({
     const draft = { delivery: 'draft', message: '原文待在终端提交。' };
     const blocked = { delivery: 'draft', message: '目标终端在等待确认。原文已保留。' };
     if (terminal.status?.state === 'blocked') return blocked;
+    // herdr-core's guarded send requires the exact idle state. A completed
+    // Claude turn can show an empty prompt while still reporting done.
+    if (terminal.labels?.['supera.harness'] === 'claude' && terminal.status?.app === 'claude-code' &&
+        terminal.status.state === 'done') {
+      return { delivery: 'draft', message: 'Claude 尚未报告可直发的空闲状态。原文已保留。' };
+    }
     if (!canSubmitClaude(terminal, text) || nativeSubmitting.has(id)) return draft;
     nativeSubmitting.add(id);
     try {
