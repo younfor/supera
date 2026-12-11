@@ -333,13 +333,25 @@ function control(view, message) {
   if (attachment === view && view.ws.readyState === WebSocket.OPEN) view.ws.send(JSON.stringify(message));
 }
 
-function input(view, bytes) {
-  if (!terminalControlled || mode !== 'terminal' || attachment !== view || !view.attached ||
+function input(view, data, binary = false) {
+  if ((!terminalControlled && !isPreviewWheel(view.wheelEvent, data, binary)) || mode !== 'terminal' ||
+      attachment !== view || !view.attached ||
       selected?.state === 'finished' || view.ws.readyState !== WebSocket.OPEN) return;
+  const bytes = binary ? Uint8Array.from(data, character => character.charCodeAt(0)) : encoder.encode(data);
   // Keep each websocket message small while preserving the input byte stream.
   for (let start = 0; start < bytes.length; start += 16 * 1024) {
     view.ws.send(bytes.subarray(start, start + 16 * 1024));
   }
+}
+
+function isPreviewWheel(event, data, binary) {
+  if (!event || event.eventPhase === 0) return false;
+  const button = binary
+    ? (data.length === 6 && data.startsWith('\x1b[M') ? data.charCodeAt(3) - 32 : -1)
+    : Number(/^\x1b\[<(\d{1,2});\d+;\d+M$/.exec(data)?.[1]);
+  const direction = event.deltaY < 0 ? 64 : 65;
+  const modifierBits = 4 | 8 | 16;
+  return Number.isInteger(button) && (button & ~modifierBits) === direction;
 }
 
 function stopTerminal() {
@@ -494,16 +506,31 @@ function attachTerminal(session) {
   url.search = new URLSearchParams({ sessionId: session.id, cols, rows }).toString();
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
-  const view = { sessionId: session.id, terminal, fit, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
+  const view = { sessionId: session.id, terminal, fit, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null, wheelEvent: null };
   const launchFocus = document.activeElement;
   attachment = view;
   syncTerminalInput(view);
 
+  terminal.attachCustomWheelEventHandler(event => {
+    const tracking = terminal.modes.mouseTrackingMode;
+    if (!terminalControlled && mode === 'terminal' && attachment === view && view.attached &&
+        event.isTrusted && event.deltaY && !event.ctrlKey && !event.metaKey && tracking !== 'none' && tracking !== 'x10') {
+      // xterm encodes native mouse reports synchronously, using the application's tracking protocol.
+      view.wheelEvent = event;
+      terminal.options.disableStdin = false;
+      queueMicrotask(() => {
+        if (view.wheelEvent !== event) return;
+        view.wheelEvent = null;
+        if (attachment === view && !terminalControlled) terminal.options.disableStdin = true;
+      });
+    }
+    return true;
+  });
   terminal.onData(data => {
-    input(view, encoder.encode(data));
+    input(view, data);
     if (data === '\r' || data === '\n' || data === '\x03') terminalPasteHint.hidden = true;
   });
-  terminal.onBinary(data => input(view, Uint8Array.from(data, character => character.charCodeAt(0))));
+  terminal.onBinary(data => input(view, data, true));
   terminal.textarea?.addEventListener('focus', () => {
     if (terminalControlled && mode === 'terminal' && view.attached) control(view, { type: 'focus' });
   });
