@@ -74,9 +74,11 @@ code, kbd { font-family: var(--mono); }
   border-right: 1px solid var(--line);
   background: var(--rail);
 }
-.rail-heading, .rail-caption { display: flex; align-items: center; }
+.rail-heading, .rail-caption, .rail-controls { display: flex; align-items: center; }
 .rail-heading { justify-content: space-between; min-height: 26px; padding: 0 3px 0 8px; }
 .rail-caption { gap: 7px; }
+.rail-controls { gap: 2px; }
+#toggle-archives[aria-pressed="true"] { background: var(--lime-dim); color: var(--lime); }
 .rail h2 { margin: 0; color: var(--muted); font-size: 12px; font-weight: 650; }
 .session-count { color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
 .rail-footer { margin-top: auto; padding: 10px 7px 2px; border-top: 1px solid var(--line); }
