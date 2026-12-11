@@ -42,8 +42,14 @@ const directoryHidden = byId('directory-hidden');
 const directoryConfirm = byId('directory-confirm');
 const surface = byId('terminal-surface');
 const terminalFrame = byId('terminal-frame');
+const sessionBar = byId('active-workspace').querySelector('.session-bar');
+const routePanel = byId('route-panel');
+const routeResize = byId('route-resize');
 const routeForm = byId('route-form');
+const routeAssist = routeForm.querySelector('.route-assist');
+const routeEditor = byId('route-editor');
 const routeInput = byId('route-draft');
+const routeToolbar = byId('route-toolbar');
 const routeImageList = byId('route-images');
 const routeImageStatus = byId('route-image-status');
 const routeSend = byId('route-send');
@@ -80,12 +86,18 @@ const chatLabels = {
 };
 const folderStorageKey = 'supera.session-folders';
 const archiveVisibilityKey = 'supera.show-archives';
+const routeHeightStorageKey = 'supera.route-editor-height';
 const routeImageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const maxRouteImages = 4;
 const maxRouteImageBytes = 5 * 1024 * 1024;
 const maxRouteImagesTotalBytes = 10 * 1024 * 1024;
 const folderStates = new Map();
 let showArchives = false;
+let preferredRouteHeight = null;
+try {
+  const height = Number(localStorage.getItem(routeHeightStorageKey));
+  if (Number.isFinite(height) && height > 0) preferredRouteHeight = height;
+} catch { /* Resizing still works when storage is unavailable. */ }
 try {
   showArchives = localStorage.getItem(archiveVisibilityKey) === 'true';
   for (const [key, open] of JSON.parse(localStorage.getItem(folderStorageKey) || '[]')) {
@@ -100,6 +112,7 @@ let mode = 'terminal';
 let viewRevision = 0;
 let routeBusy = false;
 let routeComposing = false;
+let routeResizeDrag = null;
 let routeTargetResult = null;
 let routeDraftSession = null;
 let routeDraftImages = [];
@@ -705,6 +718,62 @@ function routeSessionTitle(session) {
   return sessions.some(other => !other.archived && other.id !== session.id && other.title === session.title)
     ? session.title + '（' + session.id + '）'
     : session.title;
+}
+
+function routeResizeBounds() {
+  const minimum = Math.ceil(parseFloat(getComputedStyle(routeInput).minHeight));
+  const panelLimit = Math.floor(parseFloat(getComputedStyle(routePanel).maxHeight));
+  const panelChrome = routePanel.offsetHeight - routeForm.offsetHeight;
+  const entryChrome = routeEditor.parentElement.offsetHeight - routeEditor.offsetHeight;
+  const editorChrome = routeEditor.scrollHeight - routeInput.offsetHeight;
+  const assistChrome = routeAssist.scrollHeight
+    ? Math.min(routeAssist.scrollHeight, Math.floor(parseFloat(getComputedStyle(routeAssist).maxHeight))) +
+      parseFloat(getComputedStyle(routeForm).rowGap)
+    : 0;
+  const maximum = Math.max(minimum, panelLimit - panelChrome - entryChrome - editorChrome - assistChrome);
+  return { minimum, maximum };
+}
+
+function renderRouteResize({ minimum, maximum } = routeResizeBounds()) {
+  routePanel.style.setProperty('--route-editor-limit', maximum + 'px');
+  if (preferredRouteHeight === null) routePanel.style.removeProperty('--route-editor-height');
+  else routePanel.style.setProperty('--route-editor-height', preferredRouteHeight + 'px');
+  routeResize.setAttribute('aria-valuemin', String(minimum));
+  routeResize.setAttribute('aria-valuemax', String(maximum));
+  routeResize.setAttribute('aria-valuenow', String(routeInput.offsetHeight));
+}
+
+function refreshRouteResize() {
+  // Leave room for the session header, terminal footer and at least one output row.
+  const reserve = Math.max(108, sessionBar.offsetHeight + 74);
+  routePanel.style.setProperty('--route-view-reserve', reserve + 'px');
+  renderRouteResize();
+}
+
+function setRouteHeight(height, bounds = routeResizeBounds()) {
+  const { minimum, maximum } = bounds;
+  preferredRouteHeight = height === null ? null : Math.min(maximum, Math.max(minimum, Math.round(height)));
+  renderRouteResize(bounds);
+}
+
+function saveRouteHeight() {
+  try {
+    if (preferredRouteHeight === null) localStorage.removeItem(routeHeightStorageKey);
+    else localStorage.setItem(routeHeightStorageKey, String(preferredRouteHeight));
+  } catch { /* The current height does not depend on storage. */ }
+}
+
+function endRouteResize(event) {
+  if (event.pointerId !== routeResizeDrag?.pointerId) return;
+  const drag = routeResizeDrag;
+  routeResizeDrag = null;
+  routeResize.classList.remove('resizing');
+  if (event.type === 'pointerup') {
+    if (drag.moved) saveRouteHeight();
+  } else if (drag.moved) {
+    preferredRouteHeight = drag.previous;
+    renderRouteResize();
+  }
 }
 
 function renderRouteControls() {
@@ -1364,6 +1433,52 @@ byId('mode-tabs').addEventListener('keydown', event => {
 });
 routeInput.addEventListener('input', renderRouteControls);
 routeInput.addEventListener('paste', pasteRouteImages);
+routeResize.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || !event.isPrimary || routeResizeDrag) return;
+  event.preventDefault();
+  routeResize.focus({ preventScroll: true });
+  routeResize.setPointerCapture(event.pointerId);
+  routeResizeDrag = {
+    pointerId: event.pointerId, startY: event.clientY, height: routeInput.offsetHeight,
+    previous: preferredRouteHeight, moved: false,
+  };
+  routeResize.classList.add('resizing');
+});
+routeResize.addEventListener('pointermove', event => {
+  const drag = routeResizeDrag;
+  if (event.pointerId !== drag?.pointerId) return;
+  const delta = drag.startY - event.clientY;
+  if (!delta && !drag.moved) return;
+  drag.moved = true;
+  setRouteHeight(drag.height + delta);
+});
+for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  routeResize.addEventListener(event, endRouteResize);
+}
+routeResize.addEventListener('dblclick', () => {
+  setRouteHeight(null);
+  saveRouteHeight();
+});
+routeResize.addEventListener('keydown', event => {
+  const bounds = routeResizeBounds();
+  let height;
+  switch (event.key) {
+    case 'ArrowUp': height = routeInput.offsetHeight + 20; break;
+    case 'ArrowDown': height = routeInput.offsetHeight - 20; break;
+    case 'Home': height = bounds.minimum; break;
+    case 'End': height = bounds.maximum; break;
+    case 'Enter': height = null; break;
+    default: return;
+  }
+  event.preventDefault();
+  setRouteHeight(height, bounds);
+  saveRouteHeight();
+});
+const routeResizeObserver = new ResizeObserver(() => requestAnimationFrame(refreshRouteResize));
+for (const element of [routePanel.parentElement, sessionBar, routeAssist, routeToolbar, routeFeedback, routeImageList, routeImageStatus]) {
+  routeResizeObserver.observe(element);
+}
+refreshRouteResize();
 routeInput.addEventListener('compositionstart', () => {
   routeComposing = true;
   renderRouteControls();

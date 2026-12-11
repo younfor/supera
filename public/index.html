@@ -98,6 +98,7 @@
         </section>
       </section>
       <section id="route-panel" class="route-panel" aria-label="智能归线">
+        <div id="route-resize" class="route-resize" role="separator" tabindex="0" aria-label="调整输入框高度" aria-orientation="horizontal" aria-controls="route-form" title="拖动调整输入框高度，双击恢复默认"></div>
         <form id="route-form" class="route-composer">
           <div class="route-assist">
             <div class="route-result">
@@ -120,15 +121,17 @@
             </div>
           </div>
           <div class="route-entry">
-            <p id="route-feedback" class="route-feedback" role="status" hidden>
-              <span id="route-feedback-text"></span>
-              <span id="route-preview" class="route-preview" hidden></span>
-            </p>
-            <label for="route-draft" class="sr-only">智能归线消息</label>
-            <textarea id="route-draft" name="text" rows="2" maxlength="60000" placeholder="问任何话题，自动找到会话…" aria-describedby="route-model"></textarea>
-            <ul id="route-images" class="route-images" aria-label="待发送图片" hidden></ul>
-            <p id="route-image-status" class="route-image-status" role="status" hidden></p>
-            <div class="route-toolbar">
+            <div id="route-editor" class="route-editor">
+              <p id="route-feedback" class="route-feedback" role="status" hidden>
+                <span id="route-feedback-text"></span>
+                <span id="route-preview" class="route-preview" hidden></span>
+              </p>
+              <label for="route-draft" class="sr-only">智能归线消息</label>
+              <textarea id="route-draft" name="text" rows="2" maxlength="60000" placeholder="问任何话题，自动找到会话…" aria-describedby="route-model"></textarea>
+              <ul id="route-images" class="route-images" aria-label="待发送图片" hidden></ul>
+              <p id="route-image-status" class="route-image-status" role="status" hidden></p>
+            </div>
+            <div id="route-toolbar" class="route-toolbar">
               <div class="route-header">
                 <div class="route-title">
                   <h2 id="route-title"><span aria-hidden="true">✦</span> 智能归线</h2>
