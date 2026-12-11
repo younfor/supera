@@ -89,8 +89,6 @@ const routeOriginal = byId('route-original');
 const routeCopy = byId('route-copy');
 const routeOpenTerminal = byId('route-takeover');
 const routeFill = byId('route-fill');
-const terminalKeys = byId('terminal-keys');
-const terminalPasteHint = byId('terminal-paste-hint');
 const terminalTab = byId('terminal-tab');
 const chatTab = byId('chat-tab');
 const chatNotice = byId('chat-unavailable');
@@ -838,7 +836,6 @@ function renderSessionHeader() {
   renderModelTrigger();
   byId('active-cwd').textContent = selected.cwd;
   byId('active-cwd').title = selected.cwd;
-  byId('process-state').textContent = '进程 ' + stateLabel(selected)[0];
   if (selected.state === 'finished') byId('reconnect').hidden = true;
   if (selected.chat) {
     chatTab.removeAttribute('aria-describedby');
@@ -874,10 +871,7 @@ function canUseTerminal(view) {
 
 function input(view, data, binary = false) {
   if (!canUseTerminal(view)) return;
-  if (document.activeElement === view.terminal.textarea) {
-    ++view.inputRevision;
-    noteRoutePrefillActivity();
-  }
+  if (document.activeElement === view.terminal.textarea) noteRoutePrefillActivity();
   const bytes = binary ? Uint8Array.from(data, character => character.charCodeAt(0)) : encoder.encode(data);
   // Keep each websocket message small while preserving the input byte stream.
   for (let start = 0; start < bytes.length; start += 16 * 1024) {
@@ -887,7 +881,6 @@ function input(view, data, binary = false) {
 
 function stopTerminal() {
   cancelSwitchMotion();
-  terminalPasteHint.hidden = true;
   const old = attachment;
   if (old) stopRoutePrefill(old);
   attachment = null;
@@ -903,7 +896,6 @@ function fitTerminal(view) {
   if (mode === 'chat' || attachment !== view) return;
   fitGrid(view.terminal, view.fit);
   const { cols, rows } = view.terminal;
-  byId('terminal-size').textContent = cols + ' × ' + rows;
   if (view.attached && (view.cols !== cols || view.rows !== rows)) {
     control(view, { type: 'resize', cols, rows });
     view.cols = cols;
@@ -997,7 +989,6 @@ function openSession(session, source, { animate = false } = {}) {
   renderMode();
   byId('empty').hidden = true;
   byId('active-workspace').hidden = false;
-  byId('terminal-size').textContent = '';
   if (motion) playSwitchMotion(motion);
   if (mode === 'chat') startChat();
   else attachTerminal(session);
@@ -1014,8 +1005,6 @@ function renderTerminalInput() {
     field.tabIndex = enabled ? 0 : -1;
     if (!enabled) field.blur();
   }
-  terminalKeys.hidden = !enabled;
-  if (!enabled) terminalPasteHint.hidden = true;
 }
 
 function terminalTheme() {
@@ -1070,21 +1059,17 @@ function attachTerminal(session) {
   fitGrid(terminal, fit);
   const cols = terminal.cols;
   const rows = terminal.rows;
-  byId('terminal-size').textContent = cols + ' × ' + rows;
 
   const url = new URL('/terminal', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   url.search = new URLSearchParams({ sessionId: session.id, cols, rows }).toString();
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
-  const view = { sessionId: session.id, terminal, fit, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null, inputRevision: 0 };
+  const view = { sessionId: session.id, terminal, fit, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
   attachment = view;
   renderTerminalInput();
 
-  terminal.onData(data => {
-    input(view, data);
-    if (data === '\r' || data === '\n' || data === '\x03') terminalPasteHint.hidden = true;
-  });
+  terminal.onData(data => input(view, data));
   terminal.onBinary(data => input(view, data, true));
   terminal.textarea?.addEventListener('focus', () => {
     if (!canUseTerminal(view)) return;
@@ -1448,7 +1433,7 @@ function openRouteTarget(session, options) {
   openSession(session, row, options);
 }
 
-function completeRouteFill(view, original, images, clearInput) {
+function completeRouteFill(original, images, clearInput) {
   if (clearInput && routeInput.value === original) routeInput.value = '';
   routeDraftSession = null;
   routeDraftImages = [];
@@ -1456,7 +1441,6 @@ function completeRouteFill(view, original, images, clearInput) {
     routeImages = routeImages.filter(image => !images.includes(image));
     renderRouteImages();
   }
-  terminalPasteHint.hidden = !canUseTerminal(view);
   byId('route-copy-status').textContent = '原文已填入终端';
   showRouteFeedback('已填入终端 · 确认后按回车发送', 'ok');
   renderDraftActions();
@@ -1494,8 +1478,7 @@ function receiveRoutePrefill(view, message) {
     const unedited = pending.editorRevision === routeEditorRevision && !routeComposing;
     const safeFocus = unedited && pending.activity === routePrefillActivity && pending.revision === viewRevision &&
       document.activeElement === routeInput && canUseTerminal(view);
-    completeRouteFill(view, pending.text, pending.images, unedited);
-    if (pending.inputRevision !== view.inputRevision) terminalPasteHint.hidden = true;
+    completeRouteFill(pending.text, pending.images, unedited);
     if (safeFocus) view.terminal.focus();
   } else if (message.status === 'unknown') {
     routeDraftFillUnknown = true;
@@ -1527,7 +1510,6 @@ function tryRoutePrefill(view) {
   if (!canUseTerminal(view) || !view.terminal.modes.bracketedPasteMode) return;
   clearTimeout(pending.timer);
   pending.sent = true;
-  pending.inputRevision = view.inputRevision;
   pending.timer = setTimeout(() => stopRoutePrefill(view), 5000);
   renderDraftActions();
   renderRouteControls();
@@ -2160,7 +2142,7 @@ routeFill.addEventListener('click', () => {
   const original = routeOriginal.textContent;
   view.terminal.focus();
   view.terminal.paste(routeDraftNativeInput || original);
-  completeRouteFill(view, original, routeDraftImages, true);
+  completeRouteFill(original, routeDraftImages, true);
 });
 byId('cancel').addEventListener('click', () => dialog.close());
 byId('reconnect').addEventListener('click', () => {
