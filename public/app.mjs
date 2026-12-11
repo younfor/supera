@@ -172,7 +172,7 @@ function sessionRow(session) {
   status.setAttribute('aria-hidden', 'true');
   button.append(toolSymbol(session.harness), copy, status);
   button.addEventListener('click', () => {
-    if (selected?.id !== session.id) openSession(session, selected ? button : null);
+    if (selected?.id !== session.id) openSession(session, button);
     else if (mode === 'route') routeInput.focus();
     else if (mode === 'chat') chatInput.focus();
     else if (attachment?.attached) attachment.terminal.focus();
@@ -382,14 +382,14 @@ function playSwitchMotion({ origin, card }) {
   }, () => {});
 }
 
-function openSession(session, source) {
+function openSession(session, source, { animate = false } = {}) {
   ++viewRevision;
   stopChat();
   stopTerminal();
   chatNotice.hidden = true;
   if (mode === 'chat') mode = 'route';
   source?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-  const motion = source && !reducedMotion.matches && typeof source.animate === 'function' ? captureFlight(source) : null;
+  const motion = animate && source && !reducedMotion.matches && typeof source.animate === 'function' ? captureFlight(source) : null;
   selected = session;
   renderSessions();
   renderSessionHeader();
@@ -659,9 +659,9 @@ function describeRouteResult(result, place) {
   return place + name + ' · ' + delivery;
 }
 
-function openRouteTarget(session) {
+function openRouteTarget(session, options) {
   const row = [...list.querySelectorAll('[data-session-id]')].find(item => item.dataset.sessionId === session.id);
-  openSession(session, row);
+  openSession(session, row, options);
 }
 
 async function dispatchRoute(plan, text, revision, selection = {}) {
@@ -686,7 +686,7 @@ async function dispatchRoute(plan, text, revision, selection = {}) {
     }
     renderSessions();
     if (!alreadyActive && canNavigate) {
-      openRouteTarget(session);
+      openRouteTarget(session, { animate: plan.mode === 'model' && plan.action !== 'clarify' });
     } else {
       if (alreadyActive) {
         selected = session;
