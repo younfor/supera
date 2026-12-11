@@ -83,8 +83,8 @@ export class HerdrClient {
     return this.#connection;
   }
 
-  request(method, params = {}) {
-    return this.#request(method, params, result => result);
+  request(method, params = {}, timeoutMs = TIMEOUT_MS) {
+    return this.#request(method, params, result => result, timeoutMs);
   }
 
   attach(terminal, { cols, rows, onData, onClose }) {
@@ -136,14 +136,14 @@ export class HerdrClient {
     this.#shutdown(new Error('herdr-core connection closed'));
   }
 
-  #request(method, params, accept) {
+  #request(method, params, accept, timeoutMs = TIMEOUT_MS) {
     if (!this.connected) return Promise.reject(new Error('herdr-core connection is unavailable'));
     const id = this.#nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         // A late attach response can leave an unexpected stream. Close this connection without replaying requests.
         this.#shutdown(new Error(`Timed out waiting for herdr-core ${method}`));
-      }, TIMEOUT_MS);
+      }, timeoutMs);
       this.#pending.set(id, { method, resolve, reject, accept, timer });
       try {
         const payload = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id, method, params }));

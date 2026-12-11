@@ -12,6 +12,7 @@ import { HerdrClient } from './herdr.mjs';
 import { chatSocket, createChat } from './chat.mjs';
 import { createRouter } from './router.mjs';
 import { createRouteControl } from './route-control.mjs';
+import { canSubmitClaude, hasEmptyClaudePrompt } from './native-submit.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const loopback = '127.0.0.1';
@@ -283,13 +284,14 @@ export async function createSuperA({
   const chat = createChat();
   const router = createRouter();
   const codexChat = await supportsCodexChat(harnesses.find(choice => choice.id === 'codex').executable);
+  const nativeSubmitting = new Set();
 
   const newClient = () => new HerdrClient({ executable: hc, env, cwd: localCwd });
-  async function query(method, params) {
+  async function query(method, params, timeoutMs) {
     const client = newClient();
     try {
       await client.connect();
-      return await client.request(method, params);
+      return await client.request(method, params, timeoutMs);
     } finally {
       client.close();
     }
@@ -332,6 +334,43 @@ export async function createSuperA({
     return result.terminals.filter(owned);
   }
 
+  async function deliverNative(terminal, text) {
+    const id = terminal.address;
+    const draft = { delivery: 'draft', message: '原文待在终端提交。' };
+    const blocked = { delivery: 'draft', message: '目标终端在等待确认。原文已保留。' };
+    if (terminal.status?.state === 'blocked') return blocked;
+    if (!canSubmitClaude(terminal, text) || nativeSubmitting.has(id)) return draft;
+    nativeSubmitting.add(id);
+    try {
+      try {
+        const screen = await query('terminal.read', { terminal: id, lines: 0 }, 2000);
+        if (!hasEmptyClaudePrompt(terminal, screen)) return draft;
+        const current = await query('terminal.get', { terminal: id }, 2000);
+        if (!owned(current) || !canSubmitClaude(current, text) || current.pid !== terminal.pid ||
+            current.foreground.pid !== terminal.foreground.pid || current.turn !== terminal.turn ||
+            current.status_ms !== terminal.status_ms || current.cols !== terminal.cols) return draft;
+      } catch {
+        return draft;
+      }
+      let receipt;
+      try {
+        // Core rechecks idle and serializes input with human keystrokes. Keep
+        // this request bounded in case core is waiting for a human draft.
+        receipt = await query('terminal.send', { terminal: id, text, if: 'idle', force: false, wait: false }, 9000);
+      } catch (error) {
+        if (error.kind === 'blocked') return blocked;
+        if (['status_mismatch', 'cancelled', 'finished', 'unavailable', 'not_found'].includes(error.kind)) return draft;
+        throw new RequestError(502, 'Claude 未确认投递结果。请先查看目标终端，原文已保留。');
+      }
+      if (receipt?.started !== true) {
+        throw new RequestError(502, '已提交到 Claude 终端，但尚未确认开始处理。请先查看目标终端。');
+      }
+      return { delivery: 'sent' };
+    } finally {
+      nativeSubmitting.delete(id);
+    }
+  }
+
   const routing = createRouteControl({
     router,
     harnesses,
@@ -351,7 +390,7 @@ export async function createSuperA({
       const terminal = await query('terminal.get', { terminal: session.id });
       if (!owned(terminal) || terminal.state === 'finished') throw new RequestError(409, '目标会话已经结束，请重新归线。');
       const socket = session.chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
-      if (!socket) return { delivery: 'draft', message: '原文待在终端提交。' };
+      if (!socket) return deliverNative(terminal, text);
       if (terminal.status?.state === 'blocked') {
         return { delivery: 'draft', message: '目标终端在等待确认。原文已保留。' };
       }
