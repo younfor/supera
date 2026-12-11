@@ -748,7 +748,10 @@ function showRouteResult(result, text, plan, target = null) {
   const sent = result.delivery === 'sent';
   const original = sent ? Array.from(text.replace(/\s+/gu, ' ').trim()) : [];
   const excerpt = original.slice(0, 72).join('') + (original.length > 72 ? '…' : '');
-  const status = sent ? '已发送到 ' + name : '未发送 · ' + name + ' · ' + (result.message || '原文已保留');
+  let status;
+  if (sent && result.queued === true) status = '已提交到 ' + name + ' · 等待 Claude 处理。';
+  else if (sent) status = '已发送到 ' + name;
+  else status = '未发送 · ' + name + ' · ' + (result.message || '原文已保留');
   showRouteFeedback(status, sent ? 'ok' : 'notice', target, plan.reason, excerpt);
 }
 

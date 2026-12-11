@@ -10,7 +10,9 @@ const terminal = {
   foreground: { name: 'claude.exe' },
   status: { app: 'claude-code', state: 'idle' },
   cols: 113,
+  rows: 32,
 };
+const workingTerminal = { ...terminal, status: { ...terminal.status, state: 'working' } };
 const ruler = '─'.repeat(terminal.cols);
 const footer = '⏵⏵ bypass permissions on (shift+tab to cycle)';
 const clipboardHint = 'Image in clipboard · ctrl+v to paste';
@@ -19,12 +21,13 @@ function screen(lines) {
   return { complete: true, how: 'screen', text: lines.join('\n') };
 }
 
-test('native submit accepts an idle Claude process and an ordinary single-line message', () => {
+test('native submit accepts a Claude process that is idle or working and an ordinary single-line message', () => {
   assert.equal(canSubmitClaude(terminal, '  帮我看一下文档  '), true);
+  assert.equal(canSubmitClaude(workingTerminal, '  进展怎么样？  '), true);
   assert.equal(canSubmitClaude({ ...terminal, foreground: { name: 'claude' } }, 'Summarize this URL: https://example.com'), true);
 });
 
-test('native submit omits commands, control characters, and anything other than a verified idle Claude process', () => {
+test('native submit omits commands, control characters, and processes without a supported Claude state', () => {
   for (const input of ['', '  ', '  /help', ' !pwd', 'line\nline', 'line\rline', 'tab\tinput', '\x1b[201~', '\x85', 'line\u2028line']) {
     assert.equal(canSubmitClaude(terminal, input), false, JSON.stringify(input));
   }
@@ -71,15 +74,101 @@ test('existing drafts, approval screens, and incomplete or mismatched frames rem
   assert.equal(hasEmptyClaudePrompt({ ...terminal, cols: String(terminal.cols) }, frame), false);
 });
 
-test('a busy, completed, or blocked Claude turn keeps the draft without a native request', async () => {
+test('an empty working prompt can have busy hints and a complete Claude task panel', () => {
+  const busyFooter = footer + ' · esc to interrupt';
+  const panelFooter = busyFooter + ' · ↓ to manage';
+  const panel = ['', '  ⏺ main', '  ◯ first task', '  ◯ second task'];
+  for (const lines of [
+    [ruler, '❯', ruler, footer],
+    [ruler, '❯', ruler, busyFooter],
+    [ruler, '❯', ruler, panelFooter, ...panel],
+    [ruler, '❯', ruler, footer + ' · ↓ to manage', ...panel],
+    [ruler, '❯', ruler, footer + ' · /tasks to see subagents · esc to interrupt · ↓ to manage', ...panel],
+  ]) {
+    assert.equal(hasEmptyClaudePrompt(workingTerminal, screen(lines)), true);
+  }
+  for (const lines of [
+    [ruler, '❯ Press up to edit queued messages', ruler, busyFooter],
+    [ruler, '❯ a draft', ruler, panelFooter, ...panel],
+    [ruler, '❯', ruler, panelFooter, ...panel, 'Allow this command?'],
+    [ruler, '❯', ruler, panelFooter, ...panel.slice(0, 1), '  ⏺ other', ...panel.slice(2)],
+    [ruler, '❯', ruler, busyFooter, ...panel],
+    [ruler, '❯', ruler, panelFooter, ...panel.slice(1)],
+    [ruler, '❯', ruler, busyFooter + ' · unknown'],
+  ]) {
+    assert.equal(hasEmptyClaudePrompt(workingTerminal, screen(lines)), false);
+  }
+  assert.equal(hasEmptyClaudePrompt(terminal, screen([ruler, '❯', ruler, busyFooter])), false);
+});
+
+test('a completed or blocked Claude turn keeps the draft without a native request', async () => {
   const query = () => assert.fail('unexpected native request');
   for (const [state, message] of [
-    ['working', 'Claude 正在处理上一条消息。原文已保留。'],
     ['done', 'Claude 尚未报告可直发的空闲状态。原文已保留。'],
     ['blocked', '目标终端在等待确认。原文已保留。'],
   ]) {
     const current = { ...terminal, status: { ...terminal.status, state } };
     assert.deepEqual(await deliverNative(current, '咋样了', query, new Set()), { delivery: 'draft', message });
+  }
+});
+
+test('native delivery distinguishes a successful working-terminal write from a new turn', async () => {
+  const frame = screen([ruler, '❯', ruler, footer + ' · esc to interrupt']);
+  const text = '  进展怎么样？  ';
+  const sent = [];
+  for (const started of [false, true]) {
+    const query = (method, params) => {
+      if (method === 'terminal.read') return frame;
+      if (method === 'terminal.get') return workingTerminal;
+      sent.push([method, params]);
+      return { status: 'working', started };
+    };
+    const pending = new Set();
+    assert.deepEqual(await deliverNative(workingTerminal, text, query, pending), {
+      delivery: 'sent', queued: true, message: '等待 Claude 处理。',
+    });
+    assert.equal(pending.size, 0);
+  }
+  const guardedSend = ['terminal.send', {
+    terminal: terminal.address, text, if: 'working', force: false, wait: false,
+  }];
+  assert.deepEqual(sent, [guardedSend, guardedSend]);
+});
+
+test('native delivery does not retry or report a working submission if its receipt is unclear', async () => {
+  const frame = screen([ruler, '❯', ruler, footer + ' · esc to interrupt']);
+  let submissions = 0;
+  const query = method => {
+    if (method === 'terminal.read') return frame;
+    if (method === 'terminal.get') return workingTerminal;
+    submissions++;
+    return { started: true };
+  };
+  const pending = new Set();
+  await assert.rejects(deliverNative(workingTerminal, '继续', query, pending), {
+    status: 502,
+    message: /Claude 未确认投递结果/,
+  });
+  assert.equal(submissions, 1);
+  assert.equal(pending.size, 0);
+});
+
+test('native delivery keeps a working Claude draft when the current prompt or state is unsafe', async () => {
+  const busyFooter = footer + ' · esc to interrupt';
+  const text = '继续';
+  for (const [frame, current, message] of [
+    [screen([ruler, '❯ 已有草稿', ruler, busyFooter]), workingTerminal, '未确认 Claude 输入框为空。原文已保留。'],
+    [screen([ruler, '❯', ruler, busyFooter]), terminal, '目标终端状态已变化。原文已保留。'],
+    [screen([ruler, '❯', ruler, busyFooter]), { ...workingTerminal, rows: 26 }, '目标终端状态已变化。原文已保留。'],
+    [screen([ruler, '❯', ruler, busyFooter]), { ...workingTerminal, labels: { ...workingTerminal.labels, 'supera.archive': 'workspace' } }, '目标终端状态已变化。原文已保留。'],
+    [screen([ruler, '❯', ruler, busyFooter]), { ...terminal, status: { ...terminal.status, state: 'blocked' } }, '目标终端在等待确认。原文已保留。'],
+  ]) {
+    const query = method => {
+      if (method === 'terminal.read') return frame;
+      if (method === 'terminal.get') return current;
+      assert.fail('unexpected native submission');
+    };
+    assert.deepEqual(await deliverNative(workingTerminal, text, query, new Set()), { delivery: 'draft', message });
   }
 });
 

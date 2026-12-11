@@ -97,7 +97,7 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
       const result = target.create
         ? { delivery: 'draft', message: '会话已新建。原文已保留，终端就绪后可以继续。' }
         : await deliver(session, job.text);
-      if (result.delivery === 'sent') {
+      if (result.delivery === 'sent' && result.queued !== true) {
         const savedSummary = [session.summary?.slice(-110), routeSummary(job.text, 130)].filter(Boolean).join(' · ');
         await remember(session.id, savedSummary).catch(() => {});
       }
