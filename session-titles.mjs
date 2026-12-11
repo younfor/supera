@@ -9,6 +9,7 @@ const MODEL_RETRY_MS = 180_000;
 const TITLE_RECHECK_MS = 30 * 60_000;
 const TITLE_CHECKED_AT = 'supera.titleCheckedAt';
 const CATEGORY_EVIDENCE = 'supera.categoryEvidence';
+const PROJECT_EVIDENCE_PREFIX = 'project:';
 const MAX_PROBES_PER_OBSERVATION = 8;
 const MAX_CONTEXT = 360;
 const MAX_REASONING = 160;
@@ -76,7 +77,7 @@ function digest(context) {
   return createHash('sha256').update(context).digest('hex');
 }
 
-export function createSessionTitles({ router, query, defaultTitle, owned, readTitleClues, listTerminals, now = Date.now }) {
+export function createSessionTitles({ router, query, defaultTitle, owned, readTitleClues, listTerminals, readProject, now = Date.now }) {
   const tried = new Map();
   const categoryRetries = new Map();
   let pending;
@@ -224,7 +225,9 @@ export function createSessionTitles({ router, query, defaultTitle, owned, readTi
   function categoryContext(terminal) {
     if (!owned(terminal) || !AGENT_HARNESSES.has(terminal.labels?.['supera.harness'])) return '';
     const labels = terminal.labels;
-    if (labels['supera.category']) return '';
+    const evidence = labels[CATEGORY_EVIDENCE];
+    const canRefine = readProject && evidence && !evidence.startsWith(PROJECT_EVIDENCE_PREFIX);
+    if (labels['supera.category'] && !canRefine) return '';
     const title = compactHint(labels['supera.title'], 80);
     const task = compactHint(labels['supera.lastDelivered'], 220).split(' · ')
       .filter(part => !ACKNOWLEDGEMENT.test(part)).join(' · ');
@@ -232,31 +235,48 @@ export function createSessionTitles({ router, query, defaultTitle, owned, readTi
     return [hasTitle ? title : '', task].filter(Boolean).join('\n');
   }
 
-  async function classify(terminal, context, fingerprint, signal) {
+  async function classify(terminal, context, fingerprint, project, signal) {
     const lease = await claim();
     if (!lease) return;
     try {
       const id = terminal.address;
       const latest = await listTerminals();
       const current = latest.find(item => item.address === id);
-      if (signal.aborted || now() >= lease.until || current?.created_ms !== terminal.created_ms || categoryContext(current) !== context ||
+      if (signal.aborted || now() >= lease.until || !current || current.created_ms !== terminal.created_ms || current.cwd !== terminal.cwd ||
+          current.labels['supera.category'] !== terminal.labels['supera.category'] || categoryContext(current) !== context ||
           current.labels[CATEGORY_EVIDENCE] === fingerprint) return;
       const categories = [...new Set(latest.map(item => item.labels?.['supera.category']).filter(Boolean))];
-      const category = await router.generateCategory(context, { categories, signal });
+      const category = await router.generateCategory(context, {
+        categories, project, currentCategory: current.labels['supera.category'], signal,
+      });
       if (signal.aborted || now() >= lease.until) return;
       if (category !== null && (typeof category !== 'string' || !category)) {
         categoryRetries.set(id, now() + MODEL_RETRY_MS);
         return;
       }
       const updated = await query('terminal.get', { terminal: id }, 2000);
-      if (signal.aborted || now() >= lease.until || updated?.created_ms !== current.created_ms ||
-          categoryContext(updated) !== context || updated.labels[CATEGORY_EVIDENCE] !== current.labels[CATEGORY_EVIDENCE]) return;
+      if (signal.aborted || now() >= lease.until || !updated || updated.created_ms !== current.created_ms ||
+          updated.cwd !== current.cwd || categoryContext(updated) !== context ||
+          updated.labels['supera.category'] !== current.labels['supera.category'] ||
+          updated.labels[CATEGORY_EVIDENCE] !== current.labels[CATEGORY_EVIDENCE]) return;
       categoryRetries.delete(id);
       const labels = { [CATEGORY_EVIDENCE]: fingerprint };
       if (category) labels['supera.category'] = category;
       await query('terminal.label', { terminal: id, labels }, 2000);
     } finally {
       await release(lease);
+    }
+  }
+
+  async function scanFolders(folders, signal) {
+    for (const { terminal, context, fingerprint } of folders) {
+      if (signal.aborted) return;
+      const project = await readProject?.(terminal.cwd);
+      if (terminal.labels['supera.category'] && !project) continue;
+      const evidence = project ? PROJECT_EVIDENCE_PREFIX + fingerprint : fingerprint;
+      if (terminal.labels[CATEGORY_EVIDENCE] === evidence) continue;
+      await classify(terminal, context, evidence, project, signal);
+      return;
     }
   }
 
@@ -281,7 +301,9 @@ export function createSessionTitles({ router, query, defaultTitle, owned, readTi
         const context = categoryContext(terminal);
         if (!context) return [];
         const fingerprint = digest(context);
-        return terminal.labels[CATEGORY_EVIDENCE] === fingerprint ? [] : [{ terminal, context, fingerprint }];
+        const evidence = terminal.labels[CATEGORY_EVIDENCE];
+        if (evidence === PROJECT_EVIDENCE_PREFIX + fingerprint || (!readProject && evidence === fingerprint)) return [];
+        return [{ terminal, context, fingerprint }];
       }) : [];
       if (!candidates.length && !folders.length) return;
       pending = new AbortController();
@@ -289,8 +311,7 @@ export function createSessionTitles({ router, query, defaultTitle, owned, readTi
       setImmediate(() => {
         void (async () => {
           if (await scan(candidates, signal) || signal.aborted || !folders.length) return;
-          const job = folders[0];
-          await classify(job.terminal, job.context, job.fingerprint, signal);
+          await scanFolders(folders, signal);
         })().catch(() => {}).finally(() => { pending = undefined; });
       });
     },
