@@ -704,18 +704,28 @@ function openRouteTarget(session, options) {
 }
 
 async function dispatchRoute(plan, text, revision) {
-  showRouteFeedback('正在投递…');
+  const plannedSession = plan.action === 'continue'
+    ? sessions.find(session => session.id === plan.sessionId && session.state !== 'finished')
+    : null;
+  let openedPlace = '';
   try {
+    if (plannedSession && plannedSession.id !== selected?.id && revision === viewRevision && !dialog.open) {
+      openedPlace = selected ? '已切换到 ' : '已打开 ';
+      openRouteTarget(plannedSession, { animate: true });
+      revision = viewRevision;
+    }
+    showRouteFeedback(openedPlace ? openedPlace + routeSessionTitle(plannedSession) + ' · 正在投递…' : '正在投递…');
     const result = await routeRequest('dispatch', { routeId: plan.routeId });
     const { session, delivery } = result;
-    if (!session?.id || !['sent', 'draft'].includes(delivery)) throw new Error('服务未确认投递结果。');
+    if (!session?.id || (plan.action === 'continue' && session.id !== plan.sessionId) ||
+        !['sent', 'draft'].includes(delivery)) throw new Error('服务未确认投递结果。');
     ++listRequest;
     const existing = sessions.some(item => item.id === session.id);
     sessions = existing ? sessions.map(item => item.id === session.id ? session : item) : [session, ...sessions];
     if (routeInput.value === text) routeInput.value = '';
     const alreadyActive = selected?.id === session.id;
     const canNavigate = revision === viewRevision && !dialog.open;
-    const place = alreadyActive ? '留在当前会话 ' :
+    const place = alreadyActive ? (openedPlace || '留在当前会话 ') :
       canNavigate ? (selected ? '已切换到 ' : '已打开 ') : '已归线到 ';
     const tone = delivery === 'draft' ? 'notice' : 'ok';
     const target = !alreadyActive && !canNavigate ? { plan, result, tone } : null;
