@@ -744,6 +744,7 @@ function openModelPicker(kind) {
     ? '按 s 可只切换当前会话。' : '确认后也会更新 Pi 新会话的默认模型。';
   modelPickerSearch.value = '';
   setModelPickerStatus('');
+  activeModelToggle.focus({ preventScroll: true });
   modelPicker.showModal();
   renderModelPicker(view);
   renderModelTrigger();
