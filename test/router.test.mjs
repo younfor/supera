@@ -87,6 +87,17 @@ test('creates an independent task with a model title, category and eligible harn
   });
 });
 
+test('route-created sessions reuse a valid folder spelling and omit reserved folder labels', async () => {
+  let category = 'ｓｕｐｅｒａ 开发';
+  const router = createRouter({ environment: localEnvironment, fetchImpl: async () =>
+    completion({ action: 'create', title: '调整会话列表', category }),
+  });
+  const request = { ...context, sessions: [{ ...sessions[0], category: 'SuperA 开发' }] };
+  assert.equal((await router.decide(request)).category, 'SuperA 开发');
+  category = 'Codex';
+  assert.deepEqual(await router.decide(request), { mode: 'model', action: 'create', harness: 'codex', title: '调整会话列表', candidates: [] });
+});
+
 test('maps clarification candidates from the allowlist in model order', async () => {
   const router = createRouter({
     environment: localEnvironment,
@@ -253,4 +264,63 @@ test('distinguishes intentional no title from invalid input, cancellations and f
   assert.equal(await router.generateTitle('排查提示词来源'), undefined);
   response = new Response('provider error', { status: 429 });
   assert.equal(await router.generateTitle('排查提示词来源'), undefined);
+});
+
+test('classifies with bounded task context and reuses existing folders across case and width variants', async () => {
+  const hint = '修复 SuperA 的滑出式终端目录选择器';
+  const categories = ['  SuperA 开发 ', 'ＳＵＰＥＲＡ　开发', '终端与环境', '/private/config', '未归类'];
+  let calls = 0;
+  const router = createRouter({
+    environment: localEnvironment,
+    fetchImpl: async (url, options) => {
+      calls++;
+      assert.equal(url, 'http://127.0.0.1:8000/v1/chat/completions');
+      const { model, messages, reasoning_effort: effort } = JSON.parse(options.body);
+      assert.equal(model, 'qwen4-35b-a3b');
+      assert.equal(effort, 'off');
+      assert.match(messages[0].content, /原样复用 categories/);
+      assert.deepEqual(JSON.parse(messages[1].content), { context: hint, categories: ['SuperA 开发', '终端与环境'] });
+      return completion({ category: 'SUPERA 开发' });
+    },
+  });
+  assert.equal(await router.generateCategory(hint, { categories }), 'SuperA 开发');
+  assert.equal(calls, 1);
+});
+
+test('category generation distinguishes unknown tasks from invalid folders and model failures', async () => {
+  let generate = () => completion({ category: null });
+  let calls = 0;
+  const router = createRouter({ environment: localEnvironment, fetchImpl: async () => { calls++; return generate(); } });
+  assert.equal(await router.generateCategory('  '), undefined);
+  assert.equal(await router.generateCategory('字'.repeat(361)), undefined);
+  assert.equal(await router.generateCategory('环境排查', { signal: AbortSignal.abort() }), undefined);
+  assert.equal(calls, 0);
+  assert.equal(await router.generateCategory('您好'), null);
+  generate = () => completion({ category: '终端与环境' });
+  assert.equal(await router.generateCategory('检查登录 shell 环境变量'), '终端与环境');
+
+  for (const invalid of ['../notes', '终端／环境', 'https://example.test', 'example.test', '两\n行', '隐\u202e藏', '字'.repeat(25),
+    '未归类', '已退出', 'Ｃｏｄｅｘ', 'Claude Code', 'Ｐｉ', 'Untitled']) {
+    generate = () => completion({ category: invalid });
+    assert.equal(await router.generateCategory('整理会话', { categories: [] }), undefined, invalid);
+  }
+  generate = () => completion({ category: '终端与环境', unexpected: true });
+  assert.equal(await router.generateCategory('检查终端环境'), undefined);
+  generate = () => new Response('error', { status: 500 });
+  assert.equal(await router.generateCategory('检查终端环境'), undefined);
+});
+
+test('background categorization stays loopback only and sends at most 24 folder names', async () => {
+  const remote = createRouter({ environment: { SUPERA_ROUTE_BASE_URL: 'https://router.example.test/v1' },
+    fetchImpl: async () => assert.fail('task clues must stay local'),
+  });
+  assert.equal(await remote.generateCategory('检查终端环境'), undefined);
+
+  const router = createRouter({ environment: localEnvironment, fetchImpl: async (_, options) => {
+    const data = JSON.parse(JSON.parse(options.body).messages[1].content);
+    assert.deepEqual(data.categories, Array.from({ length: 24 }, (_, index) => '项目 ' + index));
+    return completion({ category: '终端与环境' });
+  } });
+  const categories = Array.from({ length: 100 }, (_, index) => '项目 ' + index);
+  assert.equal(await router.generateCategory('检查终端环境', { categories }), '终端与环境');
 });

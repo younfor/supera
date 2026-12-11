@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
 import { HerdrClient } from './herdr.mjs';
 import { chatSocket, createChat } from './chat.mjs';
-import { createRouter } from './router.mjs';
+import { categoryLabel, createRouter } from './router.mjs';
 import { createRouteControl } from './route-control.mjs';
 import { canSubmitClaude, hasEmptyClaudePrompt } from './native-submit.mjs';
 import { createSessionTitles } from './session-titles.mjs';
@@ -323,7 +323,8 @@ export async function createSuperA({
       'supera.harness': choice.id,
       'supera.titleSource': suppliedName ? (automaticTitle ? 'generated' : 'provided') : 'default',
     };
-    if (typeof category === 'string' && category && Array.from(category).length <= 24) labels['supera.category'] = category;
+    const folder = categoryLabel(category);
+    if (folder) labels['supera.category'] = folder;
     if (choice.id === 'codex' && codexChat) labels['supera.chat'] = randomUUID().replaceAll('-', '').slice(0, 20);
     const socket = chatSocket(env.XDG_RUNTIME_DIR, labels);
     const argv = socket ? [process.execPath, join(root, 'codex-native.mjs'), choice.executable, socket] : [choice.executable];
@@ -424,6 +425,7 @@ export async function createSuperA({
     router,
     query,
     owned,
+    listTerminals: ownedTerminals,
     defaultTitle(terminal) {
       const harness = harnesses.find(choice => choice.id === terminal.labels?.['supera.harness']);
       return harness && typeof terminal.cwd === 'string' ? defaultSessionTitle(harness.label, terminal.cwd) : null;
