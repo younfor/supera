@@ -40,7 +40,7 @@ npm start
 
 用支持 App Server Unix socket 的 Codex 新建会话。终端栏的「聊天 / 终端」可原地切换，两个视图共享同一个 PTY 和 Codex 线程。聊天展示会话消息，全局输入框会将归线后的原文通过 `turn/start` 发送到可用的 Codex 会话。SuperA 使用 harness 原生接口，不安装 hooks 或修改 harness 提示词。[Codex App Server](https://learn.chatgpt.com/docs/app-server#connect-the-cli-terminal-ui)
 
-底部输入框在两个视图都可用，始终按话题归线。启动确认、审批和原生斜杠命令通过「接管终端」交给当前 harness。
+底部输入框在两个视图都可用，始终按话题归线。终端预览可直接滚动。启动确认、审批和原生斜杠命令通过「接管终端」交给当前 harness。
 
 ## 引擎行为
 
