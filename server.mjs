@@ -37,10 +37,14 @@ const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/supera-mark.png', ['public/supera-mark.png', 'image/png']],
   ['/app.mjs', ['public/app.mjs', 'text/javascript; charset=utf-8']],
+  ['/workspace.mjs', ['public/workspace.mjs', 'text/javascript; charset=utf-8']],
+  ['/manifest.webmanifest', ['public/manifest.webmanifest', 'application/manifest+json; charset=utf-8']],
+  ...[180, 192, 512].map(size => ['/icon-' + size + '.png', ['public/icon-' + size + '.png', 'image/png']]),
   ['/styles.css', ['public/styles.css', 'text/css; charset=utf-8']],
   ['/vendor/xterm.js', ['node_modules/@xterm/xterm/lib/xterm.js', 'text/javascript; charset=utf-8']],
   ['/vendor/xterm.css', ['node_modules/@xterm/xterm/css/xterm.css', 'text/css; charset=utf-8']],
   ['/vendor/addon-fit.js', ['node_modules/@xterm/addon-fit/lib/addon-fit.js', 'text/javascript; charset=utf-8']],
+  ['/vendor/addon-search.js', ['node_modules/@xterm/addon-search/lib/addon-search.js', 'text/javascript; charset=utf-8']],
 ]);
 
 class RequestError extends Error {
@@ -871,7 +875,7 @@ export async function createSuperA({
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Content-Security-Policy',
-      "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+      "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; " +
       "connect-src 'self' " + origin.replace('http:', 'ws:') + "; frame-ancestors 'none'; base-uri 'none'");
     if (request.method === 'GET' && assets.has(pathname)) {
       const [path, type] = assets.get(pathname);

@@ -26,6 +26,28 @@ Running several coding agents at once means juggling several terminals, and ever
 - **Automatic naming and grouping.** Sessions get a background title from the router model, and are filed into collapsible task folders based on the project they touch. Manual names always win.
 - **Image input.** Paste PNG/JPEG/WebP into the global box. Codex receives native images, Claude Code gets file references, Pi gets paths typed into the terminal.
 - **Archive, resume, reattach.** Archive sessions out of the routing candidates, restore them later, and reattach to still-running terminals after restarting SuperA.
+- **Works on a phone.** The same page is a first-class mobile workspace: a swipeable session drawer, session search, terminal find, and an input box that keeps clear of the on-screen keyboard. Add it to the home screen and it opens full screen.
+
+## Mobile
+
+SuperA has no separate mobile build. Open the same `http://<your-machine>:4317` from a phone on the same network and the layout adapts at 768px: the session list becomes a drawer, the input box pins to the bottom above the gesture bar, and the terminal refits when the keyboard opens or the phone rotates.
+
+| | |
+| --- | --- |
+| Empty state | ![Empty state](docs/screenshots/mobile/01-empty.png) |
+| Session drawer | ![Session drawer](docs/screenshots/mobile/02-drawer.png) |
+| Terminal | ![Terminal](docs/screenshots/mobile/03-terminal.png) |
+| Pure black | ![Pure black](docs/screenshots/mobile/04-black.png) |
+| Herdr yellow | ![Herdr yellow](docs/screenshots/mobile/05-herdr.png) |
+| Landscape | ![Landscape](docs/screenshots/mobile/06-landscape.png) |
+
+- **Drawer.** Tap the top-left button or swipe in from the left edge; swipe left or tap the backdrop to close. Session search sits at the top of the drawer.
+- **Keyboard and safe areas.** `visualViewport` drives `--visual-height`, so the terminal and input box shrink instead of sliding under the keyboard; `env(safe-area-inset-*)` keeps controls clear of the notch and home indicator.
+- **Input.** `↵` sends, `⇧↵` breaks the line, `↑` recalls your last message in that session, and the image button opens the photo library.
+- **Find.** The terminal has its own search bar (xterm.js search addon) with next/previous.
+- **Themes.** Herdr yellow, pure black and mint all carry through the status bar (`theme-color`), the terminal palette and the composer.
+
+To install it: open the page in Safari or Chrome, then **Share → Add to Home Screen**. The manifest, icons and `apple-mobile-web-app-*` tags are served by SuperA itself; no service worker is needed.
 
 ## Requirements
 
