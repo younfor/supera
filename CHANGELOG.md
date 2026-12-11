@@ -35,5 +35,5 @@ First standalone release. SuperA was developed as a directory inside a personal 
 - Archived sessions are hidden by default.
 - Contrast of accent text unified across themes.
 
-[Unreleased]: https://github.com/OWNER/supera/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/OWNER/supera/releases/tag/v0.1.0
+[Unreleased]: https://github.com/younfor/supera/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/younfor/supera/releases/tag/v0.1.0
