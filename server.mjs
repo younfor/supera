@@ -14,11 +14,12 @@ import { categoryLabel, createRouter } from './router.mjs';
 import { createRouteControl } from './route-control.mjs';
 import { canSubmitClaude, hasEmptyClaudePrompt } from './native-submit.mjs';
 import { createProjectReader } from './project-context.mjs';
-import { createSessionTitles } from './session-titles.mjs';
+import { claudeRecap, createSessionTitles } from './session-titles.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const loopback = '127.0.0.1';
 const ownerLabels = { 'supera.owner': 'native' };
+const ROUTE_RECAP_TIMEOUT_MS = 650;
 const thisUser = process.getuid();
 const execute = promisify(execFile);
 const assets = new Map([
@@ -294,14 +295,17 @@ export async function createSuperA({
   const nativeSubmitting = new Set();
 
   const newClient = () => new HerdrClient({ executable: hc, env, cwd: localCwd });
-  async function query(method, params, timeoutMs) {
+  async function withCore(run) {
     const client = newClient();
     try {
       await client.connect();
-      return await client.request(method, params, timeoutMs);
+      return await run(client.request.bind(client));
     } finally {
       client.close();
     }
+  }
+  function query(method, params, timeoutMs) {
+    return withCore(request => request(method, params, timeoutMs));
   }
   async function launch({ harness, title, cwd, category }, { automaticTitle = false } = {}) {
     const choice = harnesses.find(item => item.id === harness);
@@ -343,8 +347,8 @@ export async function createSuperA({
     return sessionView(result);
   }
 
-  async function ownedTerminals() {
-    const result = await query('terminal.list', { all: true, labels: ownerLabels });
+  async function ownedTerminals(request = query) {
+    const result = await request('terminal.list', { all: true, labels: ownerLabels });
     return result.terminals.filter(owned);
   }
 
@@ -389,15 +393,25 @@ export async function createSuperA({
     router,
     harnesses,
     readProject: readProject && (cwd => readProject(cwd || localCwd)),
-    async inventory() {
-      const terminals = await ownedTerminals();
-      return terminals.map(terminal => {
-        const session = sessionView(terminal);
-        const titles = [terminal.status?.title, terminal.title].filter(title =>
-          typeof title === 'string' && title && title !== session.title);
-        const summary = [...new Set(titles.map(title => title.trim().slice(0, 120))),
-          terminal.labels?.['supera.lastDelivered']].filter(Boolean).join(' · ');
-        return { ...session, summary };
+    inventory({ currentSessionId } = {}) {
+      return withCore(async request => {
+        const terminals = await ownedTerminals(request);
+        const active = router.canGenerateTitle && currentSessionId && terminals.find(terminal =>
+          terminal.address === currentSessionId && terminal.state === 'live' &&
+          terminal.labels['supera.harness'] === 'claude' && terminal.status?.app === 'claude-code' &&
+          (terminal.status.state === 'done' || (terminal.status.state === 'idle' && terminal.turn > 0)));
+        // Routing uses only Claude's bounded recap, and only with the local model.
+        const recap = active ? claudeRecap(await request('terminal.read', {
+          terminal: active.address, lines: 0,
+        }, ROUTE_RECAP_TIMEOUT_MS).catch(() => null)) : '';
+        return terminals.map(terminal => {
+          const session = sessionView(terminal);
+          const titles = [terminal.status?.title, terminal.title].filter(title =>
+            typeof title === 'string' && title && title !== session.title);
+          const summary = [...new Set(titles.map(title => title.trim().slice(0, 120))),
+            terminal.labels?.['supera.lastDelivered'], terminal === active && recap].filter(Boolean).join(' · ');
+          return { ...session, summary };
+        });
       });
     },
     launch,
