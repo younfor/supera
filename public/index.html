@@ -2,8 +2,14 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#101115">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="SuperA">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
   <meta name="description" content="SuperA 原生终端工作区">
   <title>SuperA · 终端工作区</title>
   <link rel="icon" type="image/png" href="/supera-mark.png">
@@ -11,25 +17,38 @@
   <link rel="stylesheet" href="/styles.css">
   <script src="/vendor/xterm.js" defer></script>
   <script src="/vendor/addon-fit.js" defer></script>
+  <script src="/vendor/addon-search.js" defer></script>
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
   <div class="workspace">
-    <aside class="rail" aria-label="任务会话">
+    <header id="mobile-bar" class="mobile-bar">
+      <button id="drawer-open" type="button" class="button subtle icon-button" aria-controls="session-rail" aria-expanded="false" aria-label="打开会话">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M9 5v14"/></svg>
+        <span id="mobile-alerts" class="mobile-alerts" aria-hidden="true" hidden></span>
+      </button>
+      <span id="mobile-title">SuperA</span>
+    </header>
+    <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
+    <aside id="session-rail" class="rail" aria-label="任务会话">
       <header class="sidebar-brand">
         <div class="brand">
           <img class="brand-mark" src="/supera-mark.png" width="30" height="30" alt="">
           <strong>SuperA</strong>
         </div>
+        <button id="drawer-close" type="button" class="button subtle icon-button drawer-close" aria-label="关闭会话">×</button>
       </header>
       <div class="rail-heading">
         <div class="rail-caption">
           <h2>会话</h2>
           <span id="session-count" class="session-count" hidden></span>
+          <span id="session-alerts" class="session-activity" role="status" hidden></span>
         </div>
         <button id="refresh" class="button subtle icon-button" type="button" aria-label="刷新会话" title="刷新会话">↻</button>
       </div>
       <button id="new-session" type="button" class="button create-button" disabled><span aria-hidden="true">+</span> 新建会话</button>
+      <button id="session-command" type="button" class="button subtle" aria-haspopup="dialog" aria-controls="command-dialog">搜索会话 <kbd id="command-key">Ctrl K</kbd></button>
+      <input id="drawer-search" class="drawer-search" type="search" autocomplete="off" maxlength="120" aria-label="搜索会话" placeholder="搜索标题、项目或已读内容">
       <nav id="session-list" class="session-list" aria-label="会话列表"><p class="rail-message">读取会话中…</p></nav>
       <p id="list-error" class="rail-error" role="status" hidden></p>
       <footer class="rail-footer">
@@ -44,8 +63,8 @@
       <div id="empty" class="empty">
         <div class="empty-content">
           <div class="prompt-mark" aria-hidden="true">›<span>_</span></div>
-          <h1>开始一个任务</h1>
-          <p id="empty-message">输入任务，或直接启动终端。</p>
+          <h1>说一句话就开始</h1>
+          <p id="empty-message">我会自动把消息归到对的会话。</p>
           <div id="session-presets" class="preset-grid" aria-label="选择工具"></div>
           <p id="empty-directory" class="empty-directory" hidden><span>工作目录</span> <code></code></p>
         </div>
@@ -78,12 +97,20 @@
             </div>
             <div id="terminal-actions" class="terminal-actions">
               <span id="connection" class="connection" data-state="closed" role="status"></span>
+              <button id="terminal-find" class="button subtle" type="button" aria-controls="terminal-search" aria-expanded="false" title="在终端中查找">查找</button>
               <button id="reconnect" class="button subtle" type="button" hidden>重新连接</button>
             </div>
           </div>
           <p id="chat-unavailable" class="chat-unavailable" role="status" hidden>此会话只支持原生终端。请选择带「可聊天」的会话，或新建 Codex 会话。</p>
         </header>
         <section id="terminal-panel" class="terminal-panel" role="tabpanel" aria-labelledby="terminal-tab">
+          <div id="terminal-search" class="terminal-search" role="search" aria-label="终端查找" hidden>
+            <input id="terminal-query" type="search" maxlength="160" autocomplete="off" aria-label="查找终端内容" placeholder="查找终端内容">
+            <span id="terminal-search-status" role="status"></span>
+            <button id="terminal-find-prev" class="button subtle icon-button" type="button" aria-label="上一个匹配">↑</button>
+            <button id="terminal-find-next" class="button subtle icon-button" type="button" aria-label="下一个匹配">↓</button>
+            <button id="terminal-find-close" class="button subtle icon-button" type="button" aria-label="关闭终端查找">×</button>
+          </div>
           <div id="terminal-frame" class="terminal-frame">
             <div id="terminal-surface" class="terminal-surface" role="group" aria-label="原生终端" tabindex="-1"></div>
             <p id="connection-error" class="connection-error" role="status" hidden></p>
@@ -95,6 +122,8 @@
             <div id="chat-history" class="chat-history" role="log" aria-label="聊天记录" aria-relevant="additions"></div>
           </div>
           <footer class="chat-footer">
+            <p class="chat-context">与原生终端是同一个会话</p>
+            <button id="chat-jump" class="button subtle chat-jump" type="button" hidden>回到最新 ↓</button>
             <p id="chat-state" class="chat-state" role="status"></p>
             <p id="chat-error" class="chat-error" role="alert" hidden></p>
           </footer>
@@ -131,7 +160,7 @@
               </p>
               <label for="route-draft" class="sr-only">智能归线消息</label>
               <span class="route-prompt" aria-hidden="true">›</span>
-              <textarea id="route-draft" name="text" rows="2" maxlength="60000" placeholder="问任何话题，自动找到会话…" aria-describedby="route-model"></textarea>
+              <textarea id="route-draft" name="text" rows="2" maxlength="60000" placeholder="写下接下来要做的事…" aria-describedby="route-model"></textarea>
               <ul id="route-images" class="route-images" aria-label="待发送图片" hidden></ul>
               <p id="route-image-status" class="route-image-status" role="status" hidden></p>
             </div>
@@ -146,7 +175,12 @@
                   <select id="route-harness"><option value="">自动</option></select>
                 </label>
               </div>
-              <button id="route-send" class="button primary" type="submit" disabled>发送 <span aria-hidden="true">↵</span></button>
+              <span class="route-key-hint" aria-hidden="true">↵ 发送 · ⇧↵ 换行</span>
+              <button id="route-image-pick" type="button" class="button subtle icon-button" aria-label="添加图片" title="添加图片">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="9" r="1.25"/><path d="m4 16 4-3 3 2 4-5 5 6"/></svg>
+              </button>
+              <input id="route-image-file" type="file" accept="image/*" multiple hidden>
+              <button id="route-send" class="button primary" type="submit" disabled>发送</button>
             </div>
           </div>
         </form>
@@ -228,8 +262,19 @@
         </div>
       </fieldset>
       <label class="settings-option"><span>显示已归档会话</span><input id="toggle-archives" type="checkbox" aria-controls="session-list" autofocus></label>
+      <div class="settings-option"><span>完成时通知我</span><button id="enable-notifications" type="button" class="button subtle">启用</button></div>
+      <p id="notification-setting" class="archive-description" role="status"></p>
+      <p class="archive-description">SuperA 不接管你的工具：登录、模型选择和权限确认仍由原生 harness 处理。</p>
       <div class="dialog-actions"><button id="settings-close" class="button primary" type="submit">完成</button></div>
     </form>
+  </dialog>
+  <dialog id="command-dialog" class="session-dialog command-dialog" aria-labelledby="command-heading">
+    <div class="dialog-header"><h2 id="command-heading">搜索与命令</h2><button id="command-close" type="button" class="button subtle icon-button" aria-label="关闭搜索">×</button></div>
+    <p id="command-note" class="command-hint">按会话标题、项目或本页已读内容搜索。</p>
+    <input id="command-input" class="command-search" type="search" role="combobox" aria-label="搜索与命令" aria-controls="command-results" aria-autocomplete="list" aria-expanded="false" autocomplete="off" maxlength="120" autofocus>
+    <div id="command-results" class="command-results" role="listbox" aria-label="结果"></div>
+    <p id="command-empty" class="command-hint" role="status" hidden>没有匹配项。</p>
+    <p class="command-hint">↑↓ 选择 · Enter 打开 · Esc 关闭</p>
   </dialog>
   <dialog id="archive-dialog" class="session-dialog" aria-labelledby="archive-heading" aria-describedby="archive-session-title archive-description">
     <form id="archive-form">

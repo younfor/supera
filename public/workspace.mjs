@@ -1,0 +1,111 @@
+export const compactWorkspaceQuery = '(max-width: 768px), (max-width: 1024px) and (max-height: 500px) and (pointer: coarse)';
+
+export function visualFrame(viewport, compact) {
+  if (!compact || !viewport || !Number.isFinite(viewport.height) || viewport.height < 1 ||
+      Math.abs((viewport.scale ?? 1) - 1) > 0.02) return null;
+  return { height: Math.round(viewport.height), top: Math.round(Math.max(0, viewport.offsetTop || 0)) };
+}
+
+export function drawerAction(open, dx, dy) {
+  if (Math.abs(dx) < 42 || Math.abs(dx) < Math.abs(dy) * 1.45) return null;
+  if (open && dx < 0) return 'close';
+  if (!open && dx > 0) return 'open';
+  return null;
+}
+
+export function atChatEnd({ scrollHeight, scrollTop, clientHeight }, tolerance = 40) {
+  return scrollHeight - scrollTop - clientHeight <= tolerance;
+}
+
+const running = new Set(['live', 'running', 'working']);
+const waiting = new Set(['blocked', 'waiting']);
+
+export function sessionTransitions(previous, next) {
+  if (!previous) return [];
+  return next.flatMap(session => {
+    if (session.archived || !running.has(previous.get(session.id))) return [];
+    const kind = session.state === 'done' ? 'done' : waiting.has(session.state) ? 'waiting' : null;
+    return kind ? [{ session, kind }] : [];
+  });
+}
+
+function searchText(value) {
+  return String(value ?? '').normalize('NFKC').toLowerCase();
+}
+
+export function matchingSessions(sessions, query, recent = [], content = () => '') {
+  const words = searchText(query).trim().split(/\s+/u).filter(Boolean);
+  const recency = new Map(recent.map((id, index) => [id, index]));
+  const rank = session => recency.get(session.id) ?? Infinity;
+  return sessions.flatMap(session => {
+    if (!words.length) return [{ session, score: 0 }];
+    const title = searchText(session.title);
+    const project = searchText([session.category, session.cwd, session.harness].filter(Boolean).join(' '));
+    const latest = searchText(content(session));
+    const hits = words.map(word => title.includes(word) ? 8 : project.includes(word) ? 4 : latest.includes(word) ? 1 : 0);
+    return hits.every(Boolean) ? [{ session, score: hits.reduce((sum, hit) => sum + hit, 0) }] : [];
+  }).sort((a, b) => b.score - a.score || rank(a.session) - rank(b.session)).map(({ session }) => session);
+}
+
+export function rememberInput(history, sessionId, text, { delivery, queued } = {}) {
+  const value = text.trim();
+  if (delivery !== 'sent' || queued === true || !sessionId || !value) return;
+  const recent = history.get(sessionId) || [];
+  if (recent[0] === value) return;
+  history.set(sessionId, [value, ...recent].slice(0, 30));
+}
+
+export function stepInputHistory(cursor, entries, key, draft) {
+  if (key === 'Escape' && cursor) return { cursor: null, text: cursor.draft };
+  if (!entries?.length || !['ArrowUp', 'ArrowDown'].includes(key)) return null;
+  if (!cursor && key === 'ArrowDown') return null;
+  const index = (cursor?.index ?? -1) + (key === 'ArrowUp' ? 1 : -1);
+  if (index < 0) return { cursor: null, text: cursor.draft };
+  const position = Math.min(index, entries.length - 1);
+  return { cursor: { index: position, draft: cursor?.draft ?? draft }, text: entries[position] };
+}
+
+// Structure only; callers construct elements and assign textContent. Raw HTML is never interpreted.
+export function chatBlocks(source) {
+  if (!source) return [];
+  const blocks = [];
+  let lines = [];
+  let fence = null;
+  const flush = () => {
+    if (lines.length) blocks.push({ kind: fence ? 'code' : 'text', text: lines.join('\n') });
+    lines = [];
+  };
+  for (const line of source.replace(/\r\n?/gu, '\n').split('\n')) {
+    if (!fence) {
+      const match = /^ {0,3}(`{3,}|~{3,})[^`~]*$/u.exec(line);
+      if (match) { flush(); fence = match[1]; }
+      else lines.push(line);
+    } else if (line.trim().startsWith(fence) && [...line.trim()].every(char => char === fence[0])) {
+      flush();
+      fence = null;
+    } else lines.push(line);
+  }
+  flush();
+  return blocks;
+}
+
+export function chatInlines(text) {
+  const tokens = [];
+  let start = 0;
+  const pattern = /(`+)([^`\n]+?)\1(?!`)|\[([^\]\n]+)\]\(([^\s)]+)\)|(https?:\/\/[^\s<>]+[^\s<>.,!?;:)\]”。，、；：！？）】》」』])/gu;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > start) tokens.push({ kind: 'text', text: text.slice(start, match.index) });
+    if (match[2]) tokens.push({ kind: 'code', text: match[2] });
+    else {
+      const raw = match[4] ?? match[5];
+      let url;
+      try { url = new URL(raw); } catch { /* Keep malformed links as text. */ }
+      if (url && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) {
+        tokens.push({ kind: 'link', text: match[3] ?? raw, href: url.href });
+      } else tokens.push({ kind: 'text', text: match[0] });
+    }
+    start = match.index + match[0].length;
+  }
+  if (start < text.length) tokens.push({ kind: 'text', text: text.slice(start) });
+  return tokens;
+}
