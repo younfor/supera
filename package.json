@@ -4,6 +4,16 @@
   "private": true,
   "type": "module",
   "description": "A local workspace for native harness terminals powered by herdr-core",
+  "keywords": [
+    "codex",
+    "claude-code",
+    "terminal",
+    "pty",
+    "herdr-core",
+    "xterm",
+    "agent-workspace"
+  ],
+  "license": "MIT",
   "engines": {
     "node": ">=22"
   },
