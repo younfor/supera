@@ -30,6 +30,7 @@ const archiveDialog = byId('archive-dialog');
 const archiveError = byId('archive-error');
 const archiveCancel = byId('archive-cancel');
 const archiveConfirm = byId('archive-confirm');
+const archiveToggle = byId('toggle-archives');
 const harnessPicker = byId('harness');
 const chooseDirectory = byId('choose-directory');
 const directoryDialog = byId('directory-dialog');
@@ -104,6 +105,7 @@ let renameTarget = null;
 let savingTitle = false;
 let archiveTarget = null;
 let savingArchive = false;
+let showArchives = false;
 let workingDirectory = '';
 let directoryView = null;
 let directoryRequest = null;
@@ -255,14 +257,22 @@ function renderSessionFolder(key, label, items, reveal) {
 }
 
 function renderSessions(force = false) {
-  const fingerprint = JSON.stringify([selected?.id, sessions, [...tools.values()].map(item => [item.id, item.label])]);
+  const unarchived = sessions.filter(session => !session.archived);
+  const hasArchives = unarchived.length < sessions.length;
+  if (!hasArchives) showArchives = false;
+  const visible = showArchives ? sessions : unarchived;
+  const fingerprint = JSON.stringify([selected?.id, showArchives, sessions, [...tools.values()].map(item => [item.id, item.label])]);
   if (!force && fingerprint === listFingerprint) return;
   listFingerprint = fingerprint;
-  byId('session-count').textContent = sessions.length;
+  if (!hasArchives && document.activeElement === archiveToggle) byId('refresh').focus({ preventScroll: true });
+  archiveToggle.hidden = !hasArchives;
+  archiveToggle.setAttribute('aria-pressed', String(showArchives));
+  archiveToggle.title = showArchives ? '隐藏已归档' : '显示已归档';
+  byId('session-count').textContent = visible.length;
   byId('session-count').hidden = false;
   for (const folder of list.querySelectorAll('[data-folder]')) rememberFolderState(folder);
   const sessionFolders = new Map();
-  for (const session of sessions) {
+  for (const session of visible) {
     const key = sessionFolderKey(session);
     const label = key === 'archived' ? '已归档' : key === 'finished' ? '已退出' : session.category || '未归类';
     const folder = sessionFolders.get(key) ?? { label, items: [] };
@@ -283,7 +293,7 @@ function renderSessions(force = false) {
   const focused = document.activeElement;
   const focusedId = list.contains(focused) ? focused.dataset.sessionId || focused.dataset.renameSessionId || focused.dataset.archiveSessionId : null;
   const focusedFolder = list.contains(focused) && focused.matches('summary') ? focused.parentElement.dataset.folder : null;
-  list.replaceChildren(...(folders.length ? folders : [element('p', 'rail-message', '还没有会话')]));
+  list.replaceChildren(...(folders.length ? folders : [element('p', 'rail-message', hasArchives ? '没有未归档会话' : '还没有会话')]));
   if (focusedId) {
     const row = findSessionRow(focusedId);
     const folder = row?.closest('details');
@@ -1381,6 +1391,12 @@ byId('reconnect').addEventListener('click', () => {
   if (selected) openSession(selected);
 });
 byId('refresh').addEventListener('click', () => void refreshSessions({ interactive: true }));
+archiveToggle.append(byId('archive-icon').content.cloneNode(true));
+archiveToggle.addEventListener('click', () => {
+  showArchives = !showArchives;
+  if (showArchives) folderStates.set('archived', true);
+  renderSessions();
+});
 byId('new-session').addEventListener('click', () => showCreate());
 window.addEventListener('pagehide', () => {
   stopChat();

@@ -26,7 +26,10 @@
           <h2>会话</h2>
           <span id="session-count" class="session-count" hidden></span>
         </div>
-        <button id="refresh" class="button subtle icon-button" type="button" aria-label="刷新会话" title="刷新会话">↻</button>
+        <div class="rail-controls">
+          <button id="toggle-archives" class="button subtle icon-button" type="button" aria-label="显示已归档" aria-pressed="false" aria-controls="session-list" title="显示已归档" hidden></button>
+          <button id="refresh" class="button subtle icon-button" type="button" aria-label="刷新会话" title="刷新会话">↻</button>
+        </div>
       </div>
       <button id="new-session" type="button" class="button create-button" disabled><span aria-hidden="true">+</span> 新建会话</button>
       <nav id="session-list" class="session-list" aria-label="会话列表"><p class="rail-message">读取会话中…</p></nav>
