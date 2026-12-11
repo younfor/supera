@@ -364,6 +364,7 @@ async function refreshSessions({ interactive = false } = {}) {
     engineIndicator.dataset.ready = 'false';
     routeModel.dataset.configured = 'false';
     routeModel.textContent = '无法读取路由配置';
+    routeModel.removeAttribute('title');
     const message = byId('list-error');
     message.textContent = '读取会话失败 · ' + error.message;
     message.hidden = false;
@@ -694,7 +695,8 @@ function switchMode(next, moveFocus = true) {
 function renderRouter(router) {
   const configured = router?.configured === true;
   routeModel.dataset.configured = String(configured);
-  routeModel.textContent = configured ? (router.model || '路由模型') + ' · 已配置' : '路由模型未配置';
+  routeModel.textContent = configured ? (router.model || '路由已就绪') : '路由模型未配置';
+  routeModel.title = configured ? '智能归线 · ' + routeModel.textContent : '';
 }
 
 function showRouteFeedback(text, tone = '', target = null, reason = '', preview = '') {
