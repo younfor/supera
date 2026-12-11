@@ -8,7 +8,7 @@ All notable changes to SuperA are documented here. The format follows [Keep a Ch
 
 - Mobile workspace below 768px: swipeable session drawer with backdrop, drawer search, and a mobile top bar that carries the active session title and a waiting badge.
 - Command palette (`⌘K` / `Ctrl K`) to search sessions by title, project or recently read chat content.
-- Terminal find bar backed by `@xterm/addon-search`, with next/previous and a match counter.
+- Terminal find bar backed by `@xterm/addon-search`, with next/previous and match highlighting.
 - Photo-library image input next to the send button (`<input type="file" accept="image/*">`), in addition to paste.
 - Input history per session: `↑` recalls the last delivered message, `↓` and `Esc` return to the draft.
 - Chat messages render code fences, inline code and links instead of one flat text block, plus a "back to latest" button when you scroll up.
