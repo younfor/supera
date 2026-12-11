@@ -98,6 +98,23 @@ test('route-created sessions reuse a valid folder spelling and omit reserved fol
   assert.deepEqual(await router.decide(request), { mode: 'model', action: 'create', harness: 'codex', title: '调整会话列表', candidates: [] });
 });
 
+test('only local routing receives bounded project clues for categorizing a new session', async () => {
+  const project = { name: 'SuperA', purpose: '原生\n终端工作区', repository: 'anomy_wiki', cwd: '/private/project', files: ['private.txt'] };
+  for (const environment of [localEnvironment, { SUPERA_ROUTE_BASE_URL: 'https://router.example.test/v1' }]) {
+    const isLocal = environment === localEnvironment;
+    const router = createRouter({ environment, fetchImpl: async (_, options) => {
+      const { messages } = JSON.parse(options.body);
+      assert.match(messages[0].content, /project 只用于新会话的 category/);
+      const data = JSON.parse(messages[1].content);
+      assert.equal(Object.hasOwn(data, 'project'), isLocal);
+      if (isLocal) assert.deepEqual(data.project, { name: 'SuperA', purpose: '原生 终端工作区', repository: 'anomy_wiki' });
+      assert.doesNotMatch(messages[1].content, /private/);
+      return completion({ action: 'create', category: 'SuperA 开发', title: '修复终端选择器' });
+    } });
+    assert.equal((await router.decide({ ...context, text: '新任务，修复终端选择器', project })).category, 'SuperA 开发');
+  }
+});
+
 test('maps clarification candidates from the allowlist in model order', async () => {
   const router = createRouter({
     environment: localEnvironment,
@@ -285,6 +302,47 @@ test('classifies with bounded task context and reuses existing folders across ca
   });
   assert.equal(await router.generateCategory(hint, { categories }), 'SuperA 开发');
   assert.equal(calls, 1);
+});
+
+test('folder reviews use the identified project and keep the current folder when evidence is uncertain', async () => {
+  const project = {
+    name: '@teams/supera',
+    purpose: '连接原生终端并组织任务。' + '🧩'.repeat(300),
+    repository: '仓库\u202e名称',
+    contents: 'unrelated private text',
+  };
+  const router = createRouter({ environment: localEnvironment, fetchImpl: async (_, options) => {
+    const { messages } = JSON.parse(options.body);
+    assert.match(messages[0].content, /使用 project\.name/);
+    assert.match(messages[0].content, /仅共享工作目录不能说明在推进该项目/);
+    assert.deepEqual(JSON.parse(messages[1].content), {
+      context: '检查当前用户身份',
+      categories: ['终端与环境', 'SuperA 开发'],
+      currentCategory: '终端与环境',
+      project: {
+        name: '@teams/supera',
+        purpose: Array.from(project.purpose).slice(0, 240).join(''),
+        repository: '仓库 名称',
+      },
+    });
+    return completion({ category: null });
+  } });
+  assert.equal(await router.generateCategory('检查当前用户身份', {
+    project,
+    currentCategory: '终端与环境',
+    categories: ['SuperA 开发'],
+  }), null);
+});
+
+test('project fields omit absolute locations and unrelated properties', async () => {
+  const router = createRouter({ environment: localEnvironment, fetchImpl: async (_, options) => {
+    const data = JSON.parse(JSON.parse(options.body).messages[1].content);
+    assert.deepEqual(data.project, { name: 'SuperA' });
+    return completion({ category: 'SuperA 开发' });
+  } });
+  assert.equal(await router.generateCategory('调整侧栏', {
+    project: { name: 'SuperA', purpose: 'Go to /Users/seven/work', repository: 'C:\\work', root: '/private/work' },
+  }), 'SuperA 开发');
 });
 
 test('category generation distinguishes unknown tasks from invalid folders and model failures', async () => {

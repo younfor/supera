@@ -13,6 +13,7 @@ import { chatSocket, createChat } from './chat.mjs';
 import { categoryLabel, createRouter } from './router.mjs';
 import { createRouteControl } from './route-control.mjs';
 import { canSubmitClaude, hasEmptyClaudePrompt } from './native-submit.mjs';
+import { createProjectReader } from './project-context.mjs';
 import { createSessionTitles } from './session-titles.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -288,6 +289,7 @@ export async function createSuperA({
   ].map(async ([id, label, name]) => ({ id, label, executable: await findExecutable(name, path) })));
   const chat = createChat();
   const router = createRouter();
+  const readProject = router.canGenerateTitle ? createProjectReader() : undefined;
   const codexChat = await supportsCodexChat(harnesses.find(choice => choice.id === 'codex').executable);
   const nativeSubmitting = new Set();
 
@@ -386,6 +388,7 @@ export async function createSuperA({
   const routing = createRouteControl({
     router,
     harnesses,
+    readProject: readProject && (cwd => readProject(cwd || localCwd)),
     async inventory() {
       const terminals = await ownedTerminals();
       return terminals.map(terminal => {
@@ -426,6 +429,7 @@ export async function createSuperA({
     query,
     owned,
     listTerminals: ownedTerminals,
+    readProject,
     defaultTitle(terminal) {
       const harness = harnesses.find(choice => choice.id === terminal.labels?.['supera.harness']);
       return harness && typeof terminal.cwd === 'string' ? defaultSessionTitle(harness.label, terminal.cwd) : null;

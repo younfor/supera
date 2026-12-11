@@ -29,7 +29,7 @@ const nativeScreen = {
 };
 
 function fixtures(terminals, {
-  screen = nativeScreen, generateTitle = async () => '检查会话环境', generateCategory, canGenerateTitle = true, readTitleClues, now = () => START,
+  screen = nativeScreen, generateTitle = async () => '检查会话环境', generateCategory, canGenerateTitle = true, readTitleClues, readProject, now = () => START,
 } = {}) {
   const current = new Map(terminals.map(terminal => [terminal.address, structuredClone(terminal)]));
   const calls = [];
@@ -49,6 +49,7 @@ function fixtures(terminals, {
     },
     defaultTitle,
     readTitleClues,
+    readProject,
     now,
     listTerminals: () => structuredClone([...current.values()]),
     owned: terminal => terminal?.labels?.['supera.owner'] === 'native',
@@ -132,6 +133,45 @@ test('an undecided folder is reconsidered only when evidence changes', async () 
   assert.deepEqual(requests, ['项目进度', '项目进度\n修复目录选择器']);
   assert.equal(current.labels['supera.title'], '项目进度');
   assert.equal(current.labels['supera.category'], 'SuperA 开发');
+  jobs.close();
+});
+
+test('project evidence can refine older automatic folders while retaining imported and uncertain categories', async () => {
+  const project = { name: 'SuperA', purpose: '统一多个原生终端的工作区', repository: 'anomy_wiki' };
+  const projectTask = fixtureTerminal('t2', 'claude');
+  Object.assign(projectTask.labels, {
+    'supera.title': '修复目录选择器', 'supera.category': '界面开发', 'supera.categoryEvidence': fingerprint('修复目录选择器'),
+  });
+  const environment = fixtureTerminal('t6', 'codex');
+  Object.assign(environment.labels, {
+    'supera.title': '检查当前用户身份', 'supera.category': '终端与环境', 'supera.categoryEvidence': fingerprint('检查当前用户身份'),
+  });
+  const imported = fixtureTerminal('t4', 'pi');
+  Object.assign(imported.labels, { 'supera.title': '终端重连', 'supera.category': '自定义分类' });
+  const requests = [];
+  const state = fixtures([projectTask, environment, imported], {
+    readProject: async cwd => cwd === '/workspace/supera' ? project : undefined,
+    generateCategory: async (context, { currentCategory, project }) => {
+      requests.push({ context, project, currentCategory });
+      return context === '修复目录选择器' ? 'SuperA 开发' : null;
+    },
+  });
+  const jobs = createSessionTitles(state.dependencies);
+  const observe = async () => {
+    jobs.observe(structuredClone([...state.current.values()]));
+    await nextTick();
+  };
+  await observe();
+  await observe();
+  await observe();
+  assert.deepEqual(requests, [
+    { context: '修复目录选择器', project, currentCategory: '界面开发' },
+    { context: '检查当前用户身份', project, currentCategory: '终端与环境' },
+  ]);
+  assert.equal(state.current.get('t2').labels['supera.category'], 'SuperA 开发');
+  assert.equal(state.current.get('t6').labels['supera.category'], '终端与环境');
+  assert.equal(state.current.get('t4').labels['supera.category'], '自定义分类');
+  assert.match(state.current.get('t6').labels['supera.categoryEvidence'], /^project:/);
   jobs.close();
 });
 
