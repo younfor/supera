@@ -163,6 +163,10 @@ let routeTargetResult = null;
 let routeDraftSession = null;
 let routeDraftImages = [];
 let routeDraftNativeInput = '';
+let routeDraftFillUnknown = false;
+let routePrefill = null;
+let routePrefillActivity = 0;
+let routeEditorRevision = 0;
 let routeImages = [];
 let activeChat = null;
 let switchMotion = null;
@@ -866,6 +870,10 @@ function canUseTerminal(view) {
 
 function input(view, data, binary = false) {
   if (!canUseTerminal(view)) return;
+  if (document.activeElement === view.terminal.textarea) {
+    ++view.inputRevision;
+    noteRoutePrefillActivity();
+  }
   const bytes = binary ? Uint8Array.from(data, character => character.charCodeAt(0)) : encoder.encode(data);
   // Keep each websocket message small while preserving the input byte stream.
   for (let start = 0; start < bytes.length; start += 16 * 1024) {
@@ -877,6 +885,7 @@ function stopTerminal() {
   cancelSwitchMotion();
   terminalPasteHint.hidden = true;
   const old = attachment;
+  if (old) stopRoutePrefill(old);
   attachment = null;
   if (!old) return;
   old.resize.disconnect();
@@ -1041,7 +1050,7 @@ function attachTerminal(session) {
   url.search = new URLSearchParams({ sessionId: session.id, cols, rows }).toString();
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
-  const view = { sessionId: session.id, terminal, fit, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
+  const view = { sessionId: session.id, terminal, fit, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null, inputRevision: 0 };
   attachment = view;
   renderTerminalInput();
 
@@ -1069,6 +1078,7 @@ function attachTerminal(session) {
       terminal.write(data, () => {
         control(view, { type: 'credit', bytes: data.length });
         if (attachment === view && routeDraftSession) renderDraftActions();
+        tryRoutePrefill(view);
       });
       return;
     }
@@ -1082,25 +1092,32 @@ function attachTerminal(session) {
       view.error = message.error || '终端连接失败';
       view.attached = false;
       setConnection('error', view.error);
+      stopRoutePrefill(view);
     } else if (message.type === 'status' && message.status === 'attached') {
       view.attached = true;
       setConnection('attached');
       fitTerminal(view);
       if (document.activeElement === surface && canUseTerminal(view)) terminal.focus();
+      tryRoutePrefill(view);
     } else if (message.type === 'status' && message.status === 'closed') {
       view.attached = false;
       setConnection('closed');
+      stopRoutePrefill(view);
+    } else if (message.type === 'route-prefill') {
+      receiveRoutePrefill(view, message);
     }
   });
   ws.addEventListener('error', () => {
     if (attachment !== view || view.error) return;
     view.error = '无法连接本地终端服务。';
     setConnection('error', view.error);
+    stopRoutePrefill(view);
   });
   ws.addEventListener('close', () => {
     if (attachment !== view) return;
     view.attached = false;
     if (!view.error) setConnection('closed');
+    stopRoutePrefill(view);
     void refreshSessions();
   });
 }
@@ -1231,7 +1248,7 @@ function endRouteResize(event) {
 }
 
 function renderRouteControls() {
-  routeSend.disabled = routeBusy || routeComposing || routeImages.some(image => !image.url) ||
+  routeSend.disabled = routeBusy || routeComposing || Boolean(routePrefill?.sent) || routeImages.some(image => !image.url) ||
     (!routeInput.value.trim() && routeImages.length === 0);
   routeOriginal.hidden = routeInput.value === routeOriginal.textContent;
 }
@@ -1341,6 +1358,7 @@ function saveRouteOriginal(text, status, session = null, images = [], nativeInpu
   byId('route-copy-status').textContent = status;
   routeDraftSession = session;
   routeDraftImages = images;
+  routeDraftFillUnknown = false;
   routeDraftNativeInput = images.length && images.every(image => routeImages.includes(image)) && typeof nativeInput === 'string'
     ? nativeInput : '';
   renderDraftActions();
@@ -1354,13 +1372,15 @@ function clearRouteOriginal(text, sessionId, images = []) {
   routeDraftSession = null;
   routeDraftImages = [];
   routeDraftNativeInput = '';
+  routeDraftFillUnknown = false;
   routeOriginal.textContent = '';
   routeHandoff.hidden = true;
 }
 
 function pasteTarget() {
   const view = attachment;
-  if ((routeDraftImages.length && !routeDraftNativeInput) || !routeDraftSession || selected?.id !== routeDraftSession.id ||
+  if (routeDraftFillUnknown || routePrefill?.sent || (routeDraftImages.length && !routeDraftNativeInput) ||
+      !routeDraftSession || selected?.id !== routeDraftSession.id ||
       view?.sessionId !== selected.id) return null;
   if (!['idle', 'ready', 'done'].includes(selected.state)) return null;
   if (!view.attached || view.error || view.ws.readyState !== WebSocket.OPEN || !view.terminal.modes.bracketedPasteMode) return null;
@@ -1377,7 +1397,7 @@ function renderDraftActions() {
     ? (routeOriginal.textContent ? '复制原文和图片路径' : '复制图片路径')
     : '复制原文';
   routeFill.toggleAttribute('hidden', !canFill);
-  routeOpenTerminal.toggleAttribute('hidden', !routeDraftSession || Boolean(archived) || canFill);
+  routeOpenTerminal.toggleAttribute('hidden', !routeDraftSession || Boolean(archived) || canFill || Boolean(routePrefill?.sent));
 }
 
 function showRouteResult(result, text, plan, target = null, imageCount = 0) {
@@ -1401,7 +1421,109 @@ function openRouteTarget(session, options) {
   openSession(session, row, options);
 }
 
-async function dispatchRoute(plan, text, revision, images) {
+function completeRouteFill(view, original, images, clearInput) {
+  if (clearInput && routeInput.value === original) routeInput.value = '';
+  routeDraftSession = null;
+  routeDraftImages = [];
+  if (images.length) {
+    routeImages = routeImages.filter(image => !images.includes(image));
+    renderRouteImages();
+  }
+  terminalPasteHint.hidden = !canUseTerminal(view);
+  byId('route-copy-status').textContent = '原文已填入终端';
+  showRouteFeedback('已填入终端 · 确认后按回车发送', 'ok');
+  renderDraftActions();
+  renderRouteControls();
+}
+
+function releaseRoutePrefill() {
+  const pending = routePrefill;
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  routePrefill = null;
+  if (pending.sent) {
+    renderDraftActions();
+    renderRouteControls();
+  }
+}
+
+function noteRoutePrefillActivity() {
+  ++routePrefillActivity;
+  if (!routePrefill?.sent) releaseRoutePrefill();
+}
+
+function sameRoutePrefillDraft(pending) {
+  return routeDraftSession?.id === pending.view.sessionId && routeDraftImages === pending.images &&
+    routeOriginal.textContent === pending.text;
+}
+
+function receiveRoutePrefill(view, message) {
+  const pending = routePrefill;
+  if (pending?.view !== view || !pending.sent || pending.plan.routeId !== message.routeId ||
+      !['filled', 'draft', 'unknown'].includes(message.status)) return;
+  releaseRoutePrefill();
+  if (!sameRoutePrefillDraft(pending)) return;
+  if (message.status === 'filled') {
+    const unedited = pending.editorRevision === routeEditorRevision && !routeComposing;
+    const safeFocus = unedited && pending.activity === routePrefillActivity && pending.revision === viewRevision &&
+      document.activeElement === routeInput && canUseTerminal(view);
+    completeRouteFill(view, pending.text, pending.images, unedited);
+    if (pending.inputRevision !== view.inputRevision) terminalPasteHint.hidden = true;
+    if (safeFocus) view.terminal.focus();
+  } else if (message.status === 'unknown') {
+    routeDraftFillUnknown = true;
+    byId('route-copy-status').textContent = '已保留原文';
+    showRouteFeedback('填入未确认 · 请先查看目标终端，原文已保留。', 'notice', null, pending.plan.reason);
+    renderDraftActions();
+  } else if (typeof message.message === 'string' && message.message) {
+    showRouteResult({ ...pending.result, message: message.message }, pending.text, pending.plan, null, pending.images.length);
+  }
+}
+
+function stopRoutePrefill(view) {
+  const pending = routePrefill;
+  if (pending?.view !== view) return;
+  if (pending.sent) receiveRoutePrefill(view, { routeId: pending.plan.routeId, status: 'unknown' });
+  else releaseRoutePrefill();
+}
+
+function tryRoutePrefill(view) {
+  const pending = routePrefill;
+  if (pending?.view !== view || pending.sent) return;
+  if (!sameRoutePrefillDraft(pending) || pending.revision !== viewRevision ||
+      pending.activity !== routePrefillActivity || attachment !== view || mode !== 'terminal' ||
+      selected?.id !== view.sessionId || sessionIsArchived(selected) ||
+      (pending.images.length && (!routeDraftNativeInput || pending.images.some(image => !routeImages.includes(image))))) {
+    releaseRoutePrefill();
+    return;
+  }
+  if (!canUseTerminal(view) || !view.terminal.modes.bracketedPasteMode) return;
+  clearTimeout(pending.timer);
+  pending.sent = true;
+  pending.inputRevision = view.inputRevision;
+  pending.timer = setTimeout(() => stopRoutePrefill(view), 5000);
+  renderDraftActions();
+  renderRouteControls();
+  try {
+    control(view, { type: 'route-prefill', routeId: pending.plan.routeId });
+  } catch {
+    stopRoutePrefill(view);
+  }
+}
+
+function beginRoutePrefill(plan, result, text, images, activity, editorRevision) {
+  const view = attachment;
+  if (!view || routePrefill || activity !== routePrefillActivity || mode !== 'terminal' ||
+      selected?.id !== result.session.id || selected?.harness !== 'claude' ||
+      view.sessionId !== selected.id || view.error || view.ws.readyState >= WebSocket.CLOSING) return;
+  routePrefill = {
+    view, plan, result, text, images, activity, editorRevision, revision: viewRevision,
+    sent: false, timer: setTimeout(() => stopRoutePrefill(view), 2000),
+  };
+  tryRoutePrefill(view);
+}
+
+async function dispatchRoute(plan, text, revision, images, activity, editorRevision) {
   const plannedSession = plan.action === 'continue'
     ? sessions.find(session => session.id === plan.sessionId && !session.archived && session.state !== 'finished')
     : null;
@@ -1447,6 +1569,9 @@ async function dispatchRoute(plan, text, revision, images) {
         renderSessionHeader();
       }
     }
+    if (delivery === 'draft' && result.autoFill === true && canNavigate) {
+      beginRoutePrefill(plan, result, text, images, activity, editorRevision);
+    }
     void refreshSessions();
   } catch (error) {
     if (routeInput.value !== text) saveRouteOriginal(text, '本次投递的原文', null, images);
@@ -1459,8 +1584,11 @@ async function planRoute() {
   const text = routeInput.value;
   renderRouteControls();
   if (routeSend.disabled) return;
+  noteRoutePrefillActivity();
   const images = routeImages.slice();
   const revision = viewRevision;
+  const activity = routePrefillActivity;
+  const editorRevision = routeEditorRevision;
   routeBusy = true;
   renderRouteControls();
   routeInput.focus({ preventScroll: true });
@@ -1475,7 +1603,7 @@ async function planRoute() {
     if (plan.mode !== 'model' || !['continue', 'create'].includes(plan.action)) {
       throw new Error(plan.reason || '路由模型暂未给出可用结果。');
     }
-    await dispatchRoute(plan, text, revision, images);
+    await dispatchRoute(plan, text, revision, images, activity, editorRevision);
   } catch (error) {
     if (routeInput.value !== text) saveRouteOriginal(text, '本次归线的原文', null, images);
     showRouteFeedback('自动归线暂不可用，原文已保留。', 'error', null, error.message);
@@ -1885,7 +2013,14 @@ byId('mode-tabs').addEventListener('keydown', event => {
   switchMode(next, false);
   modes.get(next).focus();
 });
-routeInput.addEventListener('input', renderRouteControls);
+for (const type of ['pointerdown', 'keydown', 'paste', 'wheel']) {
+  document.addEventListener(type, noteRoutePrefillActivity, { capture: true, passive: true });
+}
+routeInput.addEventListener('input', () => {
+  ++routeEditorRevision;
+  noteRoutePrefillActivity();
+  renderRouteControls();
+});
 routeInput.addEventListener('paste', pasteRouteImages);
 routeResize.addEventListener('pointerdown', event => {
   if (event.button !== 0 || !event.isPrimary || routeResizeDrag) return;
@@ -1934,6 +2069,8 @@ for (const element of [routePanel.parentElement, sessionBar, routeAssist, routeT
 }
 refreshRouteResize();
 routeInput.addEventListener('compositionstart', () => {
+  ++routeEditorRevision;
+  noteRoutePrefillActivity();
   routeComposing = true;
   renderRouteControls();
 });
@@ -1996,18 +2133,7 @@ routeFill.addEventListener('click', () => {
   const original = routeOriginal.textContent;
   view.terminal.focus();
   view.terminal.paste(routeDraftNativeInput || original);
-  if (routeInput.value === original) routeInput.value = '';
-  if (routeDraftImages.length) {
-    routeImages = routeImages.filter(image => !routeDraftImages.includes(image));
-    routeDraftImages = [];
-    renderRouteImages();
-  }
-  terminalPasteHint.hidden = false;
-  routeDraftSession = null;
-  byId('route-copy-status').textContent = '原文已填入终端';
-  showRouteFeedback('已填入终端 · 确认后按回车发送', 'ok');
-  renderDraftActions();
-  renderRouteControls();
+  completeRouteFill(view, original, routeDraftImages, true);
 });
 byId('cancel').addEventListener('click', () => dialog.close());
 byId('reconnect').addEventListener('click', () => {

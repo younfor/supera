@@ -35,6 +35,7 @@ function fixture(decision, delivery = 'draft', readProject, recaps = {}, options
     },
     async deliver(session, text, images, deliveryOptions) {
       deliveries.push({ session, text, ...(images && { images }), ...(deliveryOptions && { options: deliveryOptions }) });
+      if (typeof delivery === 'function') return delivery();
       return typeof delivery === 'string' ? { delivery } : delivery;
     },
     async prepareDraft(session, text, images) {
@@ -80,6 +81,92 @@ test('native queue receipts are replayable without treating a queued message as 
   assert.deepEqual(await state.api.dispatch({ routeId }), result);
   assert.deepEqual(state.deliveries, [{ session: claude, text }]);
   assert.deepEqual(state.remembered, []);
+});
+
+test('prefill waits for pinned dispatch, replays one write and preserves the original draft outcome', async () => {
+  const delivery = Promise.withResolvers();
+  const writing = Promise.withResolvers();
+  const decision = { mode: 'model', action: 'continue', sessionId: claude.id, candidates: [] };
+  const state = fixture(decision, () => delivery.promise);
+  const text = '  第一行\n第二行  ';
+  const { routeId } = await state.api.plan({ text });
+  const body = { routeId, sessionId: claude.id, text: '请求正文不能覆盖原文' };
+  const writes = [];
+  const write = async (session, nativeInput) => {
+    writes.push({ id: session.id, nativeInput });
+    writing.resolve();
+    return { status: 'filled' };
+  };
+  await assert.rejects(state.api.prefill(body, write), { status: 404 });
+  const dispatch = state.api.dispatch({ routeId });
+  const first = state.api.prefill(body, write);
+  const concurrent = state.api.prefill(body, write);
+  const wrong = assert.rejects(state.api.prefill({ ...body, sessionId: pi.id }, write), { status: 409 });
+  assert.deepEqual(writes, []);
+  delivery.resolve({ delivery: 'draft', autoFill: true, nativeInput: '文本消息忽略这个字段' });
+  await writing.promise;
+  const receipt = { status: 'filled' };
+  assert.deepEqual(await first, receipt);
+  assert.deepEqual(await concurrent, receipt);
+  assert.deepEqual(await state.api.prefill(body, write), receipt);
+  await wrong;
+  assert.deepEqual(writes, [{ id: claude.id, nativeInput: text }]);
+  assert.equal((await dispatch).delivery, 'draft');
+  assert.equal((await state.api.dispatch({ routeId })).delivery, 'draft');
+  assert.deepEqual(state.remembered, []);
+});
+
+test('prefill refuses an unknown route, deliveries marked ineligible and unstaged images', async () => {
+  const decision = { mode: 'model', action: 'continue', sessionId: claude.id, candidates: [] };
+  const write = () => assert.fail('ineligible route tried to write to a terminal');
+  for (const [delivery, images] of [
+    [{ delivery: 'draft' }],
+    [{ delivery: 'sent', autoFill: true }],
+    [{ delivery: 'draft', autoFill: true }, [png]],
+    [{ delivery: 'draft', autoFill: true, nativeInput: '看图' }, [png]],
+  ]) {
+    const state = fixture(decision, delivery);
+    const { routeId } = await state.api.plan({ text: '看图', imageCount: images?.length });
+    await state.api.dispatch({ routeId, images });
+    await assert.rejects(state.api.prefill({ routeId, sessionId: claude.id }, write), { status: 409 });
+    await assert.rejects(state.api.prefill({ routeId: 'unknown', sessionId: claude.id }, write), { status: 404 });
+  }
+});
+
+test('prefill uses authoritative prepared image paths and does not repeat a known fallback', async () => {
+  const target = { mode: 'model', action: 'continue', sessionId: claude.id, candidates: [] };
+  const nativeInput = '看图 @/fixture/prepared.png';
+  const state = fixture(target, { delivery: 'draft', autoFill: true, nativeInput });
+  const { routeId } = await state.api.plan({ text: '看图', imageCount: 1 });
+  await state.api.dispatch({ routeId, images: [png] });
+  let writes = 0;
+  const write = (session, text) => {
+    writes++;
+    assert.equal(session.id, claude.id);
+    assert.equal(text, nativeInput);
+    return { status: 'draft', message: '输入框尚未准备好。' };
+  };
+  const request = { routeId, sessionId: claude.id, nativeInput: '@/fixture/replacement.png' };
+  assert.deepEqual(await state.api.prefill(request, write), { status: 'draft', message: '输入框尚未准备好。' });
+  assert.deepEqual(await state.api.prefill(request, write), { status: 'draft', message: '输入框尚未准备好。' });
+  assert.equal(writes, 1);
+  assert.deepEqual(state.remembered, []);
+});
+
+test('prefill caches a thrown or invalid callback result as uncertain without replaying input', async () => {
+  const decision = { mode: 'model', action: 'continue', sessionId: claude.id, candidates: [] };
+  for (const write of [() => { throw new Error('connection lost'); }, () => ({ status: 'sent' })]) {
+    const state = fixture(decision, { delivery: 'draft', autoFill: true });
+    const { routeId } = await state.api.plan({ text: '继续' });
+    await state.api.dispatch({ routeId });
+    const request = { routeId, sessionId: claude.id };
+    const receipt = await state.api.prefill(request, write);
+    assert.equal(receipt.status, 'unknown');
+    let repeats = 0;
+    assert.deepEqual(await state.api.prefill(request, () => { repeats++; }), receipt);
+    assert.equal(repeats, 0);
+    assert.deepEqual(state.remembered, []);
+  }
 });
 
 test('planning includes a nonactive candidate recap without carrying it into delivery or history', async () => {
