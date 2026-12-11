@@ -1815,3 +1815,28 @@ body { background: transparent; }
   .folder-toggle:hover { background: transparent; }
   .rail { gap: 8px; }
 }
+/* 更明显的玻璃：顶部镜面 + 边缘折射 */
+.rail, .route-composer {
+  background:
+    linear-gradient(165deg, #ffffff1c 0%, #ffffff0a 38%, #ffffff0d 72%, #ffffff14 100%);
+  border-color: #ffffff2b;
+  border-top-color: #ffffff4a;
+  box-shadow:
+    inset 0 1px 0 #ffffff4d,
+    inset 0 -1px 0 #0000004d,
+    inset 0 0 40px #ffffff08,
+    0 18px 60px #000000a6;
+}
+.rail::before,
+.route-composer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 60% at 20% 0%, #ffffff26 0%, transparent 45%),
+    radial-gradient(80% 50% at 100% 100%, #63a8f81a 0%, transparent 60%);
+}
+.route-composer { position: relative; }
+.route-composer > * { position: relative; }
