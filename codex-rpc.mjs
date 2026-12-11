@@ -92,7 +92,13 @@ export async function openCodex(socketPath) {
     socket.terminate();
   }
 
-  socket.on('error', () => disconnect(rpcError('CODEX_SOCKET_UNAVAILABLE', 'Codex control connection failed')));
+  socket.on('error', error => {
+    if (error.code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH') {
+      disconnect(rpcError('CODEX_RPC_OVERSIZE', 'Codex app server response exceeds the receive limit'));
+    } else {
+      disconnect(rpcError('CODEX_SOCKET_UNAVAILABLE', 'Codex control connection failed'));
+    }
+  });
   socket.on('close', () => disconnect(rpcError('CODEX_RPC_CLOSED', 'Codex control connection closed')));
   socket.on('message', (payload, binary) => {
     try {
