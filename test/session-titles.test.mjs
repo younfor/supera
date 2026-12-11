@@ -29,7 +29,7 @@ const nativeScreen = {
 };
 
 function fixtures(terminals, {
-  screen = nativeScreen, generateTitle = async () => '检查会话环境', canGenerateTitle = true, readTitleClues, now = () => START,
+  screen = nativeScreen, generateTitle = async () => '检查会话环境', generateCategory, canGenerateTitle = true, readTitleClues, now = () => START,
 } = {}) {
   const current = new Map(terminals.map(terminal => [terminal.address, structuredClone(terminal)]));
   const calls = [];
@@ -40,6 +40,7 @@ function fixtures(terminals, {
   const dependencies = {
     router: {
       canGenerateTitle,
+      generateCategory,
       async generateTitle(context, options) {
         generated.push(context);
         titleOptions.push(options);
@@ -49,6 +50,7 @@ function fixtures(terminals, {
     defaultTitle,
     readTitleClues,
     now,
+    listTerminals: () => structuredClone([...current.values()]),
     owned: terminal => terminal?.labels?.['supera.owner'] === 'native',
     async query(method, params) {
       calls.push({ method, params });
@@ -76,6 +78,62 @@ function fixtures(terminals, {
   };
   return { dependencies, current, calls, generated, titleOptions, published };
 }
+
+test('named sessions can share a folder across harnesses even during title cooldown', async () => {
+  const claude = fixtureTerminal('t2', 'claude');
+  claude.labels['supera.title'] = '确认终端环境';
+  claude.labels['supera.category'] = '终端环境';
+  const codex = fixtureTerminal('t6', 'codex', { created_ms: START });
+  codex.labels['supera.title'] = '检查当前用户身份';
+  codex.labels['supera.titleSource'] = 'generated';
+  const pi = fixtureTerminal('t4', 'pi', { title: 'π - supera' });
+  const requests = [];
+  const state = fixtures([pi, claude, codex], {
+    generateCategory: async (context, { categories }) => {
+      requests.push({ context, categories });
+      return '终端环境';
+    },
+  });
+  const jobs = createSessionTitles(state.dependencies);
+  jobs.observe([pi, claude, codex]);
+  await nextTick();
+  assert.deepEqual(requests, [{ context: '检查当前用户身份', categories: ['终端环境'] }]);
+  assert.deepEqual(state.generated, []);
+  assert.equal(state.current.get('t6').labels['supera.category'], '终端环境');
+  assert.equal(state.current.get('t4').labels['supera.category'], undefined);
+  createSessionTitles(state.dependencies).observe([pi, claude, codex]);
+  await nextTick();
+  assert.equal(requests.length, 1, 'a stale list does not recategorize an assigned folder');
+  jobs.close();
+});
+
+test('an undecided folder is reconsidered only when evidence changes', async () => {
+  const terminal = fixtureTerminal('t2', 'claude');
+  terminal.labels['supera.titleSource'] = 'manual';
+  terminal.labels['supera.title'] = '项目进度';
+  const requests = [];
+  const state = fixtures([terminal], {
+    generateCategory: async context => {
+      requests.push(context);
+      return context.includes('目录选择器') ? 'SuperA 开发' : null;
+    },
+  });
+  const jobs = createSessionTitles(state.dependencies);
+  const current = state.current.get('t2');
+  jobs.observe([structuredClone(current)]);
+  await nextTick();
+  assert.equal(current.labels['supera.category'], undefined);
+  jobs.observe([structuredClone(current)]);
+  await nextTick();
+  assert.deepEqual(requests, ['项目进度']);
+  current.labels['supera.lastDelivered'] = '修复目录选择器';
+  jobs.observe([structuredClone(current)]);
+  await nextTick();
+  assert.deepEqual(requests, ['项目进度', '项目进度\n修复目录选择器']);
+  assert.equal(current.labels['supera.title'], '项目进度');
+  assert.equal(current.labels['supera.category'], 'SuperA 开发');
+  jobs.close();
+});
 
 function fingerprint(context) {
   return createHash('sha256').update(context).digest('hex');
