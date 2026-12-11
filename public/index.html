@@ -141,15 +141,18 @@
     <form id="session-form">
       <div class="dialog-header">
         <div class="prompt-mark small" aria-hidden="true">›<span>_</span></div>
-        <div><h2 id="dialog-title">新建会话</h2><p>在指定工作目录启动原生终端。</p></div>
+        <div><h2 id="dialog-title">新建会话</h2></div>
       </div>
       <div class="dialog-fields">
         <label for="harness">工具</label>
         <select id="harness" name="harness" required></select>
         <label for="session-title">会话名称 <span>可选</span></label>
         <input id="session-title" name="title" maxlength="80" placeholder="例如，登录回归" autocomplete="off">
-        <label for="cwd">工作目录 <span>可选</span></label>
-        <input id="cwd" name="cwd" class="directory-input" placeholder="使用当前工作目录" autocomplete="off" spellcheck="false">
+        <label for="choose-directory">工作目录</label>
+        <div class="directory-field">
+          <code id="cwd-display">当前工作目录</code>
+          <button id="choose-directory" type="button" class="button subtle" aria-label="选择文件夹" aria-describedby="cwd-display">选择文件夹</button>
+        </div>
       </div>
       <p id="create-error" class="create-error" role="alert" hidden></p>
       <div class="dialog-actions">
@@ -157,6 +160,23 @@
         <button id="launch" type="submit" class="button primary">启动终端</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="directory-dialog" class="session-dialog directory-dialog" aria-labelledby="directory-title">
+    <div class="directory-picker">
+      <header class="directory-heading"><h2 id="directory-title">选择工作目录</h2></header>
+      <div class="directory-toolbar">
+        <button id="directory-up" type="button" class="button subtle" disabled>上一级</button>
+        <button id="directory-home" type="button" class="button subtle" disabled>主目录</button>
+        <label class="directory-hidden"><input id="directory-hidden" type="checkbox"> 显示隐藏</label>
+      </div>
+      <code id="directory-location" class="directory-location" aria-label="正在浏览的文件夹"></code>
+      <p id="directory-status" class="directory-status" role="status" hidden></p>
+      <ul id="directory-list" class="directory-list" aria-label="子文件夹"></ul>
+      <div class="dialog-actions">
+        <button id="directory-cancel" type="button" class="button subtle" autofocus>取消</button>
+        <button id="directory-confirm" type="button" class="button primary" disabled>使用此文件夹</button>
+      </div>
+    </div>
   </dialog>
 </body>
 </html>
