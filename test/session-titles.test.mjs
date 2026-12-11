@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { setImmediate as nextTick } from 'node:timers/promises';
 import { claudeRecap, createSessionTitles } from '../session-titles.mjs';
@@ -24,10 +25,11 @@ const nativeScreen = {
     '     发现终端环境不同。 (turn off recaps in /config)', '', '❯ unrelated command'].join('\n'),
 };
 
-function fixtures(terminals, { screen = nativeScreen, generateTitle = async () => '检查会话环境', canGenerateTitle = true } = {}) {
+function fixtures(terminals, { screen = nativeScreen, generateTitle = async () => '检查会话环境', canGenerateTitle = true, readReasoning } = {}) {
   const current = new Map(terminals.map(terminal => [terminal.address, structuredClone(terminal)]));
   const calls = [];
   const generated = [];
+  const titleOptions = [];
   const published = [];
   let document = { value: null, version: 0 };
   const dependencies = {
@@ -35,10 +37,12 @@ function fixtures(terminals, { screen = nativeScreen, generateTitle = async () =
       canGenerateTitle,
       async generateTitle(context, options) {
         generated.push(context);
+        titleOptions.push(options);
         return generateTitle(context, options);
       },
     },
     defaultTitle,
+    readReasoning,
     owned: terminal => terminal?.labels?.['supera.owner'] === 'native',
     async query(method, params) {
       calls.push({ method, params });
@@ -50,7 +54,7 @@ function fixtures(terminals, { screen = nativeScreen, generateTitle = async () =
           document = { value: params.value, version: document.version + 1 };
           return structuredClone(document);
         case 'terminal.read':
-          return screen;
+          return typeof screen === 'function' ? screen(params.terminal) : screen;
         case 'terminal.get':
           return structuredClone(current.get(params.terminal));
         case 'terminal.label': {
@@ -64,7 +68,11 @@ function fixtures(terminals, { screen = nativeScreen, generateTitle = async () =
       }
     },
   };
-  return { dependencies, current, calls, generated, published };
+  return { dependencies, current, calls, generated, titleOptions, published };
+}
+
+function fingerprint(context) {
+  return createHash('sha256').update(context).digest('hex');
 }
 
 test('Claude recap extraction uses only the bounded native recap block', () => {
@@ -86,7 +94,11 @@ test('background naming prefers the selected default session and publishes a tit
   assert.deepEqual(state.calls, []);
   await nextTick();
   assert.deepEqual(state.generated, ['检查会话环境与提示词来源。 发现终端环境不同。']);
-  assert.deepEqual(state.published, [{ terminal: 't2', labels: { 'supera.title': '检查会话环境', 'supera.titleSource': 'generated' } }]);
+  assert.deepEqual(state.published, [{ terminal: 't2', labels: {
+    'supera.title': '检查会话环境',
+    'supera.titleSource': 'generated',
+    'supera.titleEvidence': fingerprint(state.generated[0]),
+  } }]);
   assert.deepEqual(state.calls.find(call => call.method === 'terminal.read').params, { terminal: 't2', lines: 0 });
   assert.equal(selected.labels['supera.title'], 'Claude Code · supera');
   const secondApp = createSessionTitles(state.dependencies);
@@ -103,16 +115,125 @@ test('plain program titles, project names, inactive sessions and manual titles d
   claude.labels['supera.lastDelivered'] = '好的';
   const named = fixtureTerminal('t5', 'codex', { title: '查看应用问题 | supera' });
   named.labels['supera.titleSource'] = 'manual';
+  const provided = fixtureTerminal('t7', 'codex', { title: '修复布局 | supera' });
+  provided.labels['supera.titleSource'] = 'provided';
   const legacyNamed = fixtureTerminal('t6', 'codex', { title: '修复工作区 | supera' });
   legacyNamed.labels['supera.title'] = '我的标题';
   const ended = fixtureTerminal('t1', 'codex', { title: '旧会话', state: 'finished' });
-  const state = fixtures([pi, claude, named, legacyNamed, ended]);
+  const sessions = [pi, claude, named, provided, legacyNamed, ended];
+  const state = fixtures(sessions);
   const jobs = createSessionTitles(state.dependencies);
-  jobs.observe([pi, claude, named, legacyNamed, ended]);
+  jobs.observe(sessions);
   await nextTick();
   assert.deepEqual(state.calls, []);
   assert.deepEqual(state.generated, []);
   jobs.close();
+});
+
+test('a changed recap can update a generated title, while the same topic is reviewed only once', async () => {
+  const terminal = fixtureTerminal('t2', 'claude', { turn: 1, status: { app: 'claude-code', state: 'done' } });
+  let recap = nativeScreen;
+  const state = fixtures([terminal], {
+    screen: () => recap,
+    generateTitle: async context => {
+      if (context.includes('回调')) return null;
+      return context.includes('登录') ? '修复登录跳转' : '检查会话环境';
+    },
+  });
+  const jobs = createSessionTitles(state.dependencies);
+  const fresh = () => structuredClone(state.current.get('t2'));
+  jobs.observe([fresh()]);
+  await nextTick();
+  const current = state.current.get('t2');
+  assert.equal(current.labels['supera.title'], '检查会话环境');
+
+  current.turn++;
+  current.labels['supera.lastDelivered'] = '好的。';
+  jobs.observe([fresh()]);
+  await nextTick();
+  assert.equal(state.generated.length, 1);
+
+  current.turn++;
+  recap = { ...nativeScreen, text: '※ recap: 修复登录跳转。 (turn off recaps in /config)' };
+  jobs.observe([fresh()]);
+  await nextTick();
+  assert.equal(state.titleOptions[1].currentTitle, '检查会话环境');
+  assert.equal(current.labels['supera.title'], '修复登录跳转');
+
+  current.turn++;
+  recap = { ...nativeScreen, text: '※ recap: 检查登录回调边界。 (turn off recaps in /config)' };
+  jobs.observe([fresh()]);
+  await nextTick();
+  assert.equal(state.titleOptions[2].currentTitle, '修复登录跳转');
+  assert.deepEqual(state.published.at(-1).labels, {
+    'supera.titleEvidence': fingerprint('检查登录回调边界。'),
+  });
+  const secondApp = createSessionTitles(state.dependencies);
+  secondApp.observe([fresh()]);
+  await nextTick();
+  assert.equal(current.labels['supera.title'], '修复登录跳转');
+  assert.equal(state.generated.length, 3);
+  jobs.close();
+  secondApp.close();
+});
+
+test('structured reasoning backs up the recap within a shared context limit', async () => {
+  const claude = fixtureTerminal('t2', 'claude', { status: { app: 'claude-code', state: 'done' } });
+  const codex = fixtureTerminal('t6', 'codex');
+  const reasoning = '检查登录回调。' + '字'.repeat(180);
+  const state = fixtures([claude, codex], {
+    screen: { ...nativeScreen, text: '※ recap: 排查会话环境' + '字'.repeat(350) + ' (turn off recaps in /config)' },
+    readReasoning: async () => reasoning,
+  });
+  const jobs = createSessionTitles(state.dependencies);
+  jobs.observe([claude, codex], 't2');
+  await nextTick();
+  assert.match(state.generated[0], /^排查会话环境.*\n思考摘要：检查登录回调。/s);
+  assert.equal(Array.from(state.generated[0]).length, 360);
+  jobs.observe([structuredClone(state.current.get('t2')), codex], 't6');
+  await nextTick();
+  assert.equal(state.generated[1], Array.from(reasoning).slice(0, 160).join(''));
+  jobs.close();
+});
+
+test('a routed acknowledgement does not enqueue a fresh naming request', async () => {
+  const terminal = fixtureTerminal('t4', 'pi', { turn: 1 });
+  terminal.labels['supera.lastDelivered'] = '修复登录选择器';
+  const state = fixtures([terminal], { generateTitle: async () => '修复登录选择器' });
+  const jobs = createSessionTitles(state.dependencies);
+  jobs.observe([terminal]);
+  await nextTick();
+  const updated = state.current.get('t4');
+  updated.turn++;
+  updated.labels['supera.lastDelivered'] += ' · 好吧。';
+  jobs.observe([structuredClone(updated)]);
+  await nextTick();
+  assert.deepEqual(state.generated, ['修复登录选择器']);
+  assert.equal(updated.labels['supera.title'], '修复登录选择器');
+  jobs.close();
+});
+
+test('a transport failure records no evidence and an outdated recap cannot change the title', async () => {
+  const terminal = fixtureTerminal('t2', 'claude', { status: { app: 'claude-code', state: 'done' } });
+  const failed = fixtures([terminal], { generateTitle: async () => undefined });
+  const first = createSessionTitles(failed.dependencies);
+  first.observe([terminal]);
+  await nextTick();
+  assert.equal(failed.generated.length, 1);
+  assert.deepEqual(failed.published, []);
+  first.close();
+
+  let recap = nativeScreen;
+  const result = Promise.withResolvers();
+  const changed = fixtures([terminal], { screen: () => recap, generateTitle: () => result.promise });
+  const second = createSessionTitles(changed.dependencies);
+  second.observe([terminal]);
+  await nextTick();
+  recap = { ...nativeScreen, text: '※ recap: 已切换到新的任务。 (turn off recaps in /config)' };
+  result.resolve('过期标题');
+  await nextTick();
+  assert.deepEqual(changed.published, []);
+  second.close();
 });
 
 test('the shared lease prevents competing jobs and the write rechecks for manual changes', async () => {
