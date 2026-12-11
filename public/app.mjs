@@ -54,6 +54,7 @@ const archiveError = byId('archive-error');
 const archiveCancel = byId('archive-cancel');
 const archiveConfirm = byId('archive-confirm');
 const settingsDialog = byId('settings-dialog');
+const appearanceThemeChoices = settingsDialog.querySelectorAll('input[type="radio"][name="appearance-theme"]');
 const archiveToggle = byId('toggle-archives');
 const harnessPicker = byId('harness');
 const chooseDirectory = byId('choose-directory');
@@ -109,6 +110,9 @@ const chatLabels = {
 };
 const folderStorageKey = 'supera.session-folders';
 const archiveVisibilityKey = 'supera.show-archives';
+const appearanceThemeKey = 'supera.theme';
+const appearanceThemes = new Set(['herdr-yellow', 'black', 'mint']);
+const defaultAppearanceTheme = 'black';
 const routeHeightStorageKey = 'supera.route-editor-height';
 const modelHistoryStorageKey = 'supera.model-picker-history';
 const modelHistory = new Map();
@@ -1014,6 +1018,32 @@ function renderTerminalInput() {
   if (!enabled) terminalPasteHint.hidden = true;
 }
 
+function terminalTheme() {
+  const style = getComputedStyle(document.documentElement);
+  const theme = {};
+  const tokens = {
+    background: '--terminal', foreground: '--terminal-ink', cursor: '--terminal-cursor', cursorAccent: '--terminal',
+    selectionBackground: '--terminal-selection', selectionInactiveBackground: '--terminal-selection',
+    black: '--ansi-black', red: '--ansi-red', green: '--ansi-green', yellow: '--ansi-yellow',
+    blue: '--ansi-blue', magenta: '--ansi-magenta', cyan: '--ansi-cyan', white: '--ansi-white',
+    brightBlack: '--ansi-bright-black', brightRed: '--ansi-bright-red', brightGreen: '--ansi-bright-green',
+    brightYellow: '--ansi-bright-yellow', brightBlue: '--ansi-bright-blue', brightMagenta: '--ansi-bright-magenta',
+    brightCyan: '--ansi-bright-cyan', brightWhite: '--ansi-bright-white',
+  };
+  for (const [name, token] of Object.entries(tokens)) {
+    const color = style.getPropertyValue(token).trim();
+    if (color) theme[name] = color;
+  }
+  return theme;
+}
+
+function applyAppearanceTheme(value) {
+  const theme = appearanceThemes.has(value) ? value : defaultAppearanceTheme;
+  document.documentElement.dataset.theme = theme;
+  for (const choice of appearanceThemeChoices) choice.checked = choice.value === theme;
+  if (attachment) attachment.terminal.options.theme = terminalTheme();
+}
+
 function attachTerminal(session) {
   if (session.state === 'finished') {
     setConnection('closed', '进程已退出。');
@@ -1032,10 +1062,7 @@ function attachTerminal(session) {
     cursorBlink: true,
     disableStdin: true,
     scrollback: 2500,
-    theme: {
-      background: '#0e1113', foreground: '#ecf2eb', cursor: '#d8fa93',
-      selectionBackground: '#8cae5b56', black: '#0e1113', brightBlack: '#818886',
-    },
+    theme: terminalTheme(),
   });
   const fit = new globalThis.FitAddon.FitAddon();
   terminal.loadAddon(fit);
@@ -2198,6 +2225,17 @@ modelPicker.addEventListener('click', event => {
 });
 window.addEventListener('resize', placeModelPicker);
 byId('open-settings').addEventListener('click', () => settingsDialog.showModal());
+let savedAppearanceTheme;
+try { savedAppearanceTheme = localStorage.getItem(appearanceThemeKey); } catch { /* The default still applies. */ }
+applyAppearanceTheme(savedAppearanceTheme);
+for (const choice of appearanceThemeChoices) choice.addEventListener('change', () => {
+  if (!choice.checked || !appearanceThemes.has(choice.value)) return;
+  applyAppearanceTheme(choice.value);
+  try { localStorage.setItem(appearanceThemeKey, choice.value); } catch { /* Keep the current theme for this page. */ }
+});
+window.addEventListener('storage', event => {
+  if (event.key === appearanceThemeKey) applyAppearanceTheme(event.newValue);
+});
 archiveToggle.checked = showArchives;
 archiveToggle.addEventListener('change', () => {
   showArchives = archiveToggle.checked;
