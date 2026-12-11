@@ -173,5 +173,29 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
     return job.result;
   }
 
-  return { plan, dispatch };
+  async function prefill({ routeId, sessionId }, write) {
+    expirePlans();
+    const job = jobs.get(routeId);
+    if (!job?.result) throw routeError(404, '找不到这条待填入的归线。');
+    const result = await job.result;
+    if (result.session.id !== sessionId || result.delivery !== 'draft' || result.autoFill !== true) {
+      throw routeError(409, '此归线无法填入目标终端。');
+    }
+    const text = job.imageCount ? result.nativeInput : job.text;
+    if (typeof text !== 'string' || !text.trim() || (job.imageCount && text === job.text)) {
+      throw routeError(409, '归线原文或图片尚未准备好。');
+    }
+    if (job.prefill) return job.prefill;
+
+    job.inProgress = true;
+    job.prefill = Promise.resolve().then(() => write(result.session, text)).then(receipt => {
+      if (!['filled', 'draft', 'unknown'].includes(receipt?.status)) throw new Error('Invalid prefill receipt');
+      return { status: receipt.status, ...(typeof receipt.message === 'string' && { message: receipt.message }) };
+    }).catch(() => ({
+      status: 'unknown', message: '未确认原文是否填入，请先查看目标终端。',
+    })).finally(() => { job.inProgress = false; });
+    return job.prefill;
+  }
+
+  return { plan, dispatch, prefill };
 }

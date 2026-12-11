@@ -3,6 +3,9 @@ const CLAUDE_FOOTER_PREFIX = /^(?:⏵⏵? (?:bypass permissions on|accept edits 
 const CLAUDE_CLIPBOARD_HINT = /^(?: {2,}Image in clipboard · ctrl\+v to paste)?$/u;
 const CLAUDE_WORKING_HINT = /^(?: · \/tasks to see subagents)?(?: · esc to interrupt)?(?: · ↓ to manage)?(?: {2,}Image in clipboard · ctrl\+v to paste)?$/u;
 const TERMINAL_CONTROLS_OR_LINE_BREAKS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
+const CLAUDE_PREFILL_FOOTER = /^(?:(?:(?:⏵⏵?|⏸) (?:bypass permissions on|accept edits on|plan mode on|auto mode on) \(shift\+tab to cycle\)|⏸ manual mode on)(?: · \? for shortcuts)?|\? for shortcuts)(?: · ← for agents)?(?: {2,}\S.*)?$/u;
+const CLAUDE_DRAFT_PLACEHOLDER = /^(?:\[(?:Pasted text|Image) #\d+\b|Press up to edit queued messages$|[•●*]+$)/iu;
+const UNRELIABLE_DRAFT_CHARACTERS = /[\p{Cf}\p{Cs}\ufffc\ufffd]/u;
 
 export function canSubmitClaude(terminal, text) {
   if (terminal?.state !== 'live' || terminal.labels?.['supera.harness'] !== 'claude' ||
@@ -38,4 +41,40 @@ export function hasEmptyClaudePrompt(terminal, screen) {
   return rule.length === terminal?.cols && /^─+$/.test(rule) && bottom.trimEnd() === rule &&
     prompt.trim() === '❯' && suffix !== null && (CLAUDE_CLIPBOARD_HINT.test(suffix) ||
       (working && CLAUDE_WORKING_HINT.test(suffix)));
+}
+
+function hasClaudePrefillTerminal(terminal) {
+  return terminal?.state === 'live' && terminal.labels?.['supera.harness'] === 'claude' &&
+    terminal.status?.app === 'claude-code' && terminal.status.state === 'done' &&
+    Number.isSafeInteger(terminal.pid) && terminal.pid > 0 && terminal.foreground?.pid === terminal.pid &&
+    CLAUDE_EXECUTABLES.has(terminal.foreground.name) && Number.isSafeInteger(terminal.cols) && terminal.cols > 4;
+}
+
+export function canPrefillClaude(terminal, text) {
+  if (!hasClaudePrefillTerminal(terminal) || typeof text !== 'string' || text !== text.trimEnd() ||
+      TERMINAL_CONTROLS_OR_LINE_BREAKS.test(text) || UNRELIABLE_DRAFT_CHARACTERS.test(text)) return false;
+  const input = text.trimStart();
+  if (!input || input.startsWith('/') || input.startsWith('!') || CLAUDE_DRAFT_PLACEHOLDER.test(input)) return false;
+  // herdr only exposes physical rows, so allow text whose literal echo fits one
+  // line. Count non-ASCII characters conservatively and leave room for the cursor.
+  let width = 0;
+  for (const character of text) {
+    width += character <= '\x7f' ? 1 : 2;
+    if (width > terminal.cols - 4) return false;
+  }
+  return true;
+}
+
+export function readClaudePrefillPrompt(terminal, snapshot) {
+  if (!hasClaudePrefillTerminal(terminal) || snapshot?.complete !== true || snapshot.how !== 'screen' ||
+      typeof snapshot.text !== 'string') return null;
+  const [top, prompt, bottom, footer] = snapshot.text.trimEnd().split('\n').slice(-4);
+  if (!footer || TERMINAL_CONTROLS_OR_LINE_BREAKS.test(footer) || !CLAUDE_PREFILL_FOOTER.test(footer.trim()) ||
+      !top || !prompt || !bottom) return null;
+  const rule = top.trimEnd();
+  if (rule.length !== terminal.cols || !/^─+$/u.test(rule) || bottom.trimEnd() !== rule) return null;
+  const line = prompt.trimEnd();
+  if (/^ {0,2}❯$/u.test(line)) return '';
+  const input = /^ {0,2}❯[ \u00a0](.+)$/u.exec(line)?.[1];
+  return input && canPrefillClaude(terminal, input) ? input : null;
 }
