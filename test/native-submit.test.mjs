@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { canSubmitClaude, hasEmptyClaudePrompt } from '../native-submit.mjs';
-import { deliverNative } from '../server.mjs';
+import { deliverNative, prefillNativeClaude } from '../server.mjs';
 
 const terminal = {
   address: 't2',
   state: 'live',
   labels: { 'supera.harness': 'claude', 'supera.owner': 'native' },
-  foreground: { name: 'claude.exe' },
+  pid: 64,
+  foreground: { name: 'claude.exe', pid: 64 },
   status: { app: 'claude-code', state: 'idle' },
   cols: 113,
   rows: 32,
@@ -101,15 +102,68 @@ test('an empty working prompt can have busy hints and a complete Claude task pan
   assert.equal(hasEmptyClaudePrompt(terminal, screen([ruler, '❯', ruler, busyFooter])), false);
 });
 
-test('a completed or blocked Claude turn keeps the draft without a native request', async () => {
+test('a completed Claude turn offers prefill while a blocked turn keeps the draft', async () => {
   const query = () => assert.fail('unexpected native request');
-  for (const [state, message] of [
-    ['done', 'Claude 尚未报告可直发的空闲状态。原文已保留。'],
-    ['blocked', '目标终端在等待确认。原文已保留。'],
-  ]) {
-    const current = { ...terminal, status: { ...terminal.status, state } };
-    assert.deepEqual(await deliverNative(current, '咋样了', query, new Set()), { delivery: 'draft', message });
-  }
+  const done = { ...terminal, status: { ...terminal.status, state: 'done' } };
+  assert.deepEqual(await deliverNative(done, '咋样了', query, new Set()), {
+    delivery: 'draft', autoFill: true, message: 'Claude 已完成上一轮，可以填入原文后按回车发送。',
+  });
+  assert.equal((await deliverNative(done, '/model', query, new Set())).autoFill, undefined);
+  const blocked = { ...terminal, status: { ...terminal.status, state: 'blocked' } };
+  assert.deepEqual(await deliverNative(blocked, '咋样了', query, new Set()), {
+    delivery: 'draft', message: '目标终端在等待确认。原文已保留。',
+  });
+});
+
+test('verified Claude prefill writes one bracketed paste and waits for its literal echo', async () => {
+  const done = { ...terminal, status: { ...terminal.status, state: 'done' } };
+  const text = '  进展怎么样？';
+  let written;
+  const locked = new Set();
+  const check = async method => {
+    if (method === 'terminal.get') return done;
+    assert.equal(method, 'terminal.read');
+    return screen([ruler, written ? '❯ ' + text : '❯', ruler, footer]);
+  };
+  const result = await prefillNativeClaude(done.address, text, check, () => true, bytes => {
+    assert.equal(written, undefined);
+    assert.equal(locked.has(done.address), true);
+    written = bytes.toString('utf8');
+    return true;
+  }, locked);
+  assert.deepEqual(result, { status: 'filled' });
+  assert.equal(written, '\x1b[200~' + text + '\x1b[201~');
+  assert.equal(locked.size, 0);
+});
+
+test('Claude prefill leaves approval, an occupied prompt, or changed live input intact', async () => {
+  const done = { ...terminal, status: { ...terminal.status, state: 'done' } };
+  const blocked = { ...done, status: { ...done.status, state: 'blocked' } };
+  const guard = async (current, prompt, ready = () => true, freshPrompt = prompt) => {
+    let reads = 0;
+    return prefillNativeClaude(done.address, '继续', async method => {
+      if (method === 'terminal.get') return current;
+      assert.equal(method, 'terminal.read');
+      return screen([ruler, ++reads === 1 ? prompt : freshPrompt, ruler, footer]);
+    }, ready, () => assert.fail('unexpected write'), new Set());
+  };
+  assert.equal((await guard(blocked, '❯')).status, 'draft');
+  assert.equal((await guard(done, '❯ 已有草稿')).status, 'draft');
+  assert.equal((await guard(done, '❯', () => true, '❯ 另一个终端输入')).status, 'draft');
+  let readyChecks = 0;
+  assert.equal((await guard(done, '❯', () => ++readyChecks === 1)).status, 'draft');
+});
+
+test('an uncertain Claude write retains the browser draft', async () => {
+  const done = { ...terminal, status: { ...terminal.status, state: 'done' } };
+  const locked = new Set();
+  const result = await prefillNativeClaude(done.address, '继续', async method => {
+    if (method === 'terminal.get') return done;
+    assert.equal(method, 'terminal.read');
+    return screen([ruler, '❯', ruler, footer]);
+  }, () => true, () => { throw new Error('transport lost'); }, locked);
+  assert.equal(result.status, 'unknown');
+  assert.equal(locked.size, 0);
 });
 
 test('native delivery distinguishes a successful working-terminal write from a new turn', async () => {
