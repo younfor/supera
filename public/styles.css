@@ -367,6 +367,8 @@ code, kbd { font-family: var(--mono); }
   font-size: 11px;
 }
 .terminal-footer > span, .terminal-keys { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.terminal-paste-hint { color: var(--lime); }
+.terminal-footer:has(.terminal-paste-hint:not([hidden])) #terminal-keys { display: none; }
 .terminal-footer kbd { padding: 1px 4px; color: #c5cec7; border: 1px solid var(--line-strong); border-radius: 4px; }
 .chat-panel {
   grid-template-rows: minmax(0, 1fr) auto;
