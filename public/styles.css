@@ -462,7 +462,7 @@ code, kbd { font-family: var(--mono); }
   overflow: auto;
   scrollbar-width: thin;
 }
-.route-assist:not(:has(.route-result > :not([hidden]), .route-choices:not([hidden]), .route-handoff:not([hidden]))) { display: none; }
+.route-assist:not(:has(.route-result > :not([hidden]), .route-handoff:not([hidden]))) { display: none; }
 .route-entry {
   display: grid;
   flex: none;
@@ -523,8 +523,6 @@ code, kbd { font-family: var(--mono); }
 .route-feedback[data-tone="ok"] { color: var(--lime); }
 .route-feedback[data-tone="notice"] { color: var(--warn); }
 .route-feedback[data-tone="error"] { color: var(--danger); }
-.route-choices { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 4px; }
-.route-choices button { max-width: 100%; padding: 4px 7px; font-size: 11px; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .route-handoff {
   min-width: 0;
   padding: 5px 8px;
