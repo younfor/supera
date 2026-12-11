@@ -30,6 +30,7 @@ const archiveDialog = byId('archive-dialog');
 const archiveError = byId('archive-error');
 const archiveCancel = byId('archive-cancel');
 const archiveConfirm = byId('archive-confirm');
+const settingsDialog = byId('settings-dialog');
 const archiveToggle = byId('toggle-archives');
 const harnessPicker = byId('harness');
 const chooseDirectory = byId('choose-directory');
@@ -75,8 +76,11 @@ const chatLabels = {
   unavailable: '聊天暂不可用',
 };
 const folderStorageKey = 'supera.session-folders';
+const archiveVisibilityKey = 'supera.show-archives';
 const folderStates = new Map();
+let showArchives = false;
 try {
+  showArchives = localStorage.getItem(archiveVisibilityKey) === 'true';
   for (const [key, open] of JSON.parse(localStorage.getItem(folderStorageKey) || '[]')) {
     if (typeof key === 'string' && typeof open === 'boolean') folderStates.set(key, open);
   }
@@ -105,7 +109,6 @@ let renameTarget = null;
 let savingTitle = false;
 let archiveTarget = null;
 let savingArchive = false;
-let showArchives = false;
 let workingDirectory = '';
 let directoryView = null;
 let directoryRequest = null;
@@ -241,7 +244,7 @@ function renderSessionFolder(key, label, items, reveal) {
   const secondary = key === 'finished' || key === 'archived';
   const folder = element('details', secondary ? 'session-folder ' + key + '-sessions' : 'session-folder');
   folder.dataset.folder = key;
-  folder.open = reveal || (folderStates.get(key) ?? !secondary);
+  folder.open = reveal || (folderStates.get(key) ?? (key !== 'finished'));
   const summary = element('summary', 'folder-toggle');
   summary.title = label;
   const icon = element('span', 'folder-icon');
@@ -259,15 +262,10 @@ function renderSessionFolder(key, label, items, reveal) {
 function renderSessions(force = false) {
   const unarchived = sessions.filter(session => !session.archived);
   const hasArchives = unarchived.length < sessions.length;
-  if (!hasArchives) showArchives = false;
   const visible = showArchives ? sessions : unarchived;
   const fingerprint = JSON.stringify([selected?.id, showArchives, sessions, [...tools.values()].map(item => [item.id, item.label])]);
   if (!force && fingerprint === listFingerprint) return;
   listFingerprint = fingerprint;
-  if (!hasArchives && document.activeElement === archiveToggle) byId('refresh').focus({ preventScroll: true });
-  archiveToggle.hidden = !hasArchives;
-  archiveToggle.setAttribute('aria-pressed', String(showArchives));
-  archiveToggle.title = showArchives ? '隐藏已归档' : '显示已归档';
   byId('session-count').textContent = visible.length;
   byId('session-count').hidden = false;
   for (const folder of list.querySelectorAll('[data-folder]')) rememberFolderState(folder);
@@ -637,7 +635,7 @@ function attachTerminal(session) {
       syncTerminalInput(view);
       setConnection('attached');
       fitTerminal(view);
-      if (terminalControlled && mode === 'terminal' && !dialog.open && !renameDialog.open && !archiveDialog.open &&
+      if (terminalControlled && mode === 'terminal' && !dialog.open && !renameDialog.open && !archiveDialog.open && !settingsDialog.open &&
           (document.activeElement === launchFocus || document.activeElement === terminalControl ||
             document.activeElement === document.body)) terminal.focus();
     } else if (message.type === 'status' && message.status === 'closed') {
@@ -832,7 +830,7 @@ async function dispatchRoute(plan, text, revision) {
     : null;
   let openedPlace = '';
   try {
-    if (plannedSession && plannedSession.id !== selected?.id && revision === viewRevision && !dialog.open && !archiveDialog.open) {
+    if (plannedSession && plannedSession.id !== selected?.id && revision === viewRevision && !dialog.open && !archiveDialog.open && !settingsDialog.open) {
       openedPlace = selected ? '已切换到 ' : '已打开 ';
       openRouteTarget(plannedSession, { animate: true });
       revision = viewRevision;
@@ -851,7 +849,7 @@ async function dispatchRoute(plan, text, revision) {
       clearRouteOriginal(text, session.id);
     }
     const alreadyActive = selected?.id === session.id;
-    const canNavigate = !session.archived && revision === viewRevision && !dialog.open && !archiveDialog.open;
+    const canNavigate = !session.archived && revision === viewRevision && !dialog.open && !archiveDialog.open && !settingsDialog.open;
     const target = !session.archived && !alreadyActive && !canNavigate ? { plan, result, text } : null;
     showRouteResult(result, text, plan, target);
     if (delivery === 'draft') {
@@ -1391,10 +1389,12 @@ byId('reconnect').addEventListener('click', () => {
   if (selected) openSession(selected);
 });
 byId('refresh').addEventListener('click', () => void refreshSessions({ interactive: true }));
-archiveToggle.append(byId('archive-icon').content.cloneNode(true));
-archiveToggle.addEventListener('click', () => {
-  showArchives = !showArchives;
+byId('open-settings').addEventListener('click', () => settingsDialog.showModal());
+archiveToggle.checked = showArchives;
+archiveToggle.addEventListener('change', () => {
+  showArchives = archiveToggle.checked;
   if (showArchives) folderStates.set('archived', true);
+  try { localStorage.setItem(archiveVisibilityKey, String(showArchives)); } catch { /* Keep the in-memory preference. */ }
   renderSessions();
 });
 byId('new-session').addEventListener('click', () => showCreate());
