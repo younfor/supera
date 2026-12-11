@@ -20,6 +20,7 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 const loopback = '127.0.0.1';
 const ownerLabels = { 'supera.owner': 'native' };
 const ROUTE_RECAP_TIMEOUT_MS = 650;
+const MAX_ROUTE_RECAPS = 4;
 const thisUser = process.getuid();
 const execute = promisify(execFile);
 const assets = new Map([
@@ -116,6 +117,21 @@ function sessionView(terminal) {
 
 function owned(terminal) {
   return terminal?.labels?.['supera.owner'] === ownerLabels['supera.owner'];
+}
+
+export async function readClaudeRoutingRecaps(terminals, currentSessionId, request) {
+  const candidates = terminals.filter(terminal =>
+    owned(terminal) && terminal.state === 'live' && terminal.labels['supera.harness'] === 'claude' &&
+    terminal.status?.app === 'claude-code' &&
+    (terminal.status.state === 'done' || (terminal.status.state === 'idle' && terminal.turn > 0)));
+  candidates.sort((a, b) => Number(b.address === currentSessionId) - Number(a.address === currentSessionId) ||
+    (b.status_ms ?? b.created_ms ?? 0) - (a.status_ms ?? a.created_ms ?? 0));
+  const recaps = await Promise.all(candidates.slice(0, MAX_ROUTE_RECAPS).map(async terminal => {
+    const screen = await request('terminal.read', { terminal: terminal.address, lines: 0 }, ROUTE_RECAP_TIMEOUT_MS)
+      .catch(() => null);
+    return [terminal.address, claudeRecap(screen)];
+  }));
+  return new Map(recaps.filter(([, recap]) => recap));
 }
 
 function defaultSessionTitle(label, directory) {
@@ -399,24 +415,19 @@ export async function createSuperA({
     router,
     harnesses,
     readProject: readProject && (cwd => readProject(cwd || localCwd)),
-    inventory({ currentSessionId } = {}) {
+    inventory({ currentSessionId, includeRecaps = false } = {}) {
       return withCore(async request => {
         const terminals = await ownedTerminals(request);
-        const active = router.canGenerateTitle && currentSessionId && terminals.find(terminal =>
-          terminal.address === currentSessionId && terminal.state === 'live' &&
-          terminal.labels['supera.harness'] === 'claude' && terminal.status?.app === 'claude-code' &&
-          (terminal.status.state === 'done' || (terminal.status.state === 'idle' && terminal.turn > 0)));
-        // Routing uses only Claude's bounded recap, and only with the local model.
-        const recap = active ? claudeRecap(await request('terminal.read', {
-          terminal: active.address, lines: 0,
-        }, ROUTE_RECAP_TIMEOUT_MS).catch(() => null)) : '';
+        const recaps = includeRecaps && router.canGenerateTitle
+          ? await readClaudeRoutingRecaps(terminals, currentSessionId, request) : null;
         return terminals.map(terminal => {
           const session = sessionView(terminal);
           const titles = [terminal.status?.title, terminal.title].filter(title =>
             typeof title === 'string' && title && title !== session.title);
           const summary = [...new Set(titles.map(title => title.trim().slice(0, 120))),
-            terminal.labels?.['supera.lastDelivered'], terminal === active && recap].filter(Boolean).join(' · ');
-          return { ...session, summary };
+            terminal.labels?.['supera.lastDelivered']].filter(Boolean).join(' · ');
+          const recap = recaps?.get(terminal.address);
+          return { ...session, summary, ...(recap && { recap }) };
         });
       });
     },

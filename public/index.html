@@ -94,7 +94,6 @@
         <form id="route-form" class="route-composer">
           <div class="route-assist">
             <div class="route-result">
-              <p id="route-feedback" class="route-feedback" role="status" hidden></p>
               <button id="route-target" class="button subtle" type="button" hidden>查看目标会话</button>
               <details id="route-reason" class="route-reason" hidden>
                 <summary>归线依据</summary>
@@ -114,6 +113,10 @@
             </div>
           </div>
           <div class="route-entry">
+            <p id="route-feedback" class="route-feedback" role="status" hidden>
+              <span id="route-feedback-text"></span>
+              <span id="route-preview" class="route-preview" hidden></span>
+            </p>
             <label for="route-draft" class="sr-only">智能归线消息</label>
             <textarea id="route-draft" name="text" rows="2" maxlength="60000" placeholder="问任何话题，自动找到会话…" aria-describedby="route-model"></textarea>
             <div class="route-toolbar">

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createRouteControl } from '../route-control.mjs';
+import { readClaudeRoutingRecaps } from '../server.mjs';
 
 const harnesses = ['codex', 'claude', 'pi', 'shell'].map(id => ({ id, executable: '/' + id }));
 const pi = { id: 't1', title: '登录回归', harness: 'pi', cwd: '/work', state: 'idle', summary: '登录超时' };
@@ -8,7 +9,7 @@ const claude = { id: 't2', title: '晚饭', harness: 'claude', cwd: '/work', sta
 const shell = { id: 't3', title: 'Shell', harness: 'shell', cwd: '/work', state: 'live' };
 const stopped = { id: 't4', title: '旧任务', harness: 'codex', cwd: '/work', state: 'finished' };
 
-function fixture(decision, delivery = 'draft', readProject, activeRecap) {
+function fixture(decision, delivery = 'draft', readProject, recaps = {}) {
   let seen;
   const launches = [];
   const deliveries = [];
@@ -19,8 +20,8 @@ function fixture(decision, delivery = 'draft', readProject, activeRecap) {
     router: { async decide(input) { seen = input; return decision; } }, harnesses, readProject,
     async inventory(options) {
       inventoryReads.push(options);
-      return entries.map(session => activeRecap && session.id === options?.currentSessionId
-        ? { ...session, summary: session.summary + ' · ' + activeRecap }
+      return entries.map(session => options?.includeRecaps && recaps[session.id]
+        ? { ...session, recap: recaps[session.id] }
         : session);
     },
     async launch(input, options) {
@@ -59,16 +60,49 @@ test('only confirmed delivery becomes future routing context', async () => {
   assert.deepEqual(state.remembered, [{ id: claude.id, summary: '我刚饿了 · 晚饭吃什么' }]);
 });
 
-test('planning can read the active session topic without carrying its native context into dispatch', async () => {
+test('planning includes a nonactive candidate recap without carrying it into delivery or history', async () => {
   const recap = '讨论看不到代码时如何规划';
-  const state = fixture({ mode: 'model', action: 'continue', sessionId: claude.id, candidates: [] }, 'sent', undefined, recap);
+  const state = fixture({ mode: 'model', action: 'continue', sessionId: claude.id, candidates: [] },
+    'sent', undefined, { [claude.id]: recap });
   const text = '看不到代码咋规划啊';
-  const { routeId } = await state.api.plan({ text, currentSessionId: claude.id });
-  assert.deepEqual(state.seen.sessions, [{ ...claude, summary: claude.summary + ' · ' + recap }, pi]);
+  const { routeId } = await state.api.plan({ text, currentSessionId: pi.id });
+  assert.deepEqual(state.seen.sessions, [pi, { ...claude, recap }]);
 
-  await state.api.dispatch({ routeId });
-  assert.deepEqual(state.inventoryReads, [{ currentSessionId: claude.id }, undefined]);
+  const result = await state.api.dispatch({ routeId });
+  assert.equal(result.session.recap, undefined);
+  assert.deepEqual(state.deliveries, [{ session: claude, text }]);
+  assert.deepEqual(state.inventoryReads, [{ currentSessionId: pi.id, includeRecaps: true }, undefined]);
   assert.deepEqual(state.remembered, [{ id: claude.id, summary: '我刚饿了 · ' + text }]);
+});
+
+test('recap reads prefer the active Claude session, cap recent candidates, and skip unverified screens', async () => {
+  const terminal = (address, status_ms, fields = {}) => ({
+    address, status_ms, labels: { 'supera.owner': 'native', 'supera.harness': 'claude' },
+    state: 'live', status: { app: 'claude-code', state: 'done' }, turn: 1, ...fields,
+  });
+  const terminals = [
+    terminal('active', 1), terminal('old', 2), terminal('latest', 100), terminal('timeout', 90),
+    terminal('partial', 80), terminal('middle', 70), terminal('finished', 200, { state: 'finished' }),
+    terminal('busy', 190, { status: { app: 'claude-code', state: 'working' } }),
+    terminal('idle-new', 180, { status: { app: 'claude-code', state: 'idle' }, turn: 0 }),
+    terminal('foreign', 170, { labels: { 'supera.harness': 'claude' } }),
+  ];
+  const calls = [];
+  async function request(method, params, timeout) {
+    calls.push({ method, ...params, timeout });
+    if (params.terminal === 'timeout') throw new Error('fixture timeout');
+    return { complete: params.terminal !== 'partial', how: 'screen',
+      text: `Other output\n※ recap: Task ${params.terminal} (turn off recaps in /config)` };
+  }
+  const withActive = await readClaudeRoutingRecaps(terminals, 'active', request);
+  assert.deepEqual(calls, ['active', 'latest', 'timeout', 'partial'].map(terminal =>
+    ({ method: 'terminal.read', terminal, lines: 0, timeout: 650 })));
+  assert.deepEqual([...withActive], [['active', 'Task active'], ['latest', 'Task latest']]);
+
+  calls.length = 0;
+  const noActive = await readClaudeRoutingRecaps(terminals, undefined, request);
+  assert.deepEqual(calls.map(call => call.terminal), ['latest', 'timeout', 'partial', 'middle']);
+  assert.deepEqual([...noActive], [['latest', 'Task latest'], ['middle', 'Task middle']]);
 });
 
 test('a new task creates one isolated target and returns the unsent original as a user draft', async () => {

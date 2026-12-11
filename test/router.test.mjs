@@ -74,6 +74,29 @@ test('requires task evidence to change sessions and rejects invented topic match
   }
 });
 
+test('a candidate recap provides topic evidence only for the local model', async () => {
+  const evidence = 'Claude 规划时怎么参考代码';
+  const recap = evidence + '🧪'.repeat(370);
+  const next = {
+    ...context,
+    text: 'Claude 做规划不也需要读代码吗？',
+    currentSessionId: 't1',
+    sessions: [sessions[0], { ...sessions[1], title: '文档讨论', recap }],
+  };
+  for (const environment of [localEnvironment, { SUPERA_ROUTE_BASE_URL: 'https://router.example.test/v1' }]) {
+    const local = environment === localEnvironment;
+    let supplied;
+    const router = createRouter({ environment, fetchImpl: async (_, options) => {
+      supplied = JSON.parse(JSON.parse(options.body).messages[1].content).sessions;
+      return completion({ action: 'continue', sessionId: 't2', match: 'topic', evidence });
+    } });
+    const result = await router.decide(next);
+    assert.equal(result.action, local ? 'continue' : 'create');
+    assert.equal(result.sessionId, local ? 't2' : undefined);
+    assert.equal(supplied[1].recap, local ? Array.from(recap).slice(0, 360).join('') : undefined);
+  }
+});
+
 test('creates an independent task with a model title, category and eligible harness', async () => {
   const router = createRouter({
     environment: { SUPERA_ROUTE_BASE_URL: 'https://router.example.test/v1', SUPERA_ROUTE_MODEL: 'example-model' },
@@ -137,7 +160,7 @@ test('continues the current chat when the model explicitly includes it among pla
     environment: localEnvironment,
     fetchImpl: async (_, options) => {
       const { messages } = JSON.parse(options.body);
-      assert.match(messages[0].content, /依赖上文的追问/);
+      assert.match(messages[0].content, /有具体事项的追问也要比较所有候选/);
       assert.equal(JSON.parse(messages[1].content).text, text);
       return completion({ action: 'clarify', candidateIds: ['t1', 't2'] });
     },
