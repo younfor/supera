@@ -333,7 +333,7 @@ function grid(cols, rows) {
   return { cols, rows };
 }
 
-function relayTerminal(ws, client, terminal, size, prefill) {
+export function relayTerminal(ws, client, terminal, size, prefill) {
   let stream;
   let closed = false;
   let outstanding = 0;
@@ -369,7 +369,6 @@ function relayTerminal(ws, client, terminal, size, prefill) {
         stream.credit(message.bytes);
       } else if (message.type === 'resize') {
         const { cols, rows } = grid(message.cols, message.rows);
-        inputRevision++;
         stream.resize(cols, rows);
       } else if (message.type === 'focus') {
         stream.focus();
@@ -436,28 +435,38 @@ export async function prefillNativeClaude(id, text, request, ready, write, nativ
     const get = () => request('terminal.get', target, 1000);
     const read = timeout => request('terminal.read', { ...target, lines: 0 }, timeout);
     const valid = terminal => owned(terminal) && !archiveState(terminal) && !isArchiving(id) && canPrefillClaude(terminal, text);
-    const terminal = await get();
-    if (!valid(terminal)) return draft('终端状态已变化。原文已保留。');
-    if (readClaudePrefillPrompt(terminal, await read(1000)) !== '') {
-      return draft('终端已有草稿或输入框暂不可确认。原文已保留。');
+    let terminal = await get();
+    let confirmed;
+    for (let attempt = 0; attempt < 3 && ready(); attempt++) {
+      if (!valid(terminal)) return draft('终端状态已变化。原文已保留。');
+      const screen = await read(1000);
+      const now = await get();
+      if (!valid(now) || now.pid !== terminal.pid || now.foreground.pid !== terminal.foreground.pid ||
+          now.turn !== terminal.turn || now.status_ms !== terminal.status_ms || now.cwd !== terminal.cwd || !ready()) {
+        return draft('终端状态已变化。原文已保留。');
+      }
+      // Showing the routed-draft controls can resize the terminal before the browser has finished laying them out.
+      if (now.cols !== terminal.cols || now.rows !== terminal.rows) {
+        terminal = now;
+        continue;
+      }
+      if (readClaudePrefillPrompt(terminal, screen) !== '') {
+        return draft('终端已有草稿或输入框暂不可确认。原文已保留。');
+      }
+      if (readClaudePrefillPrompt(now, await read(1000)) !== '') {
+        return draft('终端输入已变化。原文已保留。');
+      }
+      confirmed = now;
+      break;
     }
-    const now = await get();
-    if (!valid(now) || now.pid !== terminal.pid || now.foreground.pid !== terminal.foreground.pid ||
-        now.turn !== terminal.turn || now.status_ms !== terminal.status_ms || now.cwd !== terminal.cwd ||
-        now.cols !== terminal.cols || now.rows !== terminal.rows || !ready()) {
-      return draft('终端状态已变化。原文已保留。');
-    }
-    if (readClaudePrefillPrompt(now, await read(1000)) !== '') {
-      return draft('终端输入已变化。原文已保留。');
-    }
-    if (!ready() || isArchiving(id)) return draft('终端连接或状态已变化。原文已保留。');
+    if (!confirmed || !ready() || isArchiving(id)) return draft('终端连接或状态已变化。原文已保留。');
     const bytes = Buffer.from('\x1b[200~' + text + '\x1b[201~', 'utf8');
     writing = true;
     if (!write(bytes)) return draft('终端连接已变化。原文已保留。');
 
     const deadline = Date.now() + 900;
     while (ready() && Date.now() < deadline) {
-      const prompt = readClaudePrefillPrompt(now, await read(350));
+      const prompt = readClaudePrefillPrompt(confirmed, await read(350));
       if (prompt === text && ready()) return { status: 'filled' };
       await delay(40);
     }
