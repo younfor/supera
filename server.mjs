@@ -288,6 +288,51 @@ function relayTerminal(ws, client, terminal, size) {
   })().catch(fail);
 }
 
+export async function deliverNative(terminal, text, query, nativeSubmitting) {
+  const id = terminal.address;
+  const draft = (message = '原文待在终端提交。') => ({ delivery: 'draft', message });
+  const blocked = draft('目标终端在等待确认。原文已保留。');
+  const changed = draft('目标终端状态已变化。原文已保留。');
+  if (terminal.status?.state === 'blocked') return blocked;
+  if (terminal.labels?.['supera.harness'] === 'claude' && terminal.status?.app === 'claude-code') {
+    if (terminal.status.state === 'working') return draft('Claude 正在处理上一条消息。原文已保留。');
+    // A completed Claude turn can show an empty prompt while still reporting done.
+    if (terminal.status.state === 'done') return draft('Claude 尚未报告可直发的空闲状态。原文已保留。');
+  }
+  if (!canSubmitClaude(terminal, text)) return draft();
+  if (nativeSubmitting.has(id)) return draft('目标终端已有消息正在提交。原文已保留。');
+  nativeSubmitting.add(id);
+  try {
+    try {
+      const screen = await query('terminal.read', { terminal: id, lines: 0 }, 2000);
+      if (!hasEmptyClaudePrompt(terminal, screen)) return draft('未确认 Claude 输入框为空。原文已保留。');
+      const current = await query('terminal.get', { terminal: id }, 2000);
+      if (owned(current) && current.status?.state === 'blocked') return blocked;
+      if (!owned(current) || !canSubmitClaude(current, text) || current.pid !== terminal.pid ||
+          current.foreground.pid !== terminal.foreground.pid || current.turn !== terminal.turn ||
+          current.status_ms !== terminal.status_ms || current.cols !== terminal.cols) return changed;
+    } catch {
+      return draft('暂时无法检查目标终端。原文已保留。');
+    }
+    let receipt;
+    try {
+      // Core rechecks idle and serializes input with human keystrokes. Keep
+      // this request bounded in case core is waiting for a human draft.
+      receipt = await query('terminal.send', { terminal: id, text, if: 'idle', force: false, wait: false }, 9000);
+    } catch (error) {
+      if (error.kind === 'blocked') return blocked;
+      if (['status_mismatch', 'cancelled', 'finished', 'unavailable', 'not_found'].includes(error.kind)) return changed;
+      throw new RequestError(502, 'Claude 未确认投递结果。请先查看目标终端，原文已保留。');
+    }
+    if (receipt?.started !== true) {
+      throw new RequestError(502, '已提交到 Claude 终端，但尚未确认开始处理。请先查看目标终端。');
+    }
+    return { delivery: 'sent' };
+  } finally {
+    nativeSubmitting.delete(id);
+  }
+}
+
 export async function createSuperA({
   port = 4317,
   defaultCwd = process.cwd(),
@@ -392,49 +437,6 @@ export async function createSuperA({
     });
   }
 
-  async function deliverNative(terminal, text) {
-    const id = terminal.address;
-    const draft = { delivery: 'draft', message: '原文待在终端提交。' };
-    const blocked = { delivery: 'draft', message: '目标终端在等待确认。原文已保留。' };
-    if (terminal.status?.state === 'blocked') return blocked;
-    // herdr-core's guarded send requires the exact idle state. A completed
-    // Claude turn can show an empty prompt while still reporting done.
-    if (terminal.labels?.['supera.harness'] === 'claude' && terminal.status?.app === 'claude-code' &&
-        terminal.status.state === 'done') {
-      return { delivery: 'draft', message: 'Claude 尚未报告可直发的空闲状态。原文已保留。' };
-    }
-    if (!canSubmitClaude(terminal, text) || nativeSubmitting.has(id)) return draft;
-    nativeSubmitting.add(id);
-    try {
-      try {
-        const screen = await query('terminal.read', { terminal: id, lines: 0 }, 2000);
-        if (!hasEmptyClaudePrompt(terminal, screen)) return draft;
-        const current = await query('terminal.get', { terminal: id }, 2000);
-        if (!owned(current) || !canSubmitClaude(current, text) || current.pid !== terminal.pid ||
-            current.foreground.pid !== terminal.foreground.pid || current.turn !== terminal.turn ||
-            current.status_ms !== terminal.status_ms || current.cols !== terminal.cols) return draft;
-      } catch {
-        return draft;
-      }
-      let receipt;
-      try {
-        // Core rechecks idle and serializes input with human keystrokes. Keep
-        // this request bounded in case core is waiting for a human draft.
-        receipt = await query('terminal.send', { terminal: id, text, if: 'idle', force: false, wait: false }, 9000);
-      } catch (error) {
-        if (error.kind === 'blocked') return blocked;
-        if (['status_mismatch', 'cancelled', 'finished', 'unavailable', 'not_found'].includes(error.kind)) return draft;
-        throw new RequestError(502, 'Claude 未确认投递结果。请先查看目标终端，原文已保留。');
-      }
-      if (receipt?.started !== true) {
-        throw new RequestError(502, '已提交到 Claude 终端，但尚未确认开始处理。请先查看目标终端。');
-      }
-      return { delivery: 'sent' };
-    } finally {
-      nativeSubmitting.delete(id);
-    }
-  }
-
   const routing = createRouteControl({
     router,
     harnesses,
@@ -460,7 +462,7 @@ export async function createSuperA({
       const terminal = await query('terminal.get', { terminal: session.id });
       if (!owned(terminal) || terminal.state === 'finished') throw new RequestError(409, '目标会话已经结束，请重新归线。');
       const socket = session.chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
-      if (!socket) return deliverNative(terminal, text);
+      if (!socket) return deliverNative(terminal, text, query, nativeSubmitting);
       if (terminal.status?.state === 'blocked') {
         return { delivery: 'draft', message: '目标终端在等待确认。原文已保留。' };
       }
