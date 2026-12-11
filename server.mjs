@@ -15,7 +15,7 @@ import { readPrivateCodexSocket } from './codex-rpc.mjs';
 import { categoryLabel, createRouter } from './router.mjs';
 import { createRouteControl } from './route-control.mjs';
 import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from './native-model.mjs';
-import { canSubmitClaude, hasEmptyClaudePrompt } from './native-submit.mjs';
+import { canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './native-submit.mjs';
 import { createProjectReader } from './project-context.mjs';
 import { claudeRecap, createSessionTitles, MANUAL_TITLE } from './session-titles.mjs';
 
@@ -333,10 +333,11 @@ function grid(cols, rows) {
   return { cols, rows };
 }
 
-function relayTerminal(ws, client, terminal, size) {
+function relayTerminal(ws, client, terminal, size, prefill) {
   let stream;
   let closed = false;
   let outstanding = 0;
+  let inputRevision = 0;
   function cleanup() {
     if (closed) return;
     closed = true;
@@ -358,6 +359,7 @@ function relayTerminal(ws, client, terminal, size) {
     if (!stream || closed) return;
     try {
       if (binary) {
+        inputRevision++;
         stream.send(payload);
         return;
       }
@@ -367,9 +369,26 @@ function relayTerminal(ws, client, terminal, size) {
         stream.credit(message.bytes);
       } else if (message.type === 'resize') {
         const { cols, rows } = grid(message.cols, message.rows);
+        inputRevision++;
         stream.resize(cols, rows);
       } else if (message.type === 'focus') {
         stream.focus();
+      } else if (message.type === 'route-prefill' && typeof message.routeId === 'string' &&
+          /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(message.routeId)) {
+        const attached = stream;
+        const revision = inputRevision;
+        const deadline = Date.now() + 4200;
+        const ready = () => !closed && stream === attached && ws.readyState === WebSocket.OPEN &&
+          inputRevision === revision && Date.now() < deadline;
+        const write = bytes => {
+          if (!ready()) return false;
+          attached.send(bytes);
+          return true;
+        };
+        const routeId = message.routeId;
+        void prefill({ routeId, sessionId: terminal }, ready, write)
+          .then(result => event('route-prefill', { routeId, ...result }))
+          .catch(() => event('route-prefill', { routeId, status: 'draft', message: '归线已过期或目标会话已变化。原文已保留。' }));
       }
     } catch (error) {
       fail(error);
@@ -406,6 +425,50 @@ function relayTerminal(ws, client, terminal, size) {
   })().catch(fail);
 }
 
+export async function prefillNativeClaude(id, text, request, ready, write, nativeSubmitting, isArchiving = () => false) {
+  const draft = message => ({ status: 'draft', message });
+  const unknown = { status: 'unknown', message: '尚未确认填入，请先查看终端。原文已保留。' };
+  if (!ready() || nativeSubmitting.has(id)) return draft('终端正在处理其他输入。原文已保留。');
+  nativeSubmitting.add(id);
+  let writing = false;
+  try {
+    const target = { terminal: id };
+    const get = () => request('terminal.get', target, 1000);
+    const read = timeout => request('terminal.read', { ...target, lines: 0 }, timeout);
+    const valid = terminal => owned(terminal) && !archiveState(terminal) && !isArchiving(id) && canPrefillClaude(terminal, text);
+    const terminal = await get();
+    if (!valid(terminal)) return draft('终端状态已变化。原文已保留。');
+    if (readClaudePrefillPrompt(terminal, await read(1000)) !== '') {
+      return draft('终端已有草稿或输入框暂不可确认。原文已保留。');
+    }
+    const now = await get();
+    if (!valid(now) || now.pid !== terminal.pid || now.foreground.pid !== terminal.foreground.pid ||
+        now.turn !== terminal.turn || now.status_ms !== terminal.status_ms || now.cwd !== terminal.cwd ||
+        now.cols !== terminal.cols || now.rows !== terminal.rows || !ready()) {
+      return draft('终端状态已变化。原文已保留。');
+    }
+    if (readClaudePrefillPrompt(now, await read(1000)) !== '') {
+      return draft('终端输入已变化。原文已保留。');
+    }
+    if (!ready() || isArchiving(id)) return draft('终端连接或状态已变化。原文已保留。');
+    const bytes = Buffer.from('\x1b[200~' + text + '\x1b[201~', 'utf8');
+    writing = true;
+    if (!write(bytes)) return draft('终端连接已变化。原文已保留。');
+
+    const deadline = Date.now() + 900;
+    while (ready() && Date.now() < deadline) {
+      const prompt = readClaudePrefillPrompt(now, await read(350));
+      if (prompt === text && ready()) return { status: 'filled' };
+      await delay(40);
+    }
+    return unknown;
+  } catch {
+    return writing ? unknown : draft('暂时无法确认终端输入框。原文已保留。');
+  } finally {
+    nativeSubmitting.delete(id);
+  }
+}
+
 export async function deliverNative(terminal, text, query, nativeSubmitting) {
   const id = terminal.address;
   const draft = (message = '原文待在终端提交。') => ({ delivery: 'draft', message });
@@ -413,9 +476,9 @@ export async function deliverNative(terminal, text, query, nativeSubmitting) {
   const changed = draft('目标终端状态已变化。原文已保留。');
   const state = terminal.status?.state;
   if (state === 'blocked') return blocked;
-  // herdr supports guards for idle and working. Claude can show an empty prompt even in done.
-  if (state === 'done' && terminal.labels?.['supera.harness'] === 'claude' && terminal.status?.app === 'claude-code') {
-    return draft('Claude 尚未报告可直发的空闲状态。原文已保留。');
+  // Core can guard submission in idle and working. A done Claude prompt can be filled through its attached stream.
+  if (owned(terminal) && canPrefillClaude(terminal, text)) {
+    return { ...draft('Claude 已完成上一轮，可以填入原文后按回车发送。'), autoFill: true };
   }
   if (!owned(terminal) || !canSubmitClaude(terminal, text)) return draft();
   if (nativeSubmitting.has(id)) return draft('目标终端已有消息正在提交。原文已保留。');
@@ -916,7 +979,11 @@ export async function createSuperA({
         throw new RequestError(403, '无效的终端连接。');
       }
       const size = grid(Number(url.searchParams.get('cols')), Number(url.searchParams.get('rows')));
-      sockets.handleUpgrade(request, socket, head, ws => relayTerminal(ws, newClient(), terminal, size));
+      sockets.handleUpgrade(request, socket, head, ws => {
+        relayTerminal(ws, newClient(), terminal.toLowerCase(), size, (route, ready, write) =>
+          routing.prefill(route, (session, text) => withCore(check =>
+            prefillNativeClaude(session.id, text, check, ready, write, nativeSubmitting, id => archiving.has(id)))));
+      });
     } catch {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
     }
