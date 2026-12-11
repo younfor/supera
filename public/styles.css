@@ -519,10 +519,11 @@ code, kbd { font-family: var(--mono); }
 .route-reason summary { width: fit-content; border-radius: 5px; cursor: pointer; }
 .route-reason summary:hover { color: var(--ink); background: var(--panel); }
 .route-reason p { margin: 2px 6px 4px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
-.route-feedback { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.route-feedback { min-width: 0; margin: 0 4px; padding: 5px 0; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .route-feedback[data-tone="ok"] { color: var(--lime); }
 .route-feedback[data-tone="notice"] { color: var(--warn); }
 .route-feedback[data-tone="error"] { color: var(--danger); }
+.route-preview { display: block; overflow: hidden; color: var(--muted); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 .route-handoff {
   min-width: 0;
   padding: 5px 8px;

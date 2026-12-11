@@ -33,7 +33,7 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
     const id = randomUUID();
     jobs.set(id, { inProgress: true });
     try {
-      const eligible = (await inventory({ currentSessionId })).filter(session =>
+      const eligible = (await inventory({ currentSessionId, includeRecaps: true })).filter(session =>
         session.state !== 'finished' && allowedHarnesses.some(harness => harness.id === session.harness));
       const foreground = eligible.find(session => session.id === currentSessionId);
       const sessions = [foreground, ...eligible.slice().reverse().filter(session => session.id !== foreground?.id)]
@@ -101,7 +101,7 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
         const savedSummary = [session.summary?.slice(-110), routeSummary(job.text, 130)].filter(Boolean).join(' · ');
         await remember(session.id, savedSummary).catch(() => {});
       }
-      const { summary, ...publicSession } = session;
+      const { summary, recap, ...publicSession } = session;
       return { session: publicSession, ...result };
     })().finally(() => { job.inProgress = false; });
     return job.result;
