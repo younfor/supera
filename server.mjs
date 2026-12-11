@@ -14,7 +14,7 @@ import { chatSocket, createChat } from './chat.mjs';
 import { readPrivateCodexSocket } from './codex-rpc.mjs';
 import { categoryLabel, createRouter } from './router.mjs';
 import { createRouteControl } from './route-control.mjs';
-import { readClaudeModel, readPiModel } from './native-model.mjs';
+import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from './native-model.mjs';
 import { canSubmitClaude, hasEmptyClaudePrompt } from './native-submit.mjs';
 import { createProjectReader } from './project-context.mjs';
 import { claudeRecap, createSessionTitles, MANUAL_TITLE } from './session-titles.mjs';
@@ -223,6 +223,18 @@ async function restoreFromCodexHome(executable, home, runtime, restore) {
 
 function owned(terminal) {
   return terminal?.labels?.['supera.owner'] === ownerLabels['supera.owner'];
+}
+
+function nativeModelShortcut(terminal) {
+  const foreground = terminal.foreground;
+  if (terminal.state !== 'live' || !foreground || !Number.isInteger(terminal.pid) || foreground.pid !== terminal.pid) return null;
+  const harness = terminal.labels['supera.harness'];
+  const status = terminal.status;
+  if (harness === 'claude' && ['claude', 'claude.exe'].includes(foreground.name) && status?.app === 'claude-code' &&
+      ['idle', 'done'].includes(status.state)) return 'alt+p';
+  if (harness === 'pi' && ['pi', 'node', 'node.exe'].includes(foreground.name) &&
+      (!status || ['idle', 'done'].includes(status.state))) return 'ctrl+l';
+  return null;
 }
 
 export async function readClaudeRoutingRecaps(terminals, currentSessionId, request) {
@@ -532,16 +544,23 @@ export async function createSuperA({
     return result.terminals.filter(owned);
   }
 
+  async function ownedSession(id, request = query) {
+    const terminal = await request('terminal.get', { terminal: id }, 1000).catch(error => {
+      if (error.kind === 'not_found') return null;
+      throw error;
+    });
+    if (!owned(terminal)) throw new RequestError(404, '找不到会话。');
+    return terminal;
+  }
+
+  function availableModelSession(terminal) {
+    return terminal.state === 'live' && !archiveState(terminal) && !archiving.has(terminal.address);
+  }
+
   async function sessionModel(id) {
     return withCore(async request => {
-      const target = { terminal: id };
-      const terminal = await request('terminal.get', target, 1000).catch(error => {
-        if (error.kind === 'not_found') return null;
-        throw error;
-      });
-      if (!owned(terminal)) throw new RequestError(404, '找不到会话。');
-      if (terminal.state !== 'live' || archiveState(terminal) || archiving.has(terminal.address)) return { model: null };
-
+      const terminal = await ownedSession(id, request);
+      if (!availableModelSession(terminal)) return { model: null };
       let model = null;
       let source = 'current';
       switch (terminal.labels['supera.harness']) {
@@ -559,13 +578,49 @@ export async function createSuperA({
           break;
         }
         case 'pi': {
-          const screen = await request('terminal.read', { ...target, lines: 0 }, 1000).catch(() => null);
+          const screen = await request('terminal.read', { terminal: id, lines: 0 }, 1000).catch(() => null);
           model = readPiModel(screen);
           break;
         }
       }
       return model ? { model, source } : { model: null };
     });
+  }
+
+  async function codexModelSocket(id) {
+    const terminal = await ownedSession(id);
+    const socket = terminal.labels['supera.harness'] === 'codex' ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
+    if (!socket || !availableModelSession(terminal)) throw new RequestError(409, '当前会话未连接到 Codex 模型选择器。');
+    return socket;
+  }
+
+  async function openNativeModelPicker(id) {
+    if (nativeSubmitting.has(id)) throw new RequestError(409, '此终端有消息正在提交。');
+    nativeSubmitting.add(id);
+    try {
+      return await withCore(async request => {
+        const terminal = await ownedSession(id, request);
+        const shortcut = nativeModelShortcut(terminal);
+        if (!availableModelSession(terminal) || !shortcut) throw new RequestError(409, '请等原生终端回到输入界面后再切换模型。');
+        if (!await usesNativeModelShortcut(terminal.labels['supera.harness'])) {
+          throw new RequestError(409, '无法确认当前快捷键，请在终端用 /model 打开模型选择器。');
+        }
+        const target = { terminal: id };
+        const screen = await request('terminal.read', { ...target, lines: 0 }, 1000);
+        if (!hasNativeModelPrompt(terminal.labels['supera.harness'], terminal.cols, screen)) {
+          throw new RequestError(409, '原生输入界面暂不可识别。请回到输入界面后再试。');
+        }
+        const now = await ownedSession(id, request);
+        if (!availableModelSession(now) || nativeModelShortcut(now) !== shortcut || now.pid !== terminal.pid ||
+            now.cwd !== terminal.cwd || now.turn !== terminal.turn || now.status_ms !== terminal.status_ms ||
+            now.rows !== terminal.rows || now.cols !== terminal.cols) throw new RequestError(409, '终端状态已变化，请重试。');
+        // Open the harness picker with one native shortcut. Never paste text or press Enter here.
+        await request('terminal.keys', { ...target, keys: [shortcut] }, 3000);
+        return { requested: true };
+      });
+    } finally {
+      nativeSubmitting.delete(id);
+    }
   }
 
   async function renameSession(id, value) {
@@ -802,6 +857,26 @@ export async function createSuperA({
     const modelRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/model$/i);
     if (request.method === 'GET' && modelRoute) {
       sendJson(response, 200, await sessionModel(modelRoute[1].toLowerCase()));
+      return;
+    }
+    if (request.method === 'PATCH' && modelRoute) {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const { model } = await readJson(request, 4096);
+      const socket = await codexModelSocket(modelRoute[1].toLowerCase());
+      const result = await chat.setModel(socket, model, { signal: AbortSignal.timeout(7500) });
+      sendJson(response, 200, { ...result, source: 'current' });
+      return;
+    }
+    const modelsRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/models$/i);
+    if (request.method === 'GET' && modelsRoute) {
+      const socket = await codexModelSocket(modelsRoute[1].toLowerCase());
+      sendJson(response, 200, await chat.listModels(socket, { signal: AbortSignal.timeout(5500) }));
+      return;
+    }
+    const pickerRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/model-picker$/i);
+    if (request.method === 'POST' && pickerRoute) {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      sendJson(response, 200, await openNativeModelPicker(pickerRoute[1].toLowerCase()));
       return;
     }
     const chatRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/chat$/i);

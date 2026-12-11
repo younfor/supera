@@ -61,7 +61,15 @@
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15z"/></svg>
                 </button>
               </div>
-              <p class="session-meta"><span id="active-harness"></span><span id="active-model" class="session-model" role="status" hidden><span id="active-model-name" class="session-model-name"></span><span id="active-model-source" class="session-model-source" hidden></span></span><span aria-hidden="true">/</span><code id="active-cwd"></code></p>
+              <p class="session-meta">
+                <span id="active-harness"></span>
+                <span id="active-model-control" class="session-model-control" hidden>
+                  <span id="active-model" class="session-model" role="status" hidden><span id="active-model-name" class="session-model-name"></span><span id="active-model-source" class="session-model-source" hidden></span></span>
+                  <button id="active-model-toggle" class="session-model-toggle" type="button" aria-label="切换当前会话模型" aria-haspopup="dialog" aria-controls="model-picker" aria-expanded="false" title="切换当前会话模型" hidden><span aria-hidden="true">⌄</span></button>
+                </span>
+                <span aria-hidden="true">/</span><code id="active-cwd"></code>
+              </p>
+              <p id="native-model-error" class="native-model-error" role="alert" hidden></p>
             </div>
           </div>
           <div class="session-actions">
@@ -157,6 +165,14 @@
   <template id="restore-icon">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a7 7 0 1 1 2 5M5 6v6h6"/></svg>
   </template>
+  <dialog id="model-picker" class="model-picker" aria-labelledby="model-picker-title">
+    <div class="model-picker-header">
+      <h2 id="model-picker-title">会话模型</h2>
+      <button id="model-picker-close" class="button subtle icon-button" type="button" aria-label="关闭模型选择" autofocus>×</button>
+    </div>
+    <p id="model-picker-status" class="model-picker-status" role="status" hidden></p>
+    <div id="model-picker-options" class="model-picker-options" role="group" aria-label="可用模型"></div>
+  </dialog>
   <dialog id="settings-dialog" class="session-dialog settings-dialog" aria-labelledby="settings-heading">
     <form method="dialog">
       <div class="dialog-header"><h2 id="settings-heading">设置</h2></div>

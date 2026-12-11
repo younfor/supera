@@ -321,13 +321,20 @@ code, kbd { font-family: var(--mono); }
 .session-details h1 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 650; }
 .session-meta { display: flex; align-items: baseline; gap: 7px; min-width: 0; margin: 0; font-size: 11px; color: var(--muted); }
 .session-meta > span { flex: none; }
+.session-meta .session-model-control {
+  position: relative;
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(32ch, 55%);
+}
 .session-meta .session-model {
   display: inline-flex;
   align-items: baseline;
   gap: 5px;
   flex: 0 1 auto;
   min-width: 0;
-  max-width: min(32ch, 55%);
+  max-width: 100%;
   overflow: hidden;
   padding: 1px 5px;
   border-radius: 4px;
@@ -336,10 +343,24 @@ code, kbd { font-family: var(--mono); }
   font: 10px var(--mono);
   white-space: nowrap;
 }
+.session-model-control:has(.session-model-toggle:not([hidden])) .session-model { padding-inline-end: 15px; }
+.session-model-toggle {
+  position: absolute;
+  inset: 0;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--lime);
+  font: 11px/1 var(--mono);
+  text-align: end;
+}
+.session-model-toggle:is(:hover, [aria-expanded="true"]) { box-shadow: inset 0 0 0 1px #567166; }
 .session-model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .session-model-source { flex: none; color: var(--muted); font-size: 9px; }
 .session-model[data-known="false"] { background: transparent; color: var(--muted); }
 .session-meta code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.native-model-error { margin: 1px 0 0; color: var(--danger); font-size: 11px; overflow-wrap: anywhere; }
 .terminal-actions { display: flex; align-items: center; gap: 8px; }
 .mode-tabs {
   display: inline-grid;
@@ -642,6 +663,31 @@ code, kbd { font-family: var(--mono); }
   overflow-wrap: anywhere;
 }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.model-picker {
+  position: fixed;
+  inset: auto;
+  width: min(300px, calc(100vw - 16px));
+  max-height: min(320px, calc(100dvh - 16px));
+  overflow: auto;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 8px 22px #050707a0;
+}
+.model-picker::backdrop { background: transparent; }
+.model-picker-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-inline: 5px 1px; }
+.model-picker-header h2 { margin: 0; font-size: 12px; font-weight: 600; }
+.model-picker-status { margin: 3px 5px 6px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.model-picker-status[data-error="true"] { color: var(--danger); }
+.model-picker-options { display: grid; gap: 2px; }
+.model-option { justify-content: space-between; min-width: 0; width: 100%; padding: 6px 7px; text-align: start; font: 11px var(--mono); }
+.model-option span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.model-option:hover { background: var(--rail); }
+.model-option[aria-pressed="true"] { background: var(--lime-dim); color: var(--lime); }
+.model-option[aria-pressed="true"]::after { content: "✓"; }
 .session-dialog {
   width: min(435px, calc(100vw - 26px));
   padding: 0;
