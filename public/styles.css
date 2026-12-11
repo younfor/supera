@@ -39,7 +39,8 @@ code, kbd { font-family: var(--mono); }
 .sidebar-brand { min-width: 0; padding: 2px 5px 10px; }
 .brand { display: inline-flex; align-items: center; gap: 9px; }
 .brand strong { font-size: 17px; line-height: 1; letter-spacing: -.04em; }
-.brand-mark, .prompt-mark {
+.brand-mark { display: block; flex: none; width: 30px; height: 30px; object-fit: contain; }
+.prompt-mark {
   display: grid;
   place-items: center;
   flex: none;
@@ -47,7 +48,6 @@ code, kbd { font-family: var(--mono); }
   background: var(--lime);
   font-family: var(--mono);
 }
-.brand-mark { width: 27px; height: 27px; border-radius: 7px; font-size: 16px; font-weight: 800; }
 .footer-divider { width: 1px; height: 10px; background: var(--line-strong); }
 .engine {
   display: flex;
@@ -790,6 +790,7 @@ code, kbd { font-family: var(--mono); }
     border-bottom: 1px solid var(--line);
   }
   .sidebar-brand { grid-area: brand; padding: 0; }
+  .brand-mark { width: 28px; height: 28px; }
   .brand strong { font-size: 16px; }
   .rail-heading { grid-area: heading; padding: 0; }
   .rail-heading .rail-caption, .rail-footer .engine, .settings-button span { display: none; }
