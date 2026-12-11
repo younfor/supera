@@ -83,7 +83,10 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
     job.inProgress = true;
     job.result = (async () => {
       const session = target.create
-        ? await launch({ harness: target.harness, title: target.title, cwd: job.cwd, category: target.category })
+        ? await launch(
+          { harness: target.harness, title: target.title, cwd: job.cwd, category: target.category },
+          { automaticTitle: true },
+        )
         : (await inventory()).find(item => item.id === target.sessionId && item.state !== 'finished');
       if (!session) throw routeError(409, '目标会话已经结束，请重新归线。');
 

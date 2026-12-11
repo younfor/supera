@@ -301,7 +301,7 @@ export async function createSuperA({
       client.close();
     }
   }
-  async function launch({ harness, title, cwd, category }) {
+  async function launch({ harness, title, cwd, category }, { automaticTitle = false } = {}) {
     const choice = harnesses.find(item => item.id === harness);
     if (!choice?.executable) throw new RequestError(400, '所选 harness 尚未安装或不在 PATH 中。');
     const enteredCwd = cwd || localCwd;
@@ -321,7 +321,7 @@ export async function createSuperA({
       ...ownerLabels,
       'supera.title': name,
       'supera.harness': choice.id,
-      'supera.titleSource': suppliedName ? 'provided' : 'default',
+      'supera.titleSource': suppliedName ? (automaticTitle ? 'generated' : 'provided') : 'default',
     };
     if (typeof category === 'string' && category && Array.from(category).length <= 24) labels['supera.category'] = category;
     if (choice.id === 'codex' && codexChat) labels['supera.chat'] = randomUUID().replaceAll('-', '').slice(0, 20);
@@ -427,6 +427,10 @@ export async function createSuperA({
     defaultTitle(terminal) {
       const harness = harnesses.find(choice => choice.id === terminal.labels?.['supera.harness']);
       return harness && typeof terminal.cwd === 'string' ? defaultSessionTitle(harness.label, terminal.cwd) : null;
+    },
+    readReasoning(terminal, options) {
+      const socket = terminal.labels?.['supera.harness'] === 'codex' ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
+      return socket ? chat.readTitleHint(socket, options) : '';
     },
   });
 

@@ -5,7 +5,7 @@ import { chatSocket, createChat } from '../chat.mjs';
 const threadId = '01901234-1234-789a-8cde-123456789abc';
 const otherId = '01901234-2222-789a-8cde-123456789abc';
 
-function fixture({ threads = [threadId], status = { type: 'idle' }, metadata = {}, empty = false } = {}) {
+function fixture({ threads = [threadId], status = { type: 'idle' }, metadata = {}, empty = false, turns, items = [], itemError } = {}) {
   const calls = [];
   let closed = 0;
   return {
@@ -19,10 +19,15 @@ function fixture({ threads = [threadId], status = { type: 'idle' }, metadata = {
             if (method === 'thread/loaded/list') return { data: threads };
             if (method === 'thread/read') return { thread: { id: params.threadId, status, source: 'cli', ...metadata[params.threadId] } };
             if (method === 'thread/turns/list' && empty) throw Object.assign(new Error('Not yet stored'), { reason: 'unmaterialized' });
+            if (method === 'thread/turns/list' && turns) return { data: turns };
             if (method === 'thread/turns/list') return { data: [
               { items: [{ type: 'agentMessage', id: 'a', text: '第二条' }, { type: 'hookPrompt', id: 'hidden' }] },
               { items: [{ type: 'userMessage', id: 'u', content: [{ type: 'text', text: '第一条' }] }] },
             ] };
+            if (method === 'thread/items/list') {
+              if (itemError) throw itemError;
+              return { data: items };
+            }
             if (method === 'turn/start') return { turn: { id: 'turn' } };
             throw new Error('unexpected RPC ' + method);
           },
@@ -74,4 +79,49 @@ test('raw, starting, ambiguous and approval states cannot dispatch a turn', asyn
   }
   assert.equal(chatSocket('/owned', { 'supera.chat': '../../elsewhere' }), null);
   assert.equal(chatSocket('/owned', { 'supera.chat': 'a'.repeat(20) }), '/owned/codex-' + 'a'.repeat(20) + '.sock');
+});
+
+test('title hints read only the published reasoning summary in the latest completed turn', async () => {
+  const state = fixture({
+    threads: [threadId, otherId],
+    metadata: { [otherId]: { threadSource: 'thread_title', ephemeral: true } },
+    turns: [{ id: 'active', status: 'inProgress' }, { id: 'complete', status: 'completed' }, { id: 'older', status: 'completed' }],
+    items: [
+      { turnId: 'older', item: { type: 'reasoning', summary: ['Unrelated turn'] } },
+      { turnId: 'complete', item: { type: 'agentMessage', text: 'Transcript', summary: ['Not reasoning'] } },
+      { turnId: 'complete', item: { type: 'reasoning', summary: [], content: ['Internal reasoning'] } },
+      { turnId: 'complete', item: { type: 'reasoning', summary: [' 检查\n 流水线 ', '回归失败'], content: ['Internal reasoning'] } },
+    ],
+  });
+  assert.equal(await state.chat.readTitleHint('/managed.sock'), '检查 流水线 回归失败');
+  assert.deepEqual(state.calls.slice(-2), [
+    { method: 'thread/turns/list', params: { threadId, limit: 3, itemsView: 'notLoaded', sortDirection: 'desc' } },
+    { method: 'thread/items/list', params: { threadId, turnId: 'complete', limit: 24, sortDirection: 'desc', deferOutput: { commandExecution: true, mcpToolCall: true } } },
+  ]);
+  assert.equal(state.closed, 1);
+});
+
+test('title hints bound Unicode length and skip reasoning outside the item window', async () => {
+  const turns = [{ id: 'complete', status: 'completed' }];
+  const reasoning = { turnId: 'complete', item: { type: 'reasoning', summary: ['🧪'.repeat(200)] } };
+  assert.equal(await fixture({ turns, items: [reasoning] }).chat.readTitleHint('/managed.sock'), '🧪'.repeat(160));
+  const items = [...Array.from({ length: 24 }, () => ({ turnId: 'complete', item: { type: 'agentMessage' } })), reasoning];
+  assert.equal(await fixture({ turns, items }).chat.readTitleHint('/managed.sock'), '');
+});
+
+test('title hints are optional for older servers, missing summaries, and cancelled work', async () => {
+  const turns = [{ id: 'complete', status: 'completed' }];
+  const states = [
+    fixture({ threads: [threadId, otherId] }),
+    fixture({ empty: true }),
+    fixture({ turns, itemError: Object.assign(new Error('Unsupported'), { code: -32601 }) }),
+    fixture({ turns, items: [{ turnId: 'complete', item: { type: 'reasoning', content: ['Internal reasoning'] } }] }),
+  ];
+  for (const state of states) {
+    assert.equal(await state.chat.readTitleHint('/managed.sock'), '');
+    assert.equal(state.closed, 1);
+  }
+  const state = fixture();
+  assert.equal(await state.chat.readTitleHint('/managed.sock', { signal: AbortSignal.abort() }), '');
+  assert.equal(state.calls.length, 0);
 });

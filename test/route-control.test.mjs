@@ -17,8 +17,8 @@ function fixture(decision, delivery = 'draft') {
   const api = createRouteControl({
     router: { async decide(input) { seen = input; return decision; } }, harnesses,
     async inventory() { return entries; },
-    async launch(input) {
-      launches.push(input);
+    async launch(input, options) {
+      launches.push({ input, options });
       return { id: 't5', title: input.title, harness: input.harness, cwd: input.cwd, state: 'live' };
     },
     async deliver(session, text) {
@@ -59,7 +59,10 @@ test('a new task creates one isolated target and returns the unsent original as 
   const result = await state.api.dispatch({ routeId });
   assert.equal((await state.api.dispatch({ routeId })).session.id, result.session.id);
   assert.equal(result.delivery, 'draft');
-  assert.deepEqual(state.launches, [{ harness: 'pi', title: '徒步路线', cwd: '/work', category: '生活' }]);
+  assert.deepEqual(state.launches, [{
+    input: { harness: 'pi', title: '徒步路线', cwd: '/work', category: '生活' },
+    options: { automaticTitle: true },
+  }]);
   assert.equal(state.deliveries.length, 0);
 });
 

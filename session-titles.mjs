@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 
 const AGENT_HARNESSES = new Map([['claude', 'Claude Code'], ['codex', 'Codex'], ['pi', 'Pi']]);
@@ -7,13 +8,15 @@ const PROBE_INTERVAL_MS = 20_000;
 const MODEL_RETRY_MS = 180_000;
 const MAX_PROBES_PER_OBSERVATION = 8;
 const MAX_CONTEXT = 360;
+const MAX_REASONING = 160;
 const RECAP_MARKER = /^\s*※\s+recap:\s*/i;
 const RECAP_TRAILER = /\(\s*turn off recaps\b/i;
+const ACKNOWLEDGEMENT = /^(?:好(?:的|吧)?|可以|嗯+|行|继续|收到|ok|yes|thanks|thank you|continue)[\s。！!？?.]*$/iu;
 
-function compactHint(value) {
+function compactHint(value, maxLength = MAX_CONTEXT) {
   if (typeof value !== 'string') return '';
   const text = value.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim();
-  return Array.from(text).slice(0, MAX_CONTEXT).join('');
+  return Array.from(text).slice(0, maxLength).join('');
 }
 
 export function claudeRecap(screen) {
@@ -37,17 +40,19 @@ export function claudeRecap(screen) {
 function sessionContext(terminal, fallback) {
   const harness = AGENT_HARNESSES.get(terminal.labels['supera.harness']);
   const workspace = basename(terminal.cwd || '');
-  const generic = new Set([fallback, terminal.labels['supera.title'], workspace, harness, 'Claude', 'claude-code', 'π']
+  const generic = new Set([fallback, workspace, harness, 'Claude', 'claude-code', 'π']
     .filter(Boolean).map(value => value.toLowerCase()));
   if (workspace) {
     generic.add('π - ' + workspace.toLowerCase());
     generic.add(harness.toLowerCase() + ' - ' + workspace.toLowerCase());
   }
-  for (const value of [terminal.status?.title, terminal.title, terminal.labels['supera.lastDelivered']]) {
+  // Routed acknowledgements are appended to the preceding task summary.
+  const delivered = compactHint(terminal.labels['supera.lastDelivered']).split(' · ')
+    .filter(part => !ACKNOWLEDGEMENT.test(part)).join(' · ');
+  for (const value of [terminal.status?.title, terminal.title, delivered]) {
     let hint = compactHint(value);
     if (workspace && hint.endsWith(' | ' + workspace)) hint = hint.slice(0, -workspace.length - 3).trimEnd();
-    if (!hint || generic.has(hint.toLowerCase()) ||
-        /^(?:好(?:的|吧)?|可以|嗯+|行|继续|收到|ok|yes|thanks|thank you|continue)[\s。！!？?.]*$/iu.test(hint)) continue;
+    if (!hint || generic.has(hint.toLowerCase()) || ACKNOWLEDGEMENT.test(hint)) continue;
     return hint;
   }
   return '';
@@ -64,7 +69,11 @@ function evidenceKey(terminal) {
     terminal.labels['supera.lastDelivered']]);
 }
 
-export function createSessionTitles({ router, query, defaultTitle, owned }) {
+function digest(context) {
+  return createHash('sha256').update(context).digest('hex');
+}
+
+export function createSessionTitles({ router, query, defaultTitle, owned, readReasoning }) {
   const tried = new Map();
   let pending;
   let stopped = false;
@@ -72,14 +81,37 @@ export function createSessionTitles({ router, query, defaultTitle, owned }) {
   function eligible(terminal) {
     if (!owned(terminal) || terminal.state !== 'live' || !AGENT_HARNESSES.has(terminal.labels?.['supera.harness'])) return false;
     const labels = terminal.labels;
-    return labels['supera.titleSource'] === 'default' ||
+    return labels['supera.titleSource'] === 'default' || labels['supera.titleSource'] === 'generated' ||
       (labels['supera.titleSource'] === undefined && labels['supera.title'] === defaultTitle(terminal));
   }
 
   async function unchanged(terminal, key, signal, lease) {
     const current = await query('terminal.get', { terminal: terminal.address }, 2000);
+    const labels = terminal.labels;
     return eligible(current) && !signal.aborted && Date.now() < lease.until &&
-      current.labels['supera.title'] === terminal.labels['supera.title'] && evidenceKey(current) === key;
+      current.labels['supera.title'] === labels['supera.title'] &&
+      current.labels['supera.titleSource'] === labels['supera.titleSource'] &&
+      current.labels['supera.titleEvidence'] === labels['supera.titleEvidence'] && evidenceKey(current) === key;
+  }
+
+  async function titleContext(terminal, signal) {
+    const recap = canReadRecap(terminal)
+      ? claudeRecap(await query('terminal.read', { terminal: terminal.address, lines: 0 }, 2000).catch(() => null))
+      : '';
+    const primary = recap || sessionContext(terminal, defaultTitle(terminal));
+    let reasoning = '';
+    if (readReasoning && !signal.aborted) {
+      try {
+        reasoning = compactHint(await readReasoning(terminal, { signal }), MAX_REASONING);
+      } catch {
+        // A harness may not expose a summary for this turn.
+      }
+    }
+    if (!reasoning) return primary;
+    if (!primary) return reasoning;
+    const separator = '\n思考摘要：';
+    const available = MAX_CONTEXT - Array.from(separator + reasoning).length;
+    return compactHint(primary, available) + separator + reasoning;
   }
 
   async function claim() {
@@ -96,20 +128,36 @@ export function createSessionTitles({ router, query, defaultTitle, owned }) {
     }
   }
 
-  async function generate(terminal, context, key, signal) {
+  async function generate(terminal, context, fingerprint, probe, signal) {
     const lease = await claim();
     if (!lease) return;
     try {
       const id = terminal.address;
-      if (signal.aborted || !await unchanged(terminal, key, signal, lease)) return;
-      tried.set(id, { key, until: Date.now() + MODEL_RETRY_MS });
-      const title = await router.generateTitle(context, { signal });
-      if (!title || title === terminal.labels['supera.title'] || signal.aborted || Date.now() >= lease.until ||
-          !await unchanged(terminal, key, signal, lease)) return;
-      await query('terminal.label', {
-        terminal: id,
-        labels: { 'supera.title': title, 'supera.titleSource': 'generated' },
-      }, 2000);
+      if (signal.aborted || !await unchanged(terminal, probe.key, signal, lease)) return;
+      const labels = terminal.labels;
+      const currentTitle = labels['supera.titleSource'] === 'generated' ? labels['supera.title'] : undefined;
+      const title = await router.generateTitle(context, { currentTitle, signal });
+      if (signal.aborted || Date.now() >= lease.until) return;
+      if (title !== null && (typeof title !== 'string' || !title)) {
+        probe.failedEvidence = fingerprint;
+        probe.retryAfter = Date.now() + MODEL_RETRY_MS;
+        return;
+      }
+      // Recaps and summaries can finish after the harness reports its turn
+      // complete. Recheck the content as well as the terminal snapshot.
+      if (digest(await titleContext(terminal, signal)) !== fingerprint) {
+        probe.until = 0;
+        return;
+      }
+      if (!await unchanged(terminal, probe.key, signal, lease)) return;
+      delete probe.failedEvidence;
+      delete probe.retryAfter;
+      const changes = { 'supera.titleEvidence': fingerprint };
+      if (title && title !== labels['supera.title']) {
+        changes['supera.title'] = title;
+        changes['supera.titleSource'] = 'generated';
+      }
+      await query('terminal.label', { terminal: id, labels: changes }, 2000);
     } finally {
       if (Date.now() < lease.until) {
         await query('doc.set', { name: TITLE_LEASE, value: null, version: lease.version }, 2000).catch(() => {});
@@ -126,16 +174,15 @@ export function createSessionTitles({ router, query, defaultTitle, owned }) {
       const last = tried.get(id);
       if (last?.key === key && last.until > Date.now()) continue;
       attempts++;
-      tried.set(id, { key, until: Date.now() + PROBE_INTERVAL_MS });
-      const hint = sessionContext(terminal, defaultTitle(terminal));
-      const recap = canReadRecap(terminal)
-        ? claudeRecap(await query('terminal.read', { terminal: id, lines: 0 }, 2000).catch(() => null))
-        : '';
-      const context = recap || hint;
-      if (context && !signal.aborted) {
-        await generate(terminal, context, key, signal);
-        return;
-      }
+      const probe = { ...last, key, until: Date.now() + PROBE_INTERVAL_MS };
+      tried.set(id, probe);
+      const context = await titleContext(terminal, signal);
+      if (!context || signal.aborted) continue;
+      const fingerprint = digest(context);
+      if (terminal.labels['supera.titleEvidence'] === fingerprint ||
+          (probe.failedEvidence === fingerprint && probe.retryAfter > Date.now())) continue;
+      await generate(terminal, context, fingerprint, probe, signal);
+      return;
     }
   }
 
