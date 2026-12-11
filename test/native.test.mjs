@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -64,7 +64,18 @@ test('real herdr-core preserves isolated PTYs through attach, resize, detach and
 }, async () => {
   const home = await mkdtemp(join(tmpdir(), 'supera-test-'));
   const work = join(home, 'project with spaces');
-  await mkdir(work);
+  const picked = join(work, '项目 A');
+  const hidden = join(work, '.隐藏');
+  const file = join(work, 'notes.txt');
+  await mkdir(picked, { recursive: true });
+  await Promise.all([
+    mkdir(hidden),
+    mkdir(join(work, 'b-folder')),
+    mkdir(join(work, 'A-folder')),
+    writeFile(file, 'not a directory'),
+    symlink(picked, join(work, 'linked folder')),
+    symlink(join(work, 'does-not-exist'), join(work, 'broken link')),
+  ]);
   const env = await coreEnvironment(home);
   const originalShell = process.env.SHELL;
   process.env.SHELL = '/bin/sh';
@@ -73,11 +84,11 @@ test('real herdr-core preserves isolated PTYs through attach, resize, detach and
   let second;
   try {
     app = await createSuperA({ port: 0, home, defaultCwd: work });
-    async function launch(title) {
+    async function launch(title, cwd) {
       const response = await fetch(app.url + '/api/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Origin: app.url },
-        body: JSON.stringify({ harness: 'shell', title, cwd: work }),
+        body: JSON.stringify({ harness: 'shell', title, cwd }),
       });
       const result = await response.json();
       assert.equal(response.status, 201, JSON.stringify(result));
@@ -89,11 +100,39 @@ test('real herdr-core preserves isolated PTYs through attach, resize, detach and
       body: '{"harness":"shell"}',
     });
     assert.equal(blocked.status, 403);
+    function directories(body, origin = app.url) {
+      return fetch(app.url + '/api/directories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin },
+        body: JSON.stringify(body),
+      });
+    }
+    assert.equal((await directories({}, 'https://example.invalid')).status, 403);
+    assert.equal((await directories({ path: 'relative' })).status, 400);
+    assert.equal((await directories({ path: file })).status, 404);
+    const directory = await (await directories({})).json();
+    assert.equal(directory.path, await realpath(work));
+    assert.equal(directory.parent, await realpath(home));
+    assert.equal(directory.home, homedir());
+    const names = directory.entries.map(entry => entry.name);
+    assert.equal(names.length, 4);
+    assert.deepEqual(new Set(names), new Set(['A-folder', 'b-folder', 'linked folder', '项目 A']));
+    assert.ok(names.indexOf('A-folder') < names.indexOf('b-folder'));
+    const withHidden = await (await directories({ path: work, showHidden: true })).json();
+    assert.ok(withHidden.entries.some(entry => entry.name === '.隐藏'));
+    const followed = await (await directories({ path: join(work, 'linked folder') })).json();
+    assert.equal(followed.path, await realpath(picked));
+    assert.equal(followed.parent, directory.path);
+    const rootDirectory = await (await directories({ path: '/' })).json();
+    assert.equal(rootDirectory.path, '/');
+    assert.equal(rootDirectory.parent, null);
+
     const alpha = await launch('终端甲');
-    const beta = await launch('终端乙');
+    const beta = await launch('终端乙', directory.entries.find(entry => entry.name === '项目 A').path);
     assert.notEqual(alpha.id, beta.id);
     assert.equal(alpha.title, '终端甲');
     assert.equal(alpha.cwd, await realpath(work));
+    assert.equal(beta.cwd, await realpath(picked));
     const initialList = await (await fetch(app.url + '/api/sessions')).json();
     assert.equal(initialList.sessions.length, 2);
 
@@ -114,6 +153,8 @@ test('real herdr-core preserves isolated PTYs through attach, resize, detach and
     first = null;
 
     second = await openTerminal(app.url, beta.id);
+    second.send('printf "CWD:%s\\n" "${PWD##*/}"\r');
+    await second.wait(/CWD:项目 A/);
     second.send('printf "OTHER:[%s]\\n" "$SUPERA_MARKER"\r');
     await second.wait(/OTHER:\[\]/);
     await second.close();

@@ -21,6 +21,13 @@ const list = byId('session-list');
 const dialog = byId('session-dialog');
 const form = byId('session-form');
 const harnessPicker = byId('harness');
+const chooseDirectory = byId('choose-directory');
+const directoryDialog = byId('directory-dialog');
+const directoryList = byId('directory-list');
+const directoryUp = byId('directory-up');
+const directoryHome = byId('directory-home');
+const directoryHidden = byId('directory-hidden');
+const directoryConfirm = byId('directory-confirm');
 const surface = byId('terminal-surface');
 const terminalFrame = byId('terminal-frame');
 const routeTab = byId('route-tab');
@@ -74,6 +81,9 @@ let listRequest = 0;
 let pendingReads = 0;
 let listFingerprint = '';
 let creating = false;
+let workingDirectory = '';
+let directoryView = null;
+let directoryRequest = null;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -849,12 +859,106 @@ async function sendChat(view) {
   }
 }
 
+function setWorkingDirectory(path) {
+  workingDirectory = path;
+  const display = byId('cwd-display');
+  display.textContent = path || '当前工作目录';
+  display.title = path;
+}
+
+function showDirectoryStatus(text, error = false) {
+  const status = byId('directory-status');
+  status.textContent = text;
+  status.hidden = !text;
+  status.dataset.tone = error ? 'error' : '';
+}
+
+function renderDirectoryControls() {
+  const loading = Boolean(directoryRequest);
+  directoryList.inert = loading;
+  directoryList.setAttribute('aria-busy', String(loading));
+  directoryUp.disabled = loading || !directoryView?.parent;
+  directoryHome.disabled = loading || !directoryView?.home || directoryView.home === directoryView.path;
+  directoryHidden.disabled = loading;
+  directoryConfirm.disabled = loading || !directoryView;
+}
+
+async function browseDirectory(path) {
+  const focusList = directoryList.contains(document.activeElement);
+  directoryRequest?.abort();
+  const controller = new AbortController();
+  directoryRequest = controller;
+  renderDirectoryControls();
+  showDirectoryStatus('正在读取文件夹…');
+  try {
+    const view = await request('/api/directories', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...(path && { path }), showHidden: directoryHidden.checked }),
+    });
+    if (directoryRequest !== controller || !directoryDialog.open) return;
+    directoryView = view;
+    const location = byId('directory-location');
+    location.textContent = view.path;
+    location.title = view.path;
+    const rows = view.entries.map(entry => {
+      const row = element('li');
+      const button = element('button', 'directory-row');
+      const icon = element('span', 'directory-icon');
+      icon.setAttribute('aria-hidden', 'true');
+      button.type = 'button';
+      button.title = entry.name;
+      button.append(icon, element('span', 'directory-name', entry.name));
+      button.addEventListener('click', () => void browseDirectory(entry.path));
+      row.append(button);
+      return row;
+    });
+    directoryList.replaceChildren(...rows);
+    directoryList.scrollTop = 0;
+    showDirectoryStatus(rows.length ? '' : '没有可显示的子文件夹');
+  } catch (error) {
+    if (directoryRequest === controller && directoryDialog.open) showDirectoryStatus(error.message, true);
+  } finally {
+    if (directoryRequest === controller) {
+      directoryRequest = null;
+      renderDirectoryControls();
+      if (focusList && directoryDialog.open) {
+        (directoryList.querySelector('button') || directoryConfirm).focus();
+      }
+    }
+  }
+}
+
+chooseDirectory.addEventListener('click', () => {
+  directoryView = null;
+  directoryList.replaceChildren();
+  const location = byId('directory-location');
+  location.textContent = workingDirectory;
+  location.title = workingDirectory;
+  directoryDialog.showModal();
+  void browseDirectory(workingDirectory);
+});
+directoryUp.addEventListener('click', () => void browseDirectory(directoryView?.parent));
+directoryHome.addEventListener('click', () => void browseDirectory(directoryView?.home));
+directoryHidden.addEventListener('change', () => void browseDirectory(directoryView?.path || workingDirectory));
+byId('directory-cancel').addEventListener('click', () => directoryDialog.close());
+directoryConfirm.addEventListener('click', () => {
+  if (!directoryView || directoryRequest) return;
+  setWorkingDirectory(directoryView.path);
+  directoryDialog.close();
+});
+directoryDialog.addEventListener('close', () => {
+  directoryRequest?.abort();
+  directoryRequest = null;
+});
+
 function showCreate(harness) {
   if (dialog.open) return;
   form.reset();
   const option = tools.get(harness) ?? [...tools.values()].find(item => item.available);
   if (option?.available) harnessPicker.value = option.id;
-  byId('cwd').placeholder = defaultCwd || '使用当前工作目录';
+  setWorkingDirectory(selected?.cwd || defaultCwd);
   byId('create-error').hidden = true;
   dialog.showModal();
   ++viewRevision;
@@ -863,18 +967,18 @@ function showCreate(harness) {
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  if (creating) return;
+  if (creating || directoryDialog.open) return;
   creating = true;
   byId('launch').disabled = true;
   byId('launch').textContent = '启动中…';
   byId('cancel').disabled = true;
+  chooseDirectory.disabled = true;
   byId('create-error').hidden = true;
   const fields = new FormData(form);
   const body = { harness: fields.get('harness') };
   const title = String(fields.get('title')).trim();
-  const cwd = String(fields.get('cwd')).trim();
   if (title) body.title = title;
-  if (cwd) body.cwd = cwd;
+  if (workingDirectory) body.cwd = workingDirectory;
   try {
     const { session } = await request('/api/sessions', {
       method: 'POST',
@@ -894,6 +998,7 @@ form.addEventListener('submit', async event => {
     byId('launch').disabled = false;
     byId('launch').textContent = '启动终端';
     byId('cancel').disabled = false;
+    chooseDirectory.disabled = false;
   }
 });
 
