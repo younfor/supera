@@ -69,7 +69,6 @@
                 </span>
                 <span aria-hidden="true">/</span><code id="active-cwd"></code>
               </p>
-              <p id="native-model-error" class="native-model-error" role="alert" hidden></p>
             </div>
           </div>
           <div class="session-actions">
@@ -167,11 +166,48 @@
   </template>
   <dialog id="model-picker" class="model-picker" aria-labelledby="model-picker-title">
     <div class="model-picker-header">
-      <h2 id="model-picker-title">会话模型</h2>
-      <button id="model-picker-close" class="button subtle icon-button" type="button" aria-label="关闭模型选择" autofocus>×</button>
+      <div>
+        <h2 id="model-picker-title">会话模型</h2>
+        <p id="model-picker-current" class="model-picker-current"></p>
+      </div>
+      <button id="model-picker-close" class="button subtle icon-button" type="button" aria-label="关闭模型选择">×</button>
     </div>
     <p id="model-picker-status" class="model-picker-status" role="status" hidden></p>
-    <div id="model-picker-options" class="model-picker-options" role="group" aria-label="可用模型"></div>
+    <section id="model-picker-managed" hidden>
+      <div class="model-picker-toolbar">
+        <label class="model-picker-search">
+          <span class="sr-only">搜索模型</span>
+          <input id="model-picker-search" type="search" placeholder="搜索名称或模型 ID" maxlength="120" autocomplete="off" autofocus>
+        </label>
+        <button id="model-picker-refresh" class="button subtle" type="button">刷新列表</button>
+      </div>
+      <div class="model-picker-grid">
+        <div class="model-picker-catalog">
+          <div class="model-picker-filters" role="group" aria-label="筛选模型">
+            <button class="button" type="button" data-model-tab="available" aria-pressed="true">可用</button>
+            <button class="button" type="button" data-model-tab="favorites" aria-pressed="false">收藏</button>
+            <button class="button" type="button" data-model-tab="recent" aria-pressed="false">最近使用</button>
+          </div>
+          <p id="model-picker-provider" class="model-picker-provider"></p>
+          <div id="model-picker-options" class="model-picker-options" role="group" aria-label="可用模型"></div>
+        </div>
+        <section id="model-picker-settings" class="model-picker-settings" aria-label="所选模型设置" hidden>
+          <p id="model-picker-selection" class="model-picker-selection"></p>
+          <label id="model-picker-effort-field" class="model-picker-effort">
+            <span>思考强度</span>
+            <select id="model-picker-effort"></select>
+          </label>
+          <div class="model-picker-actions">
+            <button id="model-picker-apply" class="button primary" type="button" disabled>应用到此会话</button>
+            <button id="model-picker-default" class="button subtle" type="button" hidden>恢复默认模型</button>
+          </div>
+        </section>
+      </div>
+    </section>
+    <div id="model-picker-native" class="model-picker-native" hidden>
+      <button id="model-picker-native-open" class="button primary" type="button">打开原生选择器</button>
+      <p id="model-picker-native-note" class="model-picker-native-note"></p>
+    </div>
   </dialog>
   <dialog id="settings-dialog" class="session-dialog settings-dialog" aria-labelledby="settings-heading">
     <form method="dialog">

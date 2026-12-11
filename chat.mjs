@@ -115,6 +115,11 @@ function nativeModel(thread) {
   return typeof thread?.model === 'string' && MODEL_ID.test(thread.model) ? thread.model : null;
 }
 
+function nativeEffort(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= 120 &&
+    value === value.trim() && !/\p{C}/u.test(value) ? value : null;
+}
+
 async function modelCatalog(rpc, provider) {
   if (typeof provider !== 'string' || !MODEL_ID.test(provider)) {
     throw modelError(409, '无法确认此 Codex 会话的模型服务。');
@@ -135,9 +140,13 @@ async function modelCatalog(rpc, provider) {
         ? Array.from(entry.displayName.toWellFormed().replace(/[\p{C}\p{Z}]+/gu, ' ').trim()).slice(0, 120).join('')
         : '';
       const efforts = Array.isArray(entry.supportedReasoningEfforts)
-        ? entry.supportedReasoningEfforts.map(option => option?.reasoningEffort).filter(effort => typeof effort === 'string')
+        ? [...new Set(entry.supportedReasoningEfforts.map(option => nativeEffort(option?.reasoningEffort)).filter(Boolean))]
         : null;
-      models.set(id, { id, label: label || id, efforts, defaultEffort: entry.defaultReasoningEffort });
+      const defaultEffort = nativeEffort(entry.defaultReasoningEffort);
+      models.set(id, {
+        id, label: label || id, efforts, isDefault: entry.isDefault === true,
+        defaultEffort: efforts?.includes(defaultEffort) ? defaultEffort : null,
+      });
     }
     if (nextCursor == null) return models;
     if (typeof nextCursor !== 'string' || !nextCursor || cursors.has(nextCursor)) break;
@@ -145,6 +154,32 @@ async function modelCatalog(rpc, provider) {
     cursor = nextCursor;
   }
   throw modelError(502, 'Codex 返回的模型列表不完整。');
+}
+
+async function readModelConfig(rpc, cwd) {
+  if (typeof cwd !== 'string' || !isAbsolute(cwd)) return null;
+  try {
+    const { config } = await rpc.request('config/read', { cwd, includeLayers: false });
+    return config;
+  } catch {
+    return null;
+  }
+}
+
+function modelDefaults(config, provider, catalog) {
+  const unknown = { defaultModel: null, defaultEffort: null };
+  if (!config || (config.model_provider ?? 'openai') !== provider) return unknown;
+  let entry;
+  if (config.model == null) {
+    const defaults = [...catalog.values()].filter(model => model.isDefault);
+    if (defaults.length === 1) [entry] = defaults;
+  } else {
+    entry = catalog.get(config.model);
+  }
+  if (!entry) return unknown;
+  const effort = nativeEffort(config.model_reasoning_effort);
+  const defaultEffort = entry.efforts?.includes(effort) ? effort : entry.defaultEffort;
+  return defaultEffort ? { defaultModel: entry.id, defaultEffort } : unknown;
 }
 
 function requireModelThread({ thread, view }, { idle } = {}) {
@@ -317,35 +352,61 @@ export function createChat({ open = openCodex } = {}) {
       }
     },
     async listModels(socket, { signal } = {}) {
-      return withModelConnection(socket, signal, async rpc => {
+      return withModelConnection(socket, signal, async (rpc, checkSignal) => {
         const thread = requireModelThread(await identifyThread(rpc));
-        const catalog = await modelCatalog(rpc, thread.modelProvider);
-        return { model: nativeModel(thread), models: [...catalog.values()].map(({ id, label }) => ({ id, label })) };
+        const provider = thread.modelProvider;
+        const [catalog, config] = await Promise.all([modelCatalog(rpc, provider), readModelConfig(rpc, thread.cwd)]);
+        checkSignal();
+        return {
+          model: nativeModel(thread), effort: nativeEffort(thread.reasoningEffort), provider,
+          ...modelDefaults(config, provider, catalog),
+          models: [...catalog.values()].map(({ id, label, efforts, defaultEffort }) => ({ id, label, efforts: efforts ?? [], defaultEffort })),
+        };
       });
     },
-    async setModel(socket, model, { signal } = {}) {
-      if (typeof model !== 'string' || !MODEL_ID.test(model)) throw modelError(400, '模型标识无效。');
+    async setModel(socket, model, { signal, effort, useDefault = false } = {}) {
+      if (typeof useDefault !== 'boolean' || (useDefault && (model != null || effort != null))) {
+        throw modelError(400, '模型设置参数无效。');
+      }
+      if (!useDefault && (typeof model !== 'string' || !MODEL_ID.test(model))) throw modelError(400, '模型标识无效。');
+      if (effort != null && !nativeEffort(effort)) throw modelError(400, '推理力度无效。');
       if (!socket || mutating.has(socket)) throw modelError(409, '当前 Codex 会话无法切换模型。');
       mutating.add(socket);
       try {
         return await withModelConnection(socket, signal, async (rpc, checkSignal) => {
           const before = requireModelThread(await identifyThread(rpc), { idle: true });
-          const candidate = (await modelCatalog(rpc, before.modelProvider)).get(model);
+          const provider = before.modelProvider;
+          const [catalog, config] = await Promise.all([
+            modelCatalog(rpc, provider), useDefault ? readModelConfig(rpc, before.cwd) : null,
+          ]);
+          checkSignal();
+          const defaults = useDefault ? modelDefaults(config, provider, catalog) : null;
+          const nextModel = useDefault ? defaults.defaultModel : model;
+          const requestedEffort = useDefault ? defaults.defaultEffort : effort;
+          if (useDefault && !nextModel) throw modelError(409, '无法确认此 Codex 会话的默认模型和推理力度。');
+          const candidate = catalog.get(nextModel);
           if (!candidate) throw modelError(400, '此模型不在当前 Codex 会话的可用列表中。');
+          if (requestedEffort != null && !candidate.efforts?.includes(requestedEffort)) {
+            throw modelError(400, '此模型不支持所选推理力度。');
+          }
           const current = requireModelThread(await identifyThread(rpc), { idle: true });
-          if (current.id !== before.id || current.modelProvider !== before.modelProvider) {
+          if (current.id !== before.id || current.modelProvider !== provider || (useDefault && current.cwd !== before.cwd)) {
             throw modelError(409, 'Codex 已切换会话，请重新选择模型。');
           }
-          if (nativeModel(current) === model) return { model };
-          const unsupportedEffort = current.reasoningEffort && candidate.efforts && !candidate.efforts.includes(current.reasoningEffort);
-          const effort = unsupportedEffort && candidate.defaultEffort;
-          checkSignal();
-          await rpc.request('thread/settings/update', { threadId: current.id, model, ...(effort && { effort }) });
-          const { thread } = await rpc.request('thread/read', { threadId: current.id });
-          if (thread?.id !== current.id || nativeModel(thread) !== model) {
-            throw modelError(502, 'Codex 尚未确认新的模型，请重新查看当前会话。');
+          const currentEffort = nativeEffort(current.reasoningEffort);
+          if (nativeModel(current) === nextModel && (requestedEffort == null || currentEffort === requestedEffort)) {
+            return { model: nextModel, effort: currentEffort };
           }
-          return { model };
+          const unsupportedEffort = currentEffort && candidate.efforts && !candidate.efforts.includes(currentEffort);
+          const nextEffort = requestedEffort ?? (unsupportedEffort ? candidate.defaultEffort : null);
+          checkSignal();
+          await rpc.request('thread/settings/update', { threadId: current.id, model: nextModel, ...(nextEffort && { effort: nextEffort }) });
+          const { thread } = await rpc.request('thread/read', { threadId: current.id });
+          const appliedEffort = nativeEffort(thread?.reasoningEffort);
+          if (thread?.id !== current.id || nativeModel(thread) !== nextModel || (nextEffort && appliedEffort !== nextEffort)) {
+            throw modelError(502, 'Codex 尚未确认新的模型设置，请重新查看当前会话。');
+          }
+          return { model: nextModel, effort: appliedEffort };
         });
       } finally {
         mutating.delete(socket);

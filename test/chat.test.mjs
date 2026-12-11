@@ -108,22 +108,64 @@ test('native model reads release the connection when aborted', async () => {
 });
 
 test('the model picker reads visible provider-scoped native models across pages', async () => {
-  const state = fixture({ metadata: { [threadId]: { model: 'native/current', modelProvider: 'custom' } }, override(method, params) {
+  const state = fixture({ metadata: { [threadId]: { model: 'native/current', modelProvider: 'custom', reasoningEffort: 'medium' } }, override(method, params) {
     if (method !== 'model/list') return;
     if (!params.cursor) return { data: [
-      { id: 'catalog-card', model: 'native/current', displayName: 'Current Model' },
+      { id: 'catalog-card', model: 'native/current', displayName: 'Current Model', defaultReasoningEffort: 'low',
+        supportedReasoningEfforts: ['low', 'medium', 'medium', 'bad\neffort'].map(reasoningEffort => ({ reasoningEffort })) },
       { model: 'private-model', displayName: 'Hidden', hidden: true },
     ], nextCursor: 'more' };
     return { data: [{ model: 'native/future' }, { model: 'bad\nmodel' }, { model: 'native/current' }] };
   } });
-  assert.deepEqual(await state.chat.listModels('/managed.sock'), { model: 'native/current', models: [
-    { id: 'native/current', label: 'Current Model' }, { id: 'native/future', label: 'native/future' },
-  ] });
+  assert.deepEqual(await state.chat.listModels('/managed.sock'), {
+    model: 'native/current', provider: 'custom', effort: 'medium', defaultModel: null, defaultEffort: null, models: [
+      { id: 'native/current', label: 'Current Model', efforts: ['low', 'medium'], defaultEffort: 'low' },
+      { id: 'native/future', label: 'native/future', efforts: [], defaultEffort: null },
+    ],
+  });
   assert.deepEqual(state.calls.filter(call => call.method === 'model/list').map(call => call.params), [
     { modelProvider: 'custom', includeHidden: false, limit: 100 },
     { modelProvider: 'custom', includeHidden: false, limit: 100, cursor: 'more' },
   ]);
   assert.equal(state.closed, 1);
+});
+
+test('the model picker restores the same working directory configuration without editing configuration', async () => {
+  const primary = { model: 'current', modelProvider: 'native', reasoningEffort: 'low', cwd: '/fixture/project' };
+  const config = { model: 'configured', model_provider: 'native', model_reasoning_effort: 'high' };
+  const effort = reasoningEffort => ({ reasoningEffort });
+  const state = fixture({ metadata: { [threadId]: primary }, override(method, params) {
+    if (method === 'config/read') return { config };
+    if (method === 'model/list') return { data: [
+      { model: 'catalog-default', isDefault: true, supportedReasoningEfforts: [effort('low')], defaultReasoningEffort: 'low' },
+      { model: 'configured', supportedReasoningEfforts: [effort('medium'), effort('high')], defaultReasoningEffort: 'medium' },
+    ] };
+    if (method === 'thread/settings/update') {
+      primary.model = params.model;
+      primary.reasoningEffort = params.effort;
+      return {};
+    }
+  } });
+  const listed = await state.chat.listModels('/managed.sock');
+  assert.equal(listed.defaultModel, 'configured');
+  assert.equal(listed.defaultEffort, 'high');
+  assert.deepEqual(await state.chat.setModel('/managed.sock', undefined, { useDefault: true }), { model: 'configured', effort: 'high' });
+  assert.deepEqual(state.calls.filter(call => call.method === 'config/read').map(call => call.params), [
+    { cwd: '/fixture/project', includeLayers: false }, { cwd: '/fixture/project', includeLayers: false },
+  ]);
+  assert.equal(state.calls.some(call => /^config\/.+[Ww]rite$/.test(call.method)), false);
+
+  config.model = null;
+  config.model_reasoning_effort = null;
+  const fallback = await state.chat.listModels('/managed.sock');
+  assert.equal(fallback.defaultModel, 'catalog-default');
+  assert.equal(fallback.defaultEffort, 'low');
+  assert.deepEqual(await state.chat.setModel('/managed.sock', undefined, { useDefault: true }), { model: 'catalog-default', effort: 'low' });
+
+  config.model_provider = 'other-provider';
+  assert.equal((await state.chat.listModels('/managed.sock')).defaultModel, null);
+  await assert.rejects(state.chat.setModel('/managed.sock', undefined, { useDefault: true }), { status: 409 });
+  assert.equal(state.calls.filter(call => call.method === 'thread/settings/update').length, 2);
 });
 
 test('switching a native model preserves supported effort and uses the new catalog default otherwise', async () => {
@@ -139,11 +181,11 @@ test('switching a native model preserves supported effort and uses the new catal
       return {};
     }
   } });
-  assert.deepEqual(await state.chat.setModel('/managed.sock', 'compatible'), { model: 'compatible' });
+  assert.deepEqual(await state.chat.setModel('/managed.sock', 'compatible'), { model: 'compatible', effort: 'ultra' });
   assert.equal(primary.reasoningEffort, 'ultra');
-  assert.deepEqual(await state.chat.setModel('/managed.sock', 'lighter'), { model: 'lighter' });
+  assert.deepEqual(await state.chat.setModel('/managed.sock', 'lighter'), { model: 'lighter', effort: 'medium' });
   assert.equal(primary.reasoningEffort, 'medium');
-  assert.deepEqual(await state.chat.setModel('/managed.sock', 'lighter'), { model: 'lighter' });
+  assert.deepEqual(await state.chat.setModel('/managed.sock', 'lighter'), { model: 'lighter', effort: 'medium' });
   await assert.rejects(state.chat.setModel('/managed.sock', 'not-listed'), { status: 400 });
   assert.deepEqual(state.calls.filter(call => call.method === 'thread/settings/update').map(call => call.params), [
     { threadId, model: 'compatible' }, { threadId, model: 'lighter', effort: 'medium' },
@@ -151,12 +193,35 @@ test('switching a native model preserves supported effort and uses the new catal
   assert.equal(state.calls.some(call => call.method === 'turn/start'), false);
 });
 
+test('the model picker validates and confirms explicit effort changes on the current model', async () => {
+  const primary = { model: 'current', modelProvider: 'native', reasoningEffort: 'medium' };
+  const state = fixture({ metadata: { [threadId]: primary }, override(method, params) {
+    if (method === 'model/list') return { data: [{ model: 'current', supportedReasoningEfforts: [
+      { reasoningEffort: 'low' }, { reasoningEffort: 'medium' }, { reasoningEffort: 'high' },
+    ], defaultReasoningEffort: 'medium' }] };
+    if (method === 'thread/settings/update') {
+      if (params.effort === 'high') primary.reasoningEffort = 'high';
+      return {};
+    }
+  } });
+  await assert.rejects(state.chat.setModel('/managed.sock', 'current', { effort: 'ultra' }), { status: 400 });
+  assert.equal(state.calls.some(call => call.method === 'thread/settings/update'), false);
+  assert.deepEqual(await state.chat.setModel('/managed.sock', 'current', { effort: 'high' }), { model: 'current', effort: 'high' });
+  await assert.rejects(state.chat.setModel('/managed.sock', 'current', { effort: 'low' }), { status: 502 });
+  assert.deepEqual(state.calls.filter(call => call.method === 'thread/settings/update').map(call => call.params), [
+    { threadId, model: 'current', effort: 'high' }, { threadId, model: 'current', effort: 'low' },
+  ]);
+});
+
 test('a busy or switched native thread cannot be changed by the model picker', async () => {
   const models = { data: [{ model: 'next' }] };
   const busy = fixture({ status: { type: 'active', activeFlags: ['waitingOnApproval'] }, override: method => {
     if (method === 'model/list') return models;
   }, metadata: { [threadId]: { modelProvider: 'native' } } });
-  assert.deepEqual(await busy.chat.listModels('/managed.sock'), { model: null, models: [{ id: 'next', label: 'next' }] });
+  assert.deepEqual(await busy.chat.listModels('/managed.sock'), {
+    model: null, provider: 'native', effort: null, defaultModel: null, defaultEffort: null,
+    models: [{ id: 'next', label: 'next', efforts: [], defaultEffort: null }],
+  });
   await assert.rejects(busy.chat.setModel('/managed.sock', 'next'), { status: 409 });
   assert.equal(busy.calls.some(call => call.method === 'thread/settings/update'), false);
 

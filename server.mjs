@@ -861,9 +861,13 @@ export async function createSuperA({
     }
     if (request.method === 'PATCH' && modelRoute) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
-      const { model } = await readJson(request, 4096);
+      const { model, effort, useDefault } = await readJson(request, 4096);
+      if ((useDefault !== undefined && typeof useDefault !== 'boolean') ||
+          (useDefault && (model !== undefined || effort !== undefined))) {
+        throw new RequestError(400, '请选择模型和思考强度，或恢复默认模型。');
+      }
       const socket = await codexModelSocket(modelRoute[1].toLowerCase());
-      const result = await chat.setModel(socket, model, { signal: AbortSignal.timeout(7500) });
+      const result = await chat.setModel(socket, model, { effort, useDefault, signal: AbortSignal.timeout(7500) });
       sendJson(response, 200, { ...result, source: 'current' });
       return;
     }
