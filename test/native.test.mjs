@@ -180,6 +180,16 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
     const shellModel = await fetch(app.url + '/api/sessions/' + alpha.id + '/model');
     assert.equal(shellModel.status, 200);
     assert.deepEqual(await shellModel.json(), { model: null });
+    const modelOperation = (path, method, origin = app.url) => fetch(app.url + '/api/sessions/' + alpha.id + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', Origin: origin },
+      ...(method === 'PATCH' && { body: JSON.stringify({ model: 'test-model' }) }),
+    });
+    assert.equal((await modelOperation('/models', 'GET')).status, 409);
+    assert.equal((await modelOperation('/model', 'PATCH')).status, 409);
+    assert.equal((await modelOperation('/model', 'PATCH', 'https://example.invalid')).status, 403);
+    assert.equal((await modelOperation('/model-picker', 'POST')).status, 409);
+    assert.equal((await modelOperation('/model-picker', 'POST', 'https://example.invalid')).status, 403);
     assert.equal((await archive(alpha.id, 'yes')).status, 400);
     assert.equal((await archive('tzzzzzz', true)).status, 404);
     const archiveResponse = await archive(alpha.id, true);

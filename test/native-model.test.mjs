@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { readClaudeModel, readPiModel } from '../native-model.mjs';
+import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from '../native-model.mjs';
 
 const pid = 159;
 const cwd = '/work/anomy_wiki';
@@ -86,4 +86,36 @@ test('Pi reads a model only from its complete footer shape near the bottom of th
   assert.equal(readPiModel(screen(footer + '\n0.0%/128k   another-model')), null);
   assert.equal(readPiModel({ ...screen(footer), complete: false }), null);
   assert.equal(readPiModel({ ...screen(footer), how: 'history' }), null);
+});
+
+test('model shortcuts require the native framed prompt, even when a draft is present', () => {
+  const cols = 72;
+  const rule = '─'.repeat(cols);
+  const screen = (...lines) => ({ complete: true, how: 'screen', text: lines.join('\n') });
+  const piFooter = '0.0%/8.0k (auto)                 fixture-small';
+  const claudeFooter = '⏸ plan mode on (shift+tab to cycle) · ← for agents';
+  assert.equal(hasNativeModelPrompt('pi', cols, screen(rule, 'a draft', rule, '/test', piFooter)), true);
+  assert.equal(hasNativeModelPrompt('pi', cols, screen('Model Name: Test', '/test', piFooter)), false);
+  assert.equal(hasNativeModelPrompt('pi', cols + 1, screen(rule, '', rule, '/test', piFooter)), false);
+  assert.equal(hasNativeModelPrompt('claude', cols, screen(rule, '❯ a draft', '  second line', rule, claudeFooter)), true);
+  assert.equal(hasNativeModelPrompt('claude', cols, screen(rule, '❯ draft', rule, '⏸ manual mode on · ? for shortcuts · ← for agents')), true);
+  assert.equal(hasNativeModelPrompt('claude', cols, screen(rule, 'Do you want to proceed?', rule, claudeFooter)), false);
+  assert.equal(hasNativeModelPrompt('claude', cols, screen('Select model', 's to use this session only')), false);
+});
+
+test('a customized key does not run an unrelated native action', async t => {
+  const { claudeHome: configDir } = await fixture(t);
+  const keymap = join(configDir, 'keybindings.json');
+  assert.equal(await usesNativeModelShortcut('claude', { configDir }), true);
+  const claude = bindings => ({ bindings: [{ context: 'Chat', bindings }] });
+  await writeFile(keymap, JSON.stringify(claude({ 'meta+p': 'chat:modelPicker' })));
+  assert.equal(await usesNativeModelShortcut('claude', { configDir }), true);
+  await writeFile(keymap, JSON.stringify(claude({ 'alt+p': 'chat:cyclePermissionMode' })));
+  assert.equal(await usesNativeModelShortcut('claude', { configDir }), false);
+  await writeFile(keymap, JSON.stringify(claude({ 'meta+p x': 'chat:modelPicker' })));
+  assert.equal(await usesNativeModelShortcut('claude', { configDir }), false);
+  await writeFile(keymap, JSON.stringify({ 'app.model.select': ['ctrl+l', 'ctrl+m'] }));
+  assert.equal(await usesNativeModelShortcut('pi', { configDir }), true);
+  await writeFile(keymap, JSON.stringify({ 'app.model.select': 'ctrl+m', 'app.session.new': 'ctrl+l' }));
+  assert.equal(await usesNativeModelShortcut('pi', { configDir }), false);
 });
