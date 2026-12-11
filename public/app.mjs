@@ -35,6 +35,9 @@ const routeInput = byId('route-draft');
 const routeSend = byId('route-send');
 const routeModel = byId('route-model');
 const routeHarness = byId('route-harness');
+const routeFeedback = byId('route-feedback');
+const routeFeedbackText = byId('route-feedback-text');
+const routePreview = byId('route-preview');
 const routeTarget = byId('route-target');
 const routeReason = byId('route-reason');
 const routeHandoff = byId('route-handoff');
@@ -636,11 +639,12 @@ function renderRouter(router) {
   routeModel.textContent = configured ? (router.model || '路由模型') + ' · 已配置' : '路由模型未配置';
 }
 
-function showRouteFeedback(text, tone = '', target = null, reason = '') {
-  const feedback = byId('route-feedback');
-  feedback.dataset.tone = tone;
-  feedback.textContent = text;
-  feedback.hidden = !text;
+function showRouteFeedback(text, tone = '', target = null, reason = '', preview = '') {
+  routeFeedback.dataset.tone = tone;
+  routeFeedbackText.textContent = text;
+  routePreview.textContent = preview;
+  routePreview.hidden = !preview;
+  routeFeedback.hidden = !text;
   routeTargetResult = target;
   routeTarget.hidden = !target;
   routeReason.querySelector('p').textContent = reason;
@@ -656,6 +660,7 @@ function routeSessionTitle(session) {
 
 function renderRouteControls() {
   routeSend.disabled = routeBusy || routeComposing || !routeInput.value.trim();
+  routeOriginal.hidden = routeInput.value === routeOriginal.textContent;
 }
 
 async function routeRequest(endpoint, body) {
@@ -671,7 +676,15 @@ function saveRouteOriginal(text, status, session = null) {
   byId('route-copy-status').textContent = status;
   routeDraftSession = session;
   renderDraftActions();
+  renderRouteControls();
   routeHandoff.hidden = false;
+}
+
+function clearRouteOriginal(text, sessionId) {
+  if (routeOriginal.textContent !== text || (routeDraftSession && routeDraftSession.id !== sessionId)) return;
+  routeDraftSession = null;
+  routeOriginal.textContent = '';
+  routeHandoff.hidden = true;
 }
 
 function pasteTarget() {
@@ -690,10 +703,13 @@ function renderDraftActions() {
   routeTakeover.toggleAttribute('hidden', !routeDraftSession || canFill);
 }
 
-function describeRouteResult(result, place) {
-  const name = routeSessionTitle(result.session);
-  const delivery = result.delivery === 'sent' ? '原文已发送' : (result.message || '原文待提交');
-  return place + name + ' · ' + delivery;
+function showRouteResult(result, text, plan, target = null) {
+  const name = toolLabel(result.session.harness) + ' · ' + routeSessionTitle(result.session);
+  const sent = result.delivery === 'sent';
+  const original = sent ? Array.from(text.replace(/\s+/gu, ' ').trim()) : [];
+  const excerpt = original.slice(0, 72).join('') + (original.length > 72 ? '…' : '');
+  const status = sent ? '已发送到 ' + name : '未发送 · ' + name + ' · ' + (result.message || '原文已保留');
+  showRouteFeedback(status, sent ? 'ok' : 'notice', target, plan.reason, excerpt);
 }
 
 function openRouteTarget(session, options) {
@@ -722,16 +738,16 @@ async function dispatchRoute(plan, text, revision) {
     ++listRequest;
     const existing = sessions.some(item => item.id === session.id);
     sessions = existing ? sessions.map(item => item.id === session.id ? session : item) : [session, ...sessions];
-    if (routeInput.value === text) routeInput.value = '';
+    if (delivery === 'sent') {
+      if (routeInput.value === text) routeInput.value = '';
+      clearRouteOriginal(text, session.id);
+    }
     const alreadyActive = selected?.id === session.id;
     const canNavigate = revision === viewRevision && !dialog.open;
-    const place = alreadyActive ? (openedPlace || '留在当前会话 ') :
-      canNavigate ? (selected ? '已切换到 ' : '已打开 ') : '已归线到 ';
-    const tone = delivery === 'draft' ? 'notice' : 'ok';
-    const target = !alreadyActive && !canNavigate ? { plan, result, tone } : null;
-    showRouteFeedback(describeRouteResult(result, place), tone, target, plan.reason);
+    const target = !alreadyActive && !canNavigate ? { plan, result, text } : null;
+    showRouteResult(result, text, plan, target);
     if (delivery === 'draft') {
-      saveRouteOriginal(text, '待提交到 ' + routeSessionTitle(session), session);
+      saveRouteOriginal(text, '待提交原文', session);
     }
     renderSessions();
     if (!alreadyActive && canNavigate) {
@@ -1047,10 +1063,9 @@ routeForm.addEventListener('submit', event => {
 });
 routeTarget.addEventListener('click', () => {
   if (!routeTargetResult) return;
-  const { plan, result, tone } = routeTargetResult;
+  const { plan, result, text } = routeTargetResult;
   const session = sessions.find(item => item.id === result.session.id) ?? result.session;
-  const place = selected?.id === session.id ? '留在当前会话 ' : selected ? '已切换到 ' : '已打开 ';
-  showRouteFeedback(describeRouteResult(result, place), tone, null, plan.reason);
+  showRouteResult({ ...result, session }, text, plan);
   if (selected?.id !== session.id) openRouteTarget(session);
 });
 byId('route-copy').addEventListener('click', async () => {
@@ -1077,12 +1092,15 @@ routeFill.addEventListener('click', () => {
   if (!view) return;
   setTerminalControl(true);
   if (!terminalControlled || pasteTarget() !== view) return;
-  view.terminal.paste(routeOriginal.textContent);
+  const text = routeOriginal.textContent;
+  view.terminal.paste(text);
+  if (routeInput.value === text) routeInput.value = '';
   terminalPasteHint.hidden = false;
   routeDraftSession = null;
   byId('route-copy-status').textContent = '原文已填入终端';
   showRouteFeedback('已填入终端 · 确认后按回车发送', 'ok');
   renderDraftActions();
+  renderRouteControls();
 });
 byId('cancel').addEventListener('click', () => dialog.close());
 byId('reconnect').addEventListener('click', () => {
