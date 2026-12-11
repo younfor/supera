@@ -65,6 +65,13 @@ const chatLabels = {
   approval: '等待终端确认',
   unavailable: '聊天暂不可用',
 };
+const folderStorageKey = 'supera.session-folders';
+const folderStates = new Map();
+try {
+  for (const [key, open] of JSON.parse(localStorage.getItem(folderStorageKey) || '[]')) {
+    if (typeof key === 'string' && typeof open === 'boolean') folderStates.set(key, open);
+  }
+} catch { /* Folder controls also work when storage is unavailable. */ }
 
 let sessions = [];
 let selected = null;
@@ -83,6 +90,7 @@ let defaultCwd = '';
 let listRequest = 0;
 let pendingReads = 0;
 let listFingerprint = '';
+let revealedSession = '';
 let creating = false;
 let workingDirectory = '';
 let directoryView = null;
@@ -157,6 +165,7 @@ function renderToolOptions(harnesses) {
 
 function sessionRow(session) {
   const [state, tone] = stateLabel(session);
+  const harness = toolLabel(session.harness);
   const button = element('button', 'session-row');
   button.type = 'button';
   button.title = session.title;
@@ -164,6 +173,7 @@ function sessionRow(session) {
   button.setAttribute('aria-current', String(selected?.id === session.id));
   const copy = element('span', 'row-copy');
   const metadata = element('span', 'row-metadata');
+  if (!session.title.startsWith(harness + ' · ')) metadata.append(element('span', 'row-harness', harness));
   metadata.append(element('span', 'row-state', state));
   if (session.chat) metadata.append(element('span', 'row-chat-badge', '可聊天'));
   copy.append(element('span', 'row-title', session.title), metadata);
@@ -180,46 +190,78 @@ function sessionRow(session) {
   return button;
 }
 
+function sessionFolderKey(session) {
+  if (session?.state === 'finished') return 'finished';
+  return session?.category ? 'category:' + session.category : 'uncategorized';
+}
+
+function rememberFolderState(folder) {
+  const key = folder.dataset.folder;
+  if (folderStates.get(key) === folder.open) return;
+  folderStates.set(key, folder.open);
+  try { localStorage.setItem(folderStorageKey, JSON.stringify([...folderStates])); } catch { /* Keep the in-memory preference. */ }
+}
+
+function renderSessionFolder(key, label, items, reveal) {
+  const finished = key === 'finished';
+  const folder = element('details', finished ? 'session-folder finished-sessions' : 'session-folder');
+  folder.dataset.folder = key;
+  folder.open = reveal || (folderStates.get(key) ?? !finished);
+  const summary = element('summary', 'folder-toggle');
+  summary.title = label;
+  const icon = element('span', 'folder-icon');
+  icon.setAttribute('aria-hidden', 'true');
+  summary.append(icon, element('span', 'folder-name', label), element('span', 'session-count', items.length));
+  const rows = element('div', 'folder-sessions');
+  rows.append(...items.map(sessionRow));
+  folder.append(summary, rows);
+  folder.addEventListener('toggle', () => {
+    if (folder.isConnected) rememberFolderState(folder);
+  });
+  return folder;
+}
+
 function renderSessions(force = false) {
   const fingerprint = JSON.stringify([selected?.id, sessions, [...tools.values()].map(item => [item.id, item.label])]);
   if (!force && fingerprint === listFingerprint) return;
   listFingerprint = fingerprint;
   byId('session-count').textContent = sessions.length;
   byId('session-count').hidden = false;
-  const sessionGroups = new Map();
-  const finished = [];
+  for (const folder of list.querySelectorAll('[data-folder]')) rememberFolderState(folder);
+  const sessionFolders = new Map();
   for (const session of sessions) {
-    if (session.state === 'finished') {
-      finished.push(session);
-      continue;
-    }
-    const key = session.category ? 'category:' + session.category : 'harness:' + session.harness;
-    const group = sessionGroups.get(key) ?? { label: session.category || toolLabel(session.harness), sessions: [] };
-    group.sessions.push(session);
-    sessionGroups.set(key, group);
+    const key = sessionFolderKey(session);
+    const folder = sessionFolders.get(key) ?? { label: key === 'finished' ? '已退出' : session.category || '未归类', items: [] };
+    folder.items.push(session);
+    sessionFolders.set(key, folder);
   }
-  const sections = [...sessionGroups.values()].map(group => {
-    const section = element('section', 'session-group');
-    section.append(element('h3', 'group-heading', group.label), ...group.sessions.map(sessionRow));
-    return section;
-  });
-  if (finished.length) {
-    const previous = list.querySelector('.finished-sessions');
-    const details = element('details', 'finished-sessions');
-    details.open = previous?.open ?? finished.some(session => session.id === selected?.id);
-    const summary = element('summary', '', '已退出 ');
-    summary.append(element('span', 'session-count', finished.length));
-    details.append(summary, ...finished.map(sessionRow));
-    sections.push(details);
+  const activeKey = sessionFolderKey(selected);
+  const activeSession = selected ? JSON.stringify([selected.id, activeKey]) : '';
+  const reveal = activeSession !== revealedSession;
+  revealedSession = activeSession;
+  const folders = [];
+  const order = [...sessionFolders.keys()].filter(key => key.startsWith('category:'));
+  order.sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  for (const key of [...order, 'uncategorized', 'finished']) {
+    const folder = sessionFolders.get(key);
+    if (folder) folders.push(renderSessionFolder(key, folder.label, folder.items, reveal && activeKey === key));
   }
-  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.sessionId : null;
-  const summaryFocused = list.contains(document.activeElement) && document.activeElement.matches('.finished-sessions > summary');
-  list.replaceChildren(...(sections.length ? sections : [element('p', 'rail-message', '还没有会话')]));
-  if (focused) {
-    [...list.querySelectorAll('[data-session-id]')].find(button => button.dataset.sessionId === focused)?.focus({ preventScroll: true });
-  } else if (summaryFocused) {
-    list.querySelector('.finished-sessions > summary')?.focus({ preventScroll: true });
+  const focused = document.activeElement;
+  const focusedId = list.contains(focused) ? focused.dataset.sessionId : null;
+  const focusedFolder = list.contains(focused) && focused.matches('summary') ? focused.parentElement.dataset.folder : null;
+  list.replaceChildren(...(folders.length ? folders : [element('p', 'rail-message', '还没有会话')]));
+  if (focusedId) {
+    const row = findSessionRow(focusedId);
+    const folder = row?.closest('details');
+    (folder?.open ? row : folder?.querySelector('summary'))?.focus({ preventScroll: true });
+  } else if (focusedFolder) {
+    folders.find(folder => folder.dataset.folder === focusedFolder)?.querySelector('summary').focus({ preventScroll: true });
   }
+  if (reveal && selected) findSessionRow(selected.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+}
+
+function findSessionRow(id) {
+  return [...list.querySelectorAll('[data-session-id]')].find(row => row.dataset.sessionId === id);
 }
 
 async function refreshSessions({ interactive = false } = {}) {
@@ -661,7 +703,9 @@ function describeRouteResult(result, place) {
 }
 
 function openRouteTarget(session, options) {
-  const row = [...list.querySelectorAll('[data-session-id]')].find(item => item.dataset.sessionId === session.id);
+  const row = findSessionRow(session.id);
+  const folder = row?.closest('details');
+  if (folder) folder.open = true;
   openSession(session, row, options);
 }
 
