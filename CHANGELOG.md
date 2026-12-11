@@ -17,6 +17,9 @@ All notable changes to SuperA are documented here. The format follows [Keep a Ch
 
 ### Changed
 
+- New default theme: Codex-dark (near-black surfaces, one accent `#63a8f8`, 1px rules, opacity steps for secondary text). Tool marks are monochrome; the brand is a mono glyph instead of the coloured app icon.
+- Flatter chrome: smaller radii, no shadows on the rail, ghost buttons, compact tool chips in the empty state.
+
 - The composer, session header and tabs collapse to one compact row each on phones, freeing vertical space for the terminal.
 - Terminal font drops to 12px in the compact layout and refits on rotation.
 - Empty state copy now describes routing instead of asking you to pick a tool first.
