@@ -42,6 +42,9 @@ const routeTarget = byId('route-target');
 const routeReason = byId('route-reason');
 const routeHandoff = byId('route-handoff');
 const routeOriginal = byId('route-original');
+const routeTakeover = byId('route-takeover');
+const routeFill = byId('route-fill');
+const terminalPasteHint = byId('terminal-paste-hint');
 const terminalTab = byId('terminal-tab');
 const chatTab = byId('chat-tab');
 const chatNotice = byId('chat-unavailable');
@@ -269,6 +272,7 @@ function renderSessionHeader() {
   } else {
     chatTab.setAttribute('aria-describedby', chatNotice.id);
   }
+  renderDraftActions();
 }
 
 function setConnection(state, error = '') {
@@ -280,6 +284,8 @@ function setConnection(state, error = '') {
   const panel = byId('connection-error');
   panel.hidden = !error;
   panel.textContent = error;
+  if (state !== 'attached') terminalPasteHint.hidden = true;
+  renderDraftActions();
 }
 
 function control(view, message) {
@@ -296,6 +302,7 @@ function input(view, bytes) {
 
 function stopTerminal() {
   cancelSwitchMotion();
+  terminalPasteHint.hidden = true;
   const old = attachment;
   attachment = null;
   if (!old) return;
@@ -442,12 +449,15 @@ function attachTerminal(session) {
   url.search = new URLSearchParams({ sessionId: session.id, cols, rows }).toString();
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
-  const view = { terminal, fit, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
+  const view = { sessionId: session.id, terminal, fit, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
   const launchFocus = document.activeElement;
   attachment = view;
   syncTerminalInput(view);
 
-  terminal.onData(data => input(view, encoder.encode(data)));
+  terminal.onData(data => {
+    input(view, encoder.encode(data));
+    if (data === '\r' || data === '\n' || data === '\x03') terminalPasteHint.hidden = true;
+  });
   terminal.onBinary(data => input(view, Uint8Array.from(data, character => character.charCodeAt(0))));
   terminal.textarea?.addEventListener('focus', () => {
     if (mode === 'terminal' && view.attached) control(view, { type: 'focus' });
@@ -463,7 +473,10 @@ function attachTerminal(session) {
     if (attachment !== view) return;
     if (event.data instanceof ArrayBuffer) {
       const data = new Uint8Array(event.data);
-      terminal.write(data, () => control(view, { type: 'credit', bytes: data.length }));
+      terminal.write(data, () => {
+        control(view, { type: 'credit', bytes: data.length });
+        if (attachment === view && routeDraftSession) renderDraftActions();
+      });
       return;
     }
     let message;
@@ -517,6 +530,8 @@ function renderMode() {
   chatPanel.hidden = !chatting;
   routePanel.inert = !routing;
   routePanel.hidden = !routing;
+  if (mode !== 'terminal') terminalPasteHint.hidden = true;
+  renderDraftActions();
   for (const [name, tab] of modes) {
     tab.setAttribute('aria-selected', String(mode === name));
     tab.tabIndex = mode === name ? 0 : -1;
@@ -618,8 +633,24 @@ function saveRouteOriginal(text, status, session = null) {
   routeOriginal.textContent = text;
   byId('route-copy-status').textContent = status;
   routeDraftSession = session;
-  byId('route-takeover').hidden = !session;
+  renderDraftActions();
   routeHandoff.hidden = false;
+}
+
+function pasteTarget() {
+  const view = attachment;
+  if (!routeDraftSession || selected?.id !== routeDraftSession.id || view?.sessionId !== selected.id) return null;
+  if (!['idle', 'ready', 'done'].includes(selected.state)) return null;
+  if (!view.attached || view.ws.readyState !== WebSocket.OPEN || !view.terminal.modes.bracketedPasteMode) return null;
+  // Control sequences can end a bracketed paste early. Keep these drafts available for manual handling.
+  if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(routeOriginal.textContent)) return null;
+  return view;
+}
+
+function renderDraftActions() {
+  const canFill = mode === 'route' && Boolean(pasteTarget());
+  routeFill.toggleAttribute('hidden', !canFill);
+  routeTakeover.toggleAttribute('hidden', !routeDraftSession || canFill);
 }
 
 function describeRouteResult(result, place) {
@@ -1060,7 +1091,7 @@ byId('route-copy').addEventListener('click', async () => {
     if (routeOriginal.textContent === text) byId('route-copy-status').textContent = '无法自动复制，可选中下方原文复制。';
   }
 });
-byId('route-takeover').addEventListener('click', () => {
+routeTakeover.addEventListener('click', () => {
   if (!routeDraftSession) return;
   const session = sessions.find(item => item.id === routeDraftSession.id) ?? routeDraftSession;
   if (session.state === 'finished') {
@@ -1069,6 +1100,18 @@ byId('route-takeover').addEventListener('click', () => {
   }
   if (selected?.id !== session.id) openSession(session);
   switchMode('terminal');
+});
+routeFill.addEventListener('click', () => {
+  const view = pasteTarget();
+  if (mode !== 'route' || !view) return;
+  switchMode('terminal');
+  if (pasteTarget() !== view) return;
+  view.terminal.paste(routeOriginal.textContent);
+  terminalPasteHint.hidden = false;
+  routeDraftSession = null;
+  byId('route-copy-status').textContent = '原文已填入终端';
+  showRouteFeedback('已填入终端 · 确认后按回车发送', 'ok');
+  renderDraftActions();
 });
 chatInput.addEventListener('input', () => {
   if (!activeChat) return;
