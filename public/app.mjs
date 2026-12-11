@@ -124,6 +124,7 @@ const routeImageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const maxRouteImages = 4;
 const maxRouteImageBytes = 5 * 1024 * 1024;
 const maxRouteImagesTotalBytes = 10 * 1024 * 1024;
+const routeImageMarker = /［图片 ([1-9]\d*)］/gu;
 const folderStates = new Map();
 let showArchives = false;
 let preferredRouteHeight = null;
@@ -170,6 +171,7 @@ let routePrefill = null;
 let routePrefillActivity = 0;
 let routeEditorRevision = 0;
 let routeImages = [];
+const routeImageRemovals = new Set();
 let activeChat = null;
 let switchMotion = null;
 let defaultCwd = '';
@@ -1270,33 +1272,76 @@ function showRouteImageStatus(message) {
   routeImageStatus.hidden = !message;
 }
 
+function routeImageLabel(index) {
+  return '图片 ' + (index + 1);
+}
+
+function routeMessageText(text, imageCount) {
+  if (!imageCount) return text;
+  const regularText = text.replace(routeImageMarker, (marker, number) => Number(number) <= imageCount ? '' : marker);
+  return regularText.trim() ? text : '';
+}
+
+function removeRouteImages(removed) {
+  if (routeComposing) {
+    for (const image of removed) routeImageRemovals.add(image);
+    return;
+  }
+  const previous = routeImages;
+  routeImages = previous.filter(image => !removed.includes(image));
+  if (routeImages.length === previous.length) return;
+
+  const { value, selectionStart, selectionEnd, selectionDirection } = routeInput;
+  let start = selectionStart;
+  let end = selectionEnd;
+  const text = value.replace(routeImageMarker, (marker, number, offset) => {
+    const image = previous[Number(number) - 1];
+    if (!image) return marker;
+    const index = routeImages.indexOf(image);
+    const replacement = index < 0 ? '' : '［' + routeImageLabel(index) + '］';
+    const shift = position => Math.max(0, Math.min(position - offset, replacement.length)) -
+      Math.max(0, Math.min(position - offset, marker.length));
+    start += shift(selectionStart);
+    end += shift(selectionEnd);
+    return replacement;
+  });
+  if (text !== value) {
+    routeInput.value = text;
+    routeInput.setSelectionRange(start, end, selectionDirection);
+    ++routeEditorRevision;
+  }
+  renderRouteImages();
+}
+
 function renderRouteImages() {
   routeImageList.hidden = routeImages.length === 0;
   routeImageList.replaceChildren(...routeImages.map((image, index) => {
     const item = element('li', 'route-image');
+    const label = routeImageLabel(index);
     if (image.url) {
       const thumbnail = element('img');
       thumbnail.src = image.url;
-      thumbnail.alt = '待发送图片 ' + (index + 1);
+      thumbnail.alt = '待发送' + label;
       item.append(thumbnail);
     } else {
       item.append(element('span', 'route-image-loading', '读取中…'));
     }
+    const caption = element('span', 'route-image-label', label);
+    if (image.url) caption.setAttribute('aria-hidden', 'true');
     const remove = element('button', 'route-image-remove', '×');
     remove.type = 'button';
-    remove.setAttribute('aria-label', '移除图片 ' + (index + 1));
+    remove.setAttribute('aria-label', '移除' + label);
     remove.addEventListener('click', () => {
-      routeImages = routeImages.filter(candidate => candidate !== image);
+      removeRouteImages([image]);
       if (routeDraftImages.includes(image)) {
         routeDraftNativeInput = '';
-        if (!routeOriginal.textContent) routeHandoff.hidden = true;
+        if (!routeMessageText(routeOriginal.textContent, routeDraftImages.length)) routeHandoff.hidden = true;
         renderDraftActions();
       }
       showRouteImageStatus('');
-      renderRouteImages();
       routeInput.focus({ preventScroll: true });
     });
-    item.append(remove);
+    item.append(caption, remove);
     return item;
   }));
   renderRouteControls();
@@ -1306,9 +1351,8 @@ function readRouteImage(file, image) {
   const reader = new FileReader();
   const failed = () => {
     if (!routeImages.includes(image)) return;
-    routeImages = routeImages.filter(candidate => candidate !== image);
+    removeRouteImages([image]);
     showRouteImageStatus('图片读取失败，请重新粘贴。');
-    renderRouteImages();
   };
   reader.addEventListener('error', failed);
   reader.addEventListener('load', () => {
@@ -1334,8 +1378,12 @@ function pasteRouteImages(event) {
     .filter(file => file?.type.startsWith('image/'));
   if (!files.length) files.push(...Array.from(clipboard.files).filter(file => file.type.startsWith('image/')));
   if (!files.length) return;
-  if (!clipboard.getData('text/plain')) event.preventDefault();
+  const plain = clipboard.getData('text/plain').replace(/\r\n?/g, '\n');
+  if (!plain) event.preventDefault();
 
+  const { selectionStart, selectionEnd, maxLength, value } = routeInput;
+  let room = maxLength - value.length + selectionEnd - selectionStart - plain.length;
+  const added = [];
   let total = routeImages.reduce((sum, image) => sum + image.size, 0);
   let warning = '';
   for (const file of files) {
@@ -1348,12 +1396,23 @@ function pasteRouteImages(event) {
       warning ||= '最多 4 张图片，每张 5 MiB，总计 10 MiB。';
       continue;
     }
+    const marker = '［' + routeImageLabel(routeImages.length) + '］';
+    if (room < marker.length) {
+      warning ||= '输入框空间不足，请先缩短文字再粘贴图片。';
+      break;
+    }
     const image = { type: file.type, size: file.size, url: '', data: '' };
     routeImages.push(image);
+    added.push({ file, image, marker });
     total += file.size;
-    readRouteImage(file, image);
+    room -= marker.length;
   }
   showRouteImageStatus(warning);
+  if (!added.length) return;
+  event.preventDefault();
+  routeInput.setRangeText(plain + added.map(item => item.marker).join(''), selectionStart, selectionEnd, 'end');
+  ++routeEditorRevision;
+  for (const { file, image } of added) readRouteImage(file, image);
   renderRouteImages();
 }
 
@@ -1404,9 +1463,10 @@ function pasteTarget() {
 function renderDraftActions() {
   const canFill = Boolean(pasteTarget());
   const archived = routeDraftSession && sessionIsArchived(routeDraftSession);
-  routeCopy.hidden = !routeDraftNativeInput && !routeOriginal.textContent;
+  const original = routeMessageText(routeOriginal.textContent, routeDraftImages.length);
+  routeCopy.hidden = !routeDraftNativeInput && !original;
   routeCopy.textContent = routeDraftNativeInput
-    ? (routeOriginal.textContent ? '复制原文和图片路径' : '复制图片路径')
+    ? (original ? '复制原文和图片路径' : '复制图片路径')
     : '复制原文';
   routeFill.toggleAttribute('hidden', !canFill);
   routeOpenTerminal.toggleAttribute('hidden', !routeDraftSession || Boolean(archived) || canFill || Boolean(routePrefill?.sent));
@@ -1415,7 +1475,7 @@ function renderDraftActions() {
 function showRouteResult(result, text, plan, target = null, imageCount = 0) {
   const name = toolLabel(result.session.harness) + ' · ' + routeSessionTitle(result.session);
   const sent = result.delivery === 'sent';
-  const original = sent ? Array.from(text.replace(/\s+/gu, ' ').trim()) : [];
+  const original = sent ? Array.from(routeMessageText(text, imageCount).replace(/\s+/gu, ' ').trim()) : [];
   let excerpt = original.slice(0, 72).join('') + (original.length > 72 ? '…' : '');
   if (sent && imageCount) excerpt += (excerpt ? ' · ' : '') + imageCount + ' 张图片';
   let status;
@@ -1437,10 +1497,7 @@ function completeRouteFill(original, images, clearInput) {
   if (clearInput && routeInput.value === original) routeInput.value = '';
   routeDraftSession = null;
   routeDraftImages = [];
-  if (images.length) {
-    routeImages = routeImages.filter(image => !images.includes(image));
-    renderRouteImages();
-  }
+  if (images.length) removeRouteImages(images);
   byId('route-copy-status').textContent = '原文已填入终端';
   showRouteFeedback('已填入终端 · 确认后按回车发送', 'ok');
   renderDraftActions();
@@ -1555,12 +1612,9 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     const session = existing?.archived ? existing : deliveredSession;
     sessions = existing ? sessions.map(item => item.id === session.id ? session : item) : [session, ...sessions];
     if (delivery === 'sent') {
-      if (routeInput.value === text) routeInput.value = '';
+      if (routeInput.value === text && editorRevision === routeEditorRevision && !routeComposing) routeInput.value = '';
       clearRouteOriginal(text, session.id, images);
-      if (images.length) {
-        routeImages = routeImages.filter(image => !images.includes(image));
-        renderRouteImages();
-      }
+      if (images.length) removeRouteImages(images);
     }
     const alreadyActive = selected?.id === session.id;
     const canNavigate = !session.archived && revision === viewRevision && !dialog.open && !archiveDialog.open && !settingsDialog.open;
@@ -1602,7 +1656,7 @@ async function planRoute() {
   renderRouteControls();
   routeInput.focus({ preventScroll: true });
   showRouteFeedback('正在判断消息去向…');
-  const body = { text };
+  const body = { text: routeMessageText(text, images.length) };
   if (images.length) body.imageCount = images.length;
   if (selected) body.currentSessionId = selected.id;
   if (routeHarness.value) body.defaultHarness = routeHarness.value;
@@ -2085,6 +2139,10 @@ routeInput.addEventListener('compositionstart', () => {
 });
 routeInput.addEventListener('compositionend', () => {
   routeComposing = false;
+  if (routeImageRemovals.size) {
+    removeRouteImages([...routeImageRemovals]);
+    routeImageRemovals.clear();
+  }
   renderRouteControls();
 });
 routeInput.addEventListener('keydown', event => {
