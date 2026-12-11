@@ -8,11 +8,15 @@ const pi = { id: 't1', title: '登录回归', harness: 'pi', cwd: '/work', state
 const claude = { id: 't2', title: '晚饭', harness: 'claude', cwd: '/work', state: 'idle', summary: '我刚饿了' };
 const shell = { id: 't3', title: 'Shell', harness: 'shell', cwd: '/work', state: 'live' };
 const stopped = { id: 't4', title: '旧任务', harness: 'codex', cwd: '/work', state: 'finished' };
+const png = { type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+wltEAAAAASUVORK5CYII=' };
+const jpeg = { type: 'image/jpeg', data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64') };
+const webp = { type: 'image/webp', data: Buffer.from('RIFF\x04\0\0\0WEBP', 'latin1').toString('base64') };
 
-function fixture(decision, delivery = 'draft', readProject, recaps = {}) {
+function fixture(decision, delivery = 'draft', readProject, recaps = {}, options = {}) {
   let seen;
   const launches = [];
   const deliveries = [];
+  const handoffs = [];
   const remembered = [];
   const inventoryReads = [];
   const entries = [pi, claude, shell, stopped];
@@ -24,17 +28,23 @@ function fixture(decision, delivery = 'draft', readProject, recaps = {}) {
         ? { ...session, recap: recaps[session.id] }
         : session);
     },
-    async launch(input, options) {
-      launches.push({ input, options });
-      return { id: 't5', title: input.title, harness: input.harness, cwd: input.cwd, state: 'live' };
+    async launch(input, launchOptions) {
+      launches.push({ input, options: launchOptions });
+      return { id: 't5', title: input.title, harness: input.harness, cwd: input.cwd, state: 'live',
+        ...(options.chat && { chat: true }) };
     },
-    async deliver(session, text) {
-      deliveries.push({ session, text });
+    async deliver(session, text, images, deliveryOptions) {
+      deliveries.push({ session, text, ...(images && { images }), ...(deliveryOptions && { options: deliveryOptions }) });
       return typeof delivery === 'string' ? { delivery } : delivery;
+    },
+    async prepareDraft(session, text, images) {
+      handoffs.push({ session, text, images });
+      if (options.handoffError) throw new Error('fixture storage unavailable');
+      return { nativeInput: text + ' @/tmp/example.png' };
     },
     async remember(id, summary) { remembered.push({ id, summary }); },
   });
-  return { api, launches, deliveries, remembered, inventoryReads, entries, get seen() { return seen; } };
+  return { api, launches, deliveries, handoffs, remembered, inventoryReads, entries, get seen() { return seen; } };
 }
 
 test('plan never delivers and continuation immediately binds the selected harness to the original text', async () => {
@@ -152,4 +162,74 @@ test('only an eligible candidate or explicit new task can resolve clarification'
   assert.equal((await state.api.dispatch({ routeId, sessionId: pi.id })).session.id, pi.id);
   await assert.rejects(state.api.dispatch({ routeId, create: true, harness: 'claude' }), { status: 409 });
   assert.equal(state.deliveries.length, 1);
+});
+
+test('image-only messages continue the selected harness without asking the router to infer a topic', async () => {
+  const state = fixture(null, 'sent');
+  const plan = await state.api.plan({ text: '  ', imageCount: 1, currentSessionId: claude.id });
+  assert.equal(plan.sessionId, claude.id);
+  assert.equal(plan.action, 'continue');
+  assert.equal(state.seen, undefined);
+  const first = await state.api.dispatch({ routeId: plan.routeId, images: [png] });
+  assert.equal(first.delivery, 'sent');
+  assert.equal(first.images, undefined);
+  assert.deepEqual(first, await state.api.dispatch({ routeId: plan.routeId, images: [png] }));
+  await assert.rejects(state.api.dispatch({ routeId: plan.routeId, images: [jpeg] }), { status: 409 });
+  assert.deepEqual(state.deliveries, [{ session: claude, text: '  ', images: [png] }]);
+  assert.deepEqual(state.remembered, [{ id: claude.id, summary: '我刚饿了 · 图片消息' }]);
+});
+
+test('routing uses text without image bytes and validates the count, encoding, and type before dispatch', async () => {
+  const state = fixture({ mode: 'model', action: 'continue', sessionId: claude.id, candidates: [] });
+  const text = '  看看这里  ';
+  for (const imageCount of [-1, 5, 1.5, '1', null]) {
+    await assert.rejects(state.api.plan({ text, imageCount }), { status: 400 });
+  }
+  const { routeId } = await state.api.plan({ text, imageCount: 3 });
+  assert.equal(state.seen.text, text);
+  assert.equal(state.seen.images, undefined);
+  for (const images of [undefined, [png], [png, jpeg, { ...webp, type: 'image/png' }],
+    [png, jpeg, { ...webp, data: webp.data.slice(0, -1) }], [png, jpeg, { ...webp, data: webp.data + '\n' }]]) {
+    await assert.rejects(state.api.dispatch({ routeId, images }), { status: 400 });
+  }
+  const oversized = { ...png, data: 'A'.repeat(7_000_000) };
+  await assert.rejects(state.api.dispatch({ routeId, images: [png, jpeg, oversized] }), { status: 413 });
+  const large = { ...jpeg, data: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(4 * 1024 * 1024)]).toString('base64') };
+  await assert.rejects(state.api.dispatch({ routeId, images: [large, large, large] }), { status: 413 });
+  assert.deepEqual(state.deliveries, []);
+  const images = [png, jpeg, webp];
+  const [first, second] = await Promise.all([state.api.dispatch({ routeId, images }), state.api.dispatch({ routeId, images })]);
+  assert.deepEqual(first, second);
+  assert.deepEqual(state.deliveries, [{ session: claude, text, images }]);
+});
+
+test('new chats can accept image-only prompts while a new native terminal prepares its attachments for handoff', async () => {
+  const codex = fixture({ mode: 'model', action: 'create', harness: 'codex', title: '识别图片', candidates: [] },
+    'sent', undefined, {}, { chat: true });
+  const { routeId } = await codex.api.plan({ text: '', imageCount: 1 });
+  assert.equal(codex.seen.text, '看看这张图片');
+  const result = await codex.api.dispatch({ routeId, images: [png] });
+  assert.equal(result.delivery, 'sent');
+  assert.deepEqual(codex.deliveries, [{ session: result.session, text: '', images: [png], options: { created: true } }]);
+
+  const native = fixture({ mode: 'model', action: 'create', harness: 'pi', title: '识别图片', candidates: [] });
+  const plan = await native.api.plan({ text: '读截图', imageCount: 1 });
+  const draft = await native.api.dispatch({ routeId: plan.routeId, images: [png] });
+  assert.equal(draft.delivery, 'draft');
+  assert.equal(draft.nativeInput, '读截图 @/tmp/example.png');
+  assert.deepEqual(native.handoffs, [{ session: draft.session, text: '读截图', images: [png] }]);
+  assert.deepEqual(native.deliveries, []);
+});
+
+test('attachment staging failure preserves the newly created session and draft receipt', async () => {
+  const state = fixture({ mode: 'model', action: 'create', harness: 'pi', title: '识别图片', candidates: [] },
+    'draft', undefined, {}, { handoffError: true });
+  const plan = await state.api.plan({ text: '读截图', imageCount: 1 });
+  const body = { routeId: plan.routeId, images: [png] };
+  const draft = await state.api.dispatch(body);
+  assert.deepEqual(await state.api.dispatch(body), draft);
+  assert.equal(draft.delivery, 'draft');
+  assert.equal(draft.session.id, 't5');
+  assert.equal(draft.nativeInput, undefined);
+  assert.equal(state.launches.length, 1);
 });
