@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
-import { access, lstat, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
-import { basename, delimiter, isAbsolute, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -141,6 +141,40 @@ async function readJson(request, maxBytes = 8192) {
   } catch {
     throw new RequestError(400, '请求格式无效。');
   }
+}
+
+async function listDirectories({ path, showHidden = false }) {
+  if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0')) {
+    throw new RequestError(400, '请选择有效的绝对目录。');
+  }
+  if (typeof showHidden !== 'boolean') throw new RequestError(400, '隐藏文件夹选项无效。');
+
+  let directory;
+  let children;
+  try {
+    directory = await realpath(path);
+    children = await readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') throw new RequestError(404, '找不到该文件夹。');
+    if (error.code === 'EACCES' || error.code === 'EPERM') throw new RequestError(403, '没有权限读取该文件夹。');
+    throw new RequestError(400, '无法读取该文件夹。');
+  }
+
+  const entries = await Promise.all(children.filter(entry => showHidden || !entry.name.startsWith('.')).map(async entry => {
+    const childPath = join(directory, entry.name);
+    if (entry.isDirectory()) return { name: entry.name, path: childPath };
+    if (entry.isSymbolicLink() && (await stat(childPath).catch(() => null))?.isDirectory()) {
+      return { name: entry.name, path: childPath };
+    }
+    return null;
+  }));
+  const parent = dirname(directory);
+  return {
+    path: directory,
+    parent: parent === directory ? null : parent,
+    home: homedir(),
+    entries: entries.filter(Boolean).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })),
+  };
 }
 
 function grid(cols, rows) {
@@ -374,6 +408,12 @@ export async function createSuperA({
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       const session = await launch(await readJson(request));
       sendJson(response, 201, { session });
+      return;
+    }
+    if (request.method === 'POST' && pathname === '/api/directories') {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const { path = localCwd, showHidden } = await readJson(request);
+      sendJson(response, 200, await listDirectories({ path, showHidden }));
       return;
     }
     if (request.method === 'POST' && (pathname === '/api/route/plan' || pathname === '/api/route/dispatch')) {

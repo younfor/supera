@@ -541,11 +541,130 @@ code, kbd { font-family: var(--mono); }
   color: var(--ink);
 }
 .dialog-fields input::placeholder { color: #a0aaa6; }
-.directory-input { font-family: var(--mono); font-size: 13px; }
+.directory-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--terminal);
+}
+.directory-field code {
+  overflow: hidden;
+  padding-inline: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.directory-field .button { padding: 5px 8px; color: var(--ink); font-size: 12px; }
 .create-error { margin: 10px 0 0; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 17px; }
 .primary { background: var(--lime); color: #15251e; font-weight: 670; }
 .primary:hover:not(:disabled) { background: #c8f3e1; }
+.directory-dialog {
+  width: min(495px, calc(100vw - 26px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+}
+.directory-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  height: min(392px, calc(100dvh - 26px));
+  padding: 17px 19px;
+}
+.directory-heading h2 { margin: 0; font-size: 16px; }
+.directory-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.directory-toolbar .button { min-height: 30px; padding: 4px 7px; font-size: 12px; }
+.directory-hidden {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.directory-hidden input { margin: 0; accent-color: var(--lime); }
+.directory-location {
+  display: block;
+  flex: none;
+  max-height: 3.5em;
+  margin: 0;
+  overflow: auto;
+  color: var(--muted);
+  scrollbar-width: thin;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.directory-status { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.directory-status[data-tone="error"] { color: var(--danger); }
+.directory-list {
+  flex: 1;
+  min-height: 38px;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--terminal);
+  list-style: none;
+}
+.directory-row {
+  display: grid;
+  grid-template-columns: 17px minmax(0, 1fr) 8px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  font-size: 13px;
+}
+.directory-row:hover:not(:disabled) { background: var(--lime-dim); }
+.directory-row:focus-visible { outline-offset: -2px; }
+.directory-row::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-inline-end: 1px solid var(--muted);
+  border-top: 1px solid var(--muted);
+  transform: rotate(45deg);
+}
+.directory-icon {
+  position: relative;
+  width: 15px;
+  height: 10px;
+  margin-top: 2px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  color: var(--lime);
+  font-size: 0;
+}
+.directory-icon::before {
+  content: "";
+  position: absolute;
+  inset: -4px auto auto -1px;
+  width: 7px;
+  height: 3px;
+  border: 1px solid currentColor;
+  border-bottom: 0;
+  border-radius: 2px 2px 0 0;
+}
+.directory-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.directory-picker .dialog-actions { flex: none; margin-top: 0; }
 @media (max-width: 880px) {
   .workspace { grid-template-columns: 190px minmax(0, 1fr); }
   .session-bar { padding-inline: 13px; }
@@ -608,7 +727,13 @@ code, kbd { font-family: var(--mono); }
   .route-harness > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .route-harness select { max-width: 84px; }
   .route-title { display: grid; gap: 2px; }
+  .directory-picker { padding: 14px; }
+}
+@media (max-height: 330px) {
+  .directory-picker { height: auto; }
+  .directory-list { max-height: 125px; }
 }
 @media (pointer: coarse) {
   .dialog-fields input, .dialog-fields select, .chat-input-row textarea, .route-entry textarea { font-size: 16px; }
+  .directory-toolbar .button, .directory-hidden, .directory-row { min-height: 36px; }
 }
