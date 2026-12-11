@@ -37,7 +37,7 @@ SuperA has no separate mobile build. Open the same `http://<your-machine>:4317` 
 | Empty state | ![Empty state](docs/screenshots/mobile/01-empty.png) |
 | Session drawer | ![Session drawer](docs/screenshots/mobile/02-drawer.png) |
 | Terminal | ![Terminal](docs/screenshots/mobile/03-terminal.png) |
-| Pure black | ![Pure black](docs/screenshots/mobile/04-black.png) |
+| Mint | ![Mint](docs/screenshots/mobile/04-mint.png) |
 | Herdr yellow | ![Herdr yellow](docs/screenshots/mobile/05-herdr.png) |
 | Landscape | ![Landscape](docs/screenshots/mobile/06-landscape.png) |
 
@@ -45,7 +45,7 @@ SuperA has no separate mobile build. Open the same `http://<your-machine>:4317` 
 - **Keyboard and safe areas.** `visualViewport` drives `--visual-height`, so the terminal and input box shrink instead of sliding under the keyboard; `env(safe-area-inset-*)` keeps controls clear of the notch and home indicator.
 - **Input.** `↵` sends, `⇧↵` breaks the line, `↑` recalls your last message in that session, and the image button opens the photo library.
 - **Find.** The terminal has its own search bar (xterm.js search addon) with next/previous.
-- **Themes.** Herdr yellow, pure black and mint all carry through the status bar (`theme-color`), the terminal palette and the composer.
+- **Themes.** The default Codex-dark palette, Herdr yellow and mint all carry through the status bar (`theme-color`), the terminal palette and the composer. Each theme uses a single accent and opacity steps for hierarchy rather than separate hues per harness.
 
 To install it: open the page in Safari or Chrome, then **Share → Add to Home Screen**. The manifest, icons and `apple-mobile-web-app-*` tags are served by SuperA itself; no service worker is needed.
 
