@@ -128,14 +128,15 @@
                 <span id="route-preview" class="route-preview" hidden></span>
               </p>
               <label for="route-draft" class="sr-only">智能归线消息</label>
-              <textarea id="route-draft" name="text" rows="2" maxlength="60000" placeholder="问任何话题，自动找到会话…" aria-describedby="route-model"></textarea>
+              <span class="route-prompt" aria-hidden="true">›</span>
+              <textarea id="route-draft" name="text" rows="1" maxlength="60000" placeholder="问任何话题，自动找到会话…" aria-describedby="route-model"></textarea>
               <ul id="route-images" class="route-images" aria-label="待发送图片" hidden></ul>
               <p id="route-image-status" class="route-image-status" role="status" hidden></p>
             </div>
             <div id="route-toolbar" class="route-toolbar">
               <div class="route-header">
                 <div class="route-title">
-                  <h2 id="route-title"><span aria-hidden="true">✦</span> 智能归线</h2>
+                  <h2 id="route-title">智能归线</h2>
                   <span id="route-model" class="route-model" role="status">读取路由配置…</span>
                 </div>
                 <label class="route-harness" for="route-harness">
