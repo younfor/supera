@@ -11,6 +11,7 @@ const terminal = {
 };
 const ruler = '─'.repeat(terminal.cols);
 const footer = '⏵⏵ bypass permissions on (shift+tab to cycle)';
+const clipboardHint = 'Image in clipboard · ctrl+v to paste';
 
 function screen(lines) {
   return { complete: true, how: 'screen', text: lines.join('\n') };
@@ -40,7 +41,7 @@ test('native submit omits commands, control characters, and anything other than 
 
 test('empty Claude prompt matches the consecutive framed input and an exact trusted footer', () => {
   for (const mode of [footer, '⏵ accept edits on (shift+tab to cycle)', '⏵⏵ plan mode on (shift+tab to cycle)',
-    '⏵⏵ auto mode on (shift+tab to cycle)', '? for shortcuts']) {
+    '⏵⏵ auto mode on (shift+tab to cycle)', '? for shortcuts', `${footer}      ${clipboardHint}`]) {
     assert.equal(hasEmptyClaudePrompt(terminal, screen(['Earlier output', '', ruler, '  ❯  ', ruler, '  ' + mode, '', '  '])), true, mode);
   }
 });
@@ -52,6 +53,9 @@ test('existing drafts, approval screens, and incomplete or mismatched frames rem
     [ruler, '❯', '', ruler, footer],
     [ruler, '❯', ruler, 'Allow this command?'],
     [ruler, '❯', ruler, footer, '1. Yes'],
+    [ruler, '❯ draft', ruler, `${footer}      ${clipboardHint}`],
+    [ruler, '❯', ruler, `${footer}      ${clipboardHint} other text`],
+    [ruler, '❯', ruler, clipboardHint],
     [ruler, '❯', ruler.slice(1), footer],
     [ruler.slice(1), '❯', ruler.slice(1), footer],
     [ruler, '❯', ruler, footer + ' other text'],

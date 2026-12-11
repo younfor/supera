@@ -1,5 +1,5 @@
 const CLAUDE_EXECUTABLES = new Set(['claude', 'claude.exe']);
-const CLAUDE_FOOTER = /^(?:⏵⏵? (?:bypass permissions on|accept edits on|plan mode on|auto mode on) \(shift\+tab to cycle\)|\? for shortcuts)$/;
+const CLAUDE_FOOTER = /^(?:⏵⏵? (?:bypass permissions on|accept edits on|plan mode on|auto mode on) \(shift\+tab to cycle\)|\? for shortcuts)(?: {2,}Image in clipboard · ctrl\+v to paste)?$/u;
 const TERMINAL_CONTROLS_OR_LINE_BREAKS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
 
 export function canSubmitClaude(terminal, text) {
