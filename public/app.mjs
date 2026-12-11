@@ -44,6 +44,8 @@ const surface = byId('terminal-surface');
 const terminalFrame = byId('terminal-frame');
 const routeForm = byId('route-form');
 const routeInput = byId('route-draft');
+const routeImageList = byId('route-images');
+const routeImageStatus = byId('route-image-status');
 const routeSend = byId('route-send');
 const routeModel = byId('route-model');
 const routeHarness = byId('route-harness');
@@ -54,6 +56,7 @@ const routeTarget = byId('route-target');
 const routeReason = byId('route-reason');
 const routeHandoff = byId('route-handoff');
 const routeOriginal = byId('route-original');
+const routeCopy = byId('route-copy');
 const routeOpenTerminal = byId('route-takeover');
 const routeFill = byId('route-fill');
 const terminalKeys = byId('terminal-keys');
@@ -77,6 +80,10 @@ const chatLabels = {
 };
 const folderStorageKey = 'supera.session-folders';
 const archiveVisibilityKey = 'supera.show-archives';
+const routeImageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const maxRouteImages = 4;
+const maxRouteImageBytes = 5 * 1024 * 1024;
+const maxRouteImagesTotalBytes = 10 * 1024 * 1024;
 const folderStates = new Map();
 let showArchives = false;
 try {
@@ -95,6 +102,9 @@ let routeBusy = false;
 let routeComposing = false;
 let routeTargetResult = null;
 let routeDraftSession = null;
+let routeDraftImages = [];
+let routeDraftNativeInput = '';
+let routeImages = [];
 let activeChat = null;
 let switchMotion = null;
 let defaultCwd = '';
@@ -698,8 +708,101 @@ function routeSessionTitle(session) {
 }
 
 function renderRouteControls() {
-  routeSend.disabled = routeBusy || routeComposing || !routeInput.value.trim();
+  routeSend.disabled = routeBusy || routeComposing || routeImages.some(image => !image.url) ||
+    (!routeInput.value.trim() && routeImages.length === 0);
   routeOriginal.hidden = routeInput.value === routeOriginal.textContent;
+}
+
+function showRouteImageStatus(message) {
+  routeImageStatus.textContent = message;
+  routeImageStatus.hidden = !message;
+}
+
+function renderRouteImages() {
+  routeImageList.hidden = routeImages.length === 0;
+  routeImageList.replaceChildren(...routeImages.map((image, index) => {
+    const item = element('li', 'route-image');
+    if (image.url) {
+      const thumbnail = element('img');
+      thumbnail.src = image.url;
+      thumbnail.alt = '待发送图片 ' + (index + 1);
+      item.append(thumbnail);
+    } else {
+      item.append(element('span', 'route-image-loading', '读取中…'));
+    }
+    const remove = element('button', 'route-image-remove', '×');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', '移除图片 ' + (index + 1));
+    remove.addEventListener('click', () => {
+      routeImages = routeImages.filter(candidate => candidate !== image);
+      if (routeDraftImages.includes(image)) {
+        routeDraftNativeInput = '';
+        if (!routeOriginal.textContent) routeHandoff.hidden = true;
+        renderDraftActions();
+      }
+      showRouteImageStatus('');
+      renderRouteImages();
+      routeInput.focus({ preventScroll: true });
+    });
+    item.append(remove);
+    return item;
+  }));
+  renderRouteControls();
+}
+
+function readRouteImage(file, image) {
+  const reader = new FileReader();
+  const failed = () => {
+    if (!routeImages.includes(image)) return;
+    routeImages = routeImages.filter(candidate => candidate !== image);
+    showRouteImageStatus('图片读取失败，请重新粘贴。');
+    renderRouteImages();
+  };
+  reader.addEventListener('error', failed);
+  reader.addEventListener('load', () => {
+    if (!routeImages.includes(image)) return;
+    const prefix = 'data:' + image.type + ';base64,';
+    if (typeof reader.result !== 'string' || !reader.result.startsWith(prefix)) {
+      failed();
+      return;
+    }
+    image.url = reader.result;
+    image.data = reader.result.slice(prefix.length);
+    renderRouteImages();
+  });
+  reader.readAsDataURL(file);
+}
+
+function pasteRouteImages(event) {
+  const clipboard = event.clipboardData;
+  if (!clipboard) return;
+  const files = Array.from(clipboard.items)
+    .filter(item => item.kind === 'file')
+    .map(item => item.getAsFile())
+    .filter(file => file?.type.startsWith('image/'));
+  if (!files.length) files.push(...Array.from(clipboard.files).filter(file => file.type.startsWith('image/')));
+  if (!files.length) return;
+  if (!clipboard.getData('text/plain')) event.preventDefault();
+
+  let total = routeImages.reduce((sum, image) => sum + image.size, 0);
+  let warning = '';
+  for (const file of files) {
+    if (!routeImageTypes.has(file.type)) {
+      warning ||= '支持粘贴 PNG、JPEG 和 WebP。';
+      continue;
+    }
+    if (file.size === 0 || file.size > maxRouteImageBytes || total + file.size > maxRouteImagesTotalBytes ||
+        routeImages.length >= maxRouteImages) {
+      warning ||= '最多 4 张图片，每张 5 MiB，总计 10 MiB。';
+      continue;
+    }
+    const image = { type: file.type, size: file.size, url: '', data: '' };
+    routeImages.push(image);
+    total += file.size;
+    readRouteImage(file, image);
+  }
+  showRouteImageStatus(warning);
+  renderRouteImages();
 }
 
 async function routeRequest(endpoint, body) {
@@ -710,44 +813,56 @@ async function routeRequest(endpoint, body) {
   }, 28000);
 }
 
-function saveRouteOriginal(text, status, session = null) {
+function saveRouteOriginal(text, status, session = null, images = [], nativeInput = '') {
   routeOriginal.textContent = text;
   byId('route-copy-status').textContent = status;
   routeDraftSession = session;
+  routeDraftImages = images;
+  routeDraftNativeInput = images.length && images.every(image => routeImages.includes(image)) && typeof nativeInput === 'string'
+    ? nativeInput : '';
   renderDraftActions();
   renderRouteControls();
   routeHandoff.hidden = false;
 }
 
-function clearRouteOriginal(text, sessionId) {
-  if (routeOriginal.textContent !== text || (routeDraftSession && routeDraftSession.id !== sessionId)) return;
+function clearRouteOriginal(text, sessionId, images = []) {
+  if (routeOriginal.textContent !== text || (routeDraftSession && routeDraftSession.id !== sessionId) ||
+      routeDraftImages.length !== images.length || routeDraftImages.some((image, index) => image !== images[index])) return;
   routeDraftSession = null;
+  routeDraftImages = [];
+  routeDraftNativeInput = '';
   routeOriginal.textContent = '';
   routeHandoff.hidden = true;
 }
 
 function pasteTarget() {
   const view = attachment;
-  if (!routeDraftSession || selected?.id !== routeDraftSession.id || view?.sessionId !== selected.id) return null;
+  if ((routeDraftImages.length && !routeDraftNativeInput) || !routeDraftSession || selected?.id !== routeDraftSession.id ||
+      view?.sessionId !== selected.id) return null;
   if (!['idle', 'ready', 'done'].includes(selected.state)) return null;
   if (!view.attached || view.error || view.ws.readyState !== WebSocket.OPEN || !view.terminal.modes.bracketedPasteMode) return null;
   // Control sequences can end a bracketed paste early. Keep these drafts available for manual handling.
-  if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(routeOriginal.textContent)) return null;
+  if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(routeDraftNativeInput || routeOriginal.textContent)) return null;
   return view;
 }
 
 function renderDraftActions() {
   const canFill = Boolean(pasteTarget());
   const archived = routeDraftSession && sessionIsArchived(routeDraftSession);
+  routeCopy.hidden = !routeDraftNativeInput && !routeOriginal.textContent;
+  routeCopy.textContent = routeDraftNativeInput
+    ? (routeOriginal.textContent ? '复制原文和图片路径' : '复制图片路径')
+    : '复制原文';
   routeFill.toggleAttribute('hidden', !canFill);
   routeOpenTerminal.toggleAttribute('hidden', !routeDraftSession || Boolean(archived) || canFill);
 }
 
-function showRouteResult(result, text, plan, target = null) {
+function showRouteResult(result, text, plan, target = null, imageCount = 0) {
   const name = toolLabel(result.session.harness) + ' · ' + routeSessionTitle(result.session);
   const sent = result.delivery === 'sent';
   const original = sent ? Array.from(text.replace(/\s+/gu, ' ').trim()) : [];
-  const excerpt = original.slice(0, 72).join('') + (original.length > 72 ? '…' : '');
+  let excerpt = original.slice(0, 72).join('') + (original.length > 72 ? '…' : '');
+  if (sent && imageCount) excerpt += (excerpt ? ' · ' : '') + imageCount + ' 张图片';
   let status;
   if (sent && result.queued === true) status = '已提交到 ' + name + ' · 等待 Claude 处理。';
   else if (sent) status = '已发送到 ' + name;
@@ -763,7 +878,7 @@ function openRouteTarget(session, options) {
   openSession(session, row, options);
 }
 
-async function dispatchRoute(plan, text, revision) {
+async function dispatchRoute(plan, text, revision, images) {
   const plannedSession = plan.action === 'continue'
     ? sessions.find(session => session.id === plan.sessionId && !session.archived && session.state !== 'finished')
     : null;
@@ -775,7 +890,9 @@ async function dispatchRoute(plan, text, revision) {
       revision = viewRevision;
     }
     showRouteFeedback(openedPlace ? openedPlace + routeSessionTitle(plannedSession) + ' · 正在投递…' : '正在投递…');
-    const result = await routeRequest('dispatch', { routeId: plan.routeId });
+    const body = { routeId: plan.routeId };
+    if (images.length) body.images = images.map(({ type, data }) => ({ type, data }));
+    const result = await routeRequest('dispatch', body);
     const { session: deliveredSession, delivery } = result;
     if (!deliveredSession?.id || (plan.action === 'continue' && deliveredSession.id !== plan.sessionId) ||
         !['sent', 'draft'].includes(delivery)) throw new Error('服务未确认投递结果。');
@@ -785,14 +902,18 @@ async function dispatchRoute(plan, text, revision) {
     sessions = existing ? sessions.map(item => item.id === session.id ? session : item) : [session, ...sessions];
     if (delivery === 'sent') {
       if (routeInput.value === text) routeInput.value = '';
-      clearRouteOriginal(text, session.id);
+      clearRouteOriginal(text, session.id, images);
+      if (images.length) {
+        routeImages = routeImages.filter(image => !images.includes(image));
+        renderRouteImages();
+      }
     }
     const alreadyActive = selected?.id === session.id;
     const canNavigate = !session.archived && revision === viewRevision && !dialog.open && !archiveDialog.open && !settingsDialog.open;
-    const target = !session.archived && !alreadyActive && !canNavigate ? { plan, result, text } : null;
-    showRouteResult(result, text, plan, target);
+    const target = !session.archived && !alreadyActive && !canNavigate ? { plan, result, text, imageCount: images.length } : null;
+    showRouteResult(result, text, plan, target, images.length);
     if (delivery === 'draft') {
-      saveRouteOriginal(text, '待提交原文', session);
+      saveRouteOriginal(text, images.length ? '图片待提交' : '待提交原文', session, images, result.nativeInput);
     }
     renderSessions();
     if (!alreadyActive && canNavigate) {
@@ -805,7 +926,7 @@ async function dispatchRoute(plan, text, revision) {
     }
     void refreshSessions();
   } catch (error) {
-    if (routeInput.value !== text) saveRouteOriginal(text, '本次投递的原文');
+    if (routeInput.value !== text) saveRouteOriginal(text, '本次投递的原文', null, images);
     showRouteFeedback('投递未确认。请先查看目标会话，再决定是否重新发送。' +
       (error.message ? ' · ' + error.message : ''), 'error');
   }
@@ -813,13 +934,16 @@ async function dispatchRoute(plan, text, revision) {
 
 async function planRoute() {
   const text = routeInput.value;
-  if (routeBusy || routeComposing || !text.trim()) return;
+  renderRouteControls();
+  if (routeSend.disabled) return;
+  const images = routeImages.slice();
   const revision = viewRevision;
   routeBusy = true;
   renderRouteControls();
   routeInput.focus({ preventScroll: true });
   showRouteFeedback('正在判断消息去向…');
   const body = { text };
+  if (images.length) body.imageCount = images.length;
   if (selected) body.currentSessionId = selected.id;
   if (routeHarness.value) body.defaultHarness = routeHarness.value;
   try {
@@ -828,9 +952,9 @@ async function planRoute() {
     if (plan.mode !== 'model' || !['continue', 'create'].includes(plan.action)) {
       throw new Error(plan.reason || '路由模型暂未给出可用结果。');
     }
-    await dispatchRoute(plan, text, revision);
+    await dispatchRoute(plan, text, revision, images);
   } catch (error) {
-    if (routeInput.value !== text) saveRouteOriginal(text, '本次归线的原文');
+    if (routeInput.value !== text) saveRouteOriginal(text, '本次归线的原文', null, images);
     showRouteFeedback('自动归线暂不可用，原文已保留。', 'error', null, error.message);
   } finally {
     routeBusy = false;
@@ -1239,6 +1363,7 @@ byId('mode-tabs').addEventListener('keydown', event => {
   modes.get(next).focus();
 });
 routeInput.addEventListener('input', renderRouteControls);
+routeInput.addEventListener('paste', pasteRouteImages);
 routeInput.addEventListener('compositionstart', () => {
   routeComposing = true;
   renderRouteControls();
@@ -1258,19 +1383,23 @@ routeForm.addEventListener('submit', event => {
 });
 routeTarget.addEventListener('click', () => {
   if (!routeTargetResult) return;
-  const { plan, result, text } = routeTargetResult;
+  const { plan, result, text, imageCount } = routeTargetResult;
   const session = sessions.find(item => item.id === result.session.id) ?? result.session;
   if (sessionIsArchived(session)) return;
-  showRouteResult({ ...result, session }, text, plan);
+  showRouteResult({ ...result, session }, text, plan, null, imageCount);
   if (selected?.id !== session.id) openRouteTarget(session);
 });
-byId('route-copy').addEventListener('click', async () => {
-  const text = routeOriginal.textContent;
+routeCopy.addEventListener('click', async () => {
+  const text = routeDraftNativeInput || routeOriginal.textContent;
   try {
     await navigator.clipboard.writeText(text);
-    if (routeOriginal.textContent === text) byId('route-copy-status').textContent = '原文已复制';
+    if ((routeDraftNativeInput || routeOriginal.textContent) === text) {
+      byId('route-copy-status').textContent = routeDraftNativeInput ? '图片路径已复制' : '原文已复制';
+    }
   } catch {
-    if (routeOriginal.textContent === text) byId('route-copy-status').textContent = '无法自动复制，可选中下方原文复制。';
+    if ((routeDraftNativeInput || routeOriginal.textContent) === text) {
+      byId('route-copy-status').textContent = routeDraftNativeInput ? '无法自动复制图片路径。' : '无法自动复制，可选中下方原文复制。';
+    }
   }
 });
 routeOpenTerminal.addEventListener('click', () => {
@@ -1295,10 +1424,15 @@ routeFill.addEventListener('click', () => {
   if (!view) return;
   switchMode('terminal', false);
   if (!canUseTerminal(view) || pasteTarget() !== view) return;
-  const text = routeOriginal.textContent;
+  const original = routeOriginal.textContent;
   view.terminal.focus();
-  view.terminal.paste(text);
-  if (routeInput.value === text) routeInput.value = '';
+  view.terminal.paste(routeDraftNativeInput || original);
+  if (routeInput.value === original) routeInput.value = '';
+  if (routeDraftImages.length) {
+    routeImages = routeImages.filter(image => !routeDraftImages.includes(image));
+    routeDraftImages = [];
+    renderRouteImages();
+  }
   terminalPasteHint.hidden = false;
   routeDraftSession = null;
   byId('route-copy-status').textContent = '原文已填入终端';

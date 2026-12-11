@@ -5,15 +5,22 @@ import { chatSocket, createChat } from '../chat.mjs';
 const threadId = '01901234-1234-789a-8cde-123456789abc';
 const otherId = '01901234-2222-789a-8cde-123456789abc';
 const rollout = '/fixture/sessions/rollout-' + threadId + '.jsonl';
+const image = {
+  type: 'image/png',
+  data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
+};
 
 function fixture({ threads = [threadId], status = { type: 'idle' }, metadata = {}, empty = false, turns, items = [], itemError, override } = {}) {
   const calls = [];
   let closed = 0;
+  let opened = 0;
   return {
     calls,
     get closed() { return closed; },
+    get opened() { return opened; },
     chat: createChat({
       async open() {
+        opened += 1;
         return {
           async request(method, params) {
             calls.push({ method, params });
@@ -65,6 +72,87 @@ test('the original submitted text is the only input to the matching native threa
   assert.equal(state.closed, 1);
   await assert.rejects(state.chat.send('/managed.sock', otherId, 'wrong thread'), { status: 409 });
   assert.equal(state.calls.filter(call => call.method === 'turn/start').length, 1);
+});
+
+test('native routed messages preserve the text and images, including image-only input', async () => {
+  const state = fixture();
+  const text = '  请看截图。\n保留原文。  ';
+  const imageInput = { type: 'image', url: `data:${image.type};base64,${image.data}` };
+  assert.deepEqual(await state.chat.sendCurrent('/managed.sock', text, [image]), { accepted: true });
+  assert.deepEqual(state.calls.at(-1), {
+    method: 'turn/start', params: { threadId, input: [{ type: 'text', text }, imageInput] },
+  });
+  assert.deepEqual(await state.chat.sendCurrent('/managed.sock', '', [image]), { accepted: true });
+  assert.deepEqual(state.calls.at(-1), { method: 'turn/start', params: { threadId, input: [imageInput] } });
+  await assert.rejects(state.chat.sendCurrent('/managed.sock', ''), { status: 400 });
+  assert.equal(state.closed, 2);
+});
+
+test('native image submission marks only confirmed startup failures as safe to retry', async () => {
+  const opening = createChat({ open() {
+    throw Object.assign(new Error('The socket has not been created'), { code: 'CODEX_SOCKET_UNAVAILABLE' });
+  } });
+  await assert.rejects(opening.sendCurrent('/managed.sock', '', [image]), { code: 'CODEX_SOCKET_UNAVAILABLE', starting: true });
+
+  const starting = fixture({ threads: [] });
+  await assert.rejects(starting.chat.sendCurrent('/managed.sock', '', [image]), { status: 409, starting: true });
+  assert.deepEqual(starting.calls.map(call => call.method), ['thread/loaded/list']);
+
+  const disconnected = fixture({ override(method) {
+    if (method === 'turn/start') throw Object.assign(new Error('The socket disconnected'), { code: 'CODEX_SOCKET_UNAVAILABLE' });
+  } });
+  await assert.rejects(disconnected.chat.sendCurrent('/managed.sock', '', [image]), error => {
+    assert.equal(error.code, 'CODEX_SOCKET_UNAVAILABLE');
+    assert.equal(error.turnRequestStarted, true);
+    assert.equal(error.starting, undefined);
+    return true;
+  });
+  assert.equal(disconnected.calls.at(-1).method, 'turn/start');
+});
+
+test('the chat history indicates image-only messages without returning image data or paths', async () => {
+  const state = fixture({ turns: [{ items: [{
+    type: 'userMessage', id: 'two-images', content: [
+      { type: 'image', url: `data:${image.type};base64,${image.data}` },
+      { type: 'localImage', path: '/fixture/image.png' },
+    ],
+  }] }] });
+  const { messages } = await state.chat.read('/managed.sock');
+  assert.deepEqual(messages, [{ id: 'two-images', role: 'user', text: '[图片 ×2]' }]);
+});
+
+test('oversized chat history retries the latest turn on a new connection and preserves send readiness', async () => {
+  const messages = [{ id: 'latest', role: 'assistant', text: '最近一轮' }];
+  for (const latestFits of [true, false]) {
+    const threads = [threadId];
+    const state = fixture({ threads, override(method, params) {
+      if (method !== 'thread/turns/list') return;
+      if (params.threadId === otherId) return { data: [] };
+      if (params.limit === 1 && latestFits) {
+        return { data: [{ items: [{ type: 'agentMessage', id: 'latest', text: '最近一轮' }] }] };
+      }
+      throw Object.assign(new Error('Response too large'), { code: 'CODEX_RPC_OVERSIZE' });
+    } });
+    const snapshot = await state.chat.read('/managed.sock');
+    assert.deepEqual(snapshot, {
+      status: 'ready', threadId, messages: latestFits ? messages : [],
+      message: latestFits ? '聊天中仅显示最近一轮，可在终端查看完整记录。' : '请在终端查看聊天记录。',
+    });
+    assert.equal(state.opened, 2);
+    assert.equal(state.closed, 2);
+    assert.deepEqual(await state.chat.read('/managed.sock'), snapshot);
+    assert.equal(state.opened, 3);
+    assert.equal(state.closed, 3);
+    threads[0] = otherId;
+    assert.deepEqual(await state.chat.read('/managed.sock'), { status: 'ready', threadId: otherId, messages: [] });
+    assert.deepEqual(state.calls.filter(call => call.method === 'thread/turns/list').map(call => call.params.limit), [24, 1, 1, 24]);
+  }
+  const interrupted = fixture({ override(method) {
+    if (method === 'thread/turns/list') throw Object.assign(new Error('Disconnected'), { code: 'CODEX_RPC_CLOSED' });
+  } });
+  await assert.rejects(interrupted.chat.read('/managed.sock'), { code: 'CODEX_RPC_CLOSED' });
+  assert.equal(interrupted.opened, 1);
+  assert.equal(interrupted.closed, 1);
 });
 
 test('raw, starting, ambiguous and approval states cannot dispatch a turn', async () => {

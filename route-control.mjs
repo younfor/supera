@@ -1,8 +1,21 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 const PLAN_LIFETIME_MS = 10 * 60_000;
 const MAX_PLANS = 256;
 const MAX_SESSIONS = 24;
+const MAX_ROUTE_IMAGES = 4;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_ROUTE_IMAGE_BYTES = 10 * 1024 * 1024;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function matchesImageType(type, bytes) {
+  switch (type) {
+    case 'image/png': return bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE);
+    case 'image/jpeg': return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    case 'image/webp': return bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP';
+    default: return false;
+  }
+}
 
 function routeError(status, message) {
   return Object.assign(new Error(message), { status });
@@ -12,7 +25,32 @@ function routeSummary(text, max) {
   return Array.from(text.replace(/\s+/g, ' ').trim()).slice(0, max).join('');
 }
 
-export function createRouteControl({ router, harnesses, inventory, launch, deliver, remember, readProject }) {
+function routeImages(value, count) {
+  const attachments = value === undefined && count === 0 ? [] : value;
+  if (!Array.isArray(attachments) || attachments.length !== count) {
+    throw routeError(400, '图片数量与归线消息不一致。');
+  }
+  if (!count) return { images: [], key: '' };
+  const hash = createHash('sha256');
+  let totalBytes = 0;
+  const images = attachments.map(image => {
+    const { type, data } = image ?? {};
+    if (typeof data !== 'string' || typeof type !== 'string') throw routeError(400, '图片格式无效。');
+    if (data.length > 4 * Math.ceil(MAX_IMAGE_BYTES / 3)) throw routeError(413, '单张图片不能超过 5 MB。');
+    const bytes = Buffer.from(data, 'base64');
+    if (bytes.length > MAX_IMAGE_BYTES) throw routeError(413, '单张图片不能超过 5 MB。');
+    if (bytes.toString('base64') !== data || !matchesImageType(type, bytes)) {
+      throw routeError(400, '图片格式无效，请使用 PNG、JPEG 或 WebP。');
+    }
+    totalBytes += bytes.length;
+    if (totalBytes > MAX_ROUTE_IMAGE_BYTES) throw routeError(413, '图片总大小不能超过 10 MB。');
+    hash.update(type).update('\0').update(data).update('\0');
+    return { type, data };
+  });
+  return { images, key: hash.digest('hex') };
+}
+
+export function createRouteControl({ router, harnesses, inventory, launch, deliver, prepareDraft, remember, readProject }) {
   const jobs = new Map();
   const allowedHarnesses = harnesses.filter(item => item.executable && item.id !== 'shell');
 
@@ -23,8 +61,11 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
     }
   }
 
-  async function plan({ text, currentSessionId, defaultHarness }) {
-    if (typeof text !== 'string' || !text.trim() || text.length > 60_000) {
+  async function plan({ text, currentSessionId, defaultHarness, imageCount = 0 }) {
+    if (!Number.isInteger(imageCount) || imageCount < 0 || imageCount > MAX_ROUTE_IMAGES) {
+      throw routeError(400, '每条消息最多可发送 4 张图片。');
+    }
+    if (typeof text !== 'string' || text.length > 60_000 || (!text.trim() && !imageCount)) {
       throw routeError(400, '请输入要归线的消息，最多 60,000 个字符。');
     }
     if (allowedHarnesses.length === 0) throw routeError(409, '没有可用的 Codex、Claude Code 或 Pi。');
@@ -33,23 +74,30 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
     const id = randomUUID();
     jobs.set(id, { inProgress: true });
     try {
-      const eligible = (await inventory({ currentSessionId, includeRecaps: true })).filter(session =>
+      const typed = Boolean(text.trim());
+      const eligible = (await inventory({ currentSessionId, includeRecaps: typed })).filter(session =>
         session.state !== 'finished' && allowedHarnesses.some(harness => harness.id === session.harness));
       const foreground = eligible.find(session => session.id === currentSessionId);
-      const sessions = [foreground, ...eligible.slice().reverse().filter(session => session.id !== foreground?.id)]
-        .filter(Boolean).slice(0, MAX_SESSIONS);
       const harnessIds = allowedHarnesses.map(harness => harness.id);
       const preferred = harnessIds.includes(defaultHarness) ? defaultHarness : (foreground?.harness || harnessIds[0]);
-      const project = await readProject?.(foreground?.cwd);
-      const decision = await router.decide({
-        text,
-        currentSessionId: foreground?.id,
-        defaultHarness: preferred,
-        harnesses: harnessIds,
-        sessions,
-        ...(project && { project }),
-      });
-      jobs.set(id, { text, decision, preferred, cwd: foreground?.cwd, expiresAt: Date.now() + PLAN_LIFETIME_MS });
+      let decision;
+      if (!typed && foreground) {
+        decision = { mode: 'model', action: 'continue', match: 'followup', sessionId: foreground.id,
+          reason: '图片会发到当前会话。', candidates: [] };
+      } else {
+        const sessions = [foreground, ...eligible.slice().reverse().filter(session => session.id !== foreground?.id)]
+          .filter(Boolean).slice(0, MAX_SESSIONS);
+        const project = await readProject?.(foreground?.cwd);
+        decision = await router.decide({
+          text: typed ? text : '看看这张图片',
+          currentSessionId: foreground?.id,
+          defaultHarness: preferred,
+          harnesses: harnessIds,
+          sessions,
+          ...(project && { project }),
+        });
+      }
+      jobs.set(id, { text, imageCount, decision, preferred, cwd: foreground?.cwd, expiresAt: Date.now() + PLAN_LIFETIME_MS });
       return { routeId: id, ...decision };
     } catch (error) {
       jobs.delete(id);
@@ -66,7 +114,7 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
     if (sessionId && !create && decision.candidates.some(candidate => candidate.id === sessionId)) return { sessionId };
     if (create === true && !sessionId) {
       const chosen = allowedHarnesses.some(item => item.id === harness) ? harness : job.preferred;
-      return { create: true, harness: chosen, title: routeSummary(job.text, 24) };
+      return { create: true, harness: chosen, title: routeSummary(job.text, 24) || '图片消息' };
     }
     throw routeError(400, '请选择候选会话或新建会话。');
   }
@@ -77,11 +125,14 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
     if (!job?.decision) throw routeError(404, '这条归线已过期，请用保留的原文重新归线。');
     const target = pick(job, body);
     const key = JSON.stringify(target);
+    const { images, key: imageKey } = routeImages(body.images, job.imageCount);
     if (job.result) {
       if (job.target !== key) throw routeError(409, '这条消息已有投递目标。');
+      if (job.imageKey !== imageKey) throw routeError(409, '这条消息已使用其他图片投递。请重新归线。');
       return job.result;
     }
     job.target = key;
+    job.imageKey = imageKey;
     job.inProgress = true;
     job.result = (async () => {
       const session = target.create
@@ -92,13 +143,28 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
         : (await inventory()).find(item => item.id === target.sessionId && item.state !== 'finished');
       if (!session) throw routeError(409, '目标会话已经结束，请重新归线。');
 
-      // A newly started native harness may show authorization or startup dialogs.
-      // Hold the exact draft until the user sees that terminal's prompt.
-      const result = target.create
-        ? { delivery: 'draft', message: '会话已新建。原文已保留，终端就绪后可以继续。' }
-        : await deliver(session, job.text);
+      let result;
+      if (target.create && !(images.length && session.harness === 'codex' && session.chat)) {
+        // A newly started native harness may show an authorization or startup dialog.
+        result = { delivery: 'draft', message: '会话已新建。原文已保留，终端就绪后可以继续。' };
+        if (images.length && prepareDraft) {
+          try {
+            result = { ...result, ...await prepareDraft(session, job.text, images) };
+          } catch {
+            // The new session already exists. Return its identity with the unsubmitted attachment draft.
+            result.message = '会话已新建。暂时无法准备图片，图片和原文已保留。';
+          }
+        }
+      } else if (images.length) {
+        result = target.create
+          ? await deliver(session, job.text, images, { created: true })
+          : await deliver(session, job.text, images);
+      } else {
+        result = await deliver(session, job.text);
+      }
       if (result.delivery === 'sent' && result.queued !== true) {
-        const savedSummary = [session.summary?.slice(-110), routeSummary(job.text, 130)].filter(Boolean).join(' · ');
+        const textSummary = routeSummary(job.text, 130) || (job.imageCount ? '图片消息' : '');
+        const savedSummary = [session.summary?.slice(-110), textSummary].filter(Boolean).join(' · ');
         await remember(session.id, savedSummary).catch(() => {});
       }
       const { summary, recap, ...publicSession } = session;
