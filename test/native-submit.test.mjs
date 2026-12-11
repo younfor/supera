@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { canSubmitClaude, hasEmptyClaudePrompt } from '../native-submit.mjs';
+import { deliverNative } from '../server.mjs';
 
 const terminal = {
+  address: 't2',
   state: 'live',
-  labels: { 'supera.harness': 'claude' },
+  labels: { 'supera.harness': 'claude', 'supera.owner': 'native' },
   foreground: { name: 'claude.exe' },
   status: { app: 'claude-code', state: 'idle' },
   cols: 113,
@@ -67,4 +69,58 @@ test('existing drafts, approval screens, and incomplete or mismatched frames rem
   assert.equal(hasEmptyClaudePrompt(terminal, { ...frame, complete: false }), false);
   assert.equal(hasEmptyClaudePrompt(terminal, { ...frame, how: 'history' }), false);
   assert.equal(hasEmptyClaudePrompt({ ...terminal, cols: String(terminal.cols) }, frame), false);
+});
+
+test('a busy, completed, or blocked Claude turn keeps the draft without a native request', async () => {
+  const query = () => assert.fail('unexpected native request');
+  for (const [state, message] of [
+    ['working', 'Claude 正在处理上一条消息。原文已保留。'],
+    ['done', 'Claude 尚未报告可直发的空闲状态。原文已保留。'],
+    ['blocked', '目标终端在等待确认。原文已保留。'],
+  ]) {
+    const current = { ...terminal, status: { ...terminal.status, state } };
+    assert.deepEqual(await deliverNative(current, '咋样了', query, new Set()), { delivery: 'draft', message });
+  }
+});
+
+test('native delivery identifies an unverified input frame and changes during the readiness check', async () => {
+  const frame = screen([ruler, '❯', ruler, footer]);
+  const calls = [];
+  const query = method => {
+    calls.push(method);
+    if (method === 'terminal.read') return frame;
+    return { ...terminal, turn: 7 };
+  };
+  const pending = new Set();
+  const unverified = await deliverNative(terminal, '你好', () => screen([ruler, '❯ 已有草稿', ruler, footer]), pending);
+  assert.deepEqual(unverified, { delivery: 'draft', message: '未确认 Claude 输入框为空。原文已保留。' });
+  const changed = await deliverNative(terminal, '你好', query, pending);
+  assert.deepEqual(changed, { delivery: 'draft', message: '目标终端状态已变化。原文已保留。' });
+  assert.deepEqual(calls, ['terminal.read', 'terminal.get']);
+  assert.equal(pending.size, 0);
+});
+
+test('verified native submission keeps the idle guard and distinguishes an unknown receipt', async () => {
+  const frame = screen([ruler, '❯', ruler, footer]);
+  const calls = [];
+  const query = (method, params) => {
+    if (method === 'terminal.read') return frame;
+    if (method === 'terminal.get') return terminal;
+    calls.push([method, params]);
+    if (calls.length === 1) return { started: true };
+    throw new Error('connection closed before receipt');
+  };
+  const pending = new Set();
+  const guardedSend = ['terminal.send', {
+    terminal: terminal.address, text: '  原样保留  ', if: 'idle', force: false, wait: false,
+  }];
+  assert.deepEqual(await deliverNative(terminal, '  原样保留  ', query, pending), { delivery: 'sent' });
+  assert.deepEqual(calls, [guardedSend]);
+  assert.equal(pending.size, 0);
+  await assert.rejects(deliverNative(terminal, '  原样保留  ', query, pending), {
+    status: 502,
+    message: /Claude 未确认投递结果/,
+  });
+  assert.deepEqual(calls, [guardedSend, guardedSend]);
+  assert.equal(pending.size, 0);
 });
