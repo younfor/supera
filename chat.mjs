@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { openCodex } from './codex-rpc.mjs';
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -36,7 +36,8 @@ async function identifyThread(rpc) {
   }
   if (thread.status?.type === 'active') return { thread, view: blocked('busy', 'Codex 正在处理当前消息。') };
   if (thread.status?.type !== 'idle') return { thread, view: blocked('unavailable', '当前 Codex 会话还不能接收聊天消息。') };
-  return { thread, view: { status: 'ready', messages: [] } };
+  const hasActiveSubagent = threads.some(item => item?.source?.subAgent && !item.ephemeral && item.status?.type === 'active');
+  return { thread, hasActiveSubagent, view: { status: 'ready', messages: [] } };
 }
 
 function displayMessages(turns) {
@@ -99,15 +100,15 @@ function titleClues(entries, turnId, limit = TITLE_ITEM_LIMIT) {
 }
 
 export function createChat({ open = openCodex } = {}) {
-  const sending = new Set();
+  const mutating = new Set();
   async function submit(socket, threadId, text) {
     if ((threadId !== null && !uuid.test(threadId || '')) || typeof text !== 'string' || !text.trim() || text.length > 60_000) {
       throw Object.assign(new Error('聊天内容或会话标识无效。'), { status: 400 });
     }
-    if (!socket || sending.has(socket)) {
+    if (!socket || mutating.has(socket)) {
       throw Object.assign(new Error('当前会话无法发送，请保留草稿并刷新会话状态。'), { status: 409 });
     }
-    sending.add(socket);
+    mutating.add(socket);
     let rpc;
     try {
       rpc = await open(socket);
@@ -118,10 +119,91 @@ export function createChat({ open = openCodex } = {}) {
       await rpc.request('turn/start', { threadId: thread.id, input: [{ type: 'text', text }] });
       return { accepted: true };
     } finally {
-      try { rpc?.close(); } finally { sending.delete(socket); }
+      try { rpc?.close(); } finally { mutating.delete(socket); }
+    }
+  }
+  async function archive(socket, beforeArchive) {
+    if (!socket) return false;
+    if (mutating.has(socket)) {
+      throw Object.assign(new Error('Codex 正在提交消息，请稍后再归档。'), { status: 409 });
+    }
+    mutating.add(socket);
+    let rpc;
+    try {
+      let identified;
+      try {
+        rpc = await open(socket);
+        identified = await identifyThread(rpc);
+      } catch (error) {
+        if (error.code === 'CODEX_SOCKET_UNAVAILABLE' || error.code === -32601 || error.reason === 'unmaterialized') return false;
+        throw error;
+      }
+      const { thread, hasActiveSubagent, view } = identified;
+      if (!thread && view.status === 'starting') return false;
+      if (view.status !== 'ready') {
+        throw Object.assign(new Error(view.message || '当前 Codex 会话无法归档。'), { status: 409 });
+      }
+      if (hasActiveSubagent) {
+        throw Object.assign(new Error('Codex 还有子任务在运行，请稍后再归档。'), { status: 409 });
+      }
+      if (typeof thread.path !== 'string' || !isAbsolute(thread.path)) return false;
+      let queue;
+      try {
+        queue = await rpc.request('thread/queue/list', { threadId: thread.id, limit: 1 });
+      } catch (error) {
+        if (error.code === -32601) return false;
+        throw error;
+      }
+      if (!Array.isArray(queue?.data) || queue.data.length || queue.nextCursor) {
+        throw Object.assign(new Error('Codex 还有排队消息，或无法确认队列为空。请稍后再归档。'), { status: 409 });
+      }
+      const { thread: current } = await rpc.request('thread/read', { threadId: thread.id });
+      if (current?.id !== thread.id || current.path !== thread.path || current.status?.type !== 'idle' || current.status.activeFlags?.length) {
+        throw Object.assign(new Error('Codex 会话状态已变化。请稍后再归档。'), { status: 409 });
+      }
+      if (await beforeArchive(thread.id, thread.path) === false) return false;
+      try {
+        await rpc.request('thread/archive', { threadId: thread.id });
+      } catch (error) {
+        if (error.code === -32601 || error.reason === 'unmaterialized') return false;
+        throw error;
+      }
+      return true;
+    } finally {
+      try { rpc?.close(); } finally { mutating.delete(socket); }
+    }
+  }
+  async function unarchive(socket, threadId) {
+    if (typeof threadId !== 'string' || !uuid.test(threadId)) {
+      throw Object.assign(new Error('Codex 会话标识无效。'), { status: 400 });
+    }
+    if (!socket) {
+      throw Object.assign(new Error('Codex 控制连接不可用。'), { code: 'CODEX_SOCKET_UNAVAILABLE' });
+    }
+    if (mutating.has(socket)) {
+      throw Object.assign(new Error('Codex 会话操作正在进行，请稍后再恢复。'), { status: 409 });
+    }
+    mutating.add(socket);
+    let rpc;
+    try {
+      rpc = await open(socket);
+      try {
+        const result = await rpc.request('thread/unarchive', { threadId });
+        if (result?.thread?.id !== threadId) throw new Error('Codex 未确认恢复目标会话。');
+        return;
+      } catch (error) {
+        // A previous restore can have succeeded before the caller received its response.
+        const active = await rpc.request('thread/list', { archived: false, includedThreadIds: [threadId], limit: 1 }).catch(() => null);
+        if (Array.isArray(active?.data) && active.data.some(thread => thread?.id === threadId)) return;
+        throw error;
+      }
+    } finally {
+      try { rpc?.close(); } finally { mutating.delete(socket); }
     }
   }
   return {
+    archive,
+    unarchive,
     async readTitleClues(socket, { signal } = {}) {
       const empty = { task: '', reasoning: '' };
       if (!socket || signal?.aborted) return empty;

@@ -26,6 +26,10 @@ const renameTitle = byId('rename-title');
 const renameError = byId('rename-error');
 const renameCancel = byId('rename-cancel');
 const renameSave = byId('rename-save');
+const archiveDialog = byId('archive-dialog');
+const archiveError = byId('archive-error');
+const archiveCancel = byId('archive-cancel');
+const archiveConfirm = byId('archive-confirm');
 const harnessPicker = byId('harness');
 const chooseDirectory = byId('choose-directory');
 const directoryDialog = byId('directory-dialog');
@@ -98,6 +102,8 @@ let revealedSession = '';
 let creating = false;
 let renameTarget = null;
 let savingTitle = false;
+let archiveTarget = null;
+let savingArchive = false;
 let workingDirectory = '';
 let directoryView = null;
 let directoryRequest = null;
@@ -173,37 +179,51 @@ function sessionRow(session) {
   const [state, tone] = stateLabel(session);
   const harness = toolLabel(session.harness);
   const entry = element('div', 'session-entry');
-  const button = element('button', 'session-row');
-  button.type = 'button';
-  button.title = session.title;
-  button.dataset.sessionId = session.id;
-  button.setAttribute('aria-current', String(selected?.id === session.id));
+  const row = element(session.archived ? 'div' : 'button', 'session-row');
+  row.title = session.title;
+  row.dataset.sessionId = session.id;
   const copy = element('span', 'row-copy');
   const metadata = element('span', 'row-metadata');
   if (!session.title.startsWith(harness + ' · ')) metadata.append(element('span', 'row-harness', harness));
-  metadata.append(element('span', 'row-state', state));
-  if (session.chat) metadata.append(element('span', 'row-chat-badge', '可聊天'));
+  const archiveLabel = { codex: '原生归档', workspace: 'SuperA 归档', pending: '原生归档待确认' }[session.archiveScope] || '已归档';
+  metadata.append(element('span', 'row-state', session.archived ? archiveLabel : state));
+  if (!session.archived && session.chat) metadata.append(element('span', 'row-chat-badge', '可聊天'));
   copy.append(element('span', 'row-title', session.title), metadata);
-  const status = element('span', 'status-dot');
-  status.dataset.tone = tone;
-  status.setAttribute('aria-hidden', 'true');
-  button.append(toolSymbol(session.harness), copy, status);
-  button.addEventListener('click', () => {
-    if (selected?.id !== session.id) openSession(session, button);
-    else routeInput.focus({ preventScroll: true });
-  });
-  const rename = element('button', 'session-rename');
-  rename.type = 'button';
-  rename.dataset.renameSessionId = session.id;
-  rename.title = '重命名会话';
-  rename.setAttribute('aria-label', '重命名：' + session.title);
-  rename.append(activeRename.firstElementChild.cloneNode(true));
-  rename.addEventListener('click', () => showRename(session, false));
-  entry.append(button, rename);
+  row.append(toolSymbol(session.harness), copy);
+  entry.append(row);
+  if (!session.archived) {
+    row.type = 'button';
+    row.setAttribute('aria-current', String(selected?.id === session.id));
+    const status = element('span', 'status-dot');
+    status.dataset.tone = tone;
+    status.setAttribute('aria-hidden', 'true');
+    row.append(status);
+    row.addEventListener('click', () => {
+      if (selected?.id !== session.id) openSession(session, row);
+      else routeInput.focus({ preventScroll: true });
+    });
+    const rename = element('button', 'session-rename');
+    rename.type = 'button';
+    rename.dataset.renameSessionId = session.id;
+    rename.title = '重命名会话';
+    rename.setAttribute('aria-label', '重命名：' + session.title);
+    rename.append(activeRename.firstElementChild.cloneNode(true));
+    rename.addEventListener('click', () => showRename(session, false));
+    entry.append(rename);
+  }
+  const archive = element('button', 'session-archive');
+  archive.type = 'button';
+  archive.dataset.archiveSessionId = session.id;
+  archive.title = session.archived ? '取消归档' : '归档会话';
+  archive.setAttribute('aria-label', (session.archived ? '恢复：' : '归档：') + session.title);
+  archive.append(byId(session.archived ? 'restore-icon' : 'archive-icon').content.cloneNode(true));
+  archive.addEventListener('click', () => showArchive(session));
+  entry.append(archive);
   return entry;
 }
 
 function sessionFolderKey(session) {
+  if (session?.archived) return 'archived';
   if (session?.state === 'finished') return 'finished';
   return session?.category ? 'category:' + session.category : 'uncategorized';
 }
@@ -216,10 +236,10 @@ function rememberFolderState(folder) {
 }
 
 function renderSessionFolder(key, label, items, reveal) {
-  const finished = key === 'finished';
-  const folder = element('details', finished ? 'session-folder finished-sessions' : 'session-folder');
+  const secondary = key === 'finished' || key === 'archived';
+  const folder = element('details', secondary ? 'session-folder ' + key + '-sessions' : 'session-folder');
   folder.dataset.folder = key;
-  folder.open = reveal || (folderStates.get(key) ?? !finished);
+  folder.open = reveal || (folderStates.get(key) ?? !secondary);
   const summary = element('summary', 'folder-toggle');
   summary.title = label;
   const icon = element('span', 'folder-icon');
@@ -244,7 +264,8 @@ function renderSessions(force = false) {
   const sessionFolders = new Map();
   for (const session of sessions) {
     const key = sessionFolderKey(session);
-    const folder = sessionFolders.get(key) ?? { label: key === 'finished' ? '已退出' : session.category || '未归类', items: [] };
+    const label = key === 'archived' ? '已归档' : key === 'finished' ? '已退出' : session.category || '未归类';
+    const folder = sessionFolders.get(key) ?? { label, items: [] };
     folder.items.push(session);
     sessionFolders.set(key, folder);
   }
@@ -255,19 +276,19 @@ function renderSessions(force = false) {
   const folders = [];
   const order = [...sessionFolders.keys()].filter(key => key.startsWith('category:'));
   order.sort((a, b) => a.localeCompare(b, 'zh-CN'));
-  for (const key of [...order, 'uncategorized', 'finished']) {
+  for (const key of [...order, 'uncategorized', 'finished', 'archived']) {
     const folder = sessionFolders.get(key);
     if (folder) folders.push(renderSessionFolder(key, folder.label, folder.items, reveal && activeKey === key));
   }
   const focused = document.activeElement;
-  const renameFocused = list.contains(focused) && focused.matches('[data-rename-session-id]');
-  const focusedId = list.contains(focused) ? focused.dataset.sessionId || focused.dataset.renameSessionId : null;
+  const focusedId = list.contains(focused) ? focused.dataset.sessionId || focused.dataset.renameSessionId || focused.dataset.archiveSessionId : null;
   const focusedFolder = list.contains(focused) && focused.matches('summary') ? focused.parentElement.dataset.folder : null;
   list.replaceChildren(...(folders.length ? folders : [element('p', 'rail-message', '还没有会话')]));
   if (focusedId) {
     const row = findSessionRow(focusedId);
     const folder = row?.closest('details');
-    const control = renameFocused ? row?.parentElement.querySelector('.session-rename') : row;
+    const action = focused.dataset.renameSessionId ? '.session-rename' : focused.dataset.archiveSessionId ? '.session-archive' : '';
+    const control = action ? row?.parentElement.querySelector(action) : row;
     (folder?.open ? control : folder?.querySelector('summary'))?.focus({ preventScroll: true });
   } else if (focusedFolder) {
     folders.find(folder => folder.dataset.folder === focusedFolder)?.querySelector('summary').focus({ preventScroll: true });
@@ -277,6 +298,10 @@ function renderSessions(force = false) {
 
 function findSessionRow(id) {
   return [...list.querySelectorAll('[data-session-id]')].find(row => row.dataset.sessionId === id);
+}
+
+function sessionIsArchived(session) {
+  return sessions.find(item => item.id === session.id)?.archived ?? session.archived;
 }
 
 async function refreshSessions({ interactive = false } = {}) {
@@ -296,9 +321,14 @@ async function refreshSessions({ interactive = false } = {}) {
     byId('list-error').hidden = true;
     if (selected) {
       selected = sessions.find(item => item.id === selected.id) ?? selected;
-      renderSessionHeader();
-      if (mode === 'chat' && !selected.chat) switchMode('terminal');
+      if (selected.archived) clearSessionSelection();
+      else {
+        renderSessionHeader();
+        if (mode === 'chat' && !selected.chat) switchMode('terminal');
+      }
     }
+    renderDraftActions();
+    renderRouteTarget();
     renderSessions();
   } catch (error) {
     if (requestId !== listRequest) return;
@@ -458,7 +488,17 @@ function playSwitchMotion({ origin, card }) {
   }, () => {});
 }
 
+function clearSessionSelection() {
+  ++viewRevision;
+  stopChat();
+  stopTerminal();
+  selected = null;
+  byId('active-workspace').hidden = true;
+  byId('empty').hidden = false;
+}
+
 function openSession(session, source, { animate = false } = {}) {
+  if (sessionIsArchived(session)) return;
   ++viewRevision;
   stopChat();
   stopTerminal();
@@ -587,7 +627,7 @@ function attachTerminal(session) {
       syncTerminalInput(view);
       setConnection('attached');
       fitTerminal(view);
-      if (terminalControlled && mode === 'terminal' && !dialog.open && !renameDialog.open &&
+      if (terminalControlled && mode === 'terminal' && !dialog.open && !renameDialog.open && !archiveDialog.open &&
           (document.activeElement === launchFocus || document.activeElement === terminalControl ||
             document.activeElement === document.body)) terminal.focus();
     } else if (message.type === 'status' && message.status === 'closed') {
@@ -697,14 +737,18 @@ function showRouteFeedback(text, tone = '', target = null, reason = '', preview 
   routePreview.hidden = !preview;
   routeFeedback.hidden = !text;
   routeTargetResult = target;
-  routeTarget.hidden = !target;
+  renderRouteTarget();
   routeReason.querySelector('p').textContent = reason;
   routeReason.open = false;
   routeReason.hidden = !reason;
 }
 
+function renderRouteTarget() {
+  routeTarget.hidden = !routeTargetResult || Boolean(sessionIsArchived(routeTargetResult.result.session));
+}
+
 function routeSessionTitle(session) {
-  return sessions.some(other => other.id !== session.id && other.title === session.title)
+  return sessions.some(other => !other.archived && other.id !== session.id && other.title === session.title)
     ? session.title + '（' + session.id + '）'
     : session.title;
 }
@@ -750,8 +794,9 @@ function pasteTarget() {
 
 function renderDraftActions() {
   const canFill = Boolean(pasteTarget());
+  const archived = routeDraftSession && sessionIsArchived(routeDraftSession);
   routeFill.toggleAttribute('hidden', !canFill);
-  routeTakeover.toggleAttribute('hidden', !routeDraftSession || canFill);
+  routeTakeover.toggleAttribute('hidden', !routeDraftSession || Boolean(archived) || canFill);
 }
 
 function showRouteResult(result, text, plan, target = null) {
@@ -764,6 +809,7 @@ function showRouteResult(result, text, plan, target = null) {
 }
 
 function openRouteTarget(session, options) {
+  if (sessionIsArchived(session)) return;
   const row = findSessionRow(session.id);
   const folder = row?.closest('details');
   if (folder) folder.open = true;
@@ -772,30 +818,31 @@ function openRouteTarget(session, options) {
 
 async function dispatchRoute(plan, text, revision) {
   const plannedSession = plan.action === 'continue'
-    ? sessions.find(session => session.id === plan.sessionId && session.state !== 'finished')
+    ? sessions.find(session => session.id === plan.sessionId && !session.archived && session.state !== 'finished')
     : null;
   let openedPlace = '';
   try {
-    if (plannedSession && plannedSession.id !== selected?.id && revision === viewRevision && !dialog.open) {
+    if (plannedSession && plannedSession.id !== selected?.id && revision === viewRevision && !dialog.open && !archiveDialog.open) {
       openedPlace = selected ? '已切换到 ' : '已打开 ';
       openRouteTarget(plannedSession, { animate: true });
       revision = viewRevision;
     }
     showRouteFeedback(openedPlace ? openedPlace + routeSessionTitle(plannedSession) + ' · 正在投递…' : '正在投递…');
     const result = await routeRequest('dispatch', { routeId: plan.routeId });
-    const { session, delivery } = result;
-    if (!session?.id || (plan.action === 'continue' && session.id !== plan.sessionId) ||
+    const { session: deliveredSession, delivery } = result;
+    if (!deliveredSession?.id || (plan.action === 'continue' && deliveredSession.id !== plan.sessionId) ||
         !['sent', 'draft'].includes(delivery)) throw new Error('服务未确认投递结果。');
     ++listRequest;
-    const existing = sessions.some(item => item.id === session.id);
+    const existing = sessions.find(item => item.id === deliveredSession.id);
+    const session = existing?.archived ? existing : deliveredSession;
     sessions = existing ? sessions.map(item => item.id === session.id ? session : item) : [session, ...sessions];
     if (delivery === 'sent') {
       if (routeInput.value === text) routeInput.value = '';
       clearRouteOriginal(text, session.id);
     }
     const alreadyActive = selected?.id === session.id;
-    const canNavigate = revision === viewRevision && !dialog.open;
-    const target = !alreadyActive && !canNavigate ? { plan, result, text } : null;
+    const canNavigate = !session.archived && revision === viewRevision && !dialog.open && !archiveDialog.open;
+    const target = !session.archived && !alreadyActive && !canNavigate ? { plan, result, text } : null;
     showRouteResult(result, text, plan, target);
     if (delivery === 'draft') {
       saveRouteOriginal(text, '待提交原文', session);
@@ -1109,6 +1156,75 @@ byId('rename-form').addEventListener('submit', async event => {
   }
 });
 
+function showArchive(session) {
+  if (archiveTarget) return;
+  const archived = !session.archived;
+  archiveTarget = { id: session.id, archived };
+  byId('archive-heading').textContent = archived ? '归档会话' : '取消归档';
+  byId('archive-session-title').textContent = session.title;
+  let description = '归档后可在「已归档」中恢复。';
+  if (archived && session.harness === 'codex' && session.chat) {
+    description = '会尝试同步 Codex 原生归档。请等当前任务结束后操作，以免中断。';
+  } else if (!archived) {
+    description = session.archiveScope === 'pending' ? '核对 Codex 原生归档状态并恢复会话。'
+      : session.archiveScope === 'codex' ? '恢复 Codex 的原生归档，并移回会话列表。' : '将会话移回原分组。';
+  }
+  byId('archive-description').textContent = description;
+  archiveError.textContent = '';
+  archiveError.hidden = true;
+  archiveConfirm.textContent = archived ? '归档' : '恢复会话';
+  ++viewRevision;
+  archiveDialog.showModal();
+}
+
+archiveCancel.addEventListener('click', () => archiveDialog.close());
+archiveDialog.addEventListener('cancel', event => {
+  if (savingArchive) event.preventDefault();
+});
+archiveDialog.addEventListener('close', () => {
+  const row = archiveTarget && findSessionRow(archiveTarget.id);
+  archiveTarget = null;
+  const folder = row?.closest('details');
+  const trigger = folder?.open ? row.parentElement.querySelector('.session-archive') : folder?.querySelector('summary');
+  (trigger ?? routeInput).focus({ preventScroll: true });
+});
+byId('archive-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (savingArchive || !archiveTarget) return;
+  const { id, archived } = archiveTarget;
+  savingArchive = true;
+  archiveConfirm.disabled = true;
+  archiveCancel.disabled = true;
+  archiveConfirm.textContent = archived ? '归档中…' : '恢复中…';
+  archiveError.hidden = true;
+  archiveError.textContent = '';
+  try {
+    const { session } = await request('/api/sessions/' + encodeURIComponent(id) + '/archive', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ archived }),
+    }, 45000);
+    if (session?.id !== id || session.archived !== archived) throw new Error('服务未确认归档状态。');
+    ++listRequest;
+    sessions = sessions.map(item => item.id === id ? { ...item, archived, archiveScope: session.archiveScope } : item);
+    if (archived && selected?.id === id) clearSessionSelection();
+    renderRouteTarget();
+    renderDraftActions();
+    renderSessions();
+    archiveDialog.close();
+  } catch (error) {
+    archiveError.textContent = error.message;
+    archiveError.hidden = false;
+    void refreshSessions();
+  } finally {
+    savingArchive = false;
+    archiveCancel.disabled = false;
+    archiveConfirm.disabled = false;
+    archiveConfirm.textContent = archived ? '归档' : '恢复会话';
+    if (archiveDialog.open) archiveConfirm.focus();
+  }
+});
+
 function showCreate(harness) {
   if (dialog.open) return;
   form.reset();
@@ -1221,6 +1337,7 @@ routeTarget.addEventListener('click', () => {
   if (!routeTargetResult) return;
   const { plan, result, text } = routeTargetResult;
   const session = sessions.find(item => item.id === result.session.id) ?? result.session;
+  if (sessionIsArchived(session)) return;
   showRouteResult({ ...result, session }, text, plan);
   if (selected?.id !== session.id) openRouteTarget(session);
 });
@@ -1236,6 +1353,7 @@ byId('route-copy').addEventListener('click', async () => {
 routeTakeover.addEventListener('click', () => {
   if (!routeDraftSession) return;
   const session = sessions.find(item => item.id === routeDraftSession.id) ?? routeDraftSession;
+  if (sessionIsArchived(session)) return;
   if (session.state === 'finished') {
     byId('route-copy-status').textContent = '目标会话已退出，仍可复制原文。';
     return;

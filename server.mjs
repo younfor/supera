@@ -1,15 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { access, lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
 import { HerdrClient } from './herdr.mjs';
 import { chatSocket, createChat } from './chat.mjs';
+import { readPrivateCodexSocket } from './codex-rpc.mjs';
 import { categoryLabel, createRouter } from './router.mjs';
 import { createRouteControl } from './route-control.mjs';
 import { canSubmitClaude, hasEmptyClaudePrompt } from './native-submit.mjs';
@@ -19,6 +21,9 @@ import { claudeRecap, createSessionTitles, MANUAL_TITLE } from './session-titles
 const root = fileURLToPath(new URL('.', import.meta.url));
 const loopback = '127.0.0.1';
 const ownerLabels = { 'supera.owner': 'native' };
+const archiveLabel = 'supera.archive';
+const archiveHomeLabel = 'supera.archiveCodexHome';
+const nativeArchive = /^(codex|pending):([\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i;
 const ROUTE_RECAP_TIMEOUT_MS = 650;
 const MAX_ROUTE_RECAPS = 4;
 const thisUser = process.getuid();
@@ -102,17 +107,71 @@ async function supportsCodexChat(executable) {
   }
 }
 
+function archiveState(terminal) {
+  const value = terminal.labels?.[archiveLabel];
+  if (value === 'workspace') return { scope: value };
+  const match = nativeArchive.exec(value || '');
+  return match ? { scope: match[1], threadId: match[2] } : null;
+}
+
 function sessionView(terminal) {
   const labels = terminal.labels || {};
+  const archive = archiveState(terminal);
   return {
     id: terminal.address,
     title: labels[MANUAL_TITLE] || labels['supera.title'] || terminal.name,
     harness: labels['supera.harness'],
     cwd: terminal.cwd,
     state: terminal.state === 'finished' ? 'finished' : (terminal.status?.state || 'live'),
+    archived: Boolean(archive),
     chat: terminal.state !== 'finished' && labels['supera.harness'] === 'codex' && Boolean(chatSocket('', labels)),
     ...(labels['supera.category'] ? { category: labels['supera.category'] } : {}),
+    ...(archive ? { archiveScope: archive.scope } : {}),
   };
+}
+
+function codexArchiveHome(path, threadId) {
+  if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0') || resolve(path) !== path) return '';
+  const sessions = path.match(/^(.*)\/sessions\/\d{4}\/\d{2}\/\d{2}\/rollout-[^/]+\.jsonl$/);
+  return sessions && basename(path).toLowerCase().endsWith('-' + threadId.toLowerCase() + '.jsonl') ? sessions[1] : '';
+}
+
+async function restoreFromCodexHome(executable, home, runtime, restore) {
+  if (!executable || !home || !isAbsolute(home) || home.includes('\0')) {
+    throw new RequestError(409, '原 Codex 连接不可用。请先恢复原工具环境，再取消归档。');
+  }
+  const directoryInfo = await stat(home).catch(() => null);
+  if (!directoryInfo?.isDirectory() || directoryInfo.uid !== thisUser) {
+    throw new RequestError(409, '找不到原 Codex 会话目录。归档记录已保留。');
+  }
+  const directory = await mkdtemp(join(runtime, 'archive-'));
+  let child;
+  let stopped;
+  try {
+    const socket = join(directory, 'codex.sock');
+    const env = { ...process.env, CODEX_HOME: home };
+    delete env.SUPERA_ROUTE_API_KEY;
+    child = spawn(executable, ['app-server', '--listen', 'unix://' + socket], { cwd: home, env, stdio: 'ignore', shell: false });
+    let exited = false;
+    stopped = new Promise(resolve => {
+      const onExit = () => { exited = true; resolve(); };
+      child.once('error', onExit);
+      child.once('exit', onExit);
+    });
+    const deadline = Date.now() + 5000;
+    while (!await readPrivateCodexSocket(socket)) {
+      if (exited || Date.now() >= deadline) throw new RequestError(502, '无法启动 Codex 归档恢复服务。');
+      await delay(50);
+    }
+    await restore(socket);
+  } finally {
+    if (child && stopped) {
+      child.kill('SIGTERM');
+      const timer = setTimeout(() => child.kill('SIGKILL'), 1500);
+      try { await stopped; } finally { clearTimeout(timer); }
+    }
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 function owned(terminal) {
@@ -260,7 +319,7 @@ function relayTerminal(ws, client, terminal, size) {
   void (async () => {
     await client.connect();
     const result = await client.request('terminal.get', { terminal });
-    if (!owned(result) || result.state === 'finished') throw new Error('会话不存在或已经结束。');
+    if (!owned(result) || result.state === 'finished' || archiveState(result)) throw new Error('会话不可连接。');
     const attachment = await client.attach(terminal, {
       ...size,
       onData(data) {
@@ -361,6 +420,7 @@ export async function createSuperA({
   const readProject = router.canGenerateTitle ? createProjectReader() : undefined;
   const codexChat = await supportsCodexChat(harnesses.find(choice => choice.id === 'codex').executable);
   const nativeSubmitting = new Set();
+  const archiving = new Set();
 
   const newClient = () => new HerdrClient({ executable: hc, env, cwd: localCwd });
   async function withCore(run) {
@@ -437,13 +497,72 @@ export async function createSuperA({
     });
   }
 
+  async function setSessionArchive(id, archived) {
+    if (typeof archived !== 'boolean') throw new RequestError(400, '请选择归档或恢复。');
+    if (archiving.has(id)) throw new RequestError(409, '此会话正在更新归档状态。');
+    archiving.add(id);
+    try {
+      return await withCore(async request => {
+        const target = { terminal: id };
+        let terminal = await request('terminal.get', target);
+        if (!owned(terminal)) throw new RequestError(404, '找不到会话。');
+        const current = archiveState(terminal);
+        if (Boolean(current) === archived) return sessionView(terminal);
+        const isCodex = terminal.labels?.['supera.harness'] === 'codex';
+        const socket = isCodex ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
+        let archiveHome = terminal.labels?.[archiveHomeLabel] || '';
+        async function writeArchive(value, home = '') {
+          terminal = await request('terminal.label', { ...target, labels: { [archiveLabel]: value, [archiveHomeLabel]: home } });
+        }
+        if (!archived) {
+          if (current.threadId) {
+            const restore = endpoint => chat.unarchive(endpoint, current.threadId);
+            try {
+              if (socket) await restore(socket);
+              else throw Object.assign(new Error('无原生连接。'), { code: 'CODEX_SOCKET_UNAVAILABLE' });
+            } catch (error) {
+              if (error.code !== 'CODEX_SOCKET_UNAVAILABLE') throw error;
+              const codex = harnesses.find(choice => choice.id === 'codex').executable;
+              await restoreFromCodexHome(codex, archiveHome, env.XDG_RUNTIME_DIR, restore);
+            }
+          }
+          await writeArchive('');
+        } else if (!socket || terminal.state === 'finished') {
+          await writeArchive('workspace');
+        } else {
+          let threadId;
+          try {
+            const synced = await chat.archive(socket, async (id, path) => {
+              archiveHome = codexArchiveHome(path, id);
+              if (!archiveHome) return false;
+              threadId = id;
+              // Save the exact identity first. The native request may succeed even if its reply is lost.
+              await writeArchive('pending:' + id, archiveHome);
+            });
+            if (synced) await writeArchive('codex:' + threadId, archiveHome);
+            else await writeArchive('workspace');
+          } catch (error) {
+            if (!threadId) throw error;
+            throw new RequestError(502, 'Codex 原生归档尚未确认。请在「已归档」中核对或恢复。');
+          }
+        }
+        return sessionView(terminal);
+      });
+    } catch (error) {
+      if (error.kind === 'not_found') throw new RequestError(404, '找不到会话。');
+      throw error;
+    } finally {
+      archiving.delete(id);
+    }
+  }
+
   const routing = createRouteControl({
     router,
     harnesses,
     readProject: readProject && (cwd => readProject(cwd || localCwd)),
     inventory({ currentSessionId, includeRecaps = false } = {}) {
       return withCore(async request => {
-        const terminals = await ownedTerminals(request);
+        const terminals = (await ownedTerminals(request)).filter(terminal => !archiveState(terminal) && !archiving.has(terminal.address));
         const recaps = includeRecaps && router.canGenerateTitle
           ? await readClaudeRoutingRecaps(terminals, currentSessionId, request) : null;
         return terminals.map(terminal => {
@@ -461,6 +580,7 @@ export async function createSuperA({
     async deliver(session, text) {
       const terminal = await query('terminal.get', { terminal: session.id });
       if (!owned(terminal) || terminal.state === 'finished') throw new RequestError(409, '目标会话已经结束，请重新归线。');
+      if (archiveState(terminal) || archiving.has(session.id)) throw new RequestError(409, '目标会话已归档或正在归档，请重新归线。');
       const socket = session.chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
       if (!socket) return deliverNative(terminal, text, query, nativeSubmitting);
       if (terminal.status?.state === 'blocked') {
@@ -484,7 +604,7 @@ export async function createSuperA({
   const titles = createSessionTitles({
     router,
     query,
-    owned,
+    owned: terminal => owned(terminal) && !archiveState(terminal),
     listTerminals: ownedTerminals,
     readProject,
     defaultTitle(terminal) {
@@ -546,6 +666,14 @@ export async function createSuperA({
       sendJson(response, 200, { session });
       return;
     }
+    const archiveRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/archive$/i);
+    if (request.method === 'PATCH' && archiveRoute) {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const { archived } = await readJson(request);
+      const session = await setSessionArchive(archiveRoute[1].toLowerCase(), archived);
+      sendJson(response, 200, { session });
+      return;
+    }
     if (request.method === 'POST' && pathname === '/api/directories') {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       const { path = localCwd, showHidden } = await readJson(request);
@@ -566,6 +694,7 @@ export async function createSuperA({
       }
       const terminal = await query('terminal.get', { terminal: chatRoute[1] });
       if (!owned(terminal)) throw new RequestError(404, '找不到会话。');
+      if (archiveState(terminal) || archiving.has(terminal.address)) throw new RequestError(409, '请先恢复已归档的会话。');
       const socket = sessionView(terminal).chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
       if (request.method === 'GET') {
         sendJson(response, 200, await chat.read(socket));
