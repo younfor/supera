@@ -4,8 +4,9 @@ import { chatSocket, createChat } from '../chat.mjs';
 
 const threadId = '01901234-1234-789a-8cde-123456789abc';
 const otherId = '01901234-2222-789a-8cde-123456789abc';
+const rollout = '/fixture/sessions/rollout-' + threadId + '.jsonl';
 
-function fixture({ threads = [threadId], status = { type: 'idle' }, metadata = {}, empty = false, turns, items = [], itemError } = {}) {
+function fixture({ threads = [threadId], status = { type: 'idle' }, metadata = {}, empty = false, turns, items = [], itemError, override } = {}) {
   const calls = [];
   let closed = 0;
   return {
@@ -16,6 +17,8 @@ function fixture({ threads = [threadId], status = { type: 'idle' }, metadata = {
         return {
           async request(method, params) {
             calls.push({ method, params });
+            const response = override?.(method, params);
+            if (response !== undefined) return response;
             if (method === 'thread/loaded/list') return { data: threads };
             if (method === 'thread/read') return { thread: { id: params.threadId, status, source: 'cli', ...metadata[params.threadId] } };
             if (method === 'thread/turns/list' && empty) throw Object.assign(new Error('Not yet stored'), { reason: 'unmaterialized' });
@@ -79,6 +82,105 @@ test('raw, starting, ambiguous and approval states cannot dispatch a turn', asyn
   }
   assert.equal(chatSocket('/owned', { 'supera.chat': '../../elsewhere' }), null);
   assert.equal(chatSocket('/owned', { 'supera.chat': 'a'.repeat(20) }), '/owned/codex-' + 'a'.repeat(20) + '.sock');
+});
+
+test('archive binds the one persisted user thread before sending its native archive request', async () => {
+  let bound;
+  const state = fixture({ threads: [threadId, otherId], metadata: {
+    [threadId]: { path: rollout, threadSource: 'user' },
+    [otherId]: { threadSource: 'thread_title', ephemeral: true },
+  }, override(method) {
+    if (method === 'thread/queue/list') return { data: [] };
+    if (method === 'thread/archive') {
+      assert.deepEqual(bound, [threadId, rollout]);
+      return {};
+    }
+  } });
+  assert.equal(await state.chat.archive('/managed.sock', (id, path) => { bound = [id, path]; }), true);
+  assert.deepEqual(state.calls.slice(-3), [
+    { method: 'thread/queue/list', params: { threadId, limit: 1 } },
+    { method: 'thread/read', params: { threadId } },
+    { method: 'thread/archive', params: { threadId } },
+  ]);
+  assert.equal(state.closed, 1);
+});
+
+test('busy, ambiguous, and queued Codex threads are not archived', async () => {
+  const metadata = { [threadId]: { path: rollout } };
+  const candidates = [
+    fixture({ metadata, status: { type: 'active' } }),
+    fixture({ metadata, status: { type: 'active', activeFlags: ['waitingOnApproval'] } }),
+    fixture({ metadata, threads: [threadId, otherId] }),
+    fixture({ threads: [threadId, otherId], metadata: {
+      ...metadata, [otherId]: { source: { subAgent: 'review' }, status: { type: 'active' } },
+    } }),
+    fixture({ metadata, override: method => method === 'thread/queue/list' ? { data: [{ id: 'queued' }] } : undefined }),
+  ];
+  for (const state of candidates) {
+    await assert.rejects(state.chat.archive('/managed.sock', () => assert.fail('unexpected native binding')), { status: 409 });
+    assert.equal(state.calls.some(call => call.method === 'thread/archive'), false);
+    assert.equal(state.closed, 1);
+  }
+});
+
+test('archive distinguishes unavailable support from an uncertain native outcome', async () => {
+  const missing = fixture({ metadata: { [threadId]: { path: null } } });
+  assert.equal(await missing.chat.archive('/managed.sock', () => assert.fail('unexpected native binding')), false);
+  const metadata = { [threadId]: { path: rollout } };
+  const vetoed = fixture({ metadata, override: method => method === 'thread/queue/list' ? { data: [] } : undefined });
+  assert.equal(await vetoed.chat.archive('/managed.sock', async () => false), false);
+  assert.equal(vetoed.calls.some(call => call.method === 'thread/archive'), false);
+  for (const [code, expected] of [[-32601, false], ['CODEX_RPC_TIMEOUT', 'error']]) {
+    let bound;
+    const state = fixture({ metadata, override(method) {
+      if (method === 'thread/queue/list') return { data: [] };
+      if (method === 'thread/archive') throw Object.assign(new Error('Native archive unavailable'), { code });
+    } });
+    const archive = state.chat.archive('/managed.sock', id => { bound = id; });
+    if (expected === 'error') await assert.rejects(archive, { code });
+    else assert.equal(await archive, expected);
+    assert.equal(bound, threadId);
+    assert.equal(state.closed, 1);
+  }
+});
+
+test('native archive and submission share a connection lock', async () => {
+  const state = fixture({ metadata: { [threadId]: { path: rollout } }, override(method) {
+    if (method === 'thread/queue/list') return { data: [] };
+    if (method === 'thread/archive') return {};
+  } });
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const archive = state.chat.archive('/managed.sock', async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  await entered.promise;
+  await assert.rejects(state.chat.send('/managed.sock', threadId, 'blocked during archive'), { status: 409 });
+  await assert.rejects(state.chat.archive('/managed.sock', () => assert.fail('unexpected native binding')), { status: 409 });
+  release.resolve();
+  assert.equal(await archive, true);
+  assert.equal(state.calls.some(call => call.method === 'turn/start'), false);
+});
+
+test('native restore uses an exact ID and verifies an already-applied restore after an error', async () => {
+  for (const variant of ['restored', 'already active', 'unrelated active']) {
+    const state = fixture({ override(method) {
+      if (method === 'thread/unarchive') {
+        if (variant === 'restored') return { thread: { id: threadId } };
+        throw new Error('Could not restore');
+      }
+      if (method === 'thread/list') return { data: [{ id: variant === 'already active' ? threadId : otherId }] };
+    } });
+    if (variant === 'unrelated active') await assert.rejects(state.chat.unarchive('/managed.sock', threadId), /Could not restore/);
+    else await state.chat.unarchive('/managed.sock', threadId);
+    assert.deepEqual(state.calls[0], { method: 'thread/unarchive', params: { threadId } });
+    if (variant !== 'restored') assert.deepEqual(state.calls[1], {
+      method: 'thread/list', params: { archived: false, includedThreadIds: [threadId], limit: 1 },
+    });
+    assert.equal(state.closed, 1);
+  }
+  await assert.rejects(fixture().chat.unarchive(null, threadId), { code: 'CODEX_SOCKET_UNAVAILABLE' });
 });
 
 test('title clues read the user task and only the published reasoning summary', async () => {
