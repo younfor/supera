@@ -73,7 +73,7 @@ function digest(context) {
   return createHash('sha256').update(context).digest('hex');
 }
 
-export function createSessionTitles({ router, query, defaultTitle, owned, readReasoning }) {
+export function createSessionTitles({ router, query, defaultTitle, owned, readTitleClues }) {
   const tried = new Map();
   let pending;
   let stopped = false;
@@ -98,15 +98,21 @@ export function createSessionTitles({ router, query, defaultTitle, owned, readRe
     const recap = canReadRecap(terminal)
       ? claudeRecap(await query('terminal.read', { terminal: terminal.address, lines: 0 }, 2000).catch(() => null))
       : '';
-    const primary = recap || sessionContext(terminal, defaultTitle(terminal));
-    let reasoning = '';
-    if (readReasoning && !signal.aborted) {
+    let clues;
+    if (readTitleClues && !signal.aborted) {
       try {
-        reasoning = compactHint(await readReasoning(terminal, { signal }), MAX_REASONING);
+        clues = await readTitleClues(terminal, { signal });
       } catch {
-        // A harness may not expose a summary for this turn.
+        // The native interface may be unavailable, so use terminal metadata.
       }
     }
+    const task = compactHint(clues?.task, 160);
+    const previousTask = compactHint(clues?.previousTask, 100);
+    const userContext = task && !ACKNOWLEDGEMENT.test(task)
+      ? (previousTask ? `最近请求：${task}\n上一条请求：${previousTask}` : task)
+      : '';
+    const primary = recap || userContext || sessionContext(terminal, defaultTitle(terminal));
+    const reasoning = compactHint(clues?.reasoning, MAX_REASONING);
     if (!reasoning) return primary;
     if (!primary) return reasoning;
     const separator = '\n思考摘要：';

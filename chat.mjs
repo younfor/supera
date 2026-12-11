@@ -4,7 +4,8 @@ import { openCodex } from './codex-rpc.mjs';
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const TITLE_TURN_LIMIT = 3;
 const TITLE_ITEM_LIMIT = 24;
-const TITLE_HINT_LIMIT = 160;
+const TITLE_CLUE_LIMIT = 160;
+const TITLE_SMALL_TALK = /^(?:好(?:的|吧|啊)?|可以|嗯+|行|继续|收到|谢谢|你好(?:呀|啊)?|您好|嗨|在吗|打个招呼|ok(?:ay)?|yes|thanks|thank you|continue|hi|hello)[\s。！!？?.,，~～]*$/iu;
 
 export function chatSocket(runtime, labels) {
   const token = labels?.['supera.chat'];
@@ -72,17 +73,29 @@ async function history(rpc, thread) {
   }
 }
 
-function titleHint(entries, turnId) {
-  if (!Array.isArray(entries)) return '';
-  for (const entry of entries.slice(0, TITLE_ITEM_LIMIT)) {
+function titleText(parts) {
+  const text = parts.slice(0, 4).filter(part => typeof part === 'string')
+    .map(part => part.slice(0, TITLE_CLUE_LIMIT * 2)).join(' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().toWellFormed();
+  return Array.from(text).slice(0, TITLE_CLUE_LIMIT).join('');
+}
+
+function titleClues(entries, turnId, limit = TITLE_ITEM_LIMIT) {
+  let task = '';
+  let reasoning = '';
+  for (const entry of (Array.isArray(entries) ? entries.slice(0, limit) : [])) {
     const item = entry?.item;
-    if (entry?.turnId !== turnId || item?.type !== 'reasoning' || !Array.isArray(item.summary)) continue;
-    const text = item.summary.slice(0, 4).filter(part => typeof part === 'string')
-      .map(part => part.slice(0, TITLE_HINT_LIMIT * 2)).join(' ')
-      .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim();
-    if (text) return Array.from(text).slice(0, TITLE_HINT_LIMIT).join('');
+    if (entry?.turnId !== turnId) continue;
+    if (!task && item?.type === 'userMessage' && Array.isArray(item.content)) {
+      const text = titleText(item.content.filter(part => part?.type === 'text').map(part => part.text));
+      if (!TITLE_SMALL_TALK.test(text)) task = text;
+    }
+    if (!reasoning && item?.type === 'reasoning' && Array.isArray(item.summary)) {
+      reasoning = titleText(item.summary);
+    }
+    if (task && reasoning) break;
   }
-  return '';
+  return { task, reasoning };
 }
 
 export function createChat({ open = openCodex } = {}) {
@@ -109,8 +122,9 @@ export function createChat({ open = openCodex } = {}) {
     }
   }
   return {
-    async readTitleHint(socket, { signal } = {}) {
-      if (!socket || signal?.aborted) return '';
+    async readTitleClues(socket, { signal } = {}) {
+      const empty = { task: '', reasoning: '' };
+      if (!socket || signal?.aborted) return empty;
       let rpc;
       const close = () => {
         rpc?.close();
@@ -118,24 +132,43 @@ export function createChat({ open = openCodex } = {}) {
       };
       try {
         rpc = await open(socket);
-        if (signal?.aborted) return '';
+        if (signal?.aborted) return empty;
         signal?.addEventListener('abort', close, { once: true });
         const { thread, view } = await identifyThread(rpc);
-        if (view.status !== 'ready' || signal?.aborted) return '';
+        if (view.status !== 'ready' || signal?.aborted) return empty;
         const turns = await rpc.request('thread/turns/list', {
           threadId: thread.id, limit: TITLE_TURN_LIMIT, itemsView: 'notLoaded', sortDirection: 'desc',
         });
-        if (!Array.isArray(turns?.data) || signal?.aborted) return '';
-        const turn = turns.data.slice(0, TITLE_TURN_LIMIT).find(item => item?.status === 'completed' &&
-          typeof item.id === 'string' && item.id);
-        if (!turn) return '';
-        const page = await rpc.request('thread/items/list', {
-          threadId: thread.id, turnId: turn.id, limit: TITLE_ITEM_LIMIT, sortDirection: 'desc',
-          deferOutput: { commandExecution: true, mcpToolCall: true },
-        });
-        return signal?.aborted ? '' : titleHint(page?.data, turn.id);
+        if (!Array.isArray(turns?.data) || signal?.aborted) return empty;
+        let latestTask;
+        let latestReasoning = '';
+        for (const turn of turns.data.slice(0, TITLE_TURN_LIMIT)) {
+          if (turn?.status !== 'completed' || typeof turn.id !== 'string' || !turn.id) continue;
+          const params = {
+            threadId: thread.id, turnId: turn.id, limit: TITLE_ITEM_LIMIT, sortDirection: 'desc',
+            deferOutput: { commandExecution: true, mcpToolCall: true },
+          };
+          const page = await rpc.request('thread/items/list', params);
+          if (signal?.aborted) return empty;
+          const clues = titleClues(page?.data, turn.id);
+          if (!clues.task && page?.nextCursor) {
+            // Tool-heavy turns can push the request out of the latest-items page.
+            const limit = 4;
+            const start = await rpc.request('thread/items/list', { ...params, limit, sortDirection: 'asc' });
+            if (signal?.aborted) return empty;
+            const firstClues = titleClues(start?.data, turn.id, limit);
+            clues.task = firstClues.task;
+            clues.reasoning ||= firstClues.reasoning;
+          }
+          if (clues.task) {
+            if (!latestTask) latestTask = clues;
+            else if (latestTask.task !== clues.task) return { ...latestTask, previousTask: clues.task };
+          }
+          latestReasoning ||= clues.reasoning;
+        }
+        return latestTask || { task: '', reasoning: latestReasoning };
       } catch {
-        return '';
+        return empty;
       } finally {
         signal?.removeEventListener('abort', close);
         close();
