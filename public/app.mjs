@@ -227,7 +227,8 @@ async function refreshSessions({ interactive = false } = {}) {
   ++pendingReads;
   if (interactive) byId('refresh').disabled = true;
   try {
-    const data = await request('/api/sessions');
+    const active = selected ? '?active=' + encodeURIComponent(selected.id) : '';
+    const data = await request('/api/sessions' + active);
     if (requestId !== listRequest) return;
     sessions = data.sessions;
     const changed = JSON.stringify([...tools.values()]) !== JSON.stringify(data.harnesses) || defaultCwd !== data.defaultCwd;
