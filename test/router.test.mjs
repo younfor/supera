@@ -87,6 +87,19 @@ test('creates an independent task with a model title, category and eligible harn
   });
 });
 
+test('an unrelated standalone question can open a session without an explicit request to create one', async () => {
+  const router = createRouter({
+    environment: localEnvironment,
+    fetchImpl: async (_, options) => {
+      const { messages } = JSON.parse(options.body);
+      assert.match(messages[0].content, /独立且能直接回答的新问题/);
+      assert.equal(JSON.parse(messages[1].content).text, '为什么月亮会有盈亏？');
+      return completion({ action: 'create', title: '月亮盈亏的成因', category: '科普' });
+    },
+  });
+  assert.equal((await router.decide({ ...context, text: '为什么月亮会有盈亏？' })).action, 'create');
+});
+
 test('route-created sessions reuse a valid folder spelling and omit reserved folder labels', async () => {
   let category = 'ｓｕｐｅｒａ 开发';
   const router = createRouter({ environment: localEnvironment, fetchImpl: async () =>

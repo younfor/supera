@@ -20,7 +20,7 @@ npm start
 
 ## 智能归线
 
-进入页面后，在底部「智能归线」输入。路由模型根据当前会话、候选标题和简短任务摘要决定续聊、切换到其他会话或新建。多个会话都可能匹配时，输入框旁会显示候选。「好吧」这类承接语会优先考虑当前会话。
+在底部的全局输入框提问。路由模型根据当前会话、候选标题和简短任务摘要决定续聊、切换到其他会话或新建。与已有会话无关的独立问题会新建会话并自动切过去。多个会话都可能匹配时，输入框旁会显示候选。「好吧」这类承接语会优先考虑当前会话。
 
 路由连接 OpenAI 兼容的 Chat Completions 接口。例如，本机运行 Qwen4 时可以这样启动。
 
@@ -38,9 +38,9 @@ npm start
 
 ## 聊天与原生终端
 
-用支持 App Server Unix socket 的 Codex 新建会话。终端栏的「聊天 / 终端」可原地切换，两个视图共享同一个 PTY 和 Codex 线程。聊天读取会话消息，并以 `turn/start` 发送用户原文。SuperA 使用 harness 原生接口，不安装 hooks 或修改 harness 提示词。[Codex App Server](https://learn.chatgpt.com/docs/app-server#connect-the-cli-terminal-ui)
+用支持 App Server Unix socket 的 Codex 新建会话。终端栏的「聊天 / 终端」可原地切换，两个视图共享同一个 PTY 和 Codex 线程。聊天展示会话消息，全局输入框会将归线后的原文通过 `turn/start` 发送到可用的 Codex 会话。SuperA 使用 harness 原生接口，不安装 hooks 或修改 harness 提示词。[Codex App Server](https://learn.chatgpt.com/docs/app-server#connect-the-cli-terminal-ui)
 
-启动确认、审批和原生斜杠命令在终端里处理。切到「聊天」或「终端」后，输入只交给当前会话。切回「智能归线」可让模型选择目标。
+底部输入框在两个视图都可用，始终按话题归线。启动确认、审批和原生斜杠命令通过「接管终端」交给当前 harness。
 
 ## 引擎行为
 
