@@ -368,8 +368,7 @@ code, kbd { font-family: var(--mono); }
 .connection[data-state="connecting"]::before { background: var(--warn); }
 .connection[data-state="error"] { color: var(--danger); }
 .connection[data-state="error"]::before { background: var(--danger); }
-#reconnect, #terminal-control { padding: 5px 8px; font-size: 12px; }
-#terminal-control[aria-pressed="true"] { border-color: #50665e; background: var(--lime-dim); color: var(--lime); }
+#reconnect { padding: 5px 8px; font-size: 12px; }
 .terminal-panel, .chat-panel {
   display: grid;
   min-width: 0;
@@ -390,7 +389,6 @@ code, kbd { font-family: var(--mono); }
 }
 .terminal-surface { width: 100%; height: 100%; }
 .terminal-surface .xterm { height: 100%; }
-.terminal-surface .xterm-helper-textarea:disabled { pointer-events: none; }
 .terminal-surface .xterm-viewport { background: var(--terminal); scrollbar-width: thin; }
 .session-flight, .session-wave { pointer-events: none; }
 .session-flight {
