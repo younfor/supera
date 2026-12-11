@@ -54,11 +54,11 @@ const routeTarget = byId('route-target');
 const routeReason = byId('route-reason');
 const routeHandoff = byId('route-handoff');
 const routeOriginal = byId('route-original');
-const routeTakeover = byId('route-takeover');
+const routeOpenTerminal = byId('route-takeover');
 const routeFill = byId('route-fill');
+const terminalKeys = byId('terminal-keys');
 const terminalPasteHint = byId('terminal-paste-hint');
 const terminalTab = byId('terminal-tab');
-const terminalControl = byId('terminal-control');
 const chatTab = byId('chat-tab');
 const chatNotice = byId('chat-unavailable');
 const chatPanel = byId('chat-panel');
@@ -90,8 +90,6 @@ let sessions = [];
 let selected = null;
 let attachment = null;
 let mode = 'terminal';
-let terminalControlled = false;
-let previewPointerStart = null;
 let viewRevision = 0;
 let routeBusy = false;
 let routeComposing = false;
@@ -368,7 +366,7 @@ function renderSessionHeader() {
   } else {
     chatTab.setAttribute('aria-describedby', chatNotice.id);
   }
-  renderTerminalControl();
+  renderTerminalInput();
   renderDraftActions();
 }
 
@@ -381,9 +379,7 @@ function setConnection(state, error = '') {
   const panel = byId('connection-error');
   panel.hidden = !error;
   panel.textContent = error;
-  if (state !== 'attached') terminalPasteHint.hidden = true;
-  if (state === 'closed' || state === 'error') terminalControlled = false;
-  renderTerminalControl();
+  renderTerminalInput();
   renderDraftActions();
 }
 
@@ -391,10 +387,13 @@ function control(view, message) {
   if (attachment === view && view.ws.readyState === WebSocket.OPEN) view.ws.send(JSON.stringify(message));
 }
 
+function canUseTerminal(view) {
+  return Boolean(view?.attached && !view.error && attachment === view && mode === 'terminal' &&
+    selected?.id === view.sessionId && selected.state !== 'finished' && view.ws.readyState === WebSocket.OPEN);
+}
+
 function input(view, data, binary = false) {
-  if ((!terminalControlled && !isPreviewWheel(view.wheelEvent, data, binary)) || mode !== 'terminal' ||
-      attachment !== view || !view.attached ||
-      selected?.state === 'finished' || view.ws.readyState !== WebSocket.OPEN) return;
+  if (!canUseTerminal(view)) return;
   const bytes = binary ? Uint8Array.from(data, character => character.charCodeAt(0)) : encoder.encode(data);
   // Keep each websocket message small while preserving the input byte stream.
   for (let start = 0; start < bytes.length; start += 16 * 1024) {
@@ -402,20 +401,9 @@ function input(view, data, binary = false) {
   }
 }
 
-function isPreviewWheel(event, data, binary) {
-  if (!event || event.eventPhase === 0) return false;
-  const button = binary
-    ? (data.length === 6 && data.startsWith('\x1b[M') ? data.charCodeAt(3) - 32 : -1)
-    : Number(/^\x1b\[<(\d{1,2});\d+;\d+M$/.exec(data)?.[1]);
-  const direction = event.deltaY < 0 ? 64 : 65;
-  const modifierBits = 4 | 8 | 16;
-  return Number.isInteger(button) && (button & ~modifierBits) === direction;
-}
-
 function stopTerminal() {
   cancelSwitchMotion();
   terminalPasteHint.hidden = true;
-  terminalControlled = false;
   const old = attachment;
   attachment = null;
   if (!old) return;
@@ -527,15 +515,18 @@ function openSession(session, source, { animate = false } = {}) {
   routeInput.focus({ preventScroll: true });
 }
 
-function syncTerminalInput(view) {
-  const enabled = terminalControlled && mode === 'terminal' && view.attached && selected?.state !== 'finished';
-  view.terminal.options.disableStdin = !enabled;
-  const field = view.terminal.textarea;
+function renderTerminalInput() {
+  const view = attachment;
+  const enabled = canUseTerminal(view);
+  if (view) view.terminal.options.disableStdin = !enabled;
+  const field = view?.terminal.textarea;
   if (field) {
     field.disabled = !enabled;
     field.tabIndex = enabled ? 0 : -1;
     if (!enabled) field.blur();
   }
+  terminalKeys.hidden = !enabled;
+  if (!enabled) terminalPasteHint.hidden = true;
 }
 
 function attachTerminal(session) {
@@ -574,33 +565,19 @@ function attachTerminal(session) {
   url.search = new URLSearchParams({ sessionId: session.id, cols, rows }).toString();
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
-  const view = { sessionId: session.id, terminal, fit, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null, wheelEvent: null };
-  const launchFocus = document.activeElement;
+  const view = { sessionId: session.id, terminal, fit, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
   attachment = view;
-  syncTerminalInput(view);
+  renderTerminalInput();
 
-  terminal.attachCustomWheelEventHandler(event => {
-    const tracking = terminal.modes.mouseTrackingMode;
-    if (!terminalControlled && mode === 'terminal' && attachment === view && view.attached &&
-        event.isTrusted && event.deltaY && !event.ctrlKey && !event.metaKey && tracking !== 'none' && tracking !== 'x10') {
-      // xterm encodes native mouse reports synchronously, using the application's tracking protocol.
-      view.wheelEvent = event;
-      terminal.options.disableStdin = false;
-      queueMicrotask(() => {
-        if (view.wheelEvent !== event) return;
-        view.wheelEvent = null;
-        if (attachment === view && !terminalControlled) terminal.options.disableStdin = true;
-      });
-    }
-    return true;
-  });
   terminal.onData(data => {
     input(view, data);
     if (data === '\r' || data === '\n' || data === '\x03') terminalPasteHint.hidden = true;
   });
   terminal.onBinary(data => input(view, data, true));
   terminal.textarea?.addEventListener('focus', () => {
-    if (terminalControlled && mode === 'terminal' && view.attached) control(view, { type: 'focus' });
+    if (!canUseTerminal(view)) return;
+    ++viewRevision;
+    control(view, { type: 'focus' });
   });
 
   view.resize = new ResizeObserver(() => {
@@ -628,19 +605,14 @@ function attachTerminal(session) {
     if (message.type === 'error') {
       view.error = message.error || '终端连接失败';
       view.attached = false;
-      syncTerminalInput(view);
       setConnection('error', view.error);
     } else if (message.type === 'status' && message.status === 'attached') {
       view.attached = true;
-      syncTerminalInput(view);
       setConnection('attached');
       fitTerminal(view);
-      if (terminalControlled && mode === 'terminal' && !dialog.open && !renameDialog.open && !archiveDialog.open && !settingsDialog.open &&
-          (document.activeElement === launchFocus || document.activeElement === terminalControl ||
-            document.activeElement === document.body)) terminal.focus();
+      if (document.activeElement === surface && canUseTerminal(view)) terminal.focus();
     } else if (message.type === 'status' && message.status === 'closed') {
       view.attached = false;
-      syncTerminalInput(view);
       setConnection('closed');
     }
   });
@@ -652,26 +624,9 @@ function attachTerminal(session) {
   ws.addEventListener('close', () => {
     if (attachment !== view) return;
     view.attached = false;
-    syncTerminalInput(view);
     if (!view.error) setConnection('closed');
     void refreshSessions();
   });
-}
-
-function renderTerminalControl() {
-  const takingOver = mode === 'terminal' && terminalControlled && selected?.state !== 'finished';
-  const preview = selected && mode === 'terminal' && !takingOver;
-  if (attachment) syncTerminalInput(attachment);
-  surface.tabIndex = preview ? 0 : -1;
-  if (preview) surface.setAttribute('aria-describedby', 'terminal-readonly');
-  else surface.removeAttribute('aria-describedby');
-  terminalControl.disabled = mode !== 'terminal' || selected?.state === 'finished' ||
-    (!takingOver && (!attachment?.attached || Boolean(attachment.error) || attachment.ws.readyState !== WebSocket.OPEN));
-  terminalControl.textContent = takingOver ? '退出接管' : '接管终端';
-  terminalControl.setAttribute('aria-pressed', String(takingOver));
-  byId('terminal-readonly').hidden = takingOver;
-  byId('terminal-keys').hidden = !takingOver;
-  if (!takingOver) terminalPasteHint.hidden = true;
 }
 
 function renderMode() {
@@ -682,7 +637,7 @@ function renderMode() {
   byId('terminal-actions').hidden = chatting;
   chatPanel.inert = !chatting;
   chatPanel.hidden = !chatting;
-  renderTerminalControl();
+  renderTerminalInput();
   renderDraftActions();
   for (const [name, tab] of modes) {
     tab.setAttribute('aria-selected', String(mode === name));
@@ -701,7 +656,6 @@ function switchMode(next, moveFocus = true) {
   }
   ++viewRevision;
   mode = next;
-  terminalControlled = false;
   cancelSwitchMotion();
   renderMode();
   if (mode === 'chat') {
@@ -712,24 +666,6 @@ function switchMode(next, moveFocus = true) {
     else attachTerminal(selected);
   }
   if (moveFocus) routeInput.focus({ preventScroll: true });
-}
-
-function setTerminalControl(enabled) {
-  if (!selected || selected.state === 'finished') return;
-  if (enabled) {
-    switchMode('terminal', false);
-    if (attachment && (attachment.error || attachment.ws.readyState >= WebSocket.CLOSING)) {
-      stopTerminal();
-      attachTerminal(selected);
-    }
-    if (!attachment) return;
-  }
-  if (terminalControlled !== enabled) ++viewRevision;
-  terminalControlled = enabled;
-  renderTerminalControl();
-  renderDraftActions();
-  if (!enabled) routeInput.focus({ preventScroll: true });
-  else if (attachment.attached) attachment.terminal.focus();
 }
 
 function renderRouter(router) {
@@ -794,7 +730,7 @@ function pasteTarget() {
   const view = attachment;
   if (!routeDraftSession || selected?.id !== routeDraftSession.id || view?.sessionId !== selected.id) return null;
   if (!['idle', 'ready', 'done'].includes(selected.state)) return null;
-  if (!view.attached || view.ws.readyState !== WebSocket.OPEN || !view.terminal.modes.bracketedPasteMode) return null;
+  if (!view.attached || view.error || view.ws.readyState !== WebSocket.OPEN || !view.terminal.modes.bracketedPasteMode) return null;
   // Control sequences can end a bracketed paste early. Keep these drafts available for manual handling.
   if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(routeOriginal.textContent)) return null;
   return view;
@@ -804,7 +740,7 @@ function renderDraftActions() {
   const canFill = Boolean(pasteTarget());
   const archived = routeDraftSession && sessionIsArchived(routeDraftSession);
   routeFill.toggleAttribute('hidden', !canFill);
-  routeTakeover.toggleAttribute('hidden', !routeDraftSession || Boolean(archived) || canFill);
+  routeOpenTerminal.toggleAttribute('hidden', !routeDraftSession || Boolean(archived) || canFill);
 }
 
 function showRouteResult(result, text, plan, target = null) {
@@ -1286,30 +1222,6 @@ dialog.addEventListener('cancel', event => {
   if (creating) event.preventDefault();
 });
 for (const [name, tab] of modes) tab.addEventListener('click', () => switchMode(name));
-terminalControl.addEventListener('click', () => setTerminalControl(!terminalControlled));
-surface.addEventListener('pointerdown', event => {
-  previewPointerStart = surface.tabIndex === 0 && event.isPrimary && event.button === 0
-    ? { x: event.clientX, y: event.clientY }
-    : null;
-});
-surface.addEventListener('click', event => {
-  const start = previewPointerStart;
-  previewPointerStart = null;
-  if (surface.tabIndex !== 0 || event.defaultPrevented || event.button !== 0 || event.detail > 1 ||
-      event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
-      event.target.closest('.xterm-viewport, .scrollbar, a, button') ||
-      attachment?.terminal.hasSelection()) return;
-  if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return;
-  const selection = document.getSelection();
-  if (selection && !selection.isCollapsed && surface.contains(selection.anchorNode)) return;
-  routeInput.focus({ preventScroll: true });
-});
-surface.addEventListener('keydown', event => {
-  if (surface.tabIndex !== 0 || event.target !== surface || event.key !== 'Enter' || event.repeat ||
-      event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-  event.preventDefault();
-  routeInput.focus({ preventScroll: true });
-});
 byId('mode-tabs').addEventListener('keydown', event => {
   if (!selected || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
   const order = [...modes.keys()];
@@ -1358,7 +1270,7 @@ byId('route-copy').addEventListener('click', async () => {
     if (routeOriginal.textContent === text) byId('route-copy-status').textContent = '无法自动复制，可选中下方原文复制。';
   }
 });
-routeTakeover.addEventListener('click', () => {
+routeOpenTerminal.addEventListener('click', () => {
   if (!routeDraftSession) return;
   const session = sessions.find(item => item.id === routeDraftSession.id) ?? routeDraftSession;
   if (sessionIsArchived(session)) return;
@@ -1366,15 +1278,22 @@ routeTakeover.addEventListener('click', () => {
     byId('route-copy-status').textContent = '目标会话已退出，仍可复制原文。';
     return;
   }
-  if (selected?.id !== session.id) openSession(session);
-  setTerminalControl(true);
+  if (selected?.id !== session.id) openRouteTarget(session);
+  switchMode('terminal', false);
+  if (!attachment || attachment.error || attachment.ws.readyState >= WebSocket.CLOSING) {
+    stopTerminal();
+    attachTerminal(session);
+  }
+  if (canUseTerminal(attachment)) attachment.terminal.focus();
+  else if (attachment) surface.focus({ preventScroll: true });
 });
 routeFill.addEventListener('click', () => {
   const view = pasteTarget();
   if (!view) return;
-  setTerminalControl(true);
-  if (!terminalControlled || pasteTarget() !== view) return;
+  switchMode('terminal', false);
+  if (!canUseTerminal(view) || pasteTarget() !== view) return;
   const text = routeOriginal.textContent;
+  view.terminal.focus();
   view.terminal.paste(text);
   if (routeInput.value === text) routeInput.value = '';
   terminalPasteHint.hidden = false;

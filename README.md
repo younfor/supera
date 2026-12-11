@@ -42,12 +42,12 @@ npm start
 
 用支持 App Server Unix socket 的 Codex 新建会话。终端栏的「聊天 / 终端」可原地切换，两个视图共享同一个 PTY 和 Codex 线程。聊天展示会话消息，全局输入框会将归线后的原文通过 `turn/start` 发送到可用的 Codex 会话。SuperA 使用 harness 原生接口，不安装 hooks 或修改 harness 提示词。[Codex App Server](https://learn.chatgpt.com/docs/app-server#connect-the-cli-terminal-ui)
 
-底部输入框在两个视图都可用，始终按话题归线。点终端预览也会聚焦同一个输入框，输入问题后可按回车归线。终端预览可直接滚动。启动确认、审批和原生斜杠命令通过「接管终端」交给当前 harness。
+底部输入框在两个视图都可用，按回车会智能归线。切换会话后会聚焦这个全局输入框。终端附着后，点击终端可直接输入、粘贴和操作审批，滚轮也可直接使用。
 
 ## 引擎行为
 
 - 启动传入原生 harness 的可执行文件路径。按键字节通过 [herdr-core 附着流](https://github.com/herdrdev/herdr-core/blob/v0.1.23/schema/README.md#attach-streams) 直达终端。
-- 页面仅监听回环地址。新建会话与 WebSocket 接管要求来自同一个本地页面。
+- 页面仅监听回环地址。新建会话与 WebSocket 附着要求来自同一个本地页面。
 - 同一页面一次附着一个终端。关闭 SuperA 的 HTTP 服务后仍可再次启动并附着现存会话。终端退出后，列表显示其退出状态。
 - 通过侧栏选择会话。状态和 PTY 仍由 herdr-core 托管，Codex 聊天经会话自己的本地 App Server 连接。
 
