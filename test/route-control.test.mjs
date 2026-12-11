@@ -8,15 +8,21 @@ const claude = { id: 't2', title: '晚饭', harness: 'claude', cwd: '/work', sta
 const shell = { id: 't3', title: 'Shell', harness: 'shell', cwd: '/work', state: 'live' };
 const stopped = { id: 't4', title: '旧任务', harness: 'codex', cwd: '/work', state: 'finished' };
 
-function fixture(decision, delivery = 'draft', readProject) {
+function fixture(decision, delivery = 'draft', readProject, activeRecap) {
   let seen;
   const launches = [];
   const deliveries = [];
   const remembered = [];
+  const inventoryReads = [];
   const entries = [pi, claude, shell, stopped];
   const api = createRouteControl({
     router: { async decide(input) { seen = input; return decision; } }, harnesses, readProject,
-    async inventory() { return entries; },
+    async inventory(options) {
+      inventoryReads.push(options);
+      return entries.map(session => activeRecap && session.id === options?.currentSessionId
+        ? { ...session, summary: session.summary + ' · ' + activeRecap }
+        : session);
+    },
     async launch(input, options) {
       launches.push({ input, options });
       return { id: 't5', title: input.title, harness: input.harness, cwd: input.cwd, state: 'live' };
@@ -27,7 +33,7 @@ function fixture(decision, delivery = 'draft', readProject) {
     },
     async remember(id, summary) { remembered.push({ id, summary }); },
   });
-  return { api, launches, deliveries, remembered, entries, get seen() { return seen; } };
+  return { api, launches, deliveries, remembered, inventoryReads, entries, get seen() { return seen; } };
 }
 
 test('plan never delivers and continuation immediately binds the selected harness to the original text', async () => {
@@ -51,6 +57,18 @@ test('only confirmed delivery becomes future routing context', async () => {
   const { routeId } = await state.api.plan({ text: '晚饭吃什么' });
   assert.equal((await state.api.dispatch({ routeId })).delivery, 'sent');
   assert.deepEqual(state.remembered, [{ id: claude.id, summary: '我刚饿了 · 晚饭吃什么' }]);
+});
+
+test('planning can read the active session topic without carrying its native context into dispatch', async () => {
+  const recap = '讨论看不到代码时如何规划';
+  const state = fixture({ mode: 'model', action: 'continue', sessionId: claude.id, candidates: [] }, 'sent', undefined, recap);
+  const text = '看不到代码咋规划啊';
+  const { routeId } = await state.api.plan({ text, currentSessionId: claude.id });
+  assert.deepEqual(state.seen.sessions, [{ ...claude, summary: claude.summary + ' · ' + recap }, pi]);
+
+  await state.api.dispatch({ routeId });
+  assert.deepEqual(state.inventoryReads, [{ currentSessionId: claude.id }, undefined]);
+  assert.deepEqual(state.remembered, [{ id: claude.id, summary: '我刚饿了 · ' + text }]);
 });
 
 test('a new task creates one isolated target and returns the unsent original as a user draft', async () => {

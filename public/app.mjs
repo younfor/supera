@@ -35,7 +35,6 @@ const routeInput = byId('route-draft');
 const routeSend = byId('route-send');
 const routeModel = byId('route-model');
 const routeHarness = byId('route-harness');
-const routeChoices = byId('route-choices');
 const routeTarget = byId('route-target');
 const routeReason = byId('route-reason');
 const routeHandoff = byId('route-handoff');
@@ -77,7 +76,6 @@ let terminalControlled = false;
 let viewRevision = 0;
 let routeBusy = false;
 let routeComposing = false;
-let routePlan = null;
 let routeTargetResult = null;
 let routeDraftSession = null;
 let activeChat = null;
@@ -635,7 +633,7 @@ function setTerminalControl(enabled) {
 function renderRouter(router) {
   const configured = router?.configured === true;
   routeModel.dataset.configured = String(configured);
-  routeModel.textContent = configured ? (router.model || '路由模型') + ' · 已配置' : '路由模型未配置 · 手动选择';
+  routeModel.textContent = configured ? (router.model || '路由模型') + ' · 已配置' : '路由模型未配置';
 }
 
 function showRouteFeedback(text, tone = '', target = null, reason = '') {
@@ -658,33 +656,6 @@ function routeSessionTitle(session) {
 
 function renderRouteControls() {
   routeSend.disabled = routeBusy || routeComposing || !routeInput.value.trim();
-  for (const button of routeChoices.querySelectorAll('button')) button.disabled = routeBusy;
-}
-
-function clearRouteChoices() {
-  routePlan = null;
-  routeChoices.replaceChildren();
-  routeChoices.hidden = true;
-}
-
-function showRouteChoices(plan, text) {
-  routePlan = { plan, text };
-  for (const candidate of plan.candidates || []) {
-    const button = element('button', 'button subtle', routeSessionTitle(candidate) + ' · ' + toolLabel(candidate.harness));
-    button.type = 'button';
-    button.addEventListener('click', () => void chooseRoute({ sessionId: candidate.id }));
-    routeChoices.append(button);
-  }
-  const create = element('button', 'button subtle', '新建会话');
-  create.type = 'button';
-  create.addEventListener('click', () => void chooseRoute({
-    create: true,
-    ...(routeHarness.value && { harness: routeHarness.value }),
-  }));
-  routeChoices.append(create);
-  routeChoices.hidden = false;
-  const label = plan.mode === 'model' ? '请选择目标会话' : '手动选择会话';
-  showRouteFeedback(label, 'notice', null, plan.reason);
 }
 
 async function routeRequest(endpoint, body) {
@@ -732,10 +703,10 @@ function openRouteTarget(session, options) {
   openSession(session, row, options);
 }
 
-async function dispatchRoute(plan, text, revision, selection = {}) {
+async function dispatchRoute(plan, text, revision) {
   showRouteFeedback('正在投递…');
   try {
-    const result = await routeRequest('dispatch', { routeId: plan.routeId, ...selection });
+    const result = await routeRequest('dispatch', { routeId: plan.routeId });
     const { session, delivery } = result;
     if (!session?.id || !['sent', 'draft'].includes(delivery)) throw new Error('服务未确认投递结果。');
     ++listRequest;
@@ -754,7 +725,7 @@ async function dispatchRoute(plan, text, revision, selection = {}) {
     }
     renderSessions();
     if (!alreadyActive && canNavigate) {
-      openRouteTarget(session, { animate: plan.mode === 'model' && plan.action !== 'clarify' });
+      openRouteTarget(session, { animate: true });
     } else {
       if (alreadyActive) {
         selected = session;
@@ -774,41 +745,22 @@ async function planRoute() {
   if (routeBusy || routeComposing || !text.trim()) return;
   const revision = viewRevision;
   routeBusy = true;
-  clearRouteChoices();
   renderRouteControls();
   routeInput.focus({ preventScroll: true });
-  showRouteFeedback(routeModel.dataset.configured === 'true' ? '正在判断消息去向…' : '正在读取可用的会话…');
+  showRouteFeedback('正在判断消息去向…');
   const body = { text };
   if (selected) body.currentSessionId = selected.id;
   if (routeHarness.value) body.defaultHarness = routeHarness.value;
   try {
     const plan = await routeRequest('plan', body);
     if (!plan.routeId) throw new Error('服务未返回可用的路由计划。');
-    if (plan.mode === 'model' && ['continue', 'create'].includes(plan.action)) {
-      await dispatchRoute(plan, text, revision);
-    } else if (routeInput.value === text) {
-      showRouteChoices(plan, text);
-    } else {
-      showRouteFeedback('草稿已更新。再次发送时会按新内容判断去向。', 'notice');
+    if (plan.mode !== 'model' || !['continue', 'create'].includes(plan.action)) {
+      throw new Error(plan.reason || '路由模型暂未给出可用结果。');
     }
+    await dispatchRoute(plan, text, revision);
   } catch (error) {
     if (routeInput.value !== text) saveRouteOriginal(text, '本次归线的原文');
-    showRouteFeedback('无法取得路由计划 · ' + error.message, 'error');
-  } finally {
-    routeBusy = false;
-    renderRouteControls();
-  }
-}
-
-async function chooseRoute(selection) {
-  if (routeBusy || !routePlan) return;
-  const { plan, text } = routePlan;
-  routeBusy = true;
-  clearRouteChoices();
-  renderRouteControls();
-  routeInput.focus({ preventScroll: true });
-  try {
-    await dispatchRoute(plan, text, viewRevision, selection);
+    showRouteFeedback('自动归线暂不可用，原文已保留。', 'error', null, error.message);
   } finally {
     routeBusy = false;
     renderRouteControls();
@@ -1065,13 +1017,7 @@ byId('mode-tabs').addEventListener('keydown', event => {
   switchMode(next, false);
   modes.get(next).focus();
 });
-routeInput.addEventListener('input', () => {
-  if (routePlan && routePlan.text !== routeInput.value) {
-    clearRouteChoices();
-    showRouteFeedback('草稿已更新。再次发送时会按新内容判断去向。', 'notice');
-  }
-  renderRouteControls();
-});
+routeInput.addEventListener('input', renderRouteControls);
 routeInput.addEventListener('compositionstart', () => {
   routeComposing = true;
   renderRouteControls();
