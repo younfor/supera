@@ -1091,6 +1091,10 @@ function attachTerminal(session) {
   terminal.loadAddon(fit);
   const search = typeof globalThis.SearchAddon?.SearchAddon === 'function' ? new globalThis.SearchAddon.SearchAddon() : null;
   if (search) terminal.loadAddon(search);
+  search?.onDidChangeResults?.(({ resultIndex, resultCount }) => {
+    if (attachment !== view) return;
+    byId('terminal-search-status').textContent = resultCount > 0 ? (resultIndex + 1) + ' / ' + resultCount : '无匹配';
+  });
   terminal.open(surface);
   fitGrid(terminal, fit);
   const cols = terminal.cols;
@@ -2577,8 +2581,12 @@ function findTerminal(direction) {
     return;
   }
   const options = { caseSensitive: false, incremental: false };
-  if (direction === 'prev') view.search.findPrevious(query, options);
-  else view.search.findNext(query, options);
+  try {
+    if (direction === 'prev') view.search.findPrevious(query, options);
+    else view.search.findNext(query, options);
+  } catch (error) {
+    terminalSearchStatus.textContent = '查找失败：' + error.message;
+  }
 }
 byId('terminal-find').addEventListener('click', () => setTerminalSearch(terminalSearch.hidden));
 byId('terminal-find-close').addEventListener('click', () => setTerminalSearch(false));
