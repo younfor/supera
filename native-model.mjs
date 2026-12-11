@@ -9,6 +9,8 @@ const MAX_PI_SCREEN_TAIL = 8 * 1024;
 const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MODEL_ID = /^[\da-z][\da-z_.:/+-]{0,127}$/i;
 const UNKNOWN_MODELS = new Set(['no-model', 'none', 'synthetic', 'unknown']);
+const CLAUDE_PICKER_KEYS = new Set(['meta+p', 'alt+p', 'opt+p', 'option+p']);
+const CLAUDE_PROMPT_FOOTER = /^(?:(?:⏵⏵?|⏸) (?:bypass permissions on|accept edits on|plan mode on|auto mode on) \(shift\+tab to cycle\)|⏸ manual mode on|\? for shortcuts)(?=$| · | {2,})/u;
 
 // Pi 0.73 leaves 2 spaces before the model when clipping its right-hand footer.
 const PI_FOOTER = /^ *(?:(?:[↑↓RW]\d+(?:\.\d+)?[kM]?|\$\d+\.\d{3}(?: \(sub\))?) )*(?:\d+(?:\.\d+)?%|\?)\/\d+(?:\.\d+)?[kM]?(?: \(auto\))? {3,}(?:\([\w.-]+\) )?([\w.:/+-]+)(?: • (?:thinking off|minimal|low|medium|high|xhigh))? *$/u;
@@ -77,10 +79,57 @@ export async function readClaudeModel(pid, cwd, { claudeHome = process.env.CLAUD
   }
 }
 
-export function readPiModel(snapshot) {
-  if (snapshot?.complete !== true || snapshot.how !== 'screen' || typeof snapshot.text !== 'string') return null;
+function screenTail(snapshot) {
+  if (snapshot?.complete !== true || snapshot.how !== 'screen' || typeof snapshot.text !== 'string') return [];
   const tail = snapshot.text.slice(-MAX_PI_SCREEN_TAIL);
-  const lines = tail.trimEnd().split(/\r?\n/).slice(tail.length < snapshot.text.length ? 1 : 0).slice(-8);
-  const models = new Set(lines.map(line => PI_FOOTER.exec(line)?.[1]).filter(Boolean));
+  return tail.trimEnd().split(/\r?\n/).slice(tail.length < snapshot.text.length ? 1 : 0).slice(-8);
+}
+
+export function readPiModel(snapshot) {
+  const models = new Set(screenTail(snapshot).map(line => PI_FOOTER.exec(line)?.[1]).filter(Boolean));
   return models.size === 1 ? modelId(models.values().next().value) : null;
+}
+
+export function hasNativeModelPrompt(harness, cols, snapshot) {
+  if (!Number.isInteger(cols) || cols < 2) return false;
+  const lines = screenTail(snapshot).map(line => line.trimEnd());
+  const footer = harness === 'pi' ? lines.findIndex(line => PI_FOOTER.test(line)) : lines.length - 1;
+  if (harness === 'claude' && !CLAUDE_PROMPT_FOOTER.test(lines[footer]?.trim() ?? '')) return false;
+  if (harness !== 'claude' && harness !== 'pi') return false;
+  const bottom = footer - (harness === 'pi' ? 2 : 1);
+  if (bottom < 2) return false;
+  const border = lines[bottom];
+  if (!border || border.length !== cols || !/^─+$/u.test(border)) return false;
+  const top = lines.slice(0, bottom - 1).lastIndexOf(border);
+  if (top < 0) return false;
+  return harness === 'pi' || /^\s*❯(?:\s|$)/u.test(lines[top + 1]);
+}
+
+export async function usesNativeModelShortcut(harness, { configDir } = {}) {
+  const claude = harness === 'claude';
+  if (!claude && harness !== 'pi') return false;
+  const dir = configDir || (claude ? process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
+    : process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent'));
+  try {
+    const text = await readBounded(join(dir, 'keybindings.json'), MAX_REGISTRY_BYTES);
+    const config = JSON.parse(text);
+    if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
+    if (claude) {
+      return Array.isArray(config.bindings) && config.bindings.every(group => {
+        if (!group?.bindings || typeof group.bindings !== 'object' || Array.isArray(group.bindings)) return false;
+        return Object.entries(group.bindings).every(([key, action]) => {
+          const [first, ...rest] = key.trim().toLowerCase().split(/\s+/);
+          if (!CLAUDE_PICKER_KEYS.has(first)) return action !== 'chat:modelPicker';
+          return rest.length === 0 && group.context === 'Chat' && action === 'chat:modelPicker';
+        });
+      });
+    }
+    return Object.entries(config).every(([action, value]) => {
+      const keys = Array.isArray(value) ? value : [value];
+      const usesPickerKey = keys.some(key => typeof key === 'string' && ['ctrl+l', 'control+l'].includes(key.trim().toLowerCase()));
+      return ['app.model.select', 'selectModel'].includes(action) ? usesPickerKey : !usesPickerKey;
+    });
+  } catch (error) {
+    return error.code === 'ENOENT';
+  }
 }

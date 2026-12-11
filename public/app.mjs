@@ -22,8 +22,14 @@ const dialog = byId('session-dialog');
 const form = byId('session-form');
 const activeRename = byId('active-rename');
 const activeModel = byId('active-model');
+const activeModelControl = byId('active-model-control');
 const activeModelName = byId('active-model-name');
 const activeModelSource = byId('active-model-source');
+const activeModelToggle = byId('active-model-toggle');
+const nativeModelError = byId('native-model-error');
+const modelPicker = byId('model-picker');
+const modelPickerStatus = byId('model-picker-status');
+const modelPickerOptions = byId('model-picker-options');
 const renameDialog = byId('rename-dialog');
 const renameTitle = byId('rename-title');
 const renameError = byId('rename-error');
@@ -111,6 +117,8 @@ try {
 let sessions = [];
 let selected = null;
 let activeModelState = null;
+let modelPickerView = null;
+let modelAction = null;
 let attachment = null;
 let mode = 'terminal';
 let viewRevision = 0;
@@ -388,6 +396,7 @@ function renderActiveModel() {
     activeModelSource.hidden = true;
     activeModel.removeAttribute('title');
     activeModel.removeAttribute('aria-label');
+    renderModelTrigger();
     return;
   }
   const { model, recent } = activeModelState;
@@ -401,6 +410,7 @@ function renderActiveModel() {
   activeModelSource.hidden = !source;
   activeModel.title = label;
   activeModel.setAttribute('aria-label', label);
+  renderModelTrigger();
 }
 
 async function refreshActiveModel() {
@@ -411,18 +421,185 @@ async function refreshActiveModel() {
     renderActiveModel();
   }
   const state = activeModelState;
-  if (!state || state.pending) return;
-  state.pending = new AbortController();
+  if (!state || state.pending || modelAction?.state === state) return;
+  const pending = new AbortController();
+  state.pending = pending;
   try {
-    const { model, source } = await request('/api/sessions/' + encodeURIComponent(id) + '/model', { signal: state.pending.signal }, 6000);
+    const { model, source } = await request('/api/sessions/' + encodeURIComponent(id) + '/model', { signal: pending.signal }, 6000);
+    if (state.pending !== pending) return;
     state.model = typeof model === 'string' ? model.trim() || null : null;
     state.recent = source === 'recent';
   } catch {
+    if (state.pending !== pending) return;
     state.model = null;
     state.recent = false;
   } finally {
-    state.pending = null;
-    if (state === activeModelState && selected?.id === id) renderActiveModel();
+    if (state.pending === pending) {
+      state.pending = null;
+      if (state === activeModelState && selected?.id === id) renderActiveModel();
+    }
+  }
+}
+
+function modelPickerKind() {
+  if (!selected || selected.archived || selected.state === 'finished') return '';
+  if (selected.harness === 'codex' && selected.chat) return 'managed';
+  if (selected.harness === 'claude' || selected.harness === 'pi') return 'native';
+  return '';
+}
+
+function renderModelTrigger() {
+  activeModelControl.hidden = activeModelState === null;
+  const kind = modelPickerKind();
+  const pending = Boolean(modelAction);
+  activeModelToggle.hidden = !kind;
+  activeModelToggle.disabled = pending;
+  const label = kind === 'native' ? '在终端打开模型选择器' : '切换当前会话模型';
+  activeModelToggle.title = activeModel.title ? activeModel.title + '\n' + label : label;
+  activeModelToggle.setAttribute('aria-label', label);
+  activeModelToggle.setAttribute('aria-busy', String(pending));
+  if (kind === 'managed') {
+    activeModelToggle.setAttribute('aria-haspopup', 'dialog');
+    activeModelToggle.setAttribute('aria-controls', 'model-picker');
+    activeModelToggle.setAttribute('aria-expanded', String(modelPicker.open));
+  } else {
+    activeModelToggle.removeAttribute('aria-haspopup');
+    activeModelToggle.removeAttribute('aria-controls');
+    activeModelToggle.removeAttribute('aria-expanded');
+  }
+}
+
+function placeModelPicker() {
+  if (!modelPicker.open) return;
+  const anchor = activeModelToggle.getBoundingClientRect();
+  const popup = modelPicker.getBoundingClientRect();
+  const below = anchor.bottom + 5;
+  const top = below + popup.height <= innerHeight - 8 ? below : anchor.top - 5 - popup.height;
+  modelPicker.style.top = Math.max(8, top) + 'px';
+  modelPicker.style.left = Math.max(8, Math.min(anchor.left, innerWidth - popup.width - 8)) + 'px';
+}
+
+function setModelPickerStatus(message, error = false) {
+  modelPickerStatus.textContent = message;
+  modelPickerStatus.hidden = !message;
+  modelPickerStatus.dataset.error = String(error);
+  placeModelPicker();
+}
+
+function setNativeModelError(message) {
+  nativeModelError.textContent = message;
+  nativeModelError.hidden = !message;
+}
+
+function isCurrentModelView(view) {
+  return view.id === selected?.id && view.revision === viewRevision;
+}
+
+function closeModelPicker(restoreFocus = true) {
+  const view = modelPickerView;
+  if (!view) return;
+  modelPickerView = null;
+  view.read.abort();
+  modelPicker.close();
+  renderModelTrigger();
+  if (restoreFocus && isCurrentModelView(view) && !modelAction) {
+    activeModelToggle.focus({ preventScroll: true });
+  }
+}
+
+async function openManagedModelPicker() {
+  ++viewRevision;
+  const view = { id: selected.id, revision: viewRevision, read: new AbortController() };
+  modelPickerView = view;
+  modelPickerOptions.replaceChildren();
+  modelPicker.showModal();
+  setModelPickerStatus('正在读取可用模型…');
+  renderModelTrigger();
+  try {
+    const { model, models } = await request('/api/sessions/' + encodeURIComponent(view.id) + '/models', { signal: view.read.signal }, 10000);
+    if (modelPickerView !== view || !isCurrentModelView(view)) return;
+    const seen = new Set();
+    if (Array.isArray(models)) for (const option of models) {
+      const id = option?.id;
+      if (typeof id !== 'string' || !id.trim() || seen.has(id)) continue;
+      seen.add(id);
+      const button = element('button', 'button model-option');
+      button.type = 'button';
+      button.title = id;
+      button.setAttribute('aria-pressed', String(id === model));
+      button.append(element('span', '', typeof option.label === 'string' && option.label.trim() ? option.label : id));
+      button.addEventListener('click', () => void selectManagedModel(view, id, button));
+      modelPickerOptions.append(button);
+    }
+    setModelPickerStatus(seen.size ? '' : '当前会话没有可选模型。');
+  } catch (error) {
+    if (modelPickerView === view && isCurrentModelView(view)) setModelPickerStatus(error.message || '无法读取可用模型。', true);
+  }
+}
+
+async function selectManagedModel(view, model, trigger) {
+  if (modelAction || modelPickerView !== view || !isCurrentModelView(view)) return;
+  const state = activeModelState;
+  if (!state || state.id !== view.id) return;
+  const action = { id: view.id, state };
+  modelAction = action;
+  state.pending?.abort();
+  state.pending = null;
+  const options = [...modelPickerOptions.querySelectorAll('button')];
+  for (const option of options) option.disabled = true;
+  setModelPickerStatus('正在切换模型…');
+  renderModelTrigger();
+  let confirmed = false;
+  try {
+    const result = await request('/api/sessions/' + encodeURIComponent(view.id) + '/model', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }),
+    }, 15000);
+    if (typeof result?.model !== 'string' || !result.model.trim() || result.source !== 'current') {
+      throw new Error('未能确认会话模型已切换。');
+    }
+    if (isCurrentModelView(view) && activeModelState === state) {
+      state.model = result.model.trim();
+      state.recent = false;
+      renderActiveModel();
+    }
+    confirmed = true;
+  } catch (error) {
+    if (modelPickerView === view && isCurrentModelView(view)) setModelPickerStatus(error.message || '无法切换模型。', true);
+  } finally {
+    if (modelAction === action) modelAction = null;
+    renderModelTrigger();
+    if (modelPickerView === view) {
+      if (confirmed) closeModelPicker();
+      else {
+        for (const option of options) option.disabled = false;
+        if (document.activeElement === document.body) trigger.focus({ preventScroll: true });
+      }
+    }
+  }
+}
+
+async function openNativeModelPicker() {
+  switchMode('terminal', false);
+  const action = { id: selected.id, revision: ++viewRevision };
+  modelAction = action;
+  renderModelTrigger();
+  let confirmed = false;
+  try {
+    const result = await request('/api/sessions/' + encodeURIComponent(action.id) + '/model-picker', { method: 'POST' }, 8000);
+    if (result?.requested !== true) throw new Error('未能确认终端模型选择器已打开。');
+    confirmed = true;
+    if (!isCurrentModelView(action) || mode !== 'terminal') return;
+    if (document.activeElement !== document.body && document.activeElement !== activeModelToggle) return;
+    if (canUseTerminal(attachment)) attachment.terminal.focus();
+    else surface.focus({ preventScroll: true });
+  } catch (error) {
+    if (isCurrentModelView(action)) setNativeModelError(error.message || '无法打开终端模型选择器。');
+  } finally {
+    if (modelAction === action) modelAction = null;
+    renderModelTrigger();
+    if (!confirmed && isCurrentModelView(action) && document.activeElement === document.body) {
+      activeModelToggle.focus({ preventScroll: true });
+    }
   }
 }
 
@@ -431,6 +608,7 @@ function renderSessionHeader() {
   byId('active-symbol').textContent = toolMarks[selected.harness] ?? '›_';
   byId('active-symbol').dataset.tool = selected.harness;
   byId('active-harness').textContent = toolLabel(selected.harness);
+  renderModelTrigger();
   byId('active-cwd').textContent = selected.cwd;
   byId('active-cwd').title = selected.cwd;
   byId('process-state').textContent = '进程 ' + stateLabel(selected)[0];
@@ -561,6 +739,8 @@ function playSwitchMotion({ origin, card }) {
 
 function clearSessionSelection() {
   ++viewRevision;
+  closeModelPicker(false);
+  setNativeModelError('');
   stopChat();
   stopTerminal();
   selected = null;
@@ -572,6 +752,8 @@ function clearSessionSelection() {
 function openSession(session, source, { animate = false } = {}) {
   if (sessionIsArchived(session)) return;
   ++viewRevision;
+  closeModelPicker(false);
+  setNativeModelError('');
   stopChat();
   stopTerminal();
   chatNotice.hidden = true;
@@ -1615,6 +1797,26 @@ byId('reconnect').addEventListener('click', () => {
   if (selected) openSession(selected);
 });
 byId('refresh').addEventListener('click', () => void refreshSessions({ interactive: true }));
+activeModelToggle.addEventListener('click', () => {
+  if (modelAction || modelPickerView) return;
+  const kind = modelPickerKind();
+  setNativeModelError('');
+  if (kind === 'managed') void openManagedModelPicker();
+  else if (kind === 'native') void openNativeModelPicker();
+});
+byId('model-picker-close').addEventListener('click', () => closeModelPicker());
+modelPicker.addEventListener('cancel', event => {
+  event.preventDefault();
+  closeModelPicker();
+});
+modelPicker.addEventListener('click', event => {
+  if (event.target !== modelPicker) return;
+  const rect = modelPicker.getBoundingClientRect();
+  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+    closeModelPicker();
+  }
+});
+window.addEventListener('resize', placeModelPicker);
 byId('open-settings').addEventListener('click', () => settingsDialog.showModal());
 archiveToggle.checked = showArchives;
 archiveToggle.addEventListener('change', () => {

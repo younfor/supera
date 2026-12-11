@@ -107,6 +107,71 @@ test('native model reads release the connection when aborted', async () => {
   assert.equal(closed, 1);
 });
 
+test('the model picker reads visible provider-scoped native models across pages', async () => {
+  const state = fixture({ metadata: { [threadId]: { model: 'native/current', modelProvider: 'custom' } }, override(method, params) {
+    if (method !== 'model/list') return;
+    if (!params.cursor) return { data: [
+      { id: 'catalog-card', model: 'native/current', displayName: 'Current Model' },
+      { model: 'private-model', displayName: 'Hidden', hidden: true },
+    ], nextCursor: 'more' };
+    return { data: [{ model: 'native/future' }, { model: 'bad\nmodel' }, { model: 'native/current' }] };
+  } });
+  assert.deepEqual(await state.chat.listModels('/managed.sock'), { model: 'native/current', models: [
+    { id: 'native/current', label: 'Current Model' }, { id: 'native/future', label: 'native/future' },
+  ] });
+  assert.deepEqual(state.calls.filter(call => call.method === 'model/list').map(call => call.params), [
+    { modelProvider: 'custom', includeHidden: false, limit: 100 },
+    { modelProvider: 'custom', includeHidden: false, limit: 100, cursor: 'more' },
+  ]);
+  assert.equal(state.closed, 1);
+});
+
+test('switching a native model preserves supported effort and uses the new catalog default otherwise', async () => {
+  const primary = { model: 'old', modelProvider: 'native', reasoningEffort: 'ultra' };
+  const state = fixture({ metadata: { [threadId]: primary }, override(method, params) {
+    if (method === 'model/list') return { data: [
+      { model: 'compatible', supportedReasoningEfforts: [{ reasoningEffort: 'ultra' }], defaultReasoningEffort: 'low' },
+      { model: 'lighter', supportedReasoningEfforts: [{ reasoningEffort: 'medium' }], defaultReasoningEffort: 'medium' },
+    ] };
+    if (method === 'thread/settings/update') {
+      primary.model = params.model;
+      if (params.effort) primary.reasoningEffort = params.effort;
+      return {};
+    }
+  } });
+  assert.deepEqual(await state.chat.setModel('/managed.sock', 'compatible'), { model: 'compatible' });
+  assert.equal(primary.reasoningEffort, 'ultra');
+  assert.deepEqual(await state.chat.setModel('/managed.sock', 'lighter'), { model: 'lighter' });
+  assert.equal(primary.reasoningEffort, 'medium');
+  assert.deepEqual(await state.chat.setModel('/managed.sock', 'lighter'), { model: 'lighter' });
+  await assert.rejects(state.chat.setModel('/managed.sock', 'not-listed'), { status: 400 });
+  assert.deepEqual(state.calls.filter(call => call.method === 'thread/settings/update').map(call => call.params), [
+    { threadId, model: 'compatible' }, { threadId, model: 'lighter', effort: 'medium' },
+  ]);
+  assert.equal(state.calls.some(call => call.method === 'turn/start'), false);
+});
+
+test('a busy or switched native thread cannot be changed by the model picker', async () => {
+  const models = { data: [{ model: 'next' }] };
+  const busy = fixture({ status: { type: 'active', activeFlags: ['waitingOnApproval'] }, override: method => {
+    if (method === 'model/list') return models;
+  }, metadata: { [threadId]: { modelProvider: 'native' } } });
+  assert.deepEqual(await busy.chat.listModels('/managed.sock'), { model: null, models: [{ id: 'next', label: 'next' }] });
+  await assert.rejects(busy.chat.setModel('/managed.sock', 'next'), { status: 409 });
+  assert.equal(busy.calls.some(call => call.method === 'thread/settings/update'), false);
+
+  const threads = [threadId];
+  const changed = fixture({ threads, metadata: { [threadId]: { modelProvider: 'native' }, [otherId]: { modelProvider: 'native' } },
+    override(method) {
+      if (method !== 'model/list') return;
+      threads[0] = otherId;
+      return models;
+    },
+  });
+  await assert.rejects(changed.chat.setModel('/managed.sock', 'next'), { status: 409 });
+  assert.equal(changed.calls.some(call => call.method === 'thread/settings/update'), false);
+});
+
 test('the original submitted text is the only input to the matching native thread', async () => {
   const state = fixture();
   const text = '  请继续。\n保留换行。  ';
