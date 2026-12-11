@@ -319,9 +319,27 @@ code, kbd { font-family: var(--mono); }
 .session-details { display: grid; gap: 2px; min-width: 0; }
 .session-heading { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .session-details h1 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 650; }
-.session-meta { display: flex; gap: 7px; margin: 0; font-size: 11px; color: var(--muted); }
+.session-meta { display: flex; align-items: baseline; gap: 7px; min-width: 0; margin: 0; font-size: 11px; color: var(--muted); }
 .session-meta > span { flex: none; }
-.session-meta code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-meta .session-model {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(32ch, 55%);
+  overflow: hidden;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--lime-dim);
+  color: var(--lime);
+  font: 10px var(--mono);
+  white-space: nowrap;
+}
+.session-model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.session-model-source { flex: none; color: var(--muted); font-size: 9px; }
+.session-model[data-known="false"] { background: transparent; color: var(--muted); }
+.session-meta code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .terminal-actions { display: flex; align-items: center; gap: 8px; }
 .mode-tabs {
   display: inline-grid;

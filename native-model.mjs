@@ -1,0 +1,86 @@
+import { constants } from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
+
+const MAX_REGISTRY_BYTES = 16 * 1024;
+const MAX_TRANSCRIPT_BYTES = 1024 * 1024;
+const MAX_PI_SCREEN_TAIL = 8 * 1024;
+const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const MODEL_ID = /^[\da-z][\da-z_.:/+-]{0,127}$/i;
+const UNKNOWN_MODELS = new Set(['no-model', 'none', 'synthetic', 'unknown']);
+
+// Pi 0.73 leaves 2 spaces before the model when clipping its right-hand footer.
+const PI_FOOTER = /^ *(?:(?:[↑↓RW]\d+(?:\.\d+)?[kM]?|\$\d+\.\d{3}(?: \(sub\))?) )*(?:\d+(?:\.\d+)?%|\?)\/\d+(?:\.\d+)?[kM]?(?: \(auto\))? {3,}(?:\([\w.-]+\) )?([\w.:/+-]+)(?: • (?:thinking off|minimal|low|medium|high|xhigh))? *$/u;
+
+function modelId(value) {
+  return typeof value === 'string' && MODEL_ID.test(value) && !value.endsWith('...') &&
+    !UNKNOWN_MODELS.has(value.toLowerCase()) ? value : null;
+}
+
+function owned(info) {
+  return typeof process.getuid !== 'function' || info.uid === process.getuid();
+}
+
+async function localDirectory(path) {
+  const info = await lstat(path);
+  return info.isDirectory() && owned(info);
+}
+
+async function readBounded(path, limit, tail = false) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || !owned(info) || (!tail && info.size > limit)) return null;
+    const size = Math.min(info.size, limit);
+    const start = tail ? info.size - size : 0;
+    const buffer = Buffer.alloc(size);
+    let offset = 0;
+    while (offset < size) {
+      const { bytesRead } = await file.read(buffer, offset, size - offset, start + offset);
+      if (!bytesRead) return null;
+      offset += bytesRead;
+    }
+    const text = buffer.toString('utf8');
+    // The first line of a tail window may be a partial record.
+    const newline = start ? text.indexOf('\n') : -1;
+    if (start && newline < 0) return null;
+    return text.slice(newline + 1);
+  } finally {
+    await file.close();
+  }
+}
+
+export async function readClaudeModel(pid, cwd, { claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude') } = {}) {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || typeof cwd !== 'string' || !isAbsolute(cwd) || cwd.includes('\0')) return null;
+  if (typeof claudeHome !== 'string' || !isAbsolute(claudeHome)) return null;
+  try {
+    const sessions = join(claudeHome, 'sessions');
+    const projects = join(claudeHome, 'projects');
+    const project = join(projects, cwd.replace(/[^a-zA-Z0-9-]/g, '-'));
+    if (!await localDirectory(sessions) || !await localDirectory(projects) || !await localDirectory(project)) return null;
+    const current = JSON.parse(await readBounded(join(sessions, `${pid}.json`), MAX_REGISTRY_BYTES));
+    if (current?.pid !== pid || current.cwd !== cwd || typeof current.sessionId !== 'string' || !SESSION_ID.test(current.sessionId)) return null;
+    const view = await readBounded(join(project, current.sessionId + '.jsonl'), MAX_TRANSCRIPT_BYTES, true);
+    if (!view) return null;
+    for (const line of view.trimEnd().split('\n').reverse()) {
+      let entry;
+      try { entry = JSON.parse(line); } catch { continue; }
+      if (entry?.type !== 'assistant' || entry.sessionId !== current.sessionId || entry.isSidechain) continue;
+      const model = modelId(entry.message?.model);
+      if (model) return model;
+    }
+    return null;
+  } catch {
+    // Some versions or configurations don't expose a current registry or transcript.
+    return null;
+  }
+}
+
+export function readPiModel(snapshot) {
+  if (snapshot?.complete !== true || snapshot.how !== 'screen' || typeof snapshot.text !== 'string') return null;
+  const tail = snapshot.text.slice(-MAX_PI_SCREEN_TAIL);
+  const lines = tail.trimEnd().split(/\r?\n/).slice(tail.length < snapshot.text.length ? 1 : 0).slice(-8);
+  const models = new Set(lines.map(line => PI_FOOTER.exec(line)?.[1]).filter(Boolean));
+  return models.size === 1 ? modelId(models.values().next().value) : null;
+}

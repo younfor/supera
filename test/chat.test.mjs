@@ -64,6 +64,49 @@ test('an unmaterialized user thread is ready and the internal title thread is ig
   assert.deepEqual(await chat.read('/managed.sock'), { status: 'ready', threadId, messages: [] });
 });
 
+test('the native model uses primary thread metadata without reading history', async () => {
+  const primary = { threadSource: 'user', model: 'provider/model-v2:fast', modelProvider: 'provider' };
+  const state = fixture({
+    threads: [threadId, otherId], status: { type: 'active', activeFlags: ['waitingOnApproval'] },
+    metadata: { [threadId]: primary, [otherId]: { ephemeral: true, threadSource: 'thread_title', model: 'title-model' } },
+  });
+  assert.equal(await state.chat.readModel('/managed.sock'), 'provider/model-v2:fast');
+  primary.model = 'gpt-6.2-sol';
+  assert.equal(await state.chat.readModel('/managed.sock'), 'gpt-6.2-sol');
+  assert.equal(state.calls.every(({ method, params }) => method === 'thread/loaded/list' ||
+    (method === 'thread/read' && params.includeTurns !== true)), true);
+  assert.equal(state.closed, 2);
+  assert.equal(await fixture({ threads: [threadId, otherId] }).chat.readModel('/managed.sock'), null);
+  assert.equal(await fixture({ metadata: { [threadId]: { modelProvider: 'openai' } } }).chat.readModel('/managed.sock'), null);
+  assert.equal(await fixture({ metadata: { [threadId]: { model: 'model\nspoofed' } } }).chat.readModel('/managed.sock'), null);
+  assert.equal(await fixture().chat.readModel(null), null);
+});
+
+test('native model reads release the connection when aborted', async () => {
+  const entered = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  const controller = new AbortController();
+  let closed = 0;
+  const chat = createChat({ async open() {
+    return {
+      request(method) {
+        if (method === 'thread/loaded/list') return { data: [threadId] };
+        entered.resolve();
+        return pending.promise;
+      },
+      close() {
+        closed += 1;
+        pending.reject(new Error('Connection closed'));
+      },
+    };
+  } });
+  const model = chat.readModel('/managed.sock', { signal: controller.signal });
+  await entered.promise;
+  controller.abort();
+  assert.equal(await model, null);
+  assert.equal(closed, 1);
+});
+
 test('the original submitted text is the only input to the matching native thread', async () => {
   const state = fixture();
   const text = '  请继续。\n保留换行。  ';
