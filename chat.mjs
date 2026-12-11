@@ -7,6 +7,8 @@ const TITLE_ITEM_LIMIT = 24;
 const TITLE_CLUE_LIMIT = 160;
 const MAX_LIMITED_CHAT_HISTORIES = 128;
 const MODEL_ID = /^[\p{L}\p{N}][\p{L}\p{N}._/:@+-]{0,119}$/u;
+const MODEL_LIST_PAGE_SIZE = 100;
+const MAX_MODEL_LIST_PAGES = 4;
 const TITLE_SMALL_TALK = /^(?:好(?:的|吧|啊)?|可以|嗯+|行|继续|收到|谢谢|你好(?:呀|啊)?|您好|嗨|在吗|打个招呼|ok(?:ay)?|yes|thanks|thank you|continue|hi|hello)[\s。！!？?.,，~～]*$/iu;
 
 export function chatSocket(runtime, labels) {
@@ -105,9 +107,80 @@ function titleClues(entries, turnId, limit = TITLE_ITEM_LIMIT) {
   return { task, reasoning };
 }
 
+function modelError(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+
+function nativeModel(thread) {
+  return typeof thread?.model === 'string' && MODEL_ID.test(thread.model) ? thread.model : null;
+}
+
+async function modelCatalog(rpc, provider) {
+  if (typeof provider !== 'string' || !MODEL_ID.test(provider)) {
+    throw modelError(409, '无法确认此 Codex 会话的模型服务。');
+  }
+  const models = new Map();
+  const cursors = new Set();
+  let cursor;
+  for (let page = 0; page < MAX_MODEL_LIST_PAGES; page++) {
+    const { data, nextCursor } = await rpc.request('model/list', {
+      modelProvider: provider, includeHidden: false, limit: MODEL_LIST_PAGE_SIZE,
+      ...(cursor && { cursor }),
+    });
+    if (!Array.isArray(data)) throw modelError(502, 'Codex 返回的模型列表无效。');
+    for (const entry of data) {
+      const id = nativeModel(entry);
+      if (!id || entry.hidden === true || models.has(id)) continue;
+      const label = typeof entry.displayName === 'string'
+        ? Array.from(entry.displayName.toWellFormed().replace(/[\p{C}\p{Z}]+/gu, ' ').trim()).slice(0, 120).join('')
+        : '';
+      const efforts = Array.isArray(entry.supportedReasoningEfforts)
+        ? entry.supportedReasoningEfforts.map(option => option?.reasoningEffort).filter(effort => typeof effort === 'string')
+        : null;
+      models.set(id, { id, label: label || id, efforts, defaultEffort: entry.defaultReasoningEffort });
+    }
+    if (nextCursor == null) return models;
+    if (typeof nextCursor !== 'string' || !nextCursor || cursors.has(nextCursor)) break;
+    cursors.add(nextCursor);
+    cursor = nextCursor;
+  }
+  throw modelError(502, 'Codex 返回的模型列表不完整。');
+}
+
+function requireModelThread({ thread, view }, { idle } = {}) {
+  if (!thread || (idle && view.status !== 'ready')) {
+    throw modelError(409, view.message || '当前 Codex 会话还不能切换模型。');
+  }
+  return thread;
+}
+
 export function createChat({ open = openCodex } = {}) {
   const mutating = new Set();
   const limitedHistories = new Map();
+  async function withModelConnection(socket, signal, useConnection) {
+    if (!socket) throw modelError(409, '当前 Codex 会话无法连接到模型选择器。');
+    const checkSignal = () => {
+      if (signal?.aborted) throw modelError(504, 'Codex 未能及时确认模型操作。');
+    };
+    checkSignal();
+    let rpc = await open(socket);
+    const close = () => {
+      rpc?.close();
+      rpc = undefined;
+    };
+    try {
+      checkSignal();
+      signal?.addEventListener('abort', close, { once: true });
+      return await useConnection(rpc, checkSignal);
+    } catch (error) {
+      checkSignal();
+      if (error.code === -32601) throw modelError(409, '当前 Codex 版本不支持此模型操作。');
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', close);
+      close();
+    }
+  }
   async function submit(socket, threadId, text, images = []) {
     if ((threadId !== null && !uuid.test(threadId || '')) || typeof text !== 'string' || text.length > 60_000 || (!text.trim() && images.length === 0)) {
       throw Object.assign(new Error('聊天内容或会话标识无效。'), { status: 400 });
@@ -235,13 +308,47 @@ export function createChat({ open = openCodex } = {}) {
         if (signal?.aborted) return null;
         signal?.addEventListener('abort', close, { once: true });
         const { thread } = await identifyThread(rpc);
-        const model = thread?.model;
-        return !signal?.aborted && typeof model === 'string' && MODEL_ID.test(model) ? model : null;
+        return signal?.aborted ? null : nativeModel(thread);
       } catch {
         return null;
       } finally {
         signal?.removeEventListener('abort', close);
         close();
+      }
+    },
+    async listModels(socket, { signal } = {}) {
+      return withModelConnection(socket, signal, async rpc => {
+        const thread = requireModelThread(await identifyThread(rpc));
+        const catalog = await modelCatalog(rpc, thread.modelProvider);
+        return { model: nativeModel(thread), models: [...catalog.values()].map(({ id, label }) => ({ id, label })) };
+      });
+    },
+    async setModel(socket, model, { signal } = {}) {
+      if (typeof model !== 'string' || !MODEL_ID.test(model)) throw modelError(400, '模型标识无效。');
+      if (!socket || mutating.has(socket)) throw modelError(409, '当前 Codex 会话无法切换模型。');
+      mutating.add(socket);
+      try {
+        return await withModelConnection(socket, signal, async (rpc, checkSignal) => {
+          const before = requireModelThread(await identifyThread(rpc), { idle: true });
+          const candidate = (await modelCatalog(rpc, before.modelProvider)).get(model);
+          if (!candidate) throw modelError(400, '此模型不在当前 Codex 会话的可用列表中。');
+          const current = requireModelThread(await identifyThread(rpc), { idle: true });
+          if (current.id !== before.id || current.modelProvider !== before.modelProvider) {
+            throw modelError(409, 'Codex 已切换会话，请重新选择模型。');
+          }
+          if (nativeModel(current) === model) return { model };
+          const unsupportedEffort = current.reasoningEffort && candidate.efforts && !candidate.efforts.includes(current.reasoningEffort);
+          const effort = unsupportedEffort && candidate.defaultEffort;
+          checkSignal();
+          await rpc.request('thread/settings/update', { threadId: current.id, model, ...(effort && { effort }) });
+          const { thread } = await rpc.request('thread/read', { threadId: current.id });
+          if (thread?.id !== current.id || nativeModel(thread) !== model) {
+            throw modelError(502, 'Codex 尚未确认新的模型，请重新查看当前会话。');
+          }
+          return { model };
+        });
+      } finally {
+        mutating.delete(socket);
       }
     },
     async readTitleClues(socket, { signal } = {}) {
