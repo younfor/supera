@@ -26,10 +26,24 @@ const activeModelControl = byId('active-model-control');
 const activeModelName = byId('active-model-name');
 const activeModelSource = byId('active-model-source');
 const activeModelToggle = byId('active-model-toggle');
-const nativeModelError = byId('native-model-error');
 const modelPicker = byId('model-picker');
 const modelPickerStatus = byId('model-picker-status');
 const modelPickerOptions = byId('model-picker-options');
+const modelPickerCurrent = byId('model-picker-current');
+const modelPickerManaged = byId('model-picker-managed');
+const modelPickerNative = byId('model-picker-native');
+const modelPickerSearch = byId('model-picker-search');
+const modelPickerRefresh = byId('model-picker-refresh');
+const modelPickerProvider = byId('model-picker-provider');
+const modelPickerSettings = byId('model-picker-settings');
+const modelPickerSelection = byId('model-picker-selection');
+const modelPickerEffortField = byId('model-picker-effort-field');
+const modelPickerEffort = byId('model-picker-effort');
+const modelPickerApply = byId('model-picker-apply');
+const modelPickerDefault = byId('model-picker-default');
+const modelPickerNativeOpen = byId('model-picker-native-open');
+const modelPickerNativeNote = byId('model-picker-native-note');
+const modelTabs = [...modelPicker.querySelectorAll('[data-model-tab]')];
 const renameDialog = byId('rename-dialog');
 const renameTitle = byId('rename-title');
 const renameError = byId('rename-error');
@@ -96,6 +110,14 @@ const chatLabels = {
 const folderStorageKey = 'supera.session-folders';
 const archiveVisibilityKey = 'supera.show-archives';
 const routeHeightStorageKey = 'supera.route-editor-height';
+const modelHistoryStorageKey = 'supera.model-picker-history';
+const modelHistory = new Map();
+const maxModelScopes = 12;
+const maxModelFavorites = 24;
+const maxRecentModels = 12;
+const effortLabels = new Map([
+  ['none', '无'], ['minimal', '最低'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '超高'], ['max', '最高'],
+]);
 const routeImageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const maxRouteImages = 4;
 const maxRouteImageBytes = 5 * 1024 * 1024;
@@ -113,6 +135,18 @@ try {
     if (typeof key === 'string' && typeof open === 'boolean') folderStates.set(key, open);
   }
 } catch { /* Folder controls also work when storage is unavailable. */ }
+try {
+  const history = JSON.parse(localStorage.getItem(modelHistoryStorageKey) || '[]');
+  if (Array.isArray(history)) for (const entry of history.slice(-maxModelScopes)) {
+    if (!entry || !['codex', 'claude', 'pi'].includes(entry.harness) ||
+        (entry.provider !== null && !validModelValue(entry.provider))) continue;
+    const { harness, provider } = entry;
+    modelHistory.set(JSON.stringify([harness, provider]), {
+      harness, provider, favorites: modelValues(entry.favorites, maxModelFavorites),
+      recent: modelValues(entry.recent, maxRecentModels),
+    });
+  }
+} catch { /* Model history still works when storage is unavailable. */ }
 
 let sessions = [];
 let selected = null;
@@ -411,6 +445,12 @@ function renderActiveModel() {
   activeModel.title = label;
   activeModel.setAttribute('aria-label', label);
   renderModelTrigger();
+  const view = modelPickerView;
+  if (view?.kind === 'native' && modelPickerOwns(view) && view.id === activeModelState.id) {
+    view.model = model ?? null;
+    view.recent = recent;
+    renderModelPicker(view);
+  }
 }
 
 async function refreshActiveModel() {
@@ -452,21 +492,13 @@ function renderModelTrigger() {
   activeModelControl.hidden = activeModelState === null;
   const kind = modelPickerKind();
   const pending = Boolean(modelAction);
+  const label = '切换当前会话模型';
   activeModelToggle.hidden = !kind;
   activeModelToggle.disabled = pending;
-  const label = kind === 'native' ? '在终端打开模型选择器' : '切换当前会话模型';
   activeModelToggle.title = activeModel.title ? activeModel.title + '\n' + label : label;
   activeModelToggle.setAttribute('aria-label', label);
   activeModelToggle.setAttribute('aria-busy', String(pending));
-  if (kind === 'managed') {
-    activeModelToggle.setAttribute('aria-haspopup', 'dialog');
-    activeModelToggle.setAttribute('aria-controls', 'model-picker');
-    activeModelToggle.setAttribute('aria-expanded', String(modelPicker.open));
-  } else {
-    activeModelToggle.removeAttribute('aria-haspopup');
-    activeModelToggle.removeAttribute('aria-controls');
-    activeModelToggle.removeAttribute('aria-expanded');
-  }
+  activeModelToggle.setAttribute('aria-expanded', String(modelPicker.open));
 }
 
 function placeModelPicker() {
@@ -486,20 +518,19 @@ function setModelPickerStatus(message, error = false) {
   placeModelPicker();
 }
 
-function setNativeModelError(message) {
-  nativeModelError.textContent = message;
-  nativeModelError.hidden = !message;
-}
-
 function isCurrentModelView(view) {
   return view.id === selected?.id && view.revision === viewRevision;
+}
+
+function modelPickerOwns(view) {
+  return modelPickerView === view && isCurrentModelView(view);
 }
 
 function closeModelPicker(restoreFocus = true) {
   const view = modelPickerView;
   if (!view) return;
   modelPickerView = null;
-  view.read.abort();
+  view.read?.abort();
   modelPicker.close();
   renderModelTrigger();
   if (restoreFocus && isCurrentModelView(view) && !modelAction) {
@@ -507,98 +538,285 @@ function closeModelPicker(restoreFocus = true) {
   }
 }
 
-async function openManagedModelPicker() {
-  ++viewRevision;
-  const view = { id: selected.id, revision: viewRevision, read: new AbortController() };
-  modelPickerView = view;
-  modelPickerOptions.replaceChildren();
-  modelPicker.showModal();
-  setModelPickerStatus('正在读取可用模型…');
-  renderModelTrigger();
-  try {
-    const { model, models } = await request('/api/sessions/' + encodeURIComponent(view.id) + '/models', { signal: view.read.signal }, 10000);
-    if (modelPickerView !== view || !isCurrentModelView(view)) return;
-    const seen = new Set();
-    if (Array.isArray(models)) for (const option of models) {
-      const id = option?.id;
-      if (typeof id !== 'string' || !id.trim() || seen.has(id)) continue;
-      seen.add(id);
-      const button = element('button', 'button model-option');
-      button.type = 'button';
-      button.title = id;
-      button.setAttribute('aria-pressed', String(id === model));
-      button.append(element('span', '', typeof option.label === 'string' && option.label.trim() ? option.label : id));
-      button.addEventListener('click', () => void selectManagedModel(view, id, button));
-      modelPickerOptions.append(button);
+function validModelValue(value) {
+  return typeof value === 'string' && value.length <= 200 && value === value.trim() &&
+    Boolean(value) && !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
+}
+
+function modelValues(values, limit) {
+  return Array.isArray(values) ? [...new Set(values.filter(validModelValue))].slice(0, limit) : [];
+}
+
+function modelPickerHistory(view) {
+  const { harness, provider } = view;
+  return modelHistory.get(JSON.stringify([harness, provider])) ?? { harness, provider, favorites: [], recent: [] };
+}
+
+function saveModelPickerHistory(entry) {
+  const key = JSON.stringify([entry.harness, entry.provider]);
+  modelHistory.delete(key);
+  modelHistory.set(key, entry);
+  while (modelHistory.size > maxModelScopes) modelHistory.delete(modelHistory.keys().next().value);
+  try { localStorage.setItem(modelHistoryStorageKey, JSON.stringify([...modelHistory.values()])); }
+  catch { /* Keep the current model history in memory. */ }
+}
+
+function modelPickerChoice(view) {
+  return view.models.find(model => model.id === view.choice);
+}
+
+function chooseModelPickerOption(view, id) {
+  const option = view.models.find(model => model.id === id);
+  if (!option) return;
+  view.choice = id;
+  view.chosenEffort = id === view.model
+    ? (option.efforts.includes(view.effort) ? view.effort : null)
+    : option.defaultEffort;
+}
+
+function toggleModelPickerFavorite(view, id) {
+  const entry = modelPickerHistory(view);
+  const favorites = entry.favorites.includes(id) ? entry.favorites.filter(model => model !== id) : [id, ...entry.favorites];
+  saveModelPickerHistory({ ...entry, favorites: favorites.slice(0, maxModelFavorites) });
+  renderModelPicker(view);
+}
+
+function renderModelPickerRows(view, busy) {
+  const { favorites, recent } = modelPickerHistory(view);
+  const catalog = new Map(view.models.map(model => [model.id, model]));
+  const filtered = view.tab === 'available' ? view.models
+    : (view.tab === 'favorites' ? favorites : recent).map(id => catalog.get(id)).filter(Boolean);
+  const query = modelPickerSearch.value.trim().toLowerCase();
+  const models = filtered.filter(({ id, label }) => id.toLowerCase().includes(query) || label.toLowerCase().includes(query));
+  const focused = modelPickerOptions.contains(document.activeElement) ? document.activeElement : null;
+  const scrollTop = modelPickerOptions.scrollTop;
+  let nextFocus;
+  const rows = models.map(model => {
+    const row = element('div', 'model-row');
+    const choice = element('button', 'button model-option');
+    choice.type = 'button';
+    choice.title = model.id;
+    choice.dataset.modelId = model.id;
+    choice.dataset.current = String(model.id === view.model);
+    choice.setAttribute('aria-pressed', String(model.id === view.choice));
+    choice.disabled = busy;
+    choice.append(element('span', 'model-option-name', model.label));
+    if (model.label !== model.id) choice.append(element('span', 'model-option-id', model.id));
+    choice.addEventListener('click', () => {
+      chooseModelPickerOption(view, model.id);
+      renderModelPicker(view);
+    });
+    const starred = favorites.includes(model.id);
+    const favorite = element('button', 'button model-favorite', starred ? '★' : '☆');
+    favorite.type = 'button';
+    favorite.disabled = busy;
+    favorite.dataset.modelId = model.id;
+    favorite.title = starred ? '取消收藏' : '收藏模型';
+    favorite.setAttribute('aria-label', (starred ? '取消收藏 ' : '收藏 ') + model.label);
+    favorite.setAttribute('aria-pressed', String(starred));
+    favorite.addEventListener('click', () => toggleModelPickerFavorite(view, model.id));
+    if (focused?.dataset.modelId === model.id) {
+      nextFocus = focused.classList.contains('model-favorite') ? favorite : choice;
     }
-    setModelPickerStatus(seen.size ? '' : '当前会话没有可选模型。');
+    row.append(choice, favorite);
+    return row;
+  });
+  if (!rows.length && view.catalogReady) {
+    const message = query ? '没有符合搜索条件的模型。'
+      : view.tab === 'favorites' ? '还没有可用的收藏模型。'
+      : view.tab === 'recent' ? '还没有在此切换过模型。'
+      : '当前会话没有可选模型。';
+    rows.push(element('p', 'model-picker-empty', message));
+  }
+  modelPickerOptions.replaceChildren(...rows);
+  modelPickerOptions.scrollTop = scrollTop;
+  if (nextFocus && !nextFocus.disabled) nextFocus.focus({ preventScroll: true });
+  else if (focused && !busy) modelPickerSearch.focus({ preventScroll: true });
+}
+
+function renderModelPickerActions(view, choice, busy) {
+  modelPickerApply.disabled = busy || !choice ||
+    (view.choice === view.model && (view.chosenEffort === null || view.chosenEffort === view.effort));
+  modelPickerDefault.hidden = !view.defaultModel;
+  modelPickerDefault.disabled = busy ||
+    (view.defaultModel === view.model && (view.defaultEffort === null || view.defaultEffort === view.effort));
+  modelPickerDefault.title = view.defaultModel
+    ? ['恢复', view.defaultModel, view.defaultEffort && (effortLabels.get(view.defaultEffort) || view.defaultEffort)].filter(Boolean).join(' ')
+    : '';
+}
+
+function renderModelPicker(view) {
+  const busy = Boolean(view.read || modelAction);
+  modelPickerCurrent.textContent = view.model ? [
+    view.recent ? '最近使用' : '当前模型', view.model,
+    view.effort && (effortLabels.get(view.effort) || view.effort),
+  ].filter(Boolean).join(' · ') : '当前会话模型未知';
+  if (view.kind === 'native') {
+    modelPickerNativeOpen.disabled = busy;
+    placeModelPicker();
+    return;
+  }
+
+  modelPickerProvider.textContent = view.provider || toolLabel(view.harness);
+  modelPickerRefresh.disabled = busy;
+  modelPickerSearch.disabled = busy;
+  for (const button of modelTabs) {
+    button.setAttribute('aria-pressed', String(view.tab === button.dataset.modelTab));
+    button.disabled = busy;
+  }
+  renderModelPickerRows(view, busy);
+
+  const choice = modelPickerChoice(view);
+  modelPickerSettings.hidden = !choice && !view.defaultModel;
+  modelPickerSelection.textContent = choice ? choice.label : '选择模型';
+  modelPickerEffortField.hidden = !choice?.efforts.length;
+  modelPickerEffort.disabled = busy;
+  if (choice?.efforts.length) {
+    const entries = choice.efforts.map(value => new Option(effortLabels.get(value) || value, value));
+    if (view.chosenEffort === null) entries.unshift(new Option('选择力度', ''));
+    modelPickerEffort.replaceChildren(...entries);
+    modelPickerEffort.value = view.chosenEffort ?? '';
+  } else {
+    modelPickerEffort.replaceChildren();
+  }
+  renderModelPickerActions(view, choice, busy);
+  placeModelPicker();
+}
+
+async function readModelCatalog(view) {
+  if (!modelPickerOwns(view) || view.kind !== 'managed' || view.read || modelAction) return;
+  const pending = new AbortController();
+  view.read = pending;
+  renderModelPicker(view);
+  setModelPickerStatus('正在读取可用模型…');
+  let errorMessage = '';
+  try {
+    const data = await request('/api/sessions/' + encodeURIComponent(view.id) + '/models', { signal: pending.signal }, 10000);
+    if (!modelPickerOwns(view) || view.read !== pending) return;
+    const catalog = new Map();
+    if (Array.isArray(data.models)) for (const option of data.models) {
+      const id = option?.id;
+      if (!validModelValue(id) || catalog.has(id)) continue;
+      const efforts = modelValues(option.efforts, 20);
+      catalog.set(id, {
+        id, label: validModelValue(option.label) ? option.label : id, efforts,
+        defaultEffort: efforts.includes(option.defaultEffort) ? option.defaultEffort : null,
+      });
+    }
+    view.provider = validModelValue(data.provider) ? data.provider : null;
+    view.model = validModelValue(data.model) ? data.model : null;
+    view.effort = validModelValue(data.effort) ? data.effort : null;
+    view.defaultModel = validModelValue(data.defaultModel) ? data.defaultModel : null;
+    view.defaultEffort = validModelValue(data.defaultEffort) ? data.defaultEffort : null;
+    view.models = [...catalog.values()];
+    view.catalogReady = true;
+    if (!catalog.has(view.choice)) {
+      view.choice = null;
+      view.chosenEffort = null;
+      chooseModelPickerOption(view, view.model);
+    } else if (!catalog.get(view.choice).efforts.includes(view.chosenEffort)) {
+      chooseModelPickerOption(view, view.choice);
+    }
   } catch (error) {
-    if (modelPickerView === view && isCurrentModelView(view)) setModelPickerStatus(error.message || '无法读取可用模型。', true);
+    errorMessage = error.message || '无法读取可用模型。';
+  } finally {
+    if (view.read === pending) view.read = null;
+    if (modelPickerOwns(view)) {
+      setModelPickerStatus(errorMessage, Boolean(errorMessage));
+      renderModelPicker(view);
+      if (document.activeElement === document.body) modelPickerSearch.focus({ preventScroll: true });
+    }
   }
 }
 
-async function selectManagedModel(view, model, trigger) {
-  if (modelAction || modelPickerView !== view || !isCurrentModelView(view)) return;
+function openModelPicker(kind) {
+  const state = activeModelState;
+  const view = {
+    id: selected.id, harness: selected.harness, revision: ++viewRevision, kind,
+    read: null, model: state?.model ?? null, recent: state?.recent ?? false, effort: null,
+    tab: 'available', provider: null, models: [], catalogReady: false,
+    choice: null, chosenEffort: null, defaultModel: null, defaultEffort: null,
+  };
+  modelPickerView = view;
+  modelPickerManaged.hidden = kind !== 'managed';
+  modelPickerNative.hidden = kind !== 'native';
+  if (kind === 'native') modelPickerNativeNote.textContent = view.harness === 'claude'
+    ? '按 s 可只切换当前会话。' : '确认后也会更新 Pi 新会话的默认模型。';
+  modelPickerSearch.value = '';
+  setModelPickerStatus('');
+  modelPicker.showModal();
+  renderModelPicker(view);
+  renderModelTrigger();
+  if (kind === 'managed') void readModelCatalog(view);
+  else modelPickerNativeOpen.focus({ preventScroll: true });
+}
+
+async function applyManagedModel(view, body, trigger) {
+  if (modelAction || !modelPickerOwns(view) || view.kind !== 'managed' || view.read) return;
   const state = activeModelState;
   if (!state || state.id !== view.id) return;
   const action = { id: view.id, state };
   modelAction = action;
   state.pending?.abort();
   state.pending = null;
-  const options = [...modelPickerOptions.querySelectorAll('button')];
-  for (const option of options) option.disabled = true;
   setModelPickerStatus('正在切换模型…');
+  renderModelPicker(view);
   renderModelTrigger();
   let confirmed = false;
   try {
     const result = await request('/api/sessions/' + encodeURIComponent(view.id) + '/model', {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }),
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }, 15000);
-    if (typeof result?.model !== 'string' || !result.model.trim() || result.source !== 'current') {
+    if (!validModelValue(result?.model) || result.source !== 'current') {
       throw new Error('未能确认会话模型已切换。');
     }
+    const history = modelPickerHistory(view);
+    saveModelPickerHistory({ ...history, recent: [result.model, ...history.recent.filter(id => id !== result.model)].slice(0, maxRecentModels) });
     if (isCurrentModelView(view) && activeModelState === state) {
-      state.model = result.model.trim();
+      state.model = result.model;
       state.recent = false;
       renderActiveModel();
     }
     confirmed = true;
   } catch (error) {
-    if (modelPickerView === view && isCurrentModelView(view)) setModelPickerStatus(error.message || '无法切换模型。', true);
+    if (modelPickerOwns(view)) setModelPickerStatus(error.message || '无法切换模型。', true);
   } finally {
     if (modelAction === action) modelAction = null;
     renderModelTrigger();
-    if (modelPickerView === view) {
+    if (modelPickerOwns(view)) {
       if (confirmed) closeModelPicker();
       else {
-        for (const option of options) option.disabled = false;
-        if (document.activeElement === document.body) trigger.focus({ preventScroll: true });
+        renderModelPicker(view);
+        if (document.activeElement === document.body && !trigger.hidden) trigger.focus({ preventScroll: true });
       }
     }
   }
 }
 
-async function openNativeModelPicker() {
+async function openNativeModelPicker(view) {
+  if (modelAction || !modelPickerOwns(view) || view.kind !== 'native') return;
   switchMode('terminal', false);
-  const action = { id: selected.id, revision: ++viewRevision };
+  view.revision = ++viewRevision;
+  const action = { id: view.id };
   modelAction = action;
+  setModelPickerStatus('正在打开原生选择器…');
+  renderModelPicker(view);
   renderModelTrigger();
-  let confirmed = false;
   try {
-    const result = await request('/api/sessions/' + encodeURIComponent(action.id) + '/model-picker', { method: 'POST' }, 8000);
+    const result = await request('/api/sessions/' + encodeURIComponent(view.id) + '/model-picker', { method: 'POST' }, 8000);
     if (result?.requested !== true) throw new Error('未能确认终端模型选择器已打开。');
-    confirmed = true;
-    if (!isCurrentModelView(action) || mode !== 'terminal') return;
-    if (document.activeElement !== document.body && document.activeElement !== activeModelToggle) return;
+    if (!modelPickerOwns(view) || mode !== 'terminal') return;
+    closeModelPicker(false);
     if (canUseTerminal(attachment)) attachment.terminal.focus();
     else surface.focus({ preventScroll: true });
   } catch (error) {
-    if (isCurrentModelView(action)) setNativeModelError(error.message || '无法打开终端模型选择器。');
+    if (modelPickerOwns(view)) setModelPickerStatus(error.message || '无法打开终端模型选择器。', true);
   } finally {
     if (modelAction === action) modelAction = null;
     renderModelTrigger();
-    if (!confirmed && isCurrentModelView(action) && document.activeElement === document.body) {
-      activeModelToggle.focus({ preventScroll: true });
+    if (modelPickerOwns(view)) {
+      renderModelPicker(view);
+      if (document.activeElement === document.body) modelPickerNativeOpen.focus({ preventScroll: true });
     }
   }
 }
@@ -740,7 +958,6 @@ function playSwitchMotion({ origin, card }) {
 function clearSessionSelection() {
   ++viewRevision;
   closeModelPicker(false);
-  setNativeModelError('');
   stopChat();
   stopTerminal();
   selected = null;
@@ -753,7 +970,6 @@ function openSession(session, source, { animate = false } = {}) {
   if (sessionIsArchived(session)) return;
   ++viewRevision;
   closeModelPicker(false);
-  setNativeModelError('');
   stopChat();
   stopTerminal();
   chatNotice.hidden = true;
@@ -1800,9 +2016,46 @@ byId('refresh').addEventListener('click', () => void refreshSessions({ interacti
 activeModelToggle.addEventListener('click', () => {
   if (modelAction || modelPickerView) return;
   const kind = modelPickerKind();
-  setNativeModelError('');
-  if (kind === 'managed') void openManagedModelPicker();
-  else if (kind === 'native') void openNativeModelPicker();
+  if (kind) openModelPicker(kind);
+});
+for (const tab of modelTabs) tab.addEventListener('click', () => {
+  const view = modelPickerView;
+  if (!view || view.tab === tab.dataset.modelTab) return;
+  view.tab = tab.dataset.modelTab;
+  modelPickerOptions.scrollTop = 0;
+  renderModelPicker(view);
+});
+modelPickerSearch.addEventListener('input', () => {
+  if (!modelPickerView) return;
+  modelPickerOptions.scrollTop = 0;
+  renderModelPickerRows(modelPickerView, false);
+  placeModelPicker();
+});
+modelPickerRefresh.addEventListener('click', () => {
+  if (modelPickerView) void readModelCatalog(modelPickerView);
+});
+modelPickerEffort.addEventListener('change', () => {
+  const view = modelPickerView;
+  const choice = view && modelPickerChoice(view);
+  if (!choice) return;
+  view.chosenEffort = choice.efforts.includes(modelPickerEffort.value) ? modelPickerEffort.value : null;
+  renderModelPickerActions(view, choice, false);
+});
+modelPickerApply.addEventListener('click', () => {
+  const view = modelPickerView;
+  if (!view || modelPickerApply.disabled || !view.choice) return;
+  void applyManagedModel(view, {
+    model: view.choice, ...(view.chosenEffort && { effort: view.chosenEffort }),
+  }, modelPickerApply);
+});
+modelPickerDefault.addEventListener('click', () => {
+  const view = modelPickerView;
+  if (view && !modelPickerDefault.disabled && view.defaultModel) {
+    void applyManagedModel(view, { useDefault: true }, modelPickerDefault);
+  }
+});
+modelPickerNativeOpen.addEventListener('click', () => {
+  if (modelPickerView) void openNativeModelPicker(modelPickerView);
 });
 byId('model-picker-close').addEventListener('click', () => closeModelPicker());
 modelPicker.addEventListener('cancel', event => {
