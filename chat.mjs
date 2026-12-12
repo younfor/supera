@@ -367,7 +367,7 @@ export function createChat({ open = openCodex } = {}) {
   return {
     archive,
     unarchive,
-    async readModel(socket, { signal } = {}) {
+    async readModel(socket, { signal, includeEffort = false } = {}) {
       if (!socket || signal?.aborted) return null;
       let rpc;
       const close = () => {
@@ -379,7 +379,8 @@ export function createChat({ open = openCodex } = {}) {
         if (signal?.aborted) return null;
         signal?.addEventListener('abort', close, { once: true });
         const { thread } = await identifyThread(rpc);
-        return signal?.aborted ? null : nativeModel(thread);
+        const model = signal?.aborted ? null : nativeModel(thread);
+        return model && includeEffort ? { model, effort: nativeEffort(thread.reasoningEffort) } : model;
       } catch {
         return null;
       } finally {
