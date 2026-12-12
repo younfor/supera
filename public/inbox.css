@@ -274,6 +274,9 @@ html[data-theme="dsh"] .rail { background: var(--rail); }
 .setting-block { padding: 16px 0; }
 .setting-block + .setting-block, .theme-settings + .setting-block { border-top: 1px solid var(--line); }
 .setting-block:last-child { padding-bottom: 0; }
+.category-guide { margin-top: 7px; font-size: 12px; color: var(--secondary); }
+.category-guide summary { width: fit-content; cursor: pointer; }
+.category-guide summary:hover { color: var(--ink); }
 #settings-dialog .archive-description, .route-settings details p { margin: 5px 0 0; font-size: 12.5px; line-height: 1.7; overflow-wrap: anywhere; color: var(--muted); }
 .detect-row { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
 #route-detect { margin-left: auto; font-size: 12px; color: var(--hub-accent); padding: 6px 0 6px 8px; }

@@ -402,6 +402,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
 
   function syncDraft(session) {
+    conversation.permissions?.detail(session);
     const id = sessionKey(session);
     compose.hidden = !id;
     if (id !== draftId) {
@@ -910,6 +911,13 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     if (!categoryChoice) return selector.value ? {} : { skipCategory: true };
     return categorySelect.value === categoryChoice ? { categoryProvider: categoryChoice } : { skipCategory: true };
   }
+  function categoryModel() {
+    if (categoryProfile().skipCategory) return null;
+    const id = categoryChoice || selector.value;
+    const profile = router.provider === id ? router : router.alternatives?.find(item => item.provider === id);
+    if (!profile) return null;
+    return { provider: id, model: profile.model, name: providerName(id) + ' · ' + modelName(profile) };
+  }
   let choice;
   try { choice = localStorage.getItem(preference); } catch { /* Session only. */ }
 
@@ -941,11 +949,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     if (follow) follow.textContent = configured ? '跟随路由 · ' + modelName(chosen) : '跟随路由';
     const unavailable = categoryChoice && categorySelect.value !== categoryChoice;
     syncCategory();
-    byId('category-note').textContent = unavailable ? '上次选择的分类模型不可用，已暂停分类，请重新选择。'
+    byId('category-note').textContent = unavailable ? '上次选择的分类模型不可用，请重新选择。'
       : !configured && !categoryChoice ? '选好路由模型后，新话题会自动归入文件夹。'
       : !categoryChoice || categoryChoice === selector.value
-        ? '匹配会话时一并归类。点「＋」新建时，另发消息节选和已有分类名。'
-        : '未分类时，将消息节选和分类名发给 ' + providerName(categoryChoice) + '。分类在后台完成。';
+        ? '路由模型为新话题选择文件夹。点「＋」新建时，另发消息节选和已有分类名。'
+        : '未分类的会话会将消息节选和已有分类名发给 ' + providerName(categoryChoice) + '，在后台归类。';
+    byId('category-background').textContent = router.backgroundCategoryModel
+      ? '读取列表时，本机服务 ' + router.backgroundCategoryModel + ' 会参考标题、任务摘要和项目简介，补分类或按项目调整。已用独立模型分类的新会话会跳过这一步。'
+      : '当前未启用本机后台补分类。';
     renderRouter({ ...chosen, model: modelName(chosen), configured });
   }
   for (const input of [selector, settings]) input.addEventListener('change', () => {
@@ -1044,7 +1055,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
   return {
     update, configure,
-    routeProfile, categoryProfile,
+    routeProfile, categoryProfile, categoryModel,
     syncTransfer(transferring) {
       // Downloads can start in another tab. Once noticed, the existing
       // progress reader follows them independently of the settings dialog.

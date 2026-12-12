@@ -46,7 +46,11 @@ const assets = new Map([
   ['/extensions/suggestions.mjs', ['public/extensions/suggestions.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.mjs', ['public/extensions/changes.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.css', ['public/extensions/changes.css', 'text/css; charset=utf-8']],
+  ['/extensions/category-review.mjs', ['public/extensions/category-review.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/category-review.css', ['public/extensions/category-review.css', 'text/css; charset=utf-8']],
   ['/extensions/subtasks.mjs', ['public/extensions/subtasks.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/permissions.mjs', ['public/extensions/permissions.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/permissions.css', ['public/extensions/permissions.css', 'text/css; charset=utf-8']],
   ['/extensions/approvals.mjs', ['public/extensions/approvals.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/directory.mjs', ['public/extensions/directory.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/notifications.mjs', ['public/extensions/notifications.mjs', 'text/javascript; charset=utf-8']],
@@ -211,6 +215,7 @@ function sessionView(terminal) {
     chat: terminal.state !== 'finished' && Boolean(labels['supera.harness'] === 'codex'
       ? chatSocket('', labels) : hookFile('', labels)),
     ...(category && { category }),
+    ...(labels[MANUAL_CATEGORY] && labels['supera.harness'] !== 'shell' && { categoryLocked: true }),
     ...(archive ? { archiveScope: archive.scope } : {}),
   };
 }
@@ -610,9 +615,29 @@ export async function createSuperA({
   const localCwd = await realpath(defaultCwd);
   const env = await coreEnvironment(home);
   const extensions = await workspaceExtensions(home, {
+    async 'category-review'(terminal, body, signal, read) {
+      const { reviewCategory } = await import('./category-review.mjs');
+      const options = {
+        routes, read, defaultTitle, categoryRevision,
+        write: (id, labels) => query('terminal.label', { terminal: id, labels }, 2000),
+      };
+      if (body.action !== 'apply') return reviewCategory(terminal, body, signal, options);
+      if (renamingCategory) throw new RequestError(409, '分类正在更新，请稍后重试。');
+      renamingCategory = true;
+      try {
+        return await reviewCategory(await read(), body, signal, options);
+      } finally { renamingCategory = false; }
+    },
     async subtasks(terminal, body, signal) {
       const { readSubtask } = await import('./native-subtasks.mjs');
       return withCore(request => readSubtask(request, terminal, body, signal));
+    },
+    async permissions(terminal, body, signal, read) {
+      const socket = codexControl(terminal, body);
+      return chat.sessionPermissions(socket, body, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(7000)]),
+        verify: async () => codexControl(await read(), body) === socket,
+      });
     },
     async approvals(terminal, body, signal, read) {
       const { commandApproval } = await import('./command-approval.mjs');
@@ -814,6 +839,7 @@ export async function createSuperA({
   }
 
   let renamingCategory = false;
+  let categoryRevision = 0;
   async function renameCategory(previous, value) {
     const name = categoryLabel(value);
     if (!name || ['默认工作区', '已归档', '已退出'].includes(name)) throw new RequestError(400, '请使用 1 到 24 个字的分类名，避免特殊符号和系统名称。');
@@ -841,6 +867,7 @@ export async function createSuperA({
           }
           throw new RequestError(409, '分类未能完整更新，请检查列表后重试。');
         }
+        categoryRevision++;
         return { category: name, ids: matches.map(t => t.address) };
       });
     } finally { renamingCategory = false; }
@@ -1010,16 +1037,17 @@ export async function createSuperA({
     },
   });
 
+  function defaultTitle(terminal) {
+    const harness = harnesses.find(choice => choice.id === terminal.labels?.['supera.harness']);
+    return harness && typeof terminal.cwd === 'string' ? defaultSessionTitle(harness.label, terminal.cwd) : null;
+  }
   const titles = createSessionTitles({
     router,
     query,
     owned: terminal => owned(terminal) && !archiveState(terminal) && !handoff.linkOf(terminal) && !terminal.labels['supera.parent'],
     listTerminals: async request => (await ownedTerminals(request)).filter(t => !t.link),
     readProject,
-    defaultTitle(terminal) {
-      const harness = harnesses.find(choice => choice.id === terminal.labels?.['supera.harness']);
-      return harness && typeof terminal.cwd === 'string' ? defaultSessionTitle(harness.label, terminal.cwd) : null;
-    },
+    defaultTitle,
     readTitleClues(terminal, options) {
       const socket = terminal.labels?.['supera.harness'] === 'codex' ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
       if (socket) return chat.readTitleClues(socket, options);

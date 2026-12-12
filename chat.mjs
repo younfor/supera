@@ -284,7 +284,8 @@ export function createChat({ open = openCodex } = {}) {
     const tier = catalog?.get(nativeModel(thread))?.fastTier;
     return {
       ...(tier && [null, 'default', tier].includes(state.serviceTier) && { fast: state.serviceTier === tier }),
-      ...(['untrusted', 'on-request', 'never'].includes(state.approvalPolicy) && { approval: state.approvalPolicy }),
+      ...(state.sandbox?.type !== 'dangerFullAccess' && (!state.approvalsReviewer || state.approvalsReviewer === 'user') &&
+        ['untrusted', 'on-request', 'never'].includes(state.approvalPolicy) && { approval: state.approvalPolicy }),
     };
   }
   async function withModelConnection(socket, signal, useConnection) {
@@ -507,6 +508,16 @@ export function createChat({ open = openCodex } = {}) {
         signal?.removeEventListener('abort', close);
         close();
       }
+    },
+    async sessionPermissions(socket, body, { signal, verify }) {
+      const { sessionPermissions } = await import('./codex-permissions.mjs');
+      if (!socket || mutating.has(socket)) throw modelError(409, '会话设置正在变化，请稍后重试。');
+      const applying = body.action === 'set';
+      if (applying) mutating.add(socket);
+      try {
+        return await withModelConnection(socket, signal, (rpc, checkSignal) =>
+          sessionPermissions({ rpc, socket, body, verify, checkSignal }));
+      } finally { if (applying) mutating.delete(socket); }
     },
     async listModels(socket, { signal, includePreferences = false } = {}) {
       return withModelConnection(socket, signal, async (rpc, checkSignal) => {
