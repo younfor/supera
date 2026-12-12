@@ -88,7 +88,7 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
       const response = await fetch(app.url + '/api/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Origin: app.url },
-        body: JSON.stringify({ harness: 'shell', title, cwd }),
+        body: JSON.stringify({ harness: 'shell', title, cwd, category: '初始分类' }),
       });
       const result = await response.json();
       assert.equal(response.status, 201, JSON.stringify(result));
@@ -136,6 +136,21 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
     assert.equal(beta.cwd, await realpath(picked));
     const initialList = await (await fetch(app.url + '/api/sessions')).json();
     assert.equal(initialList.sessions.length, 2);
+    const renameFolder = (previous, name, origin = app.url) => fetch(app.url + '/api/categories', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: JSON.stringify({ previous, name }),
+    });
+    assert.equal((await renameFolder('初始分类', '出行', 'https://example.invalid')).status, 403);
+    assert.equal((await renameFolder('初始分类', '已归档')).status, 400);
+    const folder = await (await renameFolder('初始分类', '出行')).json();
+    assert.deepEqual(new Set(folder.ids), new Set([alpha.id, beta.id]));
+    const listAfter = await (await fetch(app.url + '/api/sessions')).json();
+    assert.ok(listAfter.sessions.every(s => s.category === '出行'));
+    assert.equal((await renameFolder('出行', '初始分类')).status, 200);
+    assert.equal((await fetch(app.url + '/api/route/local', {
+      method: 'POST', headers: { Origin: 'https://example.invalid' }, body: '{"enabled":true}',
+    })).status, 403);
+    assert.deepEqual(await (await fetch(app.url + '/api/route/local')).json(), { state: 'off' });
 
     first = await openTerminal(app.url, alpha.id);
     first.send('stty -echo; printf "SIZE:%s\\n" "$(stty size)"\r');

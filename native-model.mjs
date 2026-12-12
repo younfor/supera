@@ -29,7 +29,7 @@ async function localDirectory(path) {
   return info.isDirectory() && owned(info);
 }
 
-async function readBounded(path, limit, tail = false) {
+export async function readBounded(path, limit, tail = false) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await file.stat();
@@ -53,7 +53,7 @@ async function readBounded(path, limit, tail = false) {
   }
 }
 
-export async function readClaudeModel(pid, cwd, { claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude') } = {}) {
+export async function readClaudeSession(pid, cwd, { claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude') } = {}) {
   if (!Number.isSafeInteger(pid) || pid <= 0 || typeof cwd !== 'string' || !isAbsolute(cwd) || cwd.includes('\0')) return null;
   if (typeof claudeHome !== 'string' || !isAbsolute(claudeHome)) return null;
   try {
@@ -65,18 +65,27 @@ export async function readClaudeModel(pid, cwd, { claudeHome = process.env.CLAUD
     if (current?.pid !== pid || current.cwd !== cwd || typeof current.sessionId !== 'string' || !SESSION_ID.test(current.sessionId)) return null;
     const view = await readBounded(join(project, current.sessionId + '.jsonl'), MAX_TRANSCRIPT_BYTES, true);
     if (!view) return null;
-    for (const line of view.trimEnd().split('\n').reverse()) {
+    const entries = [];
+    for (const line of view.trimEnd().split('\n')) {
       let entry;
       try { entry = JSON.parse(line); } catch { continue; }
-      if (entry?.type !== 'assistant' || entry.sessionId !== current.sessionId || entry.isSidechain) continue;
-      const model = modelId(entry.message?.model);
-      if (model) return model;
+      if (entry?.sessionId === current.sessionId && !entry.isSidechain) entries.push(entry);
     }
-    return null;
+    return { id: current.sessionId, entries };
   } catch {
     // Some versions or configurations don't expose a current registry or transcript.
     return null;
   }
+}
+
+export async function readClaudeModel(pid, cwd, options) {
+  const session = await readClaudeSession(pid, cwd, options);
+  for (const entry of session?.entries.reverse() || []) {
+    if (entry.type !== 'assistant') continue;
+    const model = modelId(entry.message?.model);
+    if (model) return model;
+  }
+  return null;
 }
 
 function screenTail(snapshot) {
