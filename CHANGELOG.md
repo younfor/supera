@@ -6,6 +6,7 @@ All notable changes to SuperA are documented here. The format follows [Keep a Ch
 
 ### Added
 
+- Download the Android companion from a Mac using a separate QR code. On connection, Android checks for newer same-signer packages and offers an optional system-approved upgrade.
 - Mac app with built-in terminal runtime, DMG packaging, optional update checks and QR pairing over a trusted LAN.
 - Android debug APK, iOS simulator app, Windows and Linux launchers, and an installable npm tarball.
 - Follow mode and a combined feed with a separate, interactive task pane. Native Codex and Claude Code sessions can hand off after an excerpt review.
