@@ -46,3 +46,15 @@
 .suggested-task span { min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .suggested-task span:last-child { color: var(--muted); font-size: 11px; margin-left: auto; max-width: 40%; flex: none; }
 :is(.suggested-task, .suggestion-new):is(:hover, :focus-visible) { background: var(--hover); outline-offset: -2px; }
+
+.recover-draft {
+  display: flex; align-items: center; min-width: 0; gap: 4px; margin: 0 3px 6px;
+  padding-left: 5px; font-size: 12px; color: var(--muted);
+}
+.recover-draft span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-right: auto; }
+.recover-draft button {
+  flex: none; padding: 4px 7px; color: var(--secondary); background: transparent;
+  border-radius: 7px; border: 0; font: inherit; cursor: pointer;
+}
+.recover-draft button:first-of-type { color: var(--accent-ink); }
+.recover-draft button:is(:hover, :focus-visible) { background: var(--hover); outline-offset: -2px; }
