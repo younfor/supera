@@ -3,21 +3,38 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a preview release after all checks pass'
+        type: boolean
+        default: false
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
+    timeout-minutes: 12
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        node: [22]
+        node: [22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: Unit tests
         run: npm test
       # See docs/native-ci.md for the upstream manifest and update procedure.
@@ -54,3 +71,160 @@ jobs:
             echo "::error::Expected at least one passing native PTY test and no skipped tests"
             exit 1
           fi
+
+  package:
+    name: CLI and dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm audit --omit=dev --audit-level=high
+      - run: bash scripts/check-package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm
+          path: dist/npm/*.tgz
+          if-no-files-found: error
+          retention-days: 14
+
+  desktop:
+    name: Windows and Linux · amd64 + arm64
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - run: go test ./... && go vet ./...
+        working-directory: desktop
+      - run: bash desktop/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop
+          path: desktop/dist/SuperA-*
+          if-no-files-found: error
+          retention-days: 14
+
+  mac:
+    name: Mac · ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: test "$(uname -m)" = "${{ matrix.arch }}"
+      - run: bash mac/update-test.sh
+      - run: npm run build:dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-${{ matrix.arch }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  ios:
+    name: iOS simulator
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh ios/test.sh
+      - name: Build for the simulator without a distribution certificate
+        run: |
+          xcodebuild -project ios/SuperA.xcodeproj -scheme SuperA -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/SuperA-iOS" CODE_SIGNING_ALLOWED=NO build
+          ditto -c -k --keepParent "$RUNNER_TEMP/SuperA-iOS/Build/Products/Debug-iphonesimulator/SuperA.app" SuperA-iOS-simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator
+          path: SuperA-iOS-simulator.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    name: Android · scan tests and debug APK
+    timeout-minutes: 12
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"'
+      - run: bash android/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug
+          path: android/build/SuperA-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish verified packages
+    needs: [test, package, desktop, mac, ios, android]
+    if: >-
+      github.repository == 'younfor/supera' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Preview: ')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Validate version, checksum all packages and publish as a single release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          options=()
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag="v$version"
+            test "$GITHUB_REF_NAME" = "$tag"
+            options+=(--verify-tag)
+          else
+            tag="v$version-preview.$GITHUB_RUN_NUMBER"
+            options+=(--prerelease --target "$GITHUB_SHA")
+          fi
+          cd packages
+          for file in SuperA-{arm64,x86_64}.{dmg,zip} SuperA-linux-{amd64,arm64}.tar.gz SuperA-windows-{amd64,arm64}.zip SuperA-debug.apk SuperA-iOS-simulator.zip "younfor-supera-$version.tgz"; do
+            test -s "$file"
+          done
+          sha256sum -- * > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" "${options[@]}" --title "SuperA $tag" --notes-file ../docs/release.md ./*
