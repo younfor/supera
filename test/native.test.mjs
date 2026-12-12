@@ -12,10 +12,10 @@ import { coreEnvironment, createSuperA } from '../server.mjs';
 
 const execute = promisify(execFile);
 
-async function openTerminal(url, id, cols = 93, rows = 27) {
-  const address = new URL('/terminal', url);
+async function openTerminal(url, id, cols = 93, rows = 27, child) {
+  const address = new URL(child ? '/child-terminal' : '/terminal', url);
   address.protocol = 'ws:';
-  address.search = new URLSearchParams({ sessionId: id, cols, rows });
+  address.search = new URLSearchParams({ sessionId: id, cols, rows, ...(child && { child: child.id, created: child.created, revision: '' }) });
   const socket = new WebSocket(address, { origin: url });
   const chunks = [];
   let status;
@@ -257,6 +257,43 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
     await second.wait(/OTHER:\[\]/);
     await second.close();
     second = null;
+
+    // A nested PTY stays owned by its parent and cannot be reached via a
+    // different session, a stale handle or the normal terminal URL.
+    const core = process.env.SUPERA_HC || 'hc';
+    const spawned = await execute(core, ['run', '--json', '--bg', '--parent', beta.id,
+      '--name', 'nested-check', '--', '/bin/sh', '-c', 'read value; echo "NESTED-$value"'], { env, timeout: 8000 });
+    const childId = JSON.parse(spawned.stdout).address;
+    const inventory = await (await fetch(app.url + '/api/sessions')).json();
+    const child = inventory.sessions.find(s => s.id === beta.id).subtasks.find(t => t.id === childId);
+    assert.ok(child && !child.finished);
+    assert.equal(inventory.sessions.length, 2);
+    await assert.rejects(openTerminal(app.url, childId));
+    await assert.rejects(openTerminal(app.url, beta.id, 80, 25, { ...child, created: child.created + 1 }));
+    await assert.rejects(openTerminal(app.url, alpha.id, 80, 25, child));
+    const nested = await openTerminal(app.url, beta.id, 80, 25, child);
+    try {
+      nested.send('QUIET-42\r');
+      await nested.wait(/NESTED-QUIET-42/);
+    } finally { await nested.close(); }
+    const inspect = () => fetch(app.url + '/api/sessions/' + beta.id + '/extensions/subtasks', {
+      method: 'POST', headers: { Origin: app.url, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ child: child.id, created: child.created }),
+    });
+    for (let i = 0; i < 30; i++) {
+      if ((await (await inspect()).json()).finished) break;
+      await delay(40);
+    }
+    assert.match((await (await inspect()).json()).text, /NESTED-QUIET-42/);
+    await assert.rejects(openTerminal(app.url, beta.id, 80, 25, child));
+    for (const enabled of [false, true]) {
+      const response = await fetch(app.url + '/api/settings/extensions/subtasks', {
+        method: 'PATCH', headers: { Origin: app.url, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      });
+      assert.equal(response.status, 200);
+      assert.equal((await inspect()).status, enabled ? 200 : 403);
+    }
     await app.close();
     app = await createSuperA({ port: 0, home, defaultCwd: work });
     const resumed = await (await fetch(app.url + '/api/sessions')).json();

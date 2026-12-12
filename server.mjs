@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
+import { nativeNotes } from './relay-notes.mjs';
 import { workspaceExtensions } from './workspace-extensions.mjs';
 import { createHandoff } from './handoff.mjs';
 import { nativeHandoff } from './handoff-native.mjs';
@@ -48,7 +49,10 @@ const assets = new Map([
   ['/extensions/changes.css', ['public/extensions/changes.css', 'text/css; charset=utf-8']],
   ['/extensions/category-review.mjs', ['public/extensions/category-review.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/category-review.css', ['public/extensions/category-review.css', 'text/css; charset=utf-8']],
+  ['/extensions/child-terminal.mjs', ['public/extensions/child-terminal.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/subtasks.mjs', ['public/extensions/subtasks.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/relay.mjs', ['public/extensions/relay.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/relay.css', ['public/extensions/relay.css', 'text/css; charset=utf-8']],
   ['/extensions/permissions.mjs', ['public/extensions/permissions.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/permissions.css', ['public/extensions/permissions.css', 'text/css; charset=utf-8']],
   ['/extensions/approvals.mjs', ['public/extensions/approvals.mjs', 'text/javascript; charset=utf-8']],
@@ -137,6 +141,10 @@ function createNativeImageFiles(runtime) {
 }
 
 export async function coreEnvironment(home, environment = process.env) {
+  return (await coreSetup(home, environment)).env;
+}
+
+async function coreSetup(home, environment = process.env) {
   home = resolve(home);
   await privateDirectory(home);
   const configHome = join(home, 'config');
@@ -145,18 +153,7 @@ export async function coreEnvironment(home, environment = process.env) {
   const suffix = createHash('sha256').update(await realpath(home)).digest('hex').slice(0, 12);
   const runtime = join('/tmp', 'supera-' + thisUser + '-' + suffix);
   for (const path of [configHome, configDir, stateHome, runtime]) await privateDirectory(path);
-  const config = join(configDir, 'config.toml');
-  try {
-    await writeFile(config, 'notes = false\n', { flag: 'wx', mode: 0o600 });
-  } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-  }
-  const configInfo = await lstat(config);
-  if (!configInfo.isFile() || configInfo.uid !== thisUser) throw new Error('SuperA 的 core 配置不是当前用户拥有的文件。');
-  const topLevel = (await readFile(config, 'utf8')).split(/^\s*\[/m, 1)[0];
-  if (!/^\s*notes\s*=\s*false\s*(?:#.*)?$/m.test(topLevel)) {
-    throw new Error('请在 SuperA 独立的 herdr-core 配置中设置 notes = false。');
-  }
+  const notes = await nativeNotes(join(configDir, 'config.toml'));
   const env = {
     ...environment,
     HC_SESSION: 'supera',
@@ -168,7 +165,7 @@ export async function coreEnvironment(home, environment = process.env) {
   delete env.HC_TERMINAL_ID;
   delete env.SUPERA_ROUTE_API_KEY;
   delete env.DEEPSEEK_API_KEY;
-  return env;
+  return { env, notes };
 }
 
 async function findExecutable(name, path) {
@@ -446,7 +443,7 @@ export function relayTerminal(ws, client, terminal, size, prefill, resolveTarget
         stream.resize(cols, rows);
       } else if (message.type === 'focus') {
         stream.focus();
-      } else if (message.type === 'route-prefill' && typeof message.routeId === 'string' &&
+      } else if (prefill && message.type === 'route-prefill' && typeof message.routeId === 'string' &&
           /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(message.routeId)) {
         const attached = stream;
         const revision = inputRevision;
@@ -613,7 +610,7 @@ export async function createSuperA({
   const hc = await findExecutable(process.env.SUPERA_HC || 'hc', path);
   if (!hc) throw new Error('找不到 herdr-core 的 hc。请安装 hc 或设置 SUPERA_HC。');
   const localCwd = await realpath(defaultCwd);
-  const env = await coreEnvironment(home);
+  const { env, notes } = await coreSetup(home);
   const extensions = await workspaceExtensions(home, {
     async 'category-review'(terminal, body, signal, read) {
       const { reviewCategory } = await import('./category-review.mjs');
@@ -647,6 +644,8 @@ export async function createSuperA({
       });
     },
   });
+
+  const extensionSettings = () => ({ ...extensions.preferences(), 'relay-notes': notes.enabled });
 
   function codexControl(terminal, body) {
     const socket = terminal.labels['supera.harness'] === 'codex' && chatSocket(env.XDG_RUNTIME_DIR, terminal.labels);
@@ -1055,6 +1054,7 @@ export async function createSuperA({
   });
 
   const attachedSessions = new WeakMap();
+  const childSockets = new Set();
   let subtaskEvents;
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024, perMessageDeflate: false });
   function expectedOrigin(request) {
@@ -1107,7 +1107,7 @@ export async function createSuperA({
       sendJson(response, 200, {
         sessions,
         handoffEnabled: handoff.enabled, handoffAvailable,
-        extensions: extensions.preferences(),
+        extensions: extensionSettings(),
         harnesses: harnesses.map(({ id, label, executable }) => ({ id, label, available: Boolean(executable) })),
         defaultCwd: localCwd,
         ...(['install', 'download', 'verify', 'loading', 'error'].includes(localModel.status().state) && { localTransfer: true }),
@@ -1119,9 +1119,14 @@ export async function createSuperA({
     const preference = pathname.match(/^\/api\/settings\/extensions\/([a-z-]+)$/);
     if (request.method === 'PATCH' && preference) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
-      await extensions.configure(preference[1], (await readJson(request)).enabled);
-      if (!extensions.preferences().subtasks) subtaskEvents?.close();
-      sendJson(response, 200, extensions.preferences());
+      const { enabled } = await readJson(request);
+      if (preference[1] === 'relay-notes') await notes.configure(enabled);
+      else await extensions.configure(preference[1], enabled);
+      if (!extensions.preferences().subtasks) {
+        subtaskEvents?.close();
+        for (const ws of childSockets) ws.close(4001, 'Extension disabled');
+      }
+      sendJson(response, 200, extensionSettings());
       return;
     }
     const extension = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/extensions\/([a-z-]+)$/);
@@ -1329,7 +1334,8 @@ export async function createSuperA({
         return;
       }
       const terminal = url.searchParams.get('sessionId');
-      if (request.headers.origin !== origin || url.pathname !== '/terminal' || !/^t[0-9a-z]+$/i.test(terminal || '')) {
+      const childTerminal = url.pathname === '/child-terminal' && extensions.preferences().subtasks;
+      if (request.headers.origin !== origin || (!childTerminal && url.pathname !== '/terminal') || !/^t[0-9a-z]+$/i.test(terminal || '')) {
         throw new RequestError(403, '无效的终端连接。');
       }
       const size = grid(Number(url.searchParams.get('cols')), Number(url.searchParams.get('rows')));
@@ -1338,6 +1344,25 @@ export async function createSuperA({
         attachedSessions.set(ws, id);
         const setup = url.searchParams.get('setup');
         const revision = url.searchParams.get('revision');
+        if (childTerminal) {
+          childSockets.add(ws);
+          ws.once('close', () => childSockets.delete(ws));
+          const child = url.searchParams.get('child');
+          const created = Number(url.searchParams.get('created'));
+          relayTerminal(ws, newClient(), id, size, null, async check => {
+            const { verifySubtask } = await import('./native-subtasks.mjs');
+            const parent = await ownedSession(id, check);
+            const { terminals } = await check('terminal.list', { all: true });
+            const task = verifySubtask(terminals, parent, { child, created });
+            if (!extensions.preferences().subtasks || handoff.busy(id) || archiving.has(id) ||
+                revision !== (parent.link?.info.stamp || '') || task.finished || task.archived ||
+                parent.state !== 'live' || archiveState(parent)) throw new RequestError(409, '子任务不可连接。');
+            // Keep authorization on the owning session. Only redirect the
+            // actual attach after checking the child's immutable identity.
+            return { ...parent, address: task.id };
+          });
+          return;
+        }
         let attached;
         relayTerminal(ws, newClient(), id, size, (route, ready, write) =>
           routing.prefill(route, (session, text) => withCore(async check => {

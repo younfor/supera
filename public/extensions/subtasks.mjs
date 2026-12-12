@@ -1,162 +1,355 @@
+import { bindPopover, icon } from '../controls.mjs';
+import { mountChildTerminal } from './child-terminal.mjs';
+
 const stateLabels = { working: '运行中', blocked: '等待输入', completed: '已结束', idle: '空闲', exited: '已退出' };
 const key = t => t.id + '-' + t.created;
+const byId = id => document.getElementById(id);
+const target = (session, task) => ({ child: task.id, created: task.created, revision: session.revision || '' });
 function el(tag, cls, text) {
   const node = document.createElement(tag);
   node.className = cls;
+  if (tag === 'button') node.type = 'button';
   if (text) node.textContent = text;
   return node;
 }
-function row(task, open) {
-  const button = el('button', 'child-row');
-  button.type = 'button';
-  button.dataset.child = key(task);
-  button.dataset.state = task.state;
-  button.append(el('span', '', task.title), el('small', '', stateLabels[task.state]));
-  button.title = task.title;
-  button.addEventListener('click', () => open(task));
-  return button;
+
+function button(label, cls, click) {
+  const node = el('button', cls, label);
+  node.addEventListener('click', click);
+  return node;
+}
+
+function displayAnswer(text) {
+  // Preserve the original copy target even when we indent a standalone JSON
+  // result. Avoid changing order, number precision or escaped string values.
+  const value = text.trim();
+  if (value.length < 48 || value.length > 32000 || !/^[{[]/.test(value) || /[\r\n]/.test(value)) return text;
+  try {
+    const object = JSON.parse(value);
+    if (JSON.stringify(object) !== value) return text;
+    const pretty = JSON.stringify(object, null, 2);
+    if (pretty.length <= 64000) return '```json\n' + pretty + '\n```';
+  } catch { /* Plain text starting with a bracket. */ }
+  return text;
+}
+
+function conversation(host, turn) {
+  const row = el('article', 'hub-turn');
+  for (const prompt of turn.messages.filter(m => m.role === 'user')) {
+    const bubble = el('div', 'chat-message user');
+    bubble.append(host.chatMessageBody(prompt.text, true));
+    row.append(bubble);
+  }
+  if (turn.steps?.length) row.append(host.activityView.history(turn.steps, '执行过程'));
+  for (const answer of turn.messages.filter(m => m.role === 'assistant')) {
+    const body = host.chatMessageBody(displayAnswer(answer.text), false);
+    body.classList.add('hub-answer');
+    body.dataset.source = answer.text;
+    row.append(body, host.messageActions(body));
+  }
+  return row;
 }
 
 export function activate({ host, invoke, signal, register }) {
-  const side = document.getElementById('hub-side');
-  const tab = el('button', 'child-tab', '子任务');
-  tab.type = 'button';
-  tab.hidden = true;
-  tab.setAttribute('aria-pressed', 'false');
-  tab.setAttribute('aria-controls', 'subtasks');
-  document.getElementById('hub-activity-tab').before(tab);
+  const side = byId('hub-side');
   const pane = el('section', 'child-pane');
   pane.id = 'subtasks';
   pane.hidden = true;
-  const parent = el('div', 'child-parent');
-  const list = el('div', 'child-list');
-  const caption = el('div', 'child-caption', '终端输出');
-  const output = el('pre', 'child-output');
-  output.tabIndex = 0;
-  pane.append(parent, list, caption, output);
+  const back = button('', 'child-back', () => host.close());
+  back.append(icon('down'));
+  back.title = '返回父会话';
+  back.setAttribute('aria-label', back.title);
+  const chat = button('对话', 'child-chat', () => display('chat'));
+  const terminal = button('终端', 'child-terminal', () => display('terminal'));
+  for (const node of [back, chat, terminal]) {
+    node.hidden = true;
+    node.setAttribute('aria-controls', pane.id);
+    byId('hub-side-close').before(node);
+  }
+  const titlebar = el('div', 'child-titlebar');
+  const picker = el('button', 'choice-trigger child-picker');
+  const menu = el('div', 'choice-menu');
+  const state = el('span', 'child-state');
+  const status = el('div', 'child-note');
+  status.setAttribute('role', 'status');
+  status.hidden = true;
+  const thread = el('div', 'child-thread');
+  thread.tabIndex = 0;
+  const screen = el('div', 'child-screen');
+  screen.hidden = true;
+  titlebar.append(picker, menu, state);
+  pane.append(titlebar, status, thread, screen);
   side.append(pane);
-  const expanded = new Set();
-  let previous, sessions = [], selected, owner, read, timer;
+  const expanded = new Map();
+  let previous, selected, owner, read, timer, autoTimer, settle, untouched, dispose, data, mode, stamp;
+  let sessions = [];
 
   function stop() {
     clearTimeout(timer);
     read?.abort();
     read = null;
+    dispose?.();
+    dispose = null;
   }
+  function stay() {
+    untouched = false;
+    clearTimeout(settle);
+  }
+  for (const event of ['pointerdown', 'focusin', 'wheel']) side.addEventListener(event, stay, { signal, passive: true });
+
   function hide() {
+    stay();
     stop();
-    selected = owner = null;
-    output.textContent = '';
-    pane.hidden = true;
-    tab.setAttribute('aria-pressed', 'false');
+    clearTimeout(autoTimer);
+    if (menu.matches(':popover-open')) menu.hidePopover();
+    selected = owner = data = stamp = null;
+    menu.replaceChildren();
+    thread.replaceChildren();
+    picker.replaceChildren();
+    status.hidden = screen.hidden = pane.hidden = back.hidden = terminal.hidden = chat.hidden = true;
+    delete side.dataset.childOpen;
+    highlight();
+  }
+  function highlight() {
+    for (const row of document.querySelectorAll('.child-row')) {
+      row.setAttribute('aria-current', String(Boolean(selected) && row.dataset.child === key(selected)));
+    }
+  }
+  function heading() {
+    back.title = '返回「' + owner.title + '」';
+    state.textContent = stateLabels[selected.state];
+    state.dataset.state = selected.state;
+    picker.title = owner.title + ' › ' + selected.title;
+    picker.replaceChildren(icon(selected.tool || 'shell'), el('span', '', selected.title), icon('down'));
+  }
+
+  menu.popover = 'auto';
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', '同一会话的子任务');
+  picker.popoverTargetElement = menu;
+  picker.setAttribute('aria-haspopup', 'menu');
+  bindPopover(picker, menu, 'target', () => {
+    menu.replaceChildren(el('div', 'choice-label', owner.title));
+    for (const task of owner.subtasks.filter(t => !t.archived)) {
+      const option = button('', 'choice-row', () => {
+        menu.hidePopover();
+        if (key(task) !== key(selected)) open(owner, task);
+      });
+      option.append(icon(task.tool || 'shell'), el('span', 'row-title', task.title));
+      option.setAttribute('role', 'menuitemradio');
+      option.setAttribute('aria-checked', String(key(task) === key(selected)));
+      if (key(task) === key(selected)) option.append(icon('check'));
+      menu.append(option);
+    }
+  }, signal);
+
+  function retry(label) {
+    status.replaceChildren(el('span', '', label), button('重试', 'button subtle', () => display(mode)));
+    status.hidden = false;
+  }
+
+  function showScreen() {
+    if (dispose || signal.aborted || !selected || screen.hidden) return;
+    if (selected.finished && !data?.text) {
+      screen.replaceChildren(el('p', 'child-empty', '进程已退出，没有可回看的终端输出。'));
+      return;
+    }
+    try {
+      dispose = mountChildTerminal(screen, host, owner, selected, data?.text, () => {
+        host.refresh();
+        retry('终端连接已断开');
+      });
+    } catch { retry('暂时无法打开终端'); }
+  }
+
+  function display(next) {
+    stop();
+    mode = next;
+    chat.setAttribute('aria-pressed', String(mode === 'chat'));
+    terminal.setAttribute('aria-pressed', String(mode === 'terminal'));
+    screen.hidden = mode !== 'terminal';
+    thread.hidden = !screen.hidden;
+    status.hidden = true;
+    if (mode === 'terminal' && !selected.finished) showScreen();
+    else if (selected.finished && data?.finished) paint();
+    else void refresh();
+  }
+
+  function paint() {
+    chat.textContent = data.result ? '结果' : '对话';
+    if (mode === 'terminal') return showScreen();
+    const signature = JSON.stringify([data.timeline, data.result, data.finished]);
+    if (stamp === signature) return;
+    stamp = signature;
+    const atBottom = thread.scrollHeight - thread.clientHeight - thread.scrollTop < 42;
+    const content = (data.timeline || []).map(turn => conversation(host, turn));
+    if (data.result) {
+      const body = host.chatMessageBody('```json\n' + data.result + '\n```', false);
+      body.dataset.source = data.result;
+      content.push(body, host.messageActions(body));
+    }
+    if (!content.length) {
+      if (!data.finished && !data.tool) return display('terminal');
+      const hint = data.finished ? '任务已结束，未找到对应的对话记录。' : '暂时没有可读取的对话。';
+      content.push(el('p', 'child-empty', hint));
+      if (!data.finished || data.text) content.push(button('查看终端', 'button subtle child-link', () => display('terminal')));
+    }
+    thread.replaceChildren(...content);
+    if (atBottom) thread.scrollTop = thread.scrollHeight;
   }
 
   async function refresh() {
-    stop();
-    if (pane.hidden || document.hidden || signal.aborted) return;
+    if (pane.hidden || document.hidden || signal.aborted || read) return;
     const controller = read = new AbortController();
-    let again = !selected.finished;
     try {
-      const data = await invoke(owner, { child: selected.id, created: selected.created }, controller.signal);
+      const result = await invoke(owner, target(owner, selected), controller.signal);
       if (read !== controller) return;
-      const pinned = output.scrollHeight - output.clientHeight - output.scrollTop <= 42;
-      const text = data.text.trimEnd() || (data.finished ? '没有保留输出。' : '等待输出…');
-      if (text !== output.textContent) {
-        output.textContent = text;
-        if (pinned) output.scrollTop = output.scrollHeight;
-      }
-      again = !data.finished;
-      caption.textContent = data.finished ? '最后的终端输出' : '实时输出';
+      data = result;
+      status.hidden = true;
+      if (result.finished && !selected.finished) host.refresh();
+      paint();
     } catch {
-      if (read === controller) caption.textContent = '暂时无法读取输出';
+      if (read === controller) retry('暂时无法读取这条记录');
     } finally {
-      if (read === controller && again) timer = setTimeout(refresh, 1500);
+      if (read === controller) {
+        read = null;
+        if (!selected.finished && mode === 'chat' && !document.hidden) timer = setTimeout(refresh, 2000);
+      }
     }
   }
 
-  function render() {
-    parent.textContent = owner.title;
-    const stamp = JSON.stringify([key(selected), owner.subtasks]);
-    if (list.dataset.stamp === stamp) return;
-    list.dataset.stamp = stamp;
-    list.replaceChildren(...owner.subtasks.map(t => {
-      const button = row(t, task => open(owner, task));
-      button.setAttribute('aria-current', String(key(t) === key(selected)));
-      return button;
-    }));
-    list.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' });
-  }
-
-  function open(session, task) {
+  function open(session, task, automatic = false) {
+    stay();
+    stop();
     owner = session;
     selected = task;
-    pane.hidden = tab.hidden = false;
-    tab.setAttribute('aria-pressed', 'true');
+    data = stamp = null;
+    chat.textContent = task.tool === 'dsh' ? '结果' : '对话';
+    chat.hidden = !['claude', 'codex', 'dsh'].includes(task.tool);
+    pane.hidden = back.hidden = terminal.hidden = false;
+    side.dataset.childOpen = 'true';
     host.open(session.id);
-    output.textContent = '正在读取…';
-    caption.textContent = task.finished ? '最后的终端输出' : '实时输出';
-    render();
-    void refresh();
+    heading();
+    highlight();
+    thread.replaceChildren();
+    screen.replaceChildren();
+    untouched = automatic;
+    display(!chat.hidden && (task.finished || (task.tool === 'claude' && task.state !== 'blocked')) ? 'chat' : 'terminal');
   }
 
-  function group(session) {
-    const tasks = session.subtasks;
-    const fold = el('details', 'child-group');
-    fold.open = expanded.has(session.id);
-    const waiting = tasks.filter(t => t.state === 'blocked').length;
-    const working = tasks.filter(t => t.state === 'working').length;
-    const label = waiting ? waiting + ' 待处理' : working ? working + ' 运行中' : '';
-    const summary = el('summary', '', tasks.length + ' 个子任务');
-    if (label) summary.append(el('span', waiting ? 'needs-input' : '', label));
-    fold.append(summary);
-    function populate() {
-      if (fold.open && fold.children.length === 1) fold.append(...tasks.map(t => row(t, task => open(session, task))));
-    }
-    fold.addEventListener('toggle', () => {
-      if (!fold.isConnected) return;
-      if (fold.open) expanded.add(session.id);
-      else expanded.delete(session.id);
-      populate();
+  function row(session, task) {
+    const entry = el('div', 'session-entry');
+    const show = button('', 'session-row child-row', () => open(session, task));
+    show.dataset.child = key(task);
+    show.dataset.state = task.state;
+    show.setAttribute('aria-current', String(Boolean(selected) && key(task) === key(selected)));
+    show.title = task.title + ' · ' + stateLabels[task.state];
+    show.append(el('span', 'row-title', task.title), el('span', 'row-age',
+      task.finished ? host.sessionAge(task.ended || task.created) : stateLabels[task.state]));
+    const change = async fields => {
+      await invoke(session, { ...target(session, task), ...fields }, signal);
+      host.refresh();
+    };
+    const rename = button('', 'session-rename', () => host.rename(task, title => change({ action: 'rename', title })));
+    rename.title = '重命名子任务';
+    rename.append(byId('active-rename').firstElementChild.cloneNode(true));
+    const archive = button('', 'session-archive', async () => {
+      archive.disabled = true;
+      try { await change({ action: 'archive', archived: !task.archived }); }
+      catch {
+        entry.append(el('span', 'rail-error', '更新失败，请重试'));
+        archive.disabled = false;
+      }
     });
-    populate();
+    archive.title = task.archived ? '恢复子任务' : '归档子任务，保留原生进程';
+    archive.append(byId(task.archived ? 'restore-icon' : 'archive-icon').content.cloneNode(true));
+    for (const action of [rename, archive]) action.setAttribute('aria-label', action.title + ' ' + task.title);
+    entry.append(show, rename, archive);
+    return entry;
+  }
+
+  function group(session, entry) {
+    const tasks = session.subtasks;
+    const visible = tasks.filter(t => !t.archived);
+    const active = visible.filter(t => !t.finished);
+    const finished = visible.filter(t => t.finished);
+    const waiting = active.some(t => t.state === 'blocked');
+    const fold = el('div', 'child-group');
+    const toggle = el('button', 'child-disclosure');
+    toggle.append(icon('down'));
+    toggle.title = active.length ? active.length + ' 个子任务运行中' : '查看子任务历史';
+    if (waiting) toggle.title = '子任务等待输入';
+    toggle.setAttribute('aria-label', toggle.title + '，共 ' + tasks.length + ' 个');
+    toggle.dataset.tone = waiting ? 'blocked' : active.length ? 'running' : 'history';
+    entry.classList.add('has-children');
+    entry.append(toggle);
+    function section(label, items) {
+      const section = el('details', 'child-archive');
+      section.append(el('summary', '', label + ' · ' + items.length));
+      section.addEventListener('toggle', () => {
+        if (section.open && section.children.length === 1) section.append(...items.map(t => row(session, t)));
+      });
+      fold.append(section);
+    }
+    function render(show) {
+      toggle.setAttribute('aria-expanded', String(show));
+      fold.hidden = !show;
+      if (!show || fold.children.length) return;
+      // Live children stay above the fold. Never expand the whole archive
+      // because a short-lived helper appeared.
+      fold.append(...active.map(t => row(session, t)));
+      if (active.length && finished.length) section('已结束', finished);
+      else fold.append(...finished.map(t => row(session, t)));
+      const archived = tasks.filter(t => t.archived);
+      if (archived.length) section('已归档', archived);
+    }
+    const id = session.id + '/' + (session.revision || '');
+    render(expanded.get(id) ?? Boolean(active.length));
+    toggle.addEventListener('click', () => {
+      expanded.set(id, fold.hidden);
+      render(fold.hidden);
+    });
     return fold;
   }
 
-  function update(next, focus, terminal) {
+  function busy() {
+    return document.hidden || signal.aborted || document.querySelector('.command-card, dialog[open], #hub-terminal:not([hidden]) .xterm') ||
+      document.activeElement?.closest('#hub-compose, .xterm') || byId('hub-draft').value;
+  }
+
+  function update(next, focus, terminalMode) {
     sessions = next;
     const task = sessions.find(s => s.id === focus);
-    tab.hidden = !owner && !task?.subtasks?.length;
     if (owner) {
       const current = sessions.find(s => s.id === owner.id && s.revision === owner.revision);
-      const latest = current?.subtasks?.find(t => key(t) === key(selected));
+      const latest = current?.subtasks?.find(t => key(t) === key(selected) && !t.archived);
       if (!latest) host.close();
       else {
         const ended = !selected.finished && latest.finished;
         owner = current;
         selected = latest;
-        render();
-        if (ended) void refresh();
+        heading();
+        if (ended) {
+          display(chat.hidden || (!untouched && mode === 'terminal') ? 'terminal' : 'chat');
+          if (untouched) settle = setTimeout(() => { if (untouched) host.close(); }, 2500);
+        }
       }
     }
-    // Do not steal focus from a draft, approval, explicit terminal or a
-    // different parent. Previously completed tasks stay in the rail.
-    const fresh = task?.subtasks?.filter(t => !previous?.has(key(t)) && (!t.finished || previous));
+    const fresh = task?.subtasks?.filter(t => !t.archived && !t.finished && !previous?.has(key(t)));
     previous = new Set(next.flatMap(s => s.subtasks?.map(key) || []));
-    if (!fresh?.length || terminal || !focus || (owner && owner.id !== focus) ||
-        document.querySelector('.command-card, dialog[open], #hub-terminal:not([hidden]) .xterm') ||
-        document.activeElement?.closest('#hub-compose') || document.getElementById('hub-draft').value) return;
-    const first = fresh.find(t => t.state === 'blocked') || fresh.find(t => !t.finished) || fresh[0];
-    open(task, first);
+    if (!fresh?.length || terminalMode || busy() || owner) return;
+    const first = fresh.find(t => t.state === 'blocked') || fresh[0];
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(() => {
+      if (owner || busy() || host.focus() !== focus) return;
+      const current = sessions.find(s => s.id === focus && s.revision === task.revision);
+      const latest = current?.subtasks?.find(t => key(t) === key(first) && !t.finished && !t.archived);
+      if (latest) open(current, latest, true);
+    }, first.state === 'blocked' ? 0 : 480);
   }
-
-  tab.addEventListener('click', () => {
-    const task = sessions.find(s => s.id === host.focus());
-    const first = task?.subtasks?.find(t => t.state === 'blocked') || task?.subtasks?.[0];
-    if (first && !owner) open(task, first);
-  });
-  let events, retry;
+  let events, reconnect;
   function connect() {
-    clearTimeout(retry);
+    clearTimeout(reconnect);
     events?.close();
     if (document.hidden || signal.aborted) return;
     const url = new URL('/subtask-events', location.href);
@@ -168,17 +361,27 @@ export function activate({ host, invoke, signal, register }) {
     channel.addEventListener('close', () => {
       if (channel !== events) return;
       events = null;
-      if (!document.hidden && !signal.aborted) retry = setTimeout(connect, 10000);
+      if (!document.hidden && !signal.aborted) reconnect = setTimeout(connect, 10000);
     });
   }
   connect();
-  document.addEventListener('visibilitychange', () => { connect(); void refresh(); }, { signal });
+  document.addEventListener('conversation-settings', () => {
+    if (selected && data && mode === 'chat') {
+      stamp = null;
+      paint();
+    }
+  }, { signal });
+  document.addEventListener('visibilitychange', () => {
+    connect();
+    clearTimeout(timer);
+    if (!document.hidden && selected && (!selected.finished || !data) && !dispose) void refresh();
+  }, { signal });
   signal.addEventListener('abort', () => {
-    clearTimeout(retry);
+    clearTimeout(reconnect);
     events?.close();
     host.close();
-    stop();
-    tab.remove();
+    hide();
+    for (const node of [back, chat, terminal]) node.remove();
     pane.remove();
   }, { once: true });
   register({ update, group, hide }, signal);
