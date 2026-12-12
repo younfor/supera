@@ -12,6 +12,13 @@ SUPERA_HC="$(command -v hc)" SUPERA_TEST_NATIVE=1 SUPERA_ROUTE_ALTERNATES='' \
 
 The test creates a temporary workspace and starts its own core. No model credentials are needed.
 
+On macOS, you can also verify that replacing the bundled helper preserves the first Shell launch. After building the Mac app, run the isolated upgrade test. It copies the helper into a temporary app and uses a separate workspace.
+
+```sh
+SUPERA_HC="$PWD/dist/SuperA.app/Contents/Helpers/hc" SUPERA_TEST_NATIVE=1 \
+  node --test test/native-upgrade.test.mjs
+```
+
 ## Updating the CI dependency
 
 1. Review the [upstream changelog](https://github.com/herdrdev/herdr-core/blob/master/CHANGELOG.md) and the versioned [release manifest](https://releases.herdr.dev/core/0.1.23/manifest.json).

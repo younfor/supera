@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chatSocket, createChat } from '../chat.mjs';
+import { chatSocket, createChat } from '../src/native/chat.mjs';
 
 const threadId = '01901234-1234-789a-8cde-123456789abc';
 const otherId = '01901234-2222-789a-8cde-123456789abc';

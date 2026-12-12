@@ -50,9 +50,11 @@
   },
   "files": [
     "bin/",
-    "*.mjs",
+    "server.mjs",
+    "claude-hook.mjs",
+    "src/**/*.mjs",
+    "src/routing/local-jev.py",
     "public/",
-    "local-jev.py",
     "mac/workspace.mjs",
     "mac/lan.mjs",
     "mac/phone.mjs",

@@ -5,7 +5,7 @@ import {
   deliveryNotice, explainRoute, turnPresentation,
 } from '../public/inbox.mjs';
 import { inlinePanelSize } from '../public/controls.mjs';
-import { createRouteControl } from '../route-control.mjs';
+import { createRouteControl } from '../src/routing/route-control.mjs';
 import { sameTrace } from '../public/activity-view.mjs';
 
 test('dispatch warnings distinguish an unsent turn from an unacknowledged one', () => {

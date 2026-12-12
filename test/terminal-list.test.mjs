@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { terminalListReader } from '../terminal-list.mjs';
+import { terminalListReader } from '../src/native/terminal-list.mjs';
 
 function fixture(opts = {}) {
   const calls = [];
