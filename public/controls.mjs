@@ -170,71 +170,115 @@ export function bindPopover(trigger, menu, kind, build = () => {}) {
   group.closest('dialog')?.addEventListener('scroll', position);
 }
 
+// The usable space excludes the main composer and changes with the software keyboard.
+// Keep the preferred fraction intact when a short viewport temporarily limits it.
+export function inlinePanelSize(total, ratio) {
+  const min = Math.min(200, Math.round(total * .68));
+  const max = total - Math.min(108, Math.round(total * .22));
+  const preferred = ratio > 0 && ratio < 1 ? ratio : 5 / 11;
+  return { min, max, size: Math.max(min, Math.min(max, Math.round(total * preferred))) };
+}
+
 export function resizablePanels(workspace) {
-  for (const left of [true, false]) {
+  for (const edge of ['left', 'right', 'bottom']) {
+    const left = edge === 'left';
+    const stacked = edge === 'bottom';
     const panel = byId(left ? 'session-rail' : 'hub-side');
-    const key = 'supera.width.' + panel.id;
-    const prop = left ? '--task-width' : '--activity-width';
+    const container = stacked ? byId('empty') : workspace;
+    const key = (stacked ? 'supera.height.' : 'supera.width.') + panel.id;
+    const prop = stacked ? '--activity-height' : left ? '--task-width' : '--activity-width';
     const handle = document.createElement('div');
-    handle.className = 'pane-split ' + (left ? 'left' : 'right');
+    handle.className = 'pane-split ' + edge;
     handle.setAttribute('role', 'separator');
-    handle.setAttribute('aria-label', left ? '调整侧栏宽度' : '调整任务面板宽度');
+    handle.setAttribute('aria-label', stacked ? '调整任务面板高度' : left ? '调整侧栏宽度' : '调整任务面板宽度');
     handle.setAttribute('aria-controls', panel.id);
-    handle.setAttribute('aria-orientation', 'vertical');
+    handle.setAttribute('aria-orientation', stacked ? 'horizontal' : 'vertical');
     handle.tabIndex = 0;
-    handle.title = '拖动调整宽度，双击恢复默认';
-    workspace.append(handle);
-    const low = left ? 196 : 250;
-    const max = () => Math.min(left ? 440 : 540, Math.floor(innerWidth * (left ? workspace.dataset.panel === 'true' ? .30 : .4 : .35)));
-    const width = () => Math.round(panel.getBoundingClientRect().width);
+    handle.title = stacked ? '上下拖动调整高度，双击恢复默认' : '拖动调整宽度，双击恢复默认';
+    container.append(handle);
+
+    const coordinate = event => stacked ? event.clientY : event.clientX;
+    const measure = () => stacked ? panel.offsetHeight : panel.offsetWidth;
+    const decrease = stacked ? 'ArrowDown' : left ? 'ArrowLeft' : 'ArrowRight';
+    const increase = stacked ? 'ArrowUp' : left ? 'ArrowRight' : 'ArrowLeft';
+    let preference = '';
     let drag;
+    try {
+      const saved = localStorage.getItem(key);
+      if (stacked ? Number(saved) > 0 && Number(saved) < 1 : /^[0-9]{3}px$/.test(saved)) preference = saved;
+    } catch { /* Use the responsive default. */ }
     function persist() {
-      const value = workspace.style.getPropertyValue(prop);
       try {
-        if (value) localStorage.setItem(key, value);
+        if (preference) localStorage.setItem(key, preference);
         else localStorage.removeItem(key);
-      } catch { /* Width still applies in this tab. */ }
+      } catch { /* Sizing still works in this tab. */ }
+    }
+    function bounds() {
+      if (stacked) return inlinePanelSize(container.clientHeight, Number(preference));
+      const fraction = left ? workspace.dataset.panel === 'true' ? .30 : .4 : .35;
+      return { min: left ? 196 : 250, max: Math.min(left ? 440 : 540, Math.floor(innerWidth * fraction)) };
+    }
+    function apply() {
+      if (stacked) {
+        if (container.clientHeight) container.style.setProperty(prop, bounds().size + 'px');
+      } else if (preference) container.style.setProperty(prop, preference);
+      else container.style.removeProperty(prop);
     }
     function set(value) {
-      if (value) workspace.style.setProperty(prop, Math.round(Math.max(low, Math.min(value, max()))) + 'px');
-      else workspace.style.removeProperty(prop);
+      if (value === null) preference = '';
+      else {
+        const { min, max } = bounds();
+        if (!max) return;
+        const size = Math.round(Math.max(min, Math.min(value, max)));
+        preference = stacked ? String(size / container.clientHeight) : size + 'px';
+      }
+      apply();
     }
-    try {
-      const value = localStorage.getItem(key);
-      if (/^[0-9]{3}px$/.test(value)) workspace.style.setProperty(prop, value);
-    } catch { /* Use the responsive default. */ }
-    new ResizeObserver(() => {
-      handle.setAttribute('aria-valuemin', low);
-      handle.setAttribute('aria-valuemax', max());
-      handle.setAttribute('aria-valuenow', width());
-    }).observe(panel);
+    if (stacked) new ResizeObserver(apply).observe(container);
+    apply();
+    const observer = new ResizeObserver(() => {
+      if (!handle.getClientRects().length || !container.clientHeight) return;
+      const { min, max } = bounds();
+      handle.setAttribute('aria-valuemin', min);
+      handle.setAttribute('aria-valuemax', max);
+      handle.setAttribute('aria-valuenow', measure());
+      if (stacked) handle.setAttribute('aria-valuetext', Math.round(measure() / container.clientHeight * 100) + '%');
+    });
+    observer.observe(panel);
+    observer.observe(container);
     handle.addEventListener('pointerdown', event => {
       if (event.button !== 0 || !event.isPrimary) return;
-      drag = { id: event.pointerId, start: event.clientX, size: width(), before: workspace.style.getPropertyValue(prop) };
+      if (stacked) event.preventDefault(); // Keep the composer and software keyboard in place.
+      drag = { id: event.pointerId, start: coordinate(event), size: measure(), before: preference };
       handle.setPointerCapture(drag.id);
       workspace.classList.add('resizing');
     });
     function resize(event) {
       if (!drag || event.pointerId !== drag.id) return;
-      set(drag.size + (left ? 1 : -1) * (event.clientX - drag.start));
+      const delta = coordinate(event) - drag.start;
+      if (delta || preference !== drag.before) set(drag.size + (left ? delta : -delta));
     }
     handle.addEventListener('pointermove', resize);
     handle.addEventListener('pointerup', resize);
-    handle.addEventListener('lostpointercapture', () => {
-      if (drag) persist();
+    handle.addEventListener('lostpointercapture', event => {
+      if (!drag || event.pointerId !== drag.id) return;
+      persist();
       drag = null;
       workspace.classList.remove('resizing');
     });
-    handle.addEventListener('pointercancel', () => {
-      if (drag) workspace.style.setProperty(prop, drag.before);
+    handle.addEventListener('pointercancel', event => {
+      if (!drag || event.pointerId !== drag.id) return;
+      preference = drag.before;
+      apply();
     });
     handle.addEventListener('dblclick', () => { set(null); persist(); });
     handle.addEventListener('keydown', event => {
-      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter'].includes(event.key)) return;
+      if (![decrease, increase, 'Home', 'End', 'Enter'].includes(event.key)) return;
       event.preventDefault();
       const step = event.shiftKey ? 32 : 8;
-      set(event.key === 'Enter' ? null : event.key === 'Home' ? low : event.key === 'End' ? max() :
-        width() + ((event.key === 'ArrowRight') === left ? step : -step));
+      const { min, max } = bounds();
+      set(event.key === 'Enter' ? null : event.key === 'Home' ? min : event.key === 'End' ? max :
+        measure() + (event.key === increase ? step : -step));
       persist();
     });
   }
