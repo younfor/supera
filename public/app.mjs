@@ -382,7 +382,10 @@ function renderSessionFolder(key, label, items, reveal) {
     summary.append(edit);
   }
   const rows = element('div', 'folder-sessions');
-  rows.append(...items.map(sessionRow));
+  for (const item of items) {
+    rows.append(sessionRow(item));
+    if (conversation.subtasks && item.subtasks?.length) rows.append(conversation.subtasks.group(item));
+  }
   folder.append(summary, rows);
   folder.addEventListener('toggle', () => {
     if (folder.isConnected) rememberFolderState(folder);
@@ -491,6 +494,7 @@ async function refreshSessions() {
       initialView = false;
       if (followsTask() && !selected && !routeBusy && !viewRevision) showLatestTask(false);
     }
+    syncSubtasks();
     engineIndicator.dataset.ready = 'true';
     byId('list-error').hidden = true;
     if (selected) {
@@ -2716,7 +2720,14 @@ function renderChatStatus(view) {
 
 document.addEventListener('conversation-settings', () => {
   if (activeChat) renderChatStatus(activeChat);
+  renderSessions(true);
+  syncSubtasks();
 });
+
+function syncSubtasks() {
+  conversation.subtasks?.update(sessions, selected?.id || inbox.selectedId() ||
+    (!composingNew && !followsTask() && inbox.context()), mode === 'terminal' && Boolean(selected));
+}
 
 const directoryLocation = byId('directory-location');
 let chosenPath = '';
@@ -3680,6 +3691,12 @@ if (compactQuery.matches) routeInput.rows = 1;
 
 const syncExtensions = mountExtensions(byId('extensions-settings'), {
   request, activeSession: () => selected || sessions.find(item => item.id === inbox.selectedId()),
+  subtaskHost: {
+    open(id) { setDrawer(false); inbox.showSubtasks(id); },
+    close() { inbox.hideSubtasks(); },
+    focus() { return selected?.id || inbox.selectedId(); },
+    refresh() { if (!document.hidden && !creating) void refreshSessions(); },
+  },
   imageInput: { available: () => !routeBusy && canAddImages(), add: addImages },
   draftState: {
     detailKey: () => inbox.draftKey(),

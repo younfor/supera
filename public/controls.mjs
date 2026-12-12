@@ -207,7 +207,7 @@ export function resizablePanels(workspace) {
     const left = edge === 'left';
     const stacked = edge === 'bottom';
     const panel = byId(left ? 'session-rail' : 'hub-side');
-    const container = stacked ? byId('empty') : workspace;
+    let container = stacked ? byId('empty') : workspace;
     const key = (stacked ? 'supera.height.' : 'supera.width.') + panel.id;
     const prop = stacked ? '--activity-height' : left ? '--task-width' : '--activity-width';
     const handle = document.createElement('div');
@@ -257,7 +257,15 @@ export function resizablePanels(workspace) {
       }
       apply();
     }
-    if (stacked) new ResizeObserver(apply).observe(container);
+    if (stacked) {
+      const resize = new ResizeObserver(() => {
+        container = handle.parentElement;
+        apply();
+      });
+      resize.observe(container);
+      resize.observe(byId('active-workspace'));
+      resize.observe(handle);
+    }
     apply();
     const observer = new ResizeObserver(() => {
       if (!handle.getClientRects().length || !container.clientHeight) return;

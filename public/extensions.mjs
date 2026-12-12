@@ -14,6 +14,11 @@ function install(key, value, signal) {
 
 const catalog = [
   {
+    id: 'subtasks', title: '原生子任务', workspace: true,
+    note: '将子任务收在父会话下。新任务在右栏显示，结束后可查看最近的终端输出。',
+    load: () => import('./extensions/subtasks.mjs'),
+  },
+  {
     id: 'compact', title: '精简汇总', defaultOn: true,
     note: '主栏只展示问题、任务状态和答复。点任务名在右栏查看完整过程。',
     load: async () => ({ activate: ({ signal }) => install('compact', true, signal) }),
@@ -86,7 +91,7 @@ export function lifecycle({ load, context, error }) {
   };
 }
 
-export function mountExtensions(container, { request, activeSession, draftState, imageInput }) {
+export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost }) {
   const shared = new Map();
   const controls = new Map();
   for (const entry of catalog) {
@@ -114,6 +119,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
     const set = lifecycle({
       load: entry.load,
       context: {
+        ...(entry.id === 'subtasks' && { host: subtaskHost, register: (api, signal) => install('subtasks', api, signal) }),
         ...(entry.id === 'approvals' && { register: (render, signal) => install('approval', render, signal) }),
         ...(entry.id === 'images' && { imageInput }),
         ...(entry.id === 'drafts' && { draftState }),
