@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  compactWorkspaceQuery, visualFrame, drawerAction, atChatEnd, sessionTransitions,
+  compactWorkspaceQuery, planImageInsert, visualFrame, drawerAction, atChatEnd, sessionTransitions,
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from '../public/workspace.mjs';
 
@@ -203,4 +203,31 @@ test('rail filters are independent from the saved archive preference', () => {
   assert.deepEqual(ids('archive', false), ['c']);
   assert.deepEqual(ids('', false), ['a', 'b', 'd']);
   assert.deepEqual(ids('', true), ['a', 'b', 'c', 'd']);
+});
+
+test('image paste replaces the selection, while dropping and picking append without deleting text', () => {
+  const input = { value: '保留草稿', maxLength: 11, selectionStart: 2, selectionEnd: 4 };
+  const png = { type: 'image/png', size: 40 };
+  const paste = planImageInsert([png], [], input, '文字');
+  assert.deepEqual(paste, { start: 2, end: 4, added: [png], text: '文字［图片 1］', warning: '' });
+  assert.deepEqual(planImageInsert([png], [png], input),
+    { start: 4, end: 4, added: [png], text: ' ［图片 2］', warning: '' });
+  const full = planImageInsert([png], [], { ...input, maxLength: 10 });
+  assert.deepEqual(full.added, []);
+  assert.equal(full.text, '');
+  assert.match(full.warning, /空间不足/);
+  assert.equal(planImageInsert([png], [], { ...input, value: '草稿 ' }).text, '［图片 1］');
+});
+
+test('image validation preserves supported files in order and counts bytes already in the composer', () => {
+  const input = { value: '', maxLength: 100 };
+  const png = { type: 'image/png', size: 5 * 1024 * 1024 };
+  const jpeg = { type: 'image/jpeg', size: 1 };
+  const webp = { type: 'image/webp', size: 8 };
+  const files = [{ ...png, type: 'image/svg+xml' }, { ...png, size: 0 }, { ...png, size: png.size + 1 }, jpeg, webp];
+  assert.deepEqual(planImageInsert(files, [], input).added, [jpeg, webp]);
+  const mixed = planImageInsert([png, jpeg], [png], input);
+  assert.deepEqual(mixed.added, [png]);
+  assert.match(mixed.warning, /10 MiB/);
+  assert.equal(planImageInsert([webp, jpeg], [jpeg, jpeg, jpeg], input).text, '［图片 4］');
 });

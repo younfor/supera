@@ -1,5 +1,5 @@
 import {
-  compactWorkspaceQuery, chatReadDelay, visualFrame, drawerAction, atChatEnd, sessionTransitions,
+  compactWorkspaceQuery, planImageInsert, chatReadDelay, visualFrame, drawerAction, atChatEnd, sessionTransitions,
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from './workspace.mjs';
 
@@ -141,10 +141,6 @@ const maxRecentModels = 12;
 const effortLabels = new Map([
   ['none', '无'], ['minimal', '最低'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '极高'], ['max', '最高'], ['ultra', '超高'],
 ]);
-const routeImageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
-const maxRouteImages = 4;
-const maxRouteImageBytes = 5 * 1024 * 1024;
-const maxRouteImagesTotalBytes = 10 * 1024 * 1024;
 const routeImageMarker = /［图片 ([1-9]\d*)］/gu;
 const folderStates = new Map();
 let showArchives = false;
@@ -1634,6 +1630,7 @@ function renderRouteControls() {
   byId('launch').querySelector('span').textContent = creating ? '正在打开…' : '打开终端';
   byId('launch').classList.toggle('standalone', shell || creating);
   byId('route-image-pick').hidden = shell;
+  byId('route-image-pick').disabled = !canAddImages();
   routeCancel.hidden = !planning;
   routeSend.hidden = Boolean(planning || shell || creating);
   routeSend.disabled = busy || Boolean(handoffUI.pending && !handoffUI.pending.token) || shell || routeComposing || Boolean(routePrefill?.sent) || routeImages.some(image => !image.url) ||
@@ -1651,9 +1648,14 @@ function routeImageLabel(index) {
   return '图片 ' + (index + 1);
 }
 
+function textWithoutImages(text, imageCount) {
+  if (!imageCount) return text;
+  return text.replace(routeImageMarker, (marker, number) => Number(number) <= imageCount ? '' : marker);
+}
+
 function routeMessageText(text, imageCount) {
   if (!imageCount) return text;
-  const regularText = text.replace(routeImageMarker, (marker, number) => Number(number) <= imageCount ? '' : marker);
+  const regularText = textWithoutImages(text, imageCount);
   return regularText.trim() ? text : '';
 }
 
@@ -1727,7 +1729,7 @@ function readRouteImage(file, image) {
   const failed = () => {
     if (!routeImages.includes(image)) return;
     removeRouteImages([image]);
-    showRouteImageStatus('图片读取失败，请重新粘贴。');
+    showRouteImageStatus('图片读取失败，请重新添加。');
   };
   reader.addEventListener('error', failed);
   reader.addEventListener('load', () => {
@@ -1744,6 +1746,31 @@ function readRouteImage(file, image) {
   reader.readAsDataURL(file);
 }
 
+function canAddImages() {
+  return !routeInput.readOnly && !routeInput.disabled && !routeComposing && !(routeBusy && routeImages.length) &&
+    !creating && !handoffUI.pending && !routePrefill?.sent;
+}
+
+function addImages(files, pastedText) {
+  if (!canAddImages()) {
+    showRouteImageStatus('现在无法添加图片，请稍后再试。');
+    return false;
+  }
+  const { added, start, end, text, warning } = planImageInsert(files, routeImages, routeInput, pastedText);
+  showRouteImageStatus(warning);
+  if (!added.length) return false;
+  routeInput.setRangeText(text, start, end, 'end');
+  for (const file of added) {
+    const image = { type: file.type, size: file.size, url: '', data: '' };
+    routeImages.push(image);
+    readRouteImage(file, image);
+  }
+  renderRouteImages();
+  routeInput.dispatchEvent(new Event('input', { bubbles: true }));
+  routeInput.focus({ preventScroll: true });
+  return true;
+}
+
 function pasteRouteImages(event) {
   const clipboard = event.clipboardData;
   if (!clipboard) return;
@@ -1754,41 +1781,7 @@ function pasteRouteImages(event) {
   if (!files.length) files.push(...Array.from(clipboard.files).filter(file => file.type.startsWith('image/')));
   if (!files.length) return;
   const plain = clipboard.getData('text/plain').replace(/\r\n?/g, '\n');
-  if (!plain) event.preventDefault();
-
-  const { selectionStart, selectionEnd, maxLength, value } = routeInput;
-  let room = maxLength - value.length + selectionEnd - selectionStart - plain.length;
-  const added = [];
-  let total = routeImages.reduce((sum, image) => sum + image.size, 0);
-  let warning = '';
-  for (const file of files) {
-    if (!routeImageTypes.has(file.type)) {
-      warning ||= '支持粘贴 PNG、JPEG 和 WebP。';
-      continue;
-    }
-    if (file.size === 0 || file.size > maxRouteImageBytes || total + file.size > maxRouteImagesTotalBytes ||
-        routeImages.length >= maxRouteImages) {
-      warning ||= '最多 4 张图片，每张 5 MiB，总计 10 MiB。';
-      continue;
-    }
-    const marker = '［' + routeImageLabel(routeImages.length) + '］';
-    if (room < marker.length) {
-      warning ||= '输入框空间不足，请先缩短文字再粘贴图片。';
-      break;
-    }
-    const image = { type: file.type, size: file.size, url: '', data: '' };
-    routeImages.push(image);
-    added.push({ file, image, marker });
-    total += file.size;
-    room -= marker.length;
-  }
-  showRouteImageStatus(warning);
-  if (!added.length) return;
-  event.preventDefault();
-  routeInput.setRangeText(plain + added.map(item => item.marker).join(''), selectionStart, selectionEnd, 'end');
-  ++routeEditorRevision;
-  for (const { file, image } of added) readRouteImage(file, image);
-  renderRouteImages();
+  if (addImages(files, plain) || !plain) event.preventDefault();
 }
 
 async function routeRequest(endpoint, body, signal) {
@@ -2020,8 +2013,9 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     if (delivery === 'sent') {
       recentTask = session.id;
       if (activeChat?.sessionId === session.id) refreshChat();
-      if (unified) rememberInput(routeInputHistory, 'inbox', text, { delivery, queued: result.queued });
-      rememberInput(routeInputHistory, session.id, text, { delivery, queued: result.queued });
+      const recalled = textWithoutImages(text, images.length);
+      if (unified) rememberInput(routeInputHistory, 'inbox', recalled, { delivery, queued: result.queued });
+      rememberInput(routeInputHistory, session.id, recalled, { delivery, queued: result.queued });
       if (routeInput.value === text && editorRevision === routeEditorRevision && !routeComposing) routeInput.value = '';
       clearRouteOriginal(text, session.id, images);
       if (images.length) removeRouteImages(images);
@@ -3680,37 +3674,9 @@ byId('chat-jump').addEventListener('click', () => {
 // 相册选图
 byId('route-image-pick').addEventListener('click', () => byId('route-image-file').click());
 byId('route-image-file').addEventListener('change', event => {
-  const files = Array.from(event.target.files || []).filter(file => file.type.startsWith('image/'));
+  const files = Array.from(event.target.files || []);
   event.target.value = '';
-  if (!files.length) return;
-  let total = routeImages.reduce((sum, image) => sum + image.size, 0);
-  let room = routeInput.maxLength - routeInput.value.length;
-  const added = [];
-  let warning = '';
-  for (const file of files) {
-    if (!routeImageTypes.has(file.type)) { warning ||= '支持 PNG、JPEG 和 WebP。'; continue; }
-    if (file.size === 0 || file.size > maxRouteImageBytes || total + file.size > maxRouteImagesTotalBytes ||
-        routeImages.length >= maxRouteImages) {
-      warning ||= '最多 4 张图片，每张 5 MiB，总计 10 MiB。';
-      continue;
-    }
-    const marker = '［' + routeImageLabel(routeImages.length) + '］';
-    if (room < marker.length) { warning ||= '输入框空间不足，请先缩短文字再添加图片。'; break; }
-    const image = { type: file.type, size: file.size, url: '', data: '' };
-    routeImages.push(image);
-    added.push({ file, image, marker });
-    total += file.size;
-    room -= marker.length;
-  }
-  showRouteImageStatus(warning);
-  if (!added.length) return;
-  const separator = routeInput.value && !/\s$/u.test(routeInput.value) ? ' ' : '';
-  routeInput.setRangeText(separator + added.map(item => item.marker).join(''), routeInput.value.length, routeInput.value.length, 'end');
-  ++routeEditorRevision;
-  for (const { file, image } of added) readRouteImage(file, image);
-  renderRouteImages();
-  renderRouteControls();
-  routeInput.focus({ preventScroll: true });
+  if (files.length) addImages(files);
 });
 
 // 输入历史：↑ 取上一条，↓ 回草稿
@@ -3755,6 +3721,7 @@ if (compactQuery.matches) routeInput.rows = 1;
 
 const syncExtensions = mountExtensions(byId('extensions-settings'), {
   request, activeSession: () => selected || sessions.find(item => item.id === inbox.selectedId()),
+  imageInput: { available: () => !routeBusy && canAddImages(), add: addImages },
   draftState: {
     detailKey: () => inbox.draftKey(),
     blocked: () => routeBusy || creating || routeComposing || Boolean(routePrefill?.sent),
@@ -3762,7 +3729,7 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
       const entries = inbox.unsentDrafts();
       const submitting = routeBusy && (submittedRevision === routeEditorRevision || routeImages.length || handoffUI.pending);
       if (!submitting && !creating && !routePrefill?.sent && !routeInput.readOnly) {
-        const text = routeInput.value.replace(routeImageMarker, (marker, number) => Number(number) <= routeImages.length ? '' : marker);
+        const text = textWithoutImages(routeInput.value, routeImages.length);
         if (text.trim()) entries.unshift(['main', text]);
       }
       return entries;

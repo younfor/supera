@@ -31,6 +31,39 @@ export function drawerAction(open, dx, dy) {
   return null;
 }
 
+// All image entry points share the byte limit and reserve the exact UTF-16
+// length of the insertion, including spaces and any text on the clipboard.
+export function planImageInsert(files, images, input, pastedText) {
+  const { value, maxLength } = input;
+  const paste = pastedText !== undefined;
+  const start = paste ? input.selectionStart : value.length;
+  const end = paste ? input.selectionEnd : value.length;
+  let text = paste ? pastedText : value && !/(?:\s|［图片 \d+］)$/u.test(value) ? ' ' : '';
+  let total = images.reduce((sum, image) => sum + image.size, 0);
+  const added = [];
+  let warning = '';
+  for (const file of files) {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      warning ||= '支持 PNG、JPEG 和 WebP。';
+      continue;
+    }
+    if (!file.size || file.size > 5 * 1024 * 1024 || total + file.size > 10 * 1024 * 1024 ||
+        images.length + added.length >= 4) {
+      warning ||= '最多 4 张图片，每张 5 MiB，总计 10 MiB。';
+      continue;
+    }
+    const marker = '［图片 ' + (images.length + added.length + 1) + '］';
+    if (value.length - (end - start) + text.length + marker.length > maxLength) {
+      warning ||= '输入框空间不足，请先缩短文字再添加图片。';
+      break;
+    }
+    added.push(file);
+    text += marker;
+    total += file.size;
+  }
+  return { added, start, end, text: added.length ? text : '', warning };
+}
+
 export function atChatEnd({ scrollHeight, scrollTop, clientHeight }, tolerance = 40) {
   return scrollHeight - scrollTop - clientHeight <= tolerance;
 }
