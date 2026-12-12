@@ -9,10 +9,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="SuperA">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="apple-touch-icon" href="/icon-180.png?v=swift">
   <meta name="description" content="SuperA 原生终端工作区">
   <title>SuperA · 智能对话</title>
-  <link rel="icon" type="image/png" href="/supera-mark.png">
+  <link rel="icon" type="image/png" href="/supera-mark.png?v=swift">
   <link rel="stylesheet" href="/vendor/xterm.css">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/inbox.css">
@@ -28,7 +28,13 @@
     <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
     <aside id="session-rail" class="rail" aria-label="任务会话">
       <header class="sidebar-brand">
-        <div class="brand"><svg class="brand-mark" width="26" height="24" viewBox="0 0 28 24" aria-hidden="true" fill="currentColor"><path d="M27 2H12C8 2 5 5 5 8.5c0 3 2.1 5 5.4 5.5h5.2l3.2-4.2H11a1.7 1.7 0 1 1 0-3.4h12.8z"/><path d="M1 22h15c4 0 7-3 7-6.5 0-3-2.1-5-5.4-5.5h-5.2L9.2 14.2H17a1.7 1.7 0 1 1 0 3.4H4.2z"/></svg><strong>SuperA</strong></div>
+        <div class="brand"><svg class="brand-mark" width="29" height="25" viewBox="0 0 29 25" aria-hidden="true">
+          <symbol id="swift" viewBox="130 215 1010 825" stroke="none">
+            <path fill="#bd7626" d="M147 591 530 577Q548 576 561 585L766 725Q808 769 795 776Q570 885 415 1023L496 900 325 969 574 775Z"/>
+            <path fill="#e8ad32" d="M182 230 807 413Q823 418 834 430L924 526 1014 493Q1027 488 1038 491L1128 508 1063 528Q1053 531 1046 539C966 629 852 748 795 776Q804 766 766 725C704 649 358 371 182 230Z"/>
+          </symbol>
+          <use href="#swift" width="29" height="25"/>
+        </svg><strong>SuperA</strong></div>
         <button id="drawer-close" class="button subtle icon-button drawer-close" type="button" aria-label="收起侧栏" title="收起侧栏" aria-controls="session-rail"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5v17M4.5 3.5h15a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/></svg></button>
       </header>
       <div class="hub-navigation">
@@ -116,7 +122,7 @@
               <svg width="160" height="86" viewBox="0 0 160 86" fill="none">
                 <g stroke="currentColor" stroke-width="1.5"><path d="M12 43h136" opacity=".34"/><path d="M12 43C46 43 43 13 73 13h75M12 43c34 0 31 30 61 30h75" opacity=".45"/></g>
                 <circle cx="12" cy="43" r="5" fill="currentColor"/><circle cx="147" cy="13" r="4" fill="#ac9cf8"/><circle cx="147" cy="43" r="4" fill="#75afff"/><circle cx="147" cy="73" r="4" fill="#62dabc"/>
-                <rect x="58" y="21" width="44" height="44" rx="14" fill="var(--composer)" stroke="var(--line-strong)"/><path d="M91 33H77a5 5 0 0 0 0 10h6a5 5 0 0 1 0 10H69" stroke="currentColor" stroke-width="4.5"/>
+                <rect x="58" y="21" width="44" height="44" rx="14" fill="var(--composer)" stroke="var(--line-strong)"/><use href="#swift" x="64" y="30" width="32" height="26"/>
               </svg>
             </div>
             <h2>想到什么，直接说。</h2>

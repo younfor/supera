@@ -22,7 +22,7 @@ html[data-theme="dsh"] .rail { background: var(--rail); }
 .workspace[data-panel="true"][data-collapsed="true"] { grid-template-columns: 0 minmax(0, 1fr) var(--detail-size); }
 .sidebar-brand { padding: 22px 10px 24px; }
 .sidebar-brand .drawer-close { top: 19px; right: 0; }
-.brand-mark { color: var(--hub-accent); width: 23px; height: 22px; }
+.brand-mark { width: 29px; height: 25px; flex: none; }
 .brand strong { font-size: 20px; }
 .rail { padding-inline: 12px; }
 .rail-heading { margin: 17px 0 4px; padding-left: 0; }
