@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 
-const AGENT_HARNESSES = new Map([['claude', 'Claude Code'], ['codex', 'Codex'], ['pi', 'Pi']]);
+const AGENT_HARNESSES = new Map([['claude', 'Claude Code'], ['codex', 'Codex'], ['pi', 'Pi'], ['trae', 'TRAE CLI'], ['gemini', 'Gemini CLI']]);
 const TITLE_LEASE = 'supera-title-worker';
 const LEASE_MS = 20_000;
 const PROBE_INTERVAL_MS = 20_000;
@@ -10,6 +10,7 @@ const TITLE_RECHECK_MS = 30 * 60_000;
 const TITLE_CHECKED_AT = 'supera.titleCheckedAt';
 // Keep manual titles separate so an in-flight automatic write cannot overwrite them.
 export const MANUAL_TITLE = 'supera.manualTitle';
+export const MANUAL_CATEGORY = 'supera.manualCategory';
 const CATEGORY_EVIDENCE = 'supera.categoryEvidence';
 const PROJECT_EVIDENCE_PREFIX = 'project:';
 const MAX_PROBES_PER_OBSERVATION = 8;
@@ -228,6 +229,7 @@ export function createSessionTitles({ router, query, defaultTitle, owned, readTi
   function categoryContext(terminal) {
     if (!owned(terminal) || !AGENT_HARNESSES.has(terminal.labels?.['supera.harness'])) return '';
     const labels = terminal.labels;
+    if (labels[MANUAL_CATEGORY]) return '';
     const evidence = labels[CATEGORY_EVIDENCE];
     const canRefine = readProject && evidence && !evidence.startsWith(PROJECT_EVIDENCE_PREFIX);
     if (labels['supera.category'] && !canRefine) return '';
@@ -248,7 +250,7 @@ export function createSessionTitles({ router, query, defaultTitle, owned, readTi
       if (signal.aborted || now() >= lease.until || !current || current.created_ms !== terminal.created_ms || current.cwd !== terminal.cwd ||
           current.labels['supera.category'] !== terminal.labels['supera.category'] || categoryContext(current) !== context ||
           current.labels[CATEGORY_EVIDENCE] === fingerprint) return;
-      const categories = [...new Set(latest.map(item => item.labels?.['supera.category']).filter(Boolean))];
+      const categories = [...new Set(latest.map(item => item.labels?.[MANUAL_CATEGORY] || item.labels?.['supera.category']).filter(Boolean))];
       const category = await router.generateCategory(context, {
         categories, project, currentCategory: current.labels['supera.category'], signal,
       });

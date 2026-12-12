@@ -1,0 +1,60 @@
+// Only short, explicit references can skip the configured general router.
+// A local scorer never generates a title, selects a harness or creates a task.
+const same = /^(?:继续|接着[说讲]|再详细一点|展开说说|再短一?点|再简短一?点|改成[中英]文|go on|continue)[。.!！\s]*$/iu;
+const reference = /刚才|上次|之前|前面|刚刚|刚说|那(?:个|次|份|趟|篇|杯|段|件|首|套)|上面|接着|接回|回到|继续|再把|\b(?:earlier|previous|last time|back to)\b/iu;
+const reset = /新(?:建|开|任务|话题|项目|的)|另(?:一|外|开)|换(?:个|成|到|下)|不(?:要|是|用|再)|别[再用]|无关|忽略|改成|同时|对比|比较|顺便|以及|分别|\b(?:new|instead|ignore|unrelated|another|not|compare)\b/iu;
+const generic = /(?:任务|话题|项目|对话|工作|问题|文件|名字|什么|哪个|那个|上次|之前|刚才|推荐|分析|如何|帮我|一下|功能|内容|测试|修复|设置|优化|实现|设计|使用|安装|继续|代码|修改|方案|提到|名字|叫什|我们|一下|时候|时间|这个|模型|应用|界面|确定|计划|可以|还是|怎么|需要|信息|相关|处理|检查)/gu;
+
+function evidence(title, input) {
+  let count = 0;
+  let longest = 0;
+  for (const word of title.toLowerCase().replace(generic, ' ').match(/[\p{Script=Han}]{2,}|[a-z][a-z0-9._-]{3,}/gu) || []) {
+    if (/^[a-z]/.test(word)) {
+      if (input.split(/[^a-z0-9._-]/).includes(word)) longest = Math.max(longest, 3);
+      continue;
+    }
+    for (let i = 0; i + 1 < word.length;) {
+      let n = 0;
+      while (i + n < word.length && input.includes(word.slice(i, i + n + 1))) n++;
+      if (n >= 2) {
+        count++;
+        longest = Math.max(longest, n);
+        i += n;
+      } else i++;
+    }
+  }
+  return longest >= 3 || count >= 2 ? 2 : count;
+}
+
+export function localScorer(infer) {
+  return async (text, sessions, signal) => {
+    const criteria = Object.fromEntries(sessions.map((s, i) => [String.fromCharCode(97 + i), (s.category || '未分类') + ' · ' + s.title]));
+    criteria.new = '其他话题、独立新任务或不确定';
+    const route = { type: 'choice', instructions: '用户的问题在追问哪个已有任务？只有话题明确一致时选择对应的任务，否则选其他。', criteria };
+    const deadline = AbortSignal.timeout(450);
+    try {
+      const answer = await infer(text, route, signal ? AbortSignal.any([signal, deadline]) : deadline);
+      const key = answer?.choice;
+      const score = answer?.probabilities?.[key];
+      if (answer?.type !== 'choice' || !/^[a-h]$/.test(key) || !Number.isFinite(score) ||
+          score < .90 || score > 1 || !Number.isFinite(answer.confidence) || answer.confidence < .8 || answer.confidence > 1) return;
+      return sessions[key.charCodeAt(0) - 97]?.id;
+    } catch {
+      signal?.throwIfAborted();
+      // A stopped, slow or incompatible scorer falls through to normal routing.
+    }
+  };
+}
+
+export async function continuation({ text, sessions, foreground, defaultHarness, score, signal }) {
+  const compatible = s => Boolean(s?.category && (!defaultHarness || defaultHarness === s.harness));
+  if (same.test(text.trim()) && compatible(foreground)) return { id: foreground.id, source: 'context' };
+  if (text.length > 160 || !reference.test(text) || reset.test(text) || /[\r\n]/.test(text)) return;
+  const input = text.toLowerCase();
+  const candidates = sessions.map(s => ({ s, strength: evidence(s.title || '', input) })).filter(c => c.strength);
+  if (candidates.length !== 1 || !compatible(candidates[0].s)) return;
+  const { s, strength } = candidates[0];
+  if (strength === 2) return { id: s.id, source: 'title' };
+  if (!score || sessions.length > 8) return;
+  if (await score(text, sessions, signal) === s.id) return { id: s.id, source: 'jev' };
+}

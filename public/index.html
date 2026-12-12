@@ -48,16 +48,21 @@
         <span id="session-count" class="sr-only" hidden></span>
         <span id="session-alerts" role="status" hidden></span>
         <button id="list-search" class="button subtle icon-button" type="button" aria-label="筛选会话" title="筛选会话" aria-controls="drawer-search" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5"/></svg></button>
-        <button id="refresh" class="button subtle icon-button" type="button" aria-label="刷新会话" title="刷新会话"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.65M20 4v7h-7"/></svg></button>
+        <button id="refresh" class="button subtle icon-button" type="button" aria-label="刷新会话列表" title="刷新会话列表与运行状态"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.65M20 4v7h-7"/></svg></button>
         <button id="new-project" class="button subtle icon-button" type="button" aria-label="在其他文件夹新建会话" title="在其他文件夹新建会话" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6 9 3.5H3.5a1.5 1.5 0 0 0-1.5 1.5v14a1.5 1.5 0 0 0 1.5 1.5h17A1.5 1.5 0 0 0 22 19v-5M18.5 3v8M14.5 7h8"/></svg></button>
       </div>
       <input id="drawer-search" class="drawer-search" type="search" autocomplete="off" maxlength="120" aria-label="筛选会话" placeholder="筛选标题、项目或已读内容" hidden>
       <nav id="session-list" class="session-list" aria-label="会话列表"><p class="rail-message">读取会话中…</p></nav>
       <p id="list-error" class="rail-error" role="status" hidden></p>
       <footer class="rail-footer">
-        <button id="open-settings" class="button settings-button" type="button" aria-label="设置" aria-haspopup="dialog" aria-controls="settings-dialog" title="设置">
-          <span class="engine" title="herdr-core"><img src="/supera-mark.png" width="24" height="24" alt=""><span class="engine-indicator"></span></span>
-          <span>本地工作区</span><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.7 2.5 2 .9 2.3-1.2 2 3.5-1.9 1.8v2.3l1.9 1.8-2 3.5-2.3-1.2-2 .9L14 21h-4l-.7-2.5-2-.9-2.3 1.2-2-3.5 1.9-1.8v-2.3L3 8.7l2-3.5 2.3 1.2 2-.9z"/><circle cx="12" cy="12" r="3"/></svg>
+        <span class="engine" title="本机终端" role="status">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M12 17v3m-4 0h8"/></svg>
+          <span class="engine-indicator"></span>
+        </span>
+        <span>本地工作区</span>
+        <span id="local-activity" hidden></span>
+        <button id="open-settings" class="button subtle icon-button" type="button" aria-label="设置" aria-haspopup="dialog" aria-controls="settings-dialog" title="设置">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.7 2.5 2 .9 2.3-1.2 2 3.5-1.9 1.8v2.3l1.9 1.8-2 3.5-2.3-1.2-2 .9L14 21h-4l-.7-2.5-2-.9-2.3 1.2-2-3.5 1.9-1.8v-2.3L3 8.7l2-3.5 2.3 1.2 2-.9z"/><circle cx="12" cy="12" r="3"/></svg>
         </button>
       </footer>
     </aside>
@@ -71,7 +76,7 @@
           <button id="hub-return" class="button subtle" title="返回智能对话" aria-label="返回智能对话" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
           <div id="hub-heading">
             <h1>智能对话</h1><span id="hub-live" hidden></span>
-            <button id="hub-panel-toggle" class="button subtle icon-button" type="button" aria-label="任务动态" title="任务动态" aria-controls="hub-side" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1M15 4v16"/></svg></button>
+            <button id="hub-panel-toggle" class="button subtle icon-button" type="button" aria-label="对话详情" title="对话详情" aria-controls="hub-side" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1M15 4v16"/></svg></button>
           </div>
           <div class="session-identity">
             <h1 id="active-title"></h1>
@@ -147,6 +152,10 @@
           <div id="chat-scroll" class="chat-scroll">
             <p id="chat-empty" class="chat-empty" hidden>还没有聊天消息。</p>
             <div id="chat-history" class="chat-history" role="log" aria-label="聊天记录" aria-relevant="additions"></div>
+            <details id="chat-live" class="live-process" hidden>
+              <summary><span class="live-wave" aria-hidden="true"><i></i><i></i><i></i></span><span id="chat-live-label"></span><time></time></summary>
+              <div class="live-content"></div>
+            </details>
           </div>
           <nav id="turn-nav" class="turn-nav" aria-label="跳到提问"></nav>
           <button id="chat-jump" class="button chat-jump" type="button" aria-label="回到最新" title="回到最新" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
@@ -160,6 +169,10 @@
       <section id="route-panel" class="route-panel" aria-label="智能归线">
         <div id="route-resize" class="route-resize" role="separator" tabindex="0" aria-label="调整输入框高度" aria-orientation="horizontal" aria-controls="route-form" title="拖动调整输入框高度，双击恢复默认"></div>
         <form id="route-form" class="route-composer">
+          <div id="route-wait" hidden>
+            <div class="wait-caption"><span id="wait-title" role="status"></span><span id="wait-preview"></span><time id="wait-time"></time></div>
+            <div id="wait-options"></div>
+          </div>
           <div class="route-assist">
             <div class="route-result">
               <button id="route-target" class="button subtle" type="button" hidden>查看目标会话</button>
@@ -197,7 +210,7 @@
               <p id="route-image-status" class="route-image-status" role="status" hidden></p>
             </div>
             <div id="route-toolbar" class="route-toolbar">
-              <button id="route-image-pick" class="button subtle icon-button" type="button" aria-label="添加图片" title="添加图片"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></button>
+              <button id="route-image-pick" class="button subtle icon-button" type="button" aria-label="添加图片" title="添加图片"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3.5" width="18" height="17" rx="3"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 18 4-4 3 3 5-6 5 5"/></svg></button>
               <input id="route-image-file" type="file" accept="image/*" multiple hidden>
               <div class="route-harness" title="发送方式与新会话工具">
                 <select id="route-harness" aria-label="发送方式与新会话工具"><option value="">自动选择</option></select>
@@ -227,11 +240,16 @@
         </div>
       </section>
     </main>
-    <div id="hub-shade" hidden></div>
-    <aside id="hub-side" aria-labelledby="hub-side-title" hidden>
-      <header><h2 id="hub-side-title">任务动态</h2><button class="button subtle icon-button" type="button" id="hub-side-close" aria-label="收起任务动态"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button></header>
-      <div class="hub-side-content">
-        <section id="hub-process" hidden><h3>当前任务</h3><div></div></section>
+    <aside id="hub-side" aria-label="任务面板" hidden>
+      <header>
+        <button type="button" id="hub-detail-tab" aria-controls="hub-detail" aria-pressed="true">对话详情</button>
+        <button type="button" id="hub-activity-tab" aria-controls="hub-activity" aria-pressed="false">动态</button>
+        <button class="button subtle icon-button" type="button" id="hub-side-close" aria-label="收起任务面板"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button></header>
+      <div id="hub-detail">
+        <div id="hub-process"></div>
+        <div id="hub-thread" tabindex="0" aria-label="当前任务对话"></div>
+      </div>
+      <div class="hub-side-content" id="hub-activity" hidden>
         <section id="hub-alerts" hidden><h3>需要处理</h3><div></div></section>
         <section><h3>最近路由</h3><div id="hub-routes"></div></section>
         <section><h3>任务成果</h3><div id="hub-outputs"></div></section>
@@ -295,65 +313,87 @@
   </dialog>
   <dialog id="settings-dialog" class="session-dialog settings-dialog" aria-labelledby="settings-heading">
     <form method="dialog">
-      <div class="dialog-header"><h2 id="settings-heading">设置</h2></div>
-      <div class="route-settings">
-        <div class="settings-option"><span>路由模型</span><select id="settings-provider" aria-label="路由模型" aria-describedby="settings-routing-note"></select></div>
-        <p id="settings-routing-note" class="archive-description"></p>
-        <div class="route-probe">
-          <button type="button" id="route-probe" class="button subtle">测试路由</button>
-          <span id="route-probe-note" role="status">使用示例测试跨话题追问，不创建任务。</span>
-        </div>
-        <details><summary>如何添加模型</summary>
-          <p>登录 DeepSeek Harness 或 Codex，重启 SuperA 即可选择。DeepSeek API 可用 DEEPSEEK_API_KEY 配置。</p>
-          <p>如需接入 Luna 等兼容接口，启动时设置 SUPERA_ROUTE_BASE_URL、SUPERA_ROUTE_MODEL 和所需的 SUPERA_ROUTE_API_KEY。</p>
-        </details>
+      <div class="dialog-header">
+        <h2 id="settings-heading">设置</h2>
+        <button id="settings-close" class="button subtle icon-button" type="submit" aria-label="关闭设置" title="关闭设置（Esc）">
+          <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+        </button>
       </div>
-      <fieldset class="theme-settings">
-        <legend>外观</legend>
-        <div class="theme-options">
-          <label class="theme-option">
-            <input class="sr-only" type="radio" name="appearance-theme" value="dsh" checked>
-            <span class="theme-swatch" data-preview="dsh" aria-hidden="true"></span>
-            <span>DSH 深色</span>
-          </label>
-          <label class="theme-option">
-            <input class="sr-only" type="radio" name="appearance-theme" value="fjord">
-            <span class="theme-swatch" data-preview="fjord" aria-hidden="true"></span>
-            <span>峡湾蓝</span>
-          </label>
-          <label class="theme-option">
-            <input class="sr-only" type="radio" name="appearance-theme" value="graphite">
-            <span class="theme-swatch" data-preview="graphite" aria-hidden="true"></span>
-            <span>石墨</span>
-          </label>
-          <label class="theme-option">
-            <input class="sr-only" type="radio" name="appearance-theme" value="pine">
-            <span class="theme-swatch" data-preview="pine" aria-hidden="true"></span>
-            <span>松针绿</span>
-          </label>
-          <label class="theme-option">
-            <input class="sr-only" type="radio" name="appearance-theme" value="dusk">
-            <span class="theme-swatch" data-preview="dusk" aria-hidden="true"></span>
-            <span>暮紫</span>
-          </label>
-          <p class="theme-legacy-label">经典主题</p>
-          <label class="theme-option">
-            <input class="sr-only" type="radio" name="appearance-theme" value="herdr-yellow">
-            <span class="theme-swatch" data-preview="herdr-yellow" aria-hidden="true"></span>
-            <span>Herdr 黄</span>
-          </label>
-          <label class="theme-option">
-            <input class="sr-only" type="radio" name="appearance-theme" value="mint">
-            <span class="theme-swatch" data-preview="mint" aria-hidden="true"></span>
-            <span>浅绿</span>
-          </label>
+      <div class="settings-tabs" role="tablist" aria-label="偏好设置">
+        <button type="button" id="routing-tab" role="tab" aria-selected="true" aria-controls="routing-settings">智能路由</button>
+        <button type="button" id="general-tab" role="tab" aria-selected="false" aria-controls="general-settings" tabindex="-1">外观与偏好</button>
+      </div>
+      <section id="routing-settings" class="route-settings" role="tabpanel" aria-labelledby="routing-tab">
+        <div class="setting-block">
+          <div class="settings-option"><span>路由模型</span><select id="settings-provider" aria-label="路由模型" aria-describedby="settings-routing-note"></select></div>
+          <p id="settings-routing-note" class="archive-description"></p>
+          <div class="route-probe">
+            <button type="button" id="route-probe" class="button subtle">测试路由</button>
+            <span id="route-probe-note" role="status">用示例消息测试，不会创建任务</span>
+          </div>
         </div>
-      </fieldset>
-      <label class="settings-option"><span>显示已归档会话</span><input id="toggle-archives" type="checkbox" aria-controls="session-list" autofocus></label>
-      <div class="settings-option"><span>完成时通知我</span><button id="enable-notifications" type="button" class="button subtle">启用</button></div>
-      <p id="notification-setting" class="archive-description" role="status"></p>
-      <p class="archive-description">SuperA 不接管你的工具：登录、模型选择和权限确认仍由原生 harness 处理。</p>
-      <div class="dialog-actions"><button id="settings-close" class="button primary" type="submit">完成</button></div>
+        <div class="setting-block">
+          <label id="local-route-row" class="settings-option"><span>本机优先匹配追问</span><input id="local-route" type="checkbox" role="switch" aria-describedby="local-route-note" disabled></label>
+          <p id="local-route-note" class="archive-description" role="status">正在读取本机状态…</p>
+          <div id="local-transfer" hidden>
+            <progress id="local-progress" max="100" aria-label="本机模型下载进度"></progress>
+            <div><span id="local-amount"></span><button id="local-action" type="button" class="button subtle"></button></div>
+          </div>
+        </div>
+        <div class="setting-block detect-row">
+          <span id="route-found" role="status">正在查找本机模型…</span>
+          <button id="route-detect" type="button" class="button subtle">重新检测</button>
+        </div>
+      </section>
+      <section id="general-settings" role="tabpanel" aria-labelledby="general-tab" hidden>
+        <fieldset class="theme-settings">
+          <legend>界面主题</legend>
+          <div class="theme-options">
+            <label class="theme-option">
+              <input class="sr-only" type="radio" name="appearance-theme" value="dsh" checked>
+              <span class="theme-swatch" data-preview="dsh" aria-hidden="true"></span>
+              <span>曜石黑</span>
+            </label>
+            <label class="theme-option">
+              <input class="sr-only" type="radio" name="appearance-theme" value="fjord">
+              <span class="theme-swatch" data-preview="fjord" aria-hidden="true"></span>
+              <span>峡湾蓝</span>
+            </label>
+            <label class="theme-option">
+              <input class="sr-only" type="radio" name="appearance-theme" value="graphite">
+              <span class="theme-swatch" data-preview="graphite" aria-hidden="true"></span>
+              <span>石墨</span>
+            </label>
+            <label class="theme-option">
+              <input class="sr-only" type="radio" name="appearance-theme" value="pine">
+              <span class="theme-swatch" data-preview="pine" aria-hidden="true"></span>
+              <span>松针绿</span>
+            </label>
+            <label class="theme-option">
+              <input class="sr-only" type="radio" name="appearance-theme" value="dusk">
+              <span class="theme-swatch" data-preview="dusk" aria-hidden="true"></span>
+              <span>暮紫</span>
+            </label>
+            <label class="theme-option">
+              <input class="sr-only" type="radio" name="appearance-theme" value="herdr-yellow">
+              <span class="theme-swatch" data-preview="herdr-yellow" aria-hidden="true"></span>
+              <span>琥珀黄</span>
+            </label>
+            <label class="theme-option">
+              <input class="sr-only" type="radio" name="appearance-theme" value="mint">
+              <span class="theme-swatch" data-preview="mint" aria-hidden="true"></span>
+              <span>浅绿</span>
+            </label>
+          </div>
+        </fieldset>
+        <div class="setting-block">
+          <label class="settings-option"><span>侧栏显示已归档会话</span><input id="toggle-archives" type="checkbox" role="switch" aria-controls="session-list"></label>
+        </div>
+        <div class="setting-block">
+          <div class="settings-option"><span>桌面通知</span><button id="enable-notifications" type="button" class="button subtle">启用</button></div>
+          <p id="notification-setting" class="archive-description" role="status"></p>
+        </div>
+      </section>
     </form>
   </dialog>
   <dialog id="command-dialog" class="session-dialog command-dialog" aria-labelledby="command-heading">
@@ -383,6 +423,7 @@
         <label for="rename-title">会话标题</label>
         <input id="rename-title" name="title" type="text" autocomplete="off" aria-describedby="rename-error" autofocus>
       </div>
+      <p id="rename-note" class="archive-description" hidden></p>
       <p id="rename-error" class="create-error" role="alert" hidden></p>
       <div class="dialog-actions">
         <button id="rename-cancel" type="button" class="button subtle">取消</button>
@@ -420,14 +461,14 @@
       <div class="directory-toolbar">
         <button id="directory-up" type="button" class="button subtle" disabled>上一级</button>
         <button id="directory-home" type="button" class="button subtle" disabled>主目录</button>
-        <label class="directory-hidden"><input id="directory-hidden" type="checkbox"> 显示隐藏</label>
+        <label class="directory-hidden"><input id="directory-hidden" type="checkbox"> 显示隐藏项目</label>
       </div>
       <code id="directory-location" class="directory-location" aria-label="正在浏览的文件夹"></code>
       <p id="directory-status" class="directory-status" role="status" hidden></p>
       <ul id="directory-list" class="directory-list" aria-label="子文件夹"></ul>
       <div class="dialog-actions">
         <button id="directory-cancel" type="button" class="button subtle" autofocus>取消</button>
-        <button id="directory-confirm" type="button" class="button primary" disabled>使用此文件夹</button>
+        <button id="directory-confirm" type="button" class="button primary" disabled>选择</button>
       </div>
     </div>
   </dialog>
