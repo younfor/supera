@@ -145,6 +145,13 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
     assert.equal(beta.cwd, await realpath(picked));
     const initialList = await (await fetch(app.url + '/api/sessions')).json();
     assert.equal(initialList.sessions.length, 2);
+    const background = await (await fetch(app.url + '/api/sessions?view=activity')).json();
+    assert.deepEqual(Object.keys(background), ['sessions']);
+    assert.equal(background.sessions.length, 2);
+    for (const session of background.sessions) {
+      assert.deepEqual(Object.keys(session).sort(), ['id', 'state', 'updatedAt']);
+      assert.ok([alpha.id, beta.id].includes(session.id));
+    }
     const renameFolder = (previous, name, origin = app.url) => fetch(app.url + '/api/categories', {
       method: 'PATCH', headers: { 'Content-Type': 'application/json', Origin: origin },
       body: JSON.stringify({ previous, name }),
@@ -235,6 +242,8 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
     assert.equal(archiveResponse.status, 200, JSON.stringify(archived));
     assert.deepEqual(archived.session, { ...renamed.session, archived: true, archiveScope: 'workspace' });
     assert.deepEqual(await (await archive(alpha.id, true)).json(), archived);
+    const afterArchive = await (await fetch(app.url + '/api/sessions?view=activity')).json();
+    assert.deepEqual(afterArchive.sessions.map(s => s.id), [beta.id]);
     await assert.rejects(openTerminal(app.url, alpha.id), /会话不可连接/);
     first.send('printf "ARCHIVED:%s\\n" "$SUPERA_MARKER"\r');
     await first.wait(/ARCHIVED:终端还在/);

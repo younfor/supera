@@ -1,9 +1,9 @@
 import {
-  compactWorkspaceQuery, planImageInsert, chatReadDelay, visualFrame, drawerAction, atChatEnd, sessionTransitions,
+  compactWorkspaceQuery, planImageInsert, chatReadDelay, visualFrame, drawerAction, atChatEnd,
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from './workspace.mjs';
 
-import { mountExtensions, suggestions } from './extensions.mjs';
+import { lifecycle, mountExtensions, suggestions } from './extensions.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
@@ -211,7 +211,7 @@ let directoryRequest = null;
 let sessionSearch = '';
 let sessionFilter = '';
 let recentSessionIds = [];
-const sessionStates = new Map();
+let notificationWatcher;
 const routeInputHistory = new Map();
 let routeHistoryCursor = null;
 let drawerOpen = false;
@@ -2013,6 +2013,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     sessions = existing ? sessions.map(item => item.id === session.id ? session : item) : [session, ...sessions];
     if (delivery === 'sent') {
       recentTask = session.id;
+      if (!result.queued) notificationWatcher?.sent(session);
       if (activeChat?.sessionId === session.id) refreshChat();
       const recalled = textWithoutImages(text, images.length);
       if (unified) rememberInput(routeInputHistory, 'inbox', recalled, { delivery, queued: result.queued });
@@ -2161,6 +2162,7 @@ async function sendHandoff(text) {
       clearRouteOriginal(text, attempt.id, []);
       const { session } = result;
       if (session) {
+        notificationWatcher?.sent(session);
         sessions = sessions.map(item => item.id === session.id ? session : item);
         inbox.update(sessions);
         if (handoffUI.pending === attempt) {
@@ -3452,57 +3454,68 @@ byId('drawer-search').addEventListener('input', event => {
 function noteSessionActivity() {
   const waiting = sessions.filter(session => !session.archived && ['blocked', 'waiting', 'failed'].includes(session.state));
   const badge = byId('session-alerts');
-  badge.textContent = waiting.length ? waiting.length + ' 个需要你' : '';
+  badge.textContent = waiting.length ? waiting.length + ' 待处理' : '';
   badge.hidden = waiting.length === 0;
   const dot = byId('mobile-alerts');
   dot.textContent = waiting.length ? String(waiting.length) : '';
   dot.hidden = waiting.length === 0;
-  const transitions = sessionTransitions(sessionStates, sessions.filter(session => !session.archived));
-  sessionStates.clear();
-  for (const session of sessions) sessionStates.set(session.id, session.state);
-  if (transitions.length) announceSessions(transitions);
+  badge.title = waiting.map(session => session.title).join('，');
+  notificationWatcher?.observe(sessions);
 }
 
-function announceSessions(transitions) {
-  const label = { done: '已完成', waiting: '在等你' };
-  if (typeof Notification === 'function' && Notification.permission === 'granted' &&
-      localStorage.getItem(notificationKey) === 'on' && document.hidden) {
-    const first = transitions[0].session;
-    const extra = transitions.length > 1 ? ' 等 ' + transitions.length + ' 个' : '';
-    try {
-      new Notification('SuperA · ' + label[transitions[0].kind], { body: first.title + extra, tag: 'supera-' + first.id });
-    } catch { /* 桌面通知失败不影响页面。 */ }
-  }
-  const status = byId('session-alerts');
-  status.title = transitions.map(item => item.session.title + ' ' + label[item.kind]).join('，');
-}
+let wantsNotifications = false;
+try { wantsNotifications = localStorage.getItem(notificationKey) === 'on'; } catch { /* Current tab only. */ }
+const setNotifications = lifecycle({
+  load: () => import('./extensions/notifications.mjs'),
+  context: {
+    request, currentSessions: () => sessions,
+    subscribe(watcher) { notificationWatcher = watcher; },
+  },
+  error() {
+    wantsNotifications = false;
+    notificationButton.textContent = '重试';
+    notificationNote.textContent = '通知组件未能启动，请重试。';
+  },
+});
 
 function renderNotificationSetting() {
   const supported = typeof Notification === 'function';
   const permission = supported ? Notification.permission : 'unsupported';
-  const enabled = supported && permission === 'granted' && localStorage.getItem(notificationKey) === 'on';
+  const enabled = supported && permission === 'granted' && wantsNotifications;
+  void setNotifications(enabled);
   notificationButton.textContent = !supported ? '不支持' : enabled ? '关闭' : permission === 'denied' ? '被浏览器拒绝' : '启用';
   notificationButton.disabled = !supported || permission === 'denied';
   notificationNote.textContent = !supported ? '这个浏览器不支持通知。'
     : permission === 'denied' ? '浏览器已拒绝通知权限，需要在站点设置里重新允许。'
-    : enabled ? '会话完成或需要你输入时，会在页面不处于前台时提醒。'
+    : enabled ? '页面在后台时，任务完成或等待输入会提醒你。关闭页面后停止。'
     : '开启后，会话完成或需要你输入时提醒你。';
 }
 
 notificationButton.addEventListener('click', async () => {
   if (typeof Notification !== 'function') return;
-  const enabled = localStorage.getItem(notificationKey) === 'on';
-  if (enabled) {
-    localStorage.setItem(notificationKey, 'off');
-    renderNotificationSetting();
-    return;
+  if (wantsNotifications && Notification.permission === 'granted') {
+    wantsNotifications = false;
+  } else {
+    let permission = Notification.permission;
+    if (permission === 'default') {
+      try { permission = await Notification.requestPermission(); } catch { permission = 'denied'; }
+    }
+    wantsNotifications = permission === 'granted';
   }
-  let permission = Notification.permission;
-  if (permission === 'default') {
-    try { permission = await Notification.requestPermission(); } catch { permission = 'denied'; }
-  }
-  if (permission === 'granted') localStorage.setItem(notificationKey, 'on');
+  try { localStorage.setItem(notificationKey, wantsNotifications ? 'on' : 'off'); } catch { /* Current tab only. */ }
   renderNotificationSetting();
+});
+window.addEventListener('storage', event => {
+  if (event.key === notificationKey || event.key === null) {
+    wantsNotifications = event.newValue === 'on';
+    renderNotificationSetting();
+  }
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    renderNotificationSetting();
+    if (!creating && !pendingReads) void refreshSessions();
+  }
 });
 renderNotificationSetting();
 
@@ -3664,6 +3677,7 @@ resizablePanels(workspace);
 const inbox = createInbox({
   request, element, chatMessageBody, messageActions, durationLabel, activityView, markdown, renderDraft: renderResumeAction, renderRouter,
   renderSelection: renderSessions, showDetailTerminal, routeRequest,
+  submitted: session => notificationWatcher?.sent(session),
   home() {
     setDrawer(false);
     if (followsTask()) showLatestTask();
