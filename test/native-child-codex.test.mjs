@@ -3,7 +3,7 @@ import { chmod, copyFile, link, mkdir, mkdtemp, rename, rm, symlink, truncate, u
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { codexChildTimeline } from '../native-child-codex.mjs';
+import { codexChildTimeline } from '../src/native/native-child-codex.mjs';
 
 // Synthetic Codex 0.177.3 TUI records. No installed CLI, model or real
 // session directory is required, even when CODEX_HOME exists on this host.

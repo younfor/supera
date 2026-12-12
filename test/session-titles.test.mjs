@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { setImmediate as nextTick } from 'node:timers/promises';
-import { claudeRecap, createSessionTitles, MANUAL_TITLE } from '../session-titles.mjs';
+import { claudeRecap, createSessionTitles, MANUAL_TITLE } from '../src/sessions/session-titles.mjs';
 
 const START = 1_800_000_000_000;
 const HALF_HOUR = 30 * 60_000;

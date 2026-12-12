@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { HerdrClient, rpcError } from '../herdr.mjs';
+import { HerdrClient, rpcError } from '../src/native/herdr.mjs';
 import { coreEnvironment, createSuperA } from '../server.mjs';
 
 const mismatch = {

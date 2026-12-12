@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from '../native-model.mjs';
+import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from '../src/native/native-model.mjs';
 
 const pid = 159;
 const cwd = '/work/anomy_wiki';

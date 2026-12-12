@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createRouter } from '../router.mjs';
+import { createRouter } from '../src/routing/router.mjs';
 
 const localEnvironment = { SUPERA_ROUTE_BASE_URL: 'http://127.0.0.1:8000/v1/' };
 const sessions = [

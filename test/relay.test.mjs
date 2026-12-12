@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { nativeNotes } from '../relay-notes.mjs';
+import { nativeNotes } from '../src/native/relay-notes.mjs';
 import { parseRelay } from '../public/extensions/relay.mjs';
 
 test('receiving a tagged native message preserves the literal body and does not resolve or act on its sender', () => {

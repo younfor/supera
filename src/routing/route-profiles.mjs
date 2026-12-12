@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseEnv, promisify } from 'node:util';
 import { deepseekCatalog } from './deepseek-catalog.mjs';
-import { readBounded } from './native-model.mjs';
+import { readBounded } from '../native/native-model.mjs';
 import { createRouter, readBoundedJson } from './router.mjs';
 
 const execute = promisify(execFile);

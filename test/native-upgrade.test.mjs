@@ -4,7 +4,7 @@ import { copyFile, mkdir, mkdtemp, realpath, rename, rm, stat } from 'node:fs/pr
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { HerdrClient } from '../herdr.mjs';
+import { HerdrClient } from '../src/native/herdr.mjs';
 import { coreEnvironment, createSuperA } from '../server.mjs';
 
 const execute = promisify(execFile);

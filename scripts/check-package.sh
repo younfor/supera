@@ -9,6 +9,9 @@ scratch="$(mktemp -d "${TMPDIR:-/tmp}/supera-pack.XXXXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 name="$(npm pack --silent --ignore-scripts --pack-destination "$scratch")"
 tar -tzf "$scratch/$name" > "$scratch/contents"
+for module in server.mjs claude-hook.mjs src/*/*.mjs src/routing/local-jev.py; do
+  grep -Fxq "package/$module" "$scratch/contents" || { echo "Missing module: $module" >&2; exit 1; }
+done
 if grep -Eq '^package/(\.env|node_modules/|dist/|test/|\.git|.*\.(p12|keystore|key|log)$)' "$scratch/contents"; then
   echo 'Unexpected private or build files in package.' >&2; exit 1
 fi

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createRouteControl } from '../route-control.mjs';
+import { createRouteControl } from '../src/routing/route-control.mjs';
 import { readClaudeRoutingRecaps } from '../server.mjs';
 
 const harnesses = ['codex', 'claude', 'pi', 'shell'].map(id => ({ id, executable: '/' + id }));

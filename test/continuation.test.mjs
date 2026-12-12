@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { continuation, localScorer } from '../continuation.mjs';
-import { createRouteControl } from '../route-control.mjs';
+import { continuation, localScorer } from '../src/routing/continuation.mjs';
+import { createRouteControl } from '../src/routing/route-control.mjs';
 
 const trip = { id: 't2', category: '旅行', title: '青舟 · 杭州西湖日落地点推荐', harness: 'codex', cwd: '/private', summary: 'private' };
 const drink = { id: 't3', category: '饮品', title: '晨雾咖啡豆冰拿铁配比', harness: 'codex' };

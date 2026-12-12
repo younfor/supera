@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { access, mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { HerdrClient } from '../herdr.mjs';
+import { HerdrClient } from '../src/native/herdr.mjs';
 import { coreEnvironment, createSuperA } from '../server.mjs';
 
 const run = promisify(execFile);
