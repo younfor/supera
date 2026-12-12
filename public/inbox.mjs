@@ -4,6 +4,12 @@ import { atChatEnd, compactWorkspaceQuery } from './workspace.mjs';
 import { choiceControl, taskDirectory } from './controls.mjs';
 import { processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
 
+// Never append raw network or older server errors to the user's draft.
+export function deliveryNotice(error) {
+  if (['not_sent', 'unknown'].includes(error?.delivery) && error.message) return error.message;
+  return '投递未确认。原文已保留，请先查看目标会话再决定是否重发。';
+}
+
 const historyPending = (receipt, now) => now - (receipt.lastActivityAt ?? receipt.startedAt) < 60000;
 
 function modelName({ model, provider, displayName }) {
@@ -615,6 +621,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     drafts.set(key, state);
     draft.value = '';
     let delivered = false;
+    let dispatching = false;
     syncDraft(session);
     try {
       const plan = await routeRequest('plan', { ...directRoute(session), text });
@@ -623,6 +630,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         state.notice = '会话已变化，原文未发送。';
         return;
       }
+      dispatching = true;
       const result = await routeRequest('dispatch', { routeId: plan.routeId });
       if (!sameSession(session, result.session)) throw new Error();
       if (result.delivery !== 'sent') {
@@ -640,8 +648,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         previousTop = -1;
       }
       if (sessions.some(s => s.id === id)) { queue.add(id); drain(); }
-    } catch {
-      state.notice = '未确认送达，请先查看终端。原文已保留。';
+    } catch (error) {
+      state.notice = dispatching ? deliveryNotice(error) : '消息未发送。暂时无法确认目标会话，原文已保留。';
     } finally {
       const current = drafts.get(key);
       if (current) {
