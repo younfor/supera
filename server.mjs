@@ -47,6 +47,7 @@ const assets = new Map([
   ['/extensions.css', ['public/extensions.css', 'text/css; charset=utf-8']],
   ['/extensions.mjs', ['public/extensions.mjs', 'text/javascript; charset=utf-8']],
   ['/herdr.png', ['public/herdr.png', 'image/png']],
+  ['/extensions/first-use.mjs', ['public/extensions/first-use.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/folders.mjs', ['public/extensions/folders.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/route-flight.mjs', ['public/extensions/route-flight.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/desktop.mjs', ['public/extensions/desktop.mjs', 'text/javascript; charset=utf-8']],
@@ -95,6 +96,10 @@ class RequestError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+function notSent(status, message) {
+  return Object.assign(new RequestError(status, message), { delivery: 'not_sent' });
 }
 
 async function privateDirectory(path) {
@@ -725,9 +730,22 @@ export async function createSuperA({
     if (method === 'terminal.list') return lists.list(params, timeoutMs);
     return withCore(request => request(method, params, timeoutMs));
   }
+  // A macOS bundle replacement can strand a prewarmed daemon without a
+  // holder. Coordinate one repair per generation, never replay an uncertain
+  // launch, and never restart a service carrying live terminals.
+  let generation = 0;
+  let repairing;
+  async function repairEmptyCore() {
+    const status = await query('server.status', {}, 1500);
+    if (status.live !== 0 || status.holder != null ||
+        !Array.isArray(status.holders) || status.holders.length !== 0) return false;
+    await execute(hc, ['server', 'restart'], { cwd: localCwd, env, timeout: 8000 });
+    generation++;
+    return true;
+  }
   async function launch({ harness, title, cwd, category }, { automaticTitle = false, separateCategory = false, parent } = {}) {
     const choice = harnesses.find(item => item.id === harness);
-    if (!choice?.executable) throw new RequestError(400, '所选 harness 尚未安装或不在 PATH 中。');
+    if (!choice?.executable) throw new RequestError(400, '找不到所选工具，请检查安装或选择其他工具。');
     const directory = await resolveWorkingDirectory(cwd ?? localCwd);
     const suppliedName = title == null ? undefined : cleanSessionTitle(title);
     const name = suppliedName || defaultSessionTitle(choice.label, directory);
@@ -748,7 +766,7 @@ export async function createSuperA({
     const hook = hookFile(env.XDG_RUNTIME_DIR, labels);
     const argv = socket ? [process.execPath, join(root, 'codex-native.mjs'), choice.executable, socket]
       : [choice.executable, ...(hook ? hookArgs(hook) : [])];
-    const result = await query('terminal.run', {
+    const params = {
       argv,
       cwd: directory,
       name: 'supera-' + randomUUID().slice(0, 12),
@@ -757,6 +775,36 @@ export async function createSuperA({
       no_parent: true,
       no_notify: true,
       size: { cols: 100, rows: 30 },
+    };
+    let requested = false;
+    const attempt = () => withCore(request => {
+      requested = true;
+      return request('terminal.run', params);
+    });
+    if (repairing) await repairing;
+    const startedAt = generation;
+    const result = await attempt().catch(async error => {
+      if (!error.staleCore) throw error;
+      if (generation === startedAt) {
+        repairing ??= repairEmptyCore().catch(() => false).finally(() => { repairing = null; });
+        if (!await repairing) throw error;
+      }
+      requested = false;
+      return attempt();
+    }).catch(error => {
+      // An explicit RPC rejection is different from losing a successful
+      // launch's receipt. In neither case have we submitted the user's input.
+      if (!requested) throw new RequestError(503, '暂时无法连接终端服务，请稍后再试。');
+      if (error.staleCore) {
+        throw new RequestError(503, '终端服务已更新。请待其他任务结束后重连终端服务，再试一次。');
+      }
+      if (error.kind === 'unavailable') {
+        throw new RequestError(503, `暂时无法为 ${choice.label} 启动终端，请稍后再试。`);
+      }
+      if (error.kind) {
+        throw new RequestError(502, `无法启动 ${choice.label}，请检查工具安装和工作目录。`);
+      }
+      throw new RequestError(502, `未能确认 ${choice.label} 会话是否已创建，请先查看会话列表。`);
     });
     return parent ? result : sessionView(result);
   }
@@ -1009,14 +1057,20 @@ export async function createSuperA({
     launch,
     prepareDraft: prepareImageDraft,
     async deliver(session, text, images = [], { created = false } = {}) {
-      const terminal = await ownedSession(session.id);
-      if (handoff.busy(session.id) || !sameDestination(terminal, session)) throw new RequestError(409, '会话或工作目录已变化，请检查后重新发送。');
-      if (!owned(terminal) || terminal.state === 'finished') throw new RequestError(409, '目标会话已经结束，请重新归线。');
-      if (archiveState(terminal) || archiving.has(session.id)) throw new RequestError(409, '目标会话已归档或正在归档，请重新归线。');
+      const terminal = await ownedSession(session.id).catch(error => {
+        if (error instanceof RequestError) throw notSent(error.status, error.message);
+        throw notSent(503, '暂时无法读取目标会话，请稍后再试。');
+      });
+      if (handoff.busy(session.id) || !sameDestination(terminal, session)) throw notSent(409, '会话或工作目录已变化，请检查后重新发送。');
+      if (!owned(terminal) || terminal.state === 'finished') throw notSent(409, '目标会话已经结束，请重新归线。');
+      if (archiveState(terminal) || archiving.has(session.id)) throw notSent(409, '目标会话已归档或正在归档，请重新归线。');
       const socket = session.harness === 'codex' && session.chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
       if (!socket) {
         if (!images.length) return deliverNative(terminal, text, query, nativeSubmitting);
-        const draft = await prepareImageDraft(session, text, images);
+        const draft = await prepareImageDraft(session, text, images).catch(error => {
+          if (error instanceof RequestError) throw notSent(error.status, error.message);
+          throw notSent(502, '暂时无法准备图片，原文和图片已保留。');
+        });
         if (session.harness !== 'claude') {
           return { delivery: 'draft', message: draft.nativeInput ? '图片已准备，可填入终端提交。' : '图片已保留，请在原生终端粘贴。', ...draft };
         }
@@ -1039,6 +1093,7 @@ export async function createSuperA({
           if (!error.turnRequestStarted && (error.status === 409 || error.code === 'CODEX_SOCKET_UNAVAILABLE')) {
             return { delivery: 'draft', message: error.status === 409 ? error.message : '目标 Codex 尚未启动完成，原文已保留。' };
           }
+          if (!error.turnRequestStarted) throw notSent(502, '暂时无法连接 Codex，请检查目标会话。');
           throw new RequestError(502, 'Codex 未确认投递结果。请检查目标会话，原文已保留。');
         }
       }
@@ -1362,7 +1417,11 @@ export async function createSuperA({
   }
   const server = createServer((request, response) => {
     void handle(request, response).catch(error => {
-      if (!response.destroyed && !response.headersSent) sendJson(response, error.status || 502, { error: errorMessage(error) });
+      if (!response.destroyed && !response.headersSent) {
+        const body = { error: errorMessage(error) };
+        if (error.delivery === 'not_sent' || error.delivery === 'unknown') body.delivery = error.delivery;
+        sendJson(response, error.status || 502, body);
+      }
     });
   });
   server.on('upgrade', (request, socket, head) => {

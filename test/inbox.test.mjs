@@ -2,11 +2,20 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   detailSelection, directRoute, includesHistory, inboxRows, latestDelivery, nextHistoryReads, sameSession, sameTurnMessages,
-  explainRoute, turnPresentation,
+  deliveryNotice, explainRoute, turnPresentation,
 } from '../public/inbox.mjs';
 import { inlinePanelSize } from '../public/controls.mjs';
 import { createRouteControl } from '../route-control.mjs';
 import { sameTrace } from '../public/activity-view.mjs';
+
+test('dispatch warnings distinguish an unsent turn from an unacknowledged one', () => {
+  for (const [delivery, message] of [['not_sent', '消息未发送。终端暂不可用。'], ['unknown', '请先检查目标会话。']]) {
+    assert.equal(deliveryNotice({ delivery, message }), message);
+  }
+  const warning = deliveryNotice(new Error('herdr-core terminal.run failed (unavailable)'));
+  assert.match(warning, /投递未确认.*原文已保留/);
+  assert.doesNotMatch(warning, /herdr|terminal/);
+});
 
 test('routing explanations identify the real fallback and never suggest disabled inference ran', () => {
   const reason = '命中西湖日落';

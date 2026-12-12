@@ -256,6 +256,9 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
     job.target = key;
     job.imageKey = imageKey;
     job.inProgress = true;
+    // Launch and destination checks never submit the turn. Once deliver is
+    // called, only the adapter knows whether it reached the write boundary.
+    let submitting = false;
     job.result = (async () => {
       const session = target.create
         ? await launch(
@@ -289,12 +292,11 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
             result.message = '会话已新建。暂时无法准备图片，图片和原文已保留。';
           }
         }
-      } else if (images.length || target.create) {
-        result = target.create
-          ? await deliver(session, job.text, images, { created: true })
-          : await deliver(session, job.text, images);
       } else {
-        result = await deliver(session, job.text);
+        submitting = true;
+        if (target.create) result = await deliver(session, job.text, images, { created: true });
+        else if (images.length) result = await deliver(session, job.text, images);
+        else result = await deliver(session, job.text);
       }
       if (result.delivery === 'sent' && result.queued !== true) {
         const textSummary = routeSummary(job.text, 130) || (job.imageCount ? '图片消息' : '');
@@ -311,7 +313,16 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       }
       const { summary, recap, ...publicSession } = session;
       return { session: publicSession, ...result };
-    })().finally(() => { job.inProgress = false; });
+    })().catch(error => {
+      // Cache failures with the same target and attachment fingerprint too.
+      // A lost receipt must never lead to another launch or send.
+      const unsent = !submitting || error?.delivery === 'not_sent';
+      const fallback = unsent ? '无法准备目标会话，请稍后再试。' : '未能确认发送结果，请先查看目标会话。';
+      const detail = error?.status ? error.message : fallback;
+      const failure = routeError(error?.status || 502, unsent ? '消息未发送。' + detail : detail);
+      failure.delivery = unsent ? 'not_sent' : 'unknown';
+      throw failure;
+    }).finally(() => { job.inProgress = false; });
     return job.result;
   }
 

@@ -23,7 +23,20 @@ function install(key, value, signal) {
   document.dispatchEvent(new Event('conversation-settings'));
 }
 
+// Only offer the guide on machines with a shell but no assistant. A running
+// session can outlive its executable, so preserve that workspace too.
+export function needsSetup(tools, sessions) {
+  return Boolean(tools?.some(t => t.id === 'shell' && t.available)) &&
+    !tools.some(t => t.id !== 'shell' && t.available) &&
+    !sessions.some(s => !s.archived && s.state !== 'finished' && s.harness !== 'shell');
+}
+
 const catalog = [
+  {
+    id: 'first-use', title: '首次使用引导', apiVersion: 1, defaultOn: true,
+    note: '未检测到编程助手时，显示终端入口和安装提示。',
+    load: () => import('./extensions/first-use.mjs'),
+  },
   {
     id: 'route-flight', title: '跨会话动效', apiVersion: 1, defaultOn: true,
     note: '跟随模式切换任务时，消息飞向侧栏，再展开目标会话。尊重系统的减少动态效果设置。',
@@ -261,7 +274,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
     const key = 'supera.extension.' + entry.id;
     const block = document.createElement('div');
     block.className = 'setting-block';
-    block.hidden = entry.id === 'desktop';
+    block.hidden = entry.id === 'desktop' || entry.id === 'first-use';
     const label = document.createElement('label');
     label.className = 'settings-option';
     const title = document.createElement('span');
@@ -389,6 +402,14 @@ export function mountExtensions(container, { request, activeSession, draftState,
       });
       continue;
     }
+    if (entry.id === 'first-use') {
+      shared.set(entry.id, (_, desktopWindow, show) => {
+        if (block.hidden === !show) return;
+        block.hidden = !show;
+        updateCount();
+        void set(show && toggle.checked);
+      });
+    }
     if (entry.id === 'desktop') {
       // WebKit can set its host marker after the first session response.
       // Capability changes must not overwrite this browser's preference.
@@ -425,5 +446,5 @@ export function mountExtensions(container, { request, activeSession, draftState,
     if (event.key === null) for (const apply of controls.values()) apply(null);
     else controls.get(event.key)?.(event.newValue);
   });
-  return (data, desktopWindow) => { for (const sync of shared.values()) sync(data, desktopWindow); };
+  return (data, desktopWindow, showSetup) => { for (const sync of shared.values()) sync(data, desktopWindow, showSetup); };
 }

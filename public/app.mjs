@@ -3,12 +3,12 @@ import {
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from './workspace.mjs';
 
-import { conversation, lifecycle, mountExtensions, suggestions } from './extensions.mjs';
+import { conversation, lifecycle, mountExtensions, needsSetup, suggestions } from './extensions.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, matchingModels, resizablePanels, taskDirectory, trimChatRows } from './controls.mjs';
-import { createInbox, categoryColor, directRoute, explainRoute, readChatSnapshot, readReplyStream, recentChats, sameSession, sessionKey } from './inbox.mjs';
+import { createInbox, categoryColor, deliveryNotice, directRoute, explainRoute, readChatSnapshot, readReplyStream, recentChats, sameSession, sessionKey } from './inbox.mjs';
 
 const byId = id => document.getElementById(id);
 const toolMarks = { codex: '⌘', claude: '✳', pi: 'π', trae: 'T', gemini: '✦', shell: '›_' };
@@ -271,7 +271,11 @@ async function request(path, init, timeoutMs = 12000) {
     signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || '请求失败');
+  if (!response.ok) {
+    const error = new Error(data.error || '请求失败');
+    if (data.delivery === 'not_sent' || data.delivery === 'unknown') error.delivery = data.delivery;
+    throw error;
+  }
   return data;
 }
 
@@ -291,7 +295,8 @@ function renderToolOptions(harnesses) {
   routeHarness.replaceChildren(new Option('自动路由', ''), new Option('仅当前会话', 'current'), ...routeTools.map(item => new Option(item.label, item.id)));
   syncCreateTool();
   renderRouteControls();
-  byId('empty-message').textContent = first ? '直接输入任务，或选择工具新建会话。' : '当前没有可用工具。';
+  byId('empty-message').textContent = routeTools.length ? '直接输入任务，或选择工具新建会话。'
+    : first ? '新建终端，选择工作目录后即可开始。' : '当前没有可用工具。';
   const presets = harnesses.map(item => {
     const button = element('button', 'preset');
     button.type = 'button';
@@ -333,7 +338,7 @@ function sessionRow(session) {
         setDrawer(false);
         inbox.inspect(session.id);
       } else if (selected?.id !== session.id) openSession(session, row);
-      else { setDrawer(false); routeInput.focus({ preventScroll: true }); }
+      else { setDrawer(false); focusSessionInput(); }
     });
     const rename = element('button', 'session-rename');
     rename.type = 'button';
@@ -498,7 +503,7 @@ async function refreshSessions() {
     sessions = data.sessions;
     chatSnapshots.retain(sessions);
     handoffUI.configure(data);
-    syncExtensions(data.extensions, data.desktopWindow);
+    syncExtensions(data.extensions, data.desktopWindow, needsSetup(data.harnesses, sessions));
     const changed = JSON.stringify([...tools.values()]) !== JSON.stringify(data.harnesses) || defaultCwd !== data.defaultCwd;
     defaultCwd = data.defaultCwd ?? '';
     if (changed) renderToolOptions(data.harnesses);
@@ -1429,7 +1434,15 @@ function openSession(session, source, { animate = true, flight } = {}) {
     list, panel: mode === 'chat' ? chatPanel : surface,
   });
   if (animate && !flying) playSwitchMotion();
-  if (!compactQuery.matches) routeInput.focus({ preventScroll: true });
+  if (!compactQuery.matches) focusSessionInput();
+}
+
+function focusSessionInput() {
+  if (selected?.harness !== 'shell') return routeInput.focus({ preventScroll: true });
+  // The attachment handshake transfers focus from the surface to xterm.
+  // Never capture command text in a pending chat draft.
+  if (canUseTerminal(attachment)) attachment.terminal.focus();
+  else surface.focus({ preventScroll: true });
 }
 
 function renderTerminalInput() {
@@ -1605,7 +1618,7 @@ function renderMode() {
 function switchMode(next, moveFocus = true) {
   if (!selected || (next !== 'terminal' && !selected.chat)) return;
   if (next === mode) {
-    if (moveFocus) routeInput.focus({ preventScroll: true });
+    if (moveFocus) focusSessionInput();
     return;
   }
   rememberChatPosition();
@@ -1671,7 +1684,12 @@ function renderDirectRouteInput() {
   routeHarness.parentElement.title = direct ? '跳过归线，直接发送到 ' + selected.title : managed ? '自动匹配任务或仅发给当前会话' : '发送方式与新会话工具';
   routeInput.placeholder = composingNew ? (harnessPicker.value === 'shell' ? '打开终端后输入命令' : '描述你想做的事…') : direct ? '发送到当前会话' : '说说你想做的事，或直接追问…';
   if (handoffUI.pending) routeInput.placeholder = '交给 ' + toolLabel(handoffUI.pending.to) + ' 继续…';
-  byId('route-direct').hidden = routeModel.dataset.configured !== 'false' || !selected || selected.state === 'finished';
+  const terminalOnly = selected?.harness === 'shell';
+  byId('route-direct').hidden = !selected || selected.state === 'finished' || (!terminalOnly && routeModel.dataset.configured !== 'false');
+  if (routePanel.hasAttribute('data-shell') !== terminalOnly) {
+    routePanel.toggleAttribute('data-shell', terminalOnly);
+    renderRouteControls();
+  }
 }
 
 function showRouteFeedback(text, tone = '', target = null, reason = '', preview = '') {
@@ -1760,7 +1778,11 @@ function renderRouteControls() {
   chooseDirectory.disabled = byId('harness-button').disabled = byId('session-title').disabled = busy;
   byId('new-session').disabled = busy || !harnessPicker.value;
   byId('launch').hidden = !composingNew;
-  routeInput.readOnly = shell;
+  if (routePanel.hasAttribute('data-new-shell') !== shell) {
+    routePanel.toggleAttribute('data-new-shell', shell);
+    byId('new-intro').querySelector('h2').textContent = shell ? '选择终端工作区' : '今天想做什么？';
+  }
+  routeInput.readOnly = shell || selected?.harness === 'shell';
   byId('launch').disabled = busy;
   byId('launch').querySelector('span').textContent = creating ? '正在打开…' : '打开终端';
   byId('launch').classList.toggle('standalone', shell || creating);
@@ -1768,7 +1790,7 @@ function renderRouteControls() {
   byId('route-image-pick').disabled = !canAddImages();
   routeCancel.hidden = !planning;
   routeSend.hidden = Boolean(planning || shell || creating);
-  routeSend.disabled = busy || Boolean(handoffUI.pending && !handoffUI.pending.token) || shell || routeComposing || Boolean(routePrefill?.sent) || routeImages.some(image => !image.url) ||
+  routeSend.disabled = busy || Boolean(handoffUI.pending && !handoffUI.pending.token) || routeInput.readOnly || routeComposing || Boolean(routePrefill?.sent) || routeImages.some(image => !image.url) ||
     (!routeInput.value.trim() && routeImages.length === 0);
   routeOriginal.hidden = routeInput.value === routeOriginal.textContent;
   renderResumeAction();
@@ -2217,8 +2239,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     if (unified) inbox.cancel();
     restorePendingText(text, editorRevision);
     if (routeInput.value !== text) saveRouteOriginal(text, '本次投递的原文', null, images);
-    showRouteFeedback('投递未确认。请先查看目标会话，再决定是否重新发送。' +
-      (error.message ? ' · ' + error.message : ''), 'error');
+    showRouteFeedback(deliveryNotice(error), 'error');
   }
 }
 
@@ -3365,7 +3386,8 @@ function showCreate(harness) {
     renderSessions(true);
   }
   setDrawer(false);
-  routeInput.focus({ preventScroll: true });
+  if (harnessPicker.value === 'shell') chooseDirectory.focus({ preventScroll: true });
+  else routeInput.focus({ preventScroll: true });
 }
 
 harnessPicker.addEventListener('change', () => {
@@ -3373,7 +3395,10 @@ harnessPicker.addEventListener('change', () => {
   renderRouteControls();
 });
 byId('session-title').addEventListener('keydown', event => {
-  if (event.key === 'Enter' && !event.isComposing) routeInput.focus();
+  if (event.key === 'Enter' && !event.isComposing) {
+    if (harnessPicker.value === 'shell') chooseDirectory.focus();
+    else routeInput.focus();
+  }
 });
 byId('launch').addEventListener('click', async () => {
   if (!composingNew || creating || routeBusy || directoryDialog.open) return;
