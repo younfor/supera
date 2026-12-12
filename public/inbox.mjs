@@ -53,7 +53,7 @@ function action(label, className, onClick) {
   return button;
 }
 
-export function createInbox({ request, element, chatMessageBody, messageActions, durationLabel, activityView, markdown, open, home, renderDraft, renderRouter, renderSelection, showDetailTerminal, routeRequest }) {
+export function createInbox({ request, element, chatMessageBody, messageActions, durationLabel, activityView, markdown, open, home, renderDraft, renderRouter, renderSelection, showDetailTerminal, routeRequest, submitted }) {
   const root = document.querySelector('.workspace');
   const scroll = byId('hub-scroll');
   const log = byId('hub-log');
@@ -433,6 +433,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         return;
       }
       delivered = true;
+      if (!result.queued) submitted(result.session);
       state.notice = result.queued ? '已排队，等待处理。' : '';
       const receipt = { startedAt, messages: [{ role: 'user', text }] };
       recordReply(session, result.turnId, receipt);
