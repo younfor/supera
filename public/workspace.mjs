@@ -1,11 +1,11 @@
 export const compactWorkspaceQuery = '(max-width: 768px), (max-width: 1024px) and (max-height: 500px) and (pointer: coarse)';
 
-const appearanceThemes = new Set(['fjord', 'graphite', 'pine', 'dusk', 'herdr-yellow', 'mint']);
+const appearanceThemes = new Set(['dsh', 'fjord', 'graphite', 'pine', 'dusk', 'herdr-yellow', 'mint']);
 
 export function appearanceTheme(value) {
   // Keep stored legacy values intact; the old Codex/black setting now renders as graphite.
   if (value === 'black') return 'graphite';
-  return appearanceThemes.has(value) ? value : 'fjord';
+  return appearanceThemes.has(value) ? value : 'dsh';
 }
 
 export function visualFrame(viewport, compact) {
@@ -35,6 +35,28 @@ export function sessionTransitions(previous, next) {
     const kind = session.state === 'done' ? 'done' : waiting.has(session.state) ? 'waiting' : null;
     return kind ? [{ session, kind }] : [];
   });
+}
+
+export function sessionAge(timestamp, now = Date.now()) {
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return '';
+  const seconds = Math.max(0, (now - timestamp) / 1000);
+  for (const [span, unit] of [[31536000, '年'], [2592000, '个月'], [86400, '天'], [3600, '小时'], [60, '分钟']]) {
+    if (seconds >= span) return Math.floor(seconds / span) + unit;
+  }
+  return '刚刚';
+}
+
+export function durationLabel(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  if (ms < 1000) return '不到 1 秒';
+  const seconds = Math.floor(ms / 1000);
+  return [seconds >= 60 && Math.floor(seconds / 60) + ' 分', seconds % 60 && seconds % 60 + ' 秒'].filter(Boolean).join(' ');
+}
+
+export function filterSessions(sessions, filter, showArchives) {
+  if (filter === 'archive') return sessions.filter(session => session.archived);
+  if (filter === 'running') return sessions.filter(session => !session.archived && running.has(session.state));
+  return showArchives ? sessions : sessions.filter(session => !session.archived);
 }
 
 function searchText(value) {

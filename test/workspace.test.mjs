@@ -2,16 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   compactWorkspaceQuery, visualFrame, drawerAction, atChatEnd, sessionTransitions,
-  matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
+  filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from '../public/workspace.mjs';
 
-test('appearance defaults to fjord, with graphite for explicit Codex preferences', () => {
-  for (const value of [null, undefined, '', 'unknown', '__proto__']) assert.equal(appearanceTheme(value), 'fjord');
+test('appearance defaults to DSH dark, with graphite for explicit Codex preferences', () => {
+  for (const value of [null, undefined, '', 'unknown', '__proto__']) assert.equal(appearanceTheme(value), 'dsh');
   assert.equal(appearanceTheme('black'), 'graphite');
 });
 
 test('appearance preserves supported primary and classic values', () => {
-  for (const theme of ['fjord', 'graphite', 'pine', 'dusk', 'mint', 'herdr-yellow']) {
+  for (const theme of ['dsh', 'fjord', 'graphite', 'pine', 'dusk', 'mint', 'herdr-yellow']) {
     assert.equal(appearanceTheme(theme), theme);
   }
 });
@@ -171,4 +171,36 @@ test('chatInlines trims trailing punctuation from bare URLs', () => {
   const tokens = chatInlines('见 https://example.com/x。');
   assert.equal(tokens[1].href, 'https://example.com/x');
   assert.equal(tokens[2].text, '。');
+});
+
+test('session ages use the last known time and do not invent one for old sessions', () => {
+  const now = Date.UTC(2026, 11, 12);
+  assert.equal(sessionAge(null, now), '');
+  assert.equal(sessionAge(undefined, now), '');
+  assert.equal(sessionAge(0, now), '');
+  assert.equal(sessionAge(now + 5, now), '刚刚');
+  assert.equal(sessionAge(now - 120000, now), '2分钟');
+  assert.equal(sessionAge(now - 3600000, now), '1小时');
+  assert.equal(sessionAge(now - 172800000, now), '2天');
+  assert.equal(sessionAge(now - 2592000000, now), '1个月');
+});
+
+test('duration labels include only measured time', () => {
+  assert.equal(durationLabel(0), '不到 1 秒');
+  assert.equal(durationLabel(60000), '1 分');
+  assert.equal(durationLabel(164500), '2 分 44 秒');
+  assert.equal(durationLabel(null), '');
+  assert.equal(durationLabel(-1), '');
+});
+
+test('rail filters are independent from the saved archive preference', () => {
+  const sessions = [
+    { id: 'a', state: 'working' }, { id: 'b', state: 'done' },
+    { id: 'c', state: 'live', archived: true }, { id: 'd', state: 'running' },
+  ];
+  const ids = (filter, show) => filterSessions(sessions, filter, show).map(row => row.id);
+  assert.deepEqual(ids('running', true), ['a', 'd']);
+  assert.deepEqual(ids('archive', false), ['c']);
+  assert.deepEqual(ids('', false), ['a', 'b', 'd']);
+  assert.deepEqual(ids('', true), ['a', 'b', 'c', 'd']);
 });

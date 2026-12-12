@@ -173,6 +173,7 @@ function sessionView(terminal) {
     title: labels[MANUAL_TITLE] || labels['supera.title'] || terminal.name,
     harness: labels['supera.harness'],
     cwd: terminal.cwd,
+    updatedAt: terminal.status_ms ?? terminal.created_ms,
     state: terminal.state === 'finished' ? 'finished' : (terminal.status?.state || 'live'),
     archived: Boolean(archive),
     chat: terminal.state !== 'finished' && labels['supera.harness'] === 'codex' && Boolean(chatSocket('', labels)),
