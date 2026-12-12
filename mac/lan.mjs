@@ -1,11 +1,11 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, request } from 'node:http';
 import { isIPv4, BlockList } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 
-const PAIR_MS = 120_000;
+export const PAIR_MS = 120_000;
 const SESSION_MS = 3_600_000;
 const WS_PATHS = new Set(['/terminal', '/child-terminal', '/subtask-events']);
 const token = () => randomBytes(32).toString('base64url');
@@ -46,7 +46,7 @@ function bootstrap(response) {
 </script></body></html>`);
 }
 
-function sameOrigin(req, host, origin) {
+export function sameOrigin(req, host, origin) {
   const h = req.headersDistinct;
   if (h.host?.length !== 1 || h.host[0] !== host || !/^\/(?!\/)/.test(req.url) || req.url.includes('\\')) return false;
   if (h.origin && (h.origin.length !== 1 || h.origin[0] !== origin)) return false;
@@ -124,7 +124,7 @@ function relayWs(req, socket, head, upstream, track) {
 }
 
 // The caller owns the listener. Plain HTTP is only appropriate on a trusted LAN.
-export async function startLan({ origin, address }, peers = lanPeers) {
+export async function startLan({ origin, address, android }, peers = lanPeers) {
   if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin)) throw new Error('无效的本机服务地址。');
   const target = new URL(origin);
   const upstream = { hostname: '127.0.0.1', port: Number(target.port || 80), agent: false, headers: { host: target.host, origin } };
@@ -132,6 +132,8 @@ export async function startLan({ origin, address }, peers = lanPeers) {
   const server = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 });
   const sockets = new Set();
   let code = token();
+  // A download URL can never be exchanged for a workspace session.
+  const updateHash = android && createHash('sha256').update('supera-android-v1:' + code).digest('hex');
   let session;
   let timer;
   let expiresAt;
@@ -190,6 +192,12 @@ export async function startLan({ origin, address }, peers = lanPeers) {
     if (!sameOrigin(req, host, site) || closing || Date.now() >= expiresAt) return deny();
     const path = new URL(site + req.url).pathname;
     if (path === '/api/desktop/open' || path === '/_desktop/proof') return deny();
+    if (req.url.startsWith('/_android') || path.startsWith('/_android')) {
+      const file = /^\/_android\/([a-f0-9]{64})\/(manifest\.json|SuperA\.apk)$/.exec(req.url);
+      if (!code || !updateHash || req.method !== 'GET' || !file ||
+          !timingSafeEqual(Buffer.from(file[1]), Buffer.from(updateHash))) return deny();
+      return android.serve(res, file[2]);
+    }
     if (req.url === '/_pair') {
       if (req.method !== 'POST' || !code || req.headers['content-length'] !== '43' ||
           req.headers['content-type']?.split(';')[0] !== 'text/plain') return deny();

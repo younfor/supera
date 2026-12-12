@@ -13,6 +13,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -20,9 +21,10 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 
-public final class MainActivity extends Activity implements Scanner.Listener {
+public final class MainActivity extends Activity implements Scanner.Listener, AndroidUpdate.Listener {
     private static final int CAMERA = 10;
     private static final int INK = 0xfff4f5fa, MUTED = 0xffb2b3bc, GOLD = 0xffffcc61;
     private LinearLayout body;
@@ -30,6 +32,9 @@ public final class MainActivity extends Activity implements Scanner.Listener {
     private Scanner camera;
     private boolean scanOnResume;
     private PairLink pending;
+    private AndroidUpdate update;
+    private String updateVersion;
+    private boolean systemDialog;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -105,6 +110,7 @@ public final class MainActivity extends Activity implements Scanner.Listener {
     }
 
     private void reset() {
+        cancelUpdate();
         preview = null;
         if (camera != null) camera.stop();
         camera = null;
@@ -132,7 +138,25 @@ public final class MainActivity extends Activity implements Scanner.Listener {
         if (message != null) text(message, 14, GOLD, false, 20);
         button("扫码连接", true, v -> requestCamera());
         button("粘贴配对链接", false, v -> paste());
-        text("扫码在本机完成，确认后用浏览器打开。", 13, MUTED, false, 24);
+        updateSwitch();
+        text("扫码在本机完成，确认后用浏览器打开。", 13, MUTED, false, 8);
+    }
+
+    private void updateSwitch() {
+        Switch toggle = new Switch(this);
+        toggle.setText("连接时检查更新");
+        toggle.setTextColor(MUTED);
+        toggle.setTextSize(14);
+        toggle.setSwitchPadding(dp(12));
+        toggle.setChecked(getPreferences(MODE_PRIVATE).getBoolean("updates", true));
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        toggle.setThumbTintList(new ColorStateList(states, new int[]{GOLD, INK}));
+        toggle.setTrackTintList(new ColorStateList(states, new int[]{0x88ffcc61, 0xff55575e}));
+        toggle.setOnCheckedChangeListener((v, enabled) -> {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("updates", enabled).apply();
+            if (!enabled && update != null) skip();
+        });
+        add(toggle, -2, dp(48), 12);
     }
 
     private void paste() {
@@ -159,10 +183,84 @@ public final class MainActivity extends Activity implements Scanner.Listener {
         text("确认这是你的 Mac。连接使用局域网明文 HTTP，配对后可以查看会话、操作终端。", 15, MUTED, false, 16);
         button("在浏览器中连接", true, v -> connect());
         button("取消", false, v -> home(null));
+        updateSwitch();
     }
 
     private void connect() {
-        if (pending == null) return;
+        if (pending == null || update != null) return;
+        if (!getPreferences(MODE_PRIVATE).getBoolean("updates", true)) {
+            skip();
+            return;
+        }
+        AndroidUpdate job = new AndroidUpdate(this, this);
+        update = job;
+        // The common no-update path should look like a normal handoff to the browser.
+        body.postDelayed(() -> {
+            if (update == job && updateVersion == null) progress("正在检查更新…");
+        }, 220);
+        job.check(pending);
+    }
+
+    private void progress(String message) {
+        body.removeAllViews();
+        brand();
+        text(message, 18, INK, true, 36);
+        text(pending.address, 15, MUTED, false, 12);
+        button("先连接", false, v -> skip());
+    }
+
+    private void cancelUpdate() {
+        if (update != null) update.cancel();
+        update = null;
+        updateVersion = null;
+        systemDialog = false;
+    }
+
+    @Override public void available(String version) {
+        updateVersion = version;
+        offerUpdate(null);
+    }
+
+    private void offerUpdate(String message) {
+        body.removeAllViews();
+        brand();
+        text("更新至 SuperA " + updateVersion, 22, INK, true, 36);
+        String note = getPackageManager().canRequestPackageInstalls()
+                ? "安装需系统确认，完成后请重新扫码。"
+                : "首次安装更新需前往系统设置允许此来源。返回后再次点安装，完成后请重新扫码。";
+        text("已从你的 Mac 下载并核对签名。\n" + note, 15, MUTED, false, 12);
+        if (message != null) text(message, 14, GOLD, false, 16);
+        button("安装更新", true, v -> {
+            if (update == null || systemDialog) return;
+            if (!getPackageManager().canRequestPackageInstalls()) {
+                showSystem(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.fromParts("package", getPackageName(), null)));
+                return;
+            }
+            progress("正在准备安装…");
+            update.install();
+        });
+        button("先连接", false, v -> skip());
+    }
+
+    private void showSystem(Intent intent) {
+        systemDialog = true;
+        try { startActivity(intent); }
+        catch (RuntimeException ignored) {
+            systemDialog = false;
+            installFailed();
+        }
+    }
+
+    @Override public void confirmInstall(Intent intent) { showSystem(intent); }
+
+    @Override public void installFailed() {
+        offerUpdate("未能打开系统安装界面，可以重试或先连接。");
+    }
+
+    @Override public void skip() {
+        cancelUpdate();
+        if (pending == null || isFinishing() || isDestroyed()) return;
         try {
             // Resolve a browser before handing off the one-use secret.
             Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse("http://example.invalid/"))
@@ -194,6 +292,10 @@ public final class MainActivity extends Activity implements Scanner.Listener {
 
     @Override protected void onResume() {
         super.onResume();
+        if (systemDialog && update != null) {
+            systemDialog = false;
+            offerUpdate(getPackageManager().canRequestPackageInstalls() ? null : "尚未允许 SuperA 安装更新，可以先连接。");
+        }
         if (scanOnResume) {
             scanOnResume = false;
             scan();
@@ -219,8 +321,13 @@ public final class MainActivity extends Activity implements Scanner.Listener {
     }
 
     @Override protected void onPause() {
-        if (preview != null || pending != null) home(null);
+        if (preview != null || (pending != null && !systemDialog)) home(null);
         super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        cancelUpdate();
+        super.onDestroy();
     }
 
     @Override public void decoded(String text) { accept(text); }

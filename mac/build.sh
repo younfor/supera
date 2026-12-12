@@ -68,7 +68,21 @@ cp "$work/core/THIRD-PARTY-NOTICES" "$resources/NOTICES-herdr-core"
 write_bundle_info mac/Info.plist "$contents/Info.plist"
 cp mac/window.js "$resources/"
 cp ./*.mjs local-jev.py LICENSE THIRD_PARTY_NOTICES.md package.json package-lock.json "$app/"
-cp mac/desktop.mjs mac/lan.mjs mac/phone.mjs "$app/mac/"
+cp mac/desktop.mjs mac/lan.mjs mac/phone.mjs mac/android.mjs "$app/mac/"
+# A source build can opt in without requiring the Android SDK on this Mac.
+# Copy only the two validated public files. Never package the signing key.
+if [[ -n ${SUPERA_ANDROID_DIR:-} ]]; then
+  node --input-type=module - "$SUPERA_ANDROID_DIR" "$app/mac/android" <<'JS'
+import { copyFile, mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { readAndroid } from './mac/android.mjs';
+const [source, dest] = process.argv.slice(2);
+await mkdir(dest);
+await copyFile(join(source, 'SuperA-debug.apk'), join(dest, 'SuperA.apk'));
+await copyFile(join(source, 'manifest.json'), join(dest, 'manifest.json'));
+if (!await readAndroid(dest)) throw new Error('Invalid Android companion');
+JS
+fi
 cp -R public "$app/"
 npm ci --prefix "$app" --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund
 mkdir "$work/SuperA.iconset"
