@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="246" viewBox="0 0 920 246" role="img" aria-label="Follow and Overview layouts">
+  <defs>
+    <g id="window">
+      <rect width="450" height="246" rx="18" fill="#17181d"/>
+      <path d="M18 0h110v246H18Q0 246 0 228V18Q0 0 18 0" fill="#222329"/>
+      <circle cx="18" cy="18" r="4" fill="#ff6e60"/><circle cx="32" cy="18" r="4" fill="#ffbf57"/><circle cx="46" cy="18" r="4" fill="#69d888"/>
+      <path d="M128 0V246M128 40H450" stroke="#ffffff" stroke-opacity=".13"/>
+      <path d="M15 99h7l3 3h9v11H15z" stroke="#77dfc1" stroke-width="1.6" stroke-linejoin="round" fill="none"/>
+      <path d="M15 166h7l3 3h9v11H15z" stroke="#bfa4ff" stroke-width="1.6" stroke-linejoin="round" fill="none"/>
+      <path d="M46 107h53M46 174h48" stroke="#e4e6ea" stroke-width="5" stroke-linecap="round"/>
+      <path d="M36 137h63M36 203h49" stroke="#969aa5" stroke-width="4.5" stroke-linecap="round"/>
+    </g>
+    <g id="answer" stroke-linecap="round" fill="none" stroke-width="5">
+      <path d="M0 0h46" stroke="currentColor"/>
+      <path d="M0 18h132M0 31h87" stroke="#bbc0ca"/>
+    </g>
+    <g id="composer">
+      <rect width="270" height="40" rx="13" fill="#2d3039" stroke="#454955"/>
+      <path d="M14 14v12" stroke="#ffd392" stroke-width="2"/>
+      <circle cx="249" cy="20" r="12" fill="#ffbe5c"/>
+      <path d="M249 25V15m-4 4 4-4 4 4" fill="none" stroke="#202327" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </defs>
+  <g font-family="-apple-system, Helvetica, Arial, sans-serif" font-weight="600" fill="#f2f4f8" font-size="14">
+    <use href="#window"/>
+    <text x="16" y="65">Follow</text>
+    <text x="150" y="26">Checkout</text>
+    <rect x="10" y="123" width="108" height="27" rx="7" fill="#78edd2" opacity=".13"/>
+    <circle cx="22" cy="137" r="4" fill="#77dfc1"/>
+    <rect x="284" y="62" width="140" height="32" rx="14" fill="#2b4c7c"/>
+    <path d="M305 78h97" stroke="#b9d2f9" stroke-width="5" stroke-linecap="round"/>
+    <use href="#answer" color="#77dfc1" x="202" y="122"/>
+    <use href="#composer" x="154" y="184"/>
+    <path d="M166 201C120 201 140 137 98 137Q123 137 145 137Q173 137 180 117" fill="none" stroke="#ffbd56" stroke-dasharray="4 5" stroke-linecap="round" stroke-width="2"/>
+    <path d="M171 122l10-8 2 13" stroke="#ffbd56" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" fill="none"/>
+    <g transform="translate(470)">
+      <use href="#window"/>
+      <text x="16" y="65">Overview</text>
+      <text x="146" y="26">Smart chat</text>
+      <use href="#answer" color="#77dfc1" x="149" y="70"/>
+      <use href="#answer" color="#bfa4ff" x="149" y="134"/>
+      <rect x="144" y="188" width="145" height="35" rx="12" fill="#2f323a"/>
+      <circle cx="269" cy="205.5" r="10" fill="#ffbd56"/>
+      <path d="M306 0V246" stroke="#42464e"/>
+      <text x="320" y="26">Dark mode</text>
+      <path d="M321 40h40" stroke="#ffbd56" stroke-width="3"/>
+      <rect x="346" y="65" width="89" height="24" rx="10" fill="#2b4c7c"/>
+      <use href="#answer" color="#bfa4ff" transform="translate(323 112) scale(.75 1)"/>
+      <rect x="319" y="188" width="118" height="35" rx="12" fill="#2f323a"/>
+      <circle cx="418" cy="205.5" r="10" fill="#bfa4ff"/>
+    </g>
+  </g>
+</svg>

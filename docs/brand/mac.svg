@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="164" height="36" viewBox="0 0 164 36" role="img" aria-label="Mac · Apple Silicon">
+  <rect x=".5" y=".5" width="163" height="35" rx="10" fill="#20232a" stroke="#373b45"/>
+  <g transform="translate(10 8)" stroke="#ffbf57" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" fill="none">
+    <path d="M2 15V5h16v10zM1 18h18"/><path d="M10 7v5m-2-2 2 2 2-2"/>
+  </g>
+  <text x="95" y="23" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#f4f6f9">Mac · Apple Silicon</text>
+</svg>
