@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
 import { isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { checkCodexSocketDirectory, readPrivateCodexSocket } from './codex-rpc.mjs';
+import { checkCodexSocketDirectory, openCodex, readPrivateCodexSocket } from './codex-rpc.mjs';
 
 const STARTUP_TIMEOUT_MS = 15_000;
 const STOP_TIMEOUT_MS = 2_000;
@@ -58,7 +58,11 @@ async function main(executable, socketPath) {
 
   try {
     const endpoint = `unix://${socketPath}`;
-    server = launch(executable, ['app-server', '--listen', endpoint], 'ignore');
+    const http = process.argv[4] === '--openai-http' ? await import('./codex-http.mjs') : null;
+    const args = ['app-server', '--listen', endpoint];
+    // The terminal daemon can have inherited a different environment.
+    if (http) args.push(...http.httpServerArgs());
+    server = launch(executable, args, 'ignore');
     let serverExited = false;
     server.done.then(() => { serverExited = true; });
     const deadline = Date.now() + STARTUP_TIMEOUT_MS;
@@ -71,6 +75,15 @@ async function main(executable, socketPath) {
     if (signal) return signalExitCode(signal);
     if (serverExited) throw new StartupError('Codex app server exited during startup');
 
+    if (http) {
+      // Validate the actual app server before allowing the TUI to start a thread.
+      const client = await openCodex(socketPath);
+      try {
+        const snapshot = await client.request('config/read', { includeLayers: true, cwd: process.cwd() });
+        await http.verifyHttpConfig(snapshot, await client.request('configRequirements/read', {}), true);
+      } finally { client.close(); }
+      if (signal) return signalExitCode(signal);
+    }
     terminal = launch(executable, ['--remote', endpoint], 'inherit');
     const outcome = await terminal.done;
     if (outcome.failed) throw new StartupError('Could not start the native Codex terminal');
@@ -84,7 +97,7 @@ async function main(executable, socketPath) {
 try {
   process.exitCode = await main(process.argv[2], process.argv[3]);
 } catch (error) {
-  const message = error instanceof StartupError || error?.code?.startsWith?.('CODEX_SOCKET_')
+  const message = error instanceof StartupError || error.status === 409 || error?.code?.startsWith?.('CODEX_SOCKET_')
     ? error.message : 'Could not start native Codex';
   console.error(`SuperA: ${message}`);
   process.exitCode = 1;

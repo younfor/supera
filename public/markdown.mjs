@@ -1,3 +1,4 @@
+import { ui } from './i18n.mjs';
 import { streamPrefix } from './workspace.mjs';
 import { decorateMarkdown } from './extensions.mjs';
 import { marked } from './vendor/marked.mjs';
@@ -26,7 +27,7 @@ function table(token) {
   const box = node('div', 'markdown-table');
   box.tabIndex = 0;
   box.setAttribute('role', 'region');
-  box.setAttribute('aria-label', '表格，可左右滚动');
+  ui(box, '表格，可左右滚动', 'aria-label');
   const grid = node('table');
   const head = node('thead');
   const body = node('tbody');
@@ -74,7 +75,10 @@ function render(parent, tokens) {
         const href = webLink(t.href);
         child = node(href ? 'a' : 'span', href ? 'chat-link' : '');
         if (href) { child.href = href; child.target = '_blank'; child.rel = 'noreferrer noopener'; }
-        if (!t.tokens?.length) child.textContent = t.text || '链接';
+        if (!t.tokens?.length) {
+          if (t.text) child.textContent = t.text;
+          else ui(child, '链接');
+        }
         break;
       }
       case 'checkbox': parent.append(t.checked ? '☑ ' : '☐ '); continue;

@@ -24,3 +24,5 @@
   margin-top: 7px; border-top: 1px solid var(--line); padding-top: 7px; font: 12px/1.6 var(--mono);
   max-height: 12em; overflow: auto; color: var(--secondary); unicode-bidi: plaintext;
 }
+
+html:lang(en) .relay-card:not([data-relay-status]) details[open] summary::before { content: 'Collapse'; }

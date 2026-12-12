@@ -1,3 +1,4 @@
+import { ui, original } from '../i18n.mjs';
 // Rank only the choices a human will see. No score ever triggers a send.
 function terms(text) {
   const matches = text.normalize('NFKC').toLowerCase().match(/[\p{Script=Han}]{2,}|[a-z0-9][a-z0-9._-]+/gu) || [];
@@ -22,11 +23,11 @@ export function rankChoices(targets, text) {
 
 function render({ targets, text, choose, create, container, title, categoryColor, toolLabel, reason }) {
   const original = [...container.childNodes];
-  const oldTitle = title.textContent;
+  const oldTitle = original(title);
   const picker = document.createElement('div');
   picker.className = 'suggested-targets';
   picker.setAttribute('role', 'group');
-  picker.setAttribute('aria-label', '直接发送到已有会话');
+  ui(picker, '直接发送到已有会话', 'aria-label');
   for (const session of rankChoices(targets, text)) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -35,8 +36,8 @@ function render({ targets, text, choose, create, container, title, categoryColor
     meta.textContent = (session.category ? session.category + ' · ' : '') + toolLabel(session.harness);
     const name = document.createElement('span');
     name.textContent = session.title;
-    button.title = '发送到「' + session.title + '」 · ' + session.cwd;
-    button.setAttribute('aria-label', '发送到「' + session.title + '」 · ' + meta.textContent);
+    ui(button, '发送到「' + session.title + '」 · ' + session.cwd, 'title');
+    ui(button, '发送到「' + session.title + '」 · ' + meta.textContent, 'aria-label');
     button.style.setProperty('--task-hue', categoryColor(session.category));
     button.append(name, meta);
     button.addEventListener('click', () => choose(session));
@@ -45,15 +46,15 @@ function render({ targets, text, choose, create, container, title, categoryColor
   const newButton = document.createElement('button');
   newButton.type = 'button';
   newButton.className = 'suggestion-new';
-  newButton.textContent = '另开会话';
-  newButton.title = '保留草稿，在新会话中编辑';
+  ui(newButton, '另开会话');
+  ui(newButton, '保留草稿，在新会话中编辑', 'title');
   newButton.addEventListener('click', create);
-  title.textContent = reason || (targets.length ? '还没发送，选择要继续的会话' : '还没发送，可以另开会话');
+  ui(title, reason || (targets.length ? '还没发送，选择要继续的会话' : '还没发送，可以另开会话'));
   title.after(newButton);
   container.replaceChildren(picker);
   return () => {
     newButton.remove();
-    title.textContent = oldTitle;
+    ui(title, oldTitle);
     container.replaceChildren(...original);
   };
 }

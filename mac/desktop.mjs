@@ -3,8 +3,23 @@
 import { networkInterfaces, homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { realpathSync } from 'node:fs';
+import { lstat, mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createSuperA } from '../server.mjs';
+
+// Never implicitly ask an agent to trust the entire home directory. Keep an
+// explicitly selected project, and do not redirect a new install via symlinks.
+export async function initialWorkspace(home, explicit) {
+  if (explicit) return explicit;
+  const path = join(home, 'SuperA Workspace');
+  await mkdir(path, { mode: 0o700 }).catch(error => {
+    if (error.code !== 'EEXIST') throw error;
+  });
+  const info = await lstat(path);
+  if (!info.isDirectory() || info.uid !== process.getuid()) throw new Error('Unsafe default workspace');
+  return path;
+}
 
 export function lanChoices(interfaces) {
   return Object.entries(interfaces).filter(([name]) => /^en\d+$/.test(name))
@@ -97,7 +112,7 @@ if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === imp
   process.once('SIGINT', shutdown);
   process.stdout.on('error', shutdown);
   try {
-    const options = { defaultCwd: process.env.SUPERA_WORKDIR || homedir(), port: Number(process.env.SUPERA_PORT || 43180) };
+    const options = { defaultCwd: await initialWorkspace(homedir(), process.env.SUPERA_WORKDIR), port: Number(process.env.SUPERA_PORT || 43180) };
     const app = await createSuperA(options).catch(error => {
       if (error.code !== 'EADDRINUSE') throw error;
       // Never load an existing listener, even if it claims to be SuperA.

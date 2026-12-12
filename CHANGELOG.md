@@ -6,6 +6,12 @@ All notable changes to SuperA are documented here. The format follows [Keep a Ch
 
 ### Added
 
+- Install the web workspace with `npm install -g github:younfor/supera`. Release notes also include a pinned npm command.
+- Switch between Chinese and English in Settings, including Mac menus and the phone connection panel.
+- Start the first task without waiting on the router. New Mac workspaces default to a dedicated folder. Claude Code keeps the first draft until startup prompts are resolved.
+- Optional HTTP mode for new Codex sessions when WebSocket requests repeatedly time out.
+- Android 0.2.1 optionally checks public GitHub releases for verified updates independently of the Mac.
+
 - Download the Android companion from a Mac using a separate QR code. On connection, Android checks for newer same-signer packages and offers an optional system-approved upgrade.
 - Mac app with built-in terminal runtime, DMG packaging, optional update checks and QR pairing over a trusted LAN.
 - Android debug APK, iOS simulator app, Windows and Linux launchers, and an installable npm tarball.

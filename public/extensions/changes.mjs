@@ -1,3 +1,4 @@
+import { ui, translateLabel } from '../i18n.mjs';
 const groups = { working: '未暂存', staged: '已暂存', conflict: '有冲突', untracked: '未跟踪' };
 const states = { M: '修改', A: '新增', D: '删除', T: '类型变化', U: '冲突', '?': '未跟踪' };
 
@@ -7,11 +8,11 @@ function node(tag, name, text) {
   if (text) el.textContent = text;
   return el;
 }
-function button(name, label, text) {
-  const el = node('button', name, text);
+function button(name, label, text, en) {
+  const el = ui(node('button', name), text);
   el.type = 'button';
-  el.title = label;
-  el.setAttribute('aria-label', label);
+  ui(el, label, 'title', en);
+  ui(el, label, 'aria-label', en);
   return el;
 }
 
@@ -42,13 +43,13 @@ export function patchLines(patch) {
 }
 
 function showPatch(area, summary, result) {
-  if (result.binary) { area.textContent = '二进制文件，无法显示文本差异。'; return; }
+  if (result.binary) { ui(area, '二进制文件，无法显示文本差异。'); return; }
   const { rows, additions, removals } = patchLines(result.patch);
   summary.replaceChildren(node('span', 'diff-add', '+' + additions), node('span', 'diff-remove', '−' + removals));
-  if (!rows.length) { area.textContent = '仅文件属性发生变化。'; return; }
-  if (rows.length > 2000) { area.textContent = '超过 2,000 行，请在终端查看完整差异。'; return; }
+  if (!rows.length) { ui(area, '仅文件属性发生变化。'); return; }
+  if (rows.length > 2000) { ui(area, '超过 2,000 行，请在终端查看完整差异。'); return; }
   const code = node('pre', 'patch-lines');
-  code.setAttribute('aria-label', '代码差异');
+  ui(code, '代码差异', 'aria-label');
   code.tabIndex = 0;
   for (const row of rows) {
     const line = node('span', 'patch-row ' + row.kind, row.text);
@@ -63,7 +64,7 @@ function createViewer(session, invoke, signal) {
   const dialog = node('dialog', 'session-dialog changes-dialog');
   dialog.setAttribute('aria-labelledby', 'changes-title');
   const header = node('header');
-  const title = node('h2', '', '工作区改动');
+  const title = ui(node('h2', ''), '工作区改动');
   title.id = 'changes-title';
   const sub = node('span', 'changes-sub', session?.title);
   const refresh = button('changes-refresh', '刷新工作区改动', '刷新');
@@ -71,18 +72,18 @@ function createViewer(session, invoke, signal) {
   header.append(title, sub, refresh, close);
   const content = node('div', 'changes-columns');
   const list = node('nav', 'changes-list');
-  list.setAttribute('aria-label', '改动文件');
+  ui(list, '改动文件', 'aria-label');
   const detail = node('section', 'changes-detail');
   const heading = node('div', 'patch-header');
   const back = button('changes-back', '返回文件列表', '‹ 文件');
-  const name = node('strong', '', '差异预览');
+  const name = ui(node('strong', ''), '差异预览');
   const summary = node('span', 'patch-count');
   heading.append(back, name, summary);
   const area = node('div', 'patch-body');
   summary.setAttribute('role', 'status');
   detail.append(heading, area);
   content.append(list, detail);
-  const scope = node('footer', '', '包含该目录下所有改动，可能来自其他会话。');
+  const scope = ui(node('footer', ''), '包含该目录下所有改动，可能来自其他会话。');
   dialog.append(header, content, scope);
   document.body.append(dialog);
 
@@ -96,7 +97,7 @@ function createViewer(session, invoke, signal) {
       const result = await invoke(session, body, cancel);
       if (!cancel.aborted) apply(result);
     } catch (error) {
-      if (!cancel.aborted) display.textContent = error.message;
+      if (!cancel.aborted) ui(display, error.message);
     }
   };
 
@@ -109,9 +110,9 @@ function createViewer(session, invoke, signal) {
     summary.replaceChildren();
     dialog.dataset.preview = 'true';
     if (getComputedStyle(back).display !== 'none') back.focus({ preventScroll: true });
-    if (item.group === 'untracked') { area.textContent = '未跟踪的文件只显示名称。'; return; }
-    if (item.group === 'conflict') { area.textContent = '此文件有合并冲突，请在原生工具中查看。'; return; }
-    area.textContent = '读取差异…';
+    if (item.group === 'untracked') { ui(area, '未跟踪的文件只显示名称。'); return; }
+    if (item.group === 'conflict') { ui(area, '此文件有合并冲突，请在原生工具中查看。'); return; }
+    ui(area, '读取差异…');
     void request({ file: item.id }, area, result => showPatch(area, summary, result));
   }
 
@@ -119,12 +120,12 @@ function createViewer(session, invoke, signal) {
     delete dialog.dataset.preview;
     selected = null;
     summary.replaceChildren();
-    list.textContent = '读取工作区…';
-    name.textContent = '差异预览';
+    ui(list, '读取工作区…');
+    ui(name, '差异预览');
     name.removeAttribute('title');
-    area.textContent = '选择左侧文件查看改动。';
+    ui(area, '选择左侧文件查看改动。');
     if (!session) {
-      list.textContent = '先选择一个任务。';
+      ui(list, '先选择一个任务。');
       refresh.disabled = true;
       return;
     }
@@ -133,26 +134,26 @@ function createViewer(session, invoke, signal) {
       sub.title = session.cwd;
       list.replaceChildren();
       if (!files.length) {
-        list.textContent = skipped ? '没有可显示的文件。' : '工作区没有改动。';
-        area.textContent = '可以关闭预览，继续当前任务。';
+        ui(list, skipped ? '没有可显示的文件。' : '工作区没有改动。');
+        ui(area, '可以关闭预览，继续当前任务。');
       }
       for (const [key, label] of Object.entries(groups)) {
         const group = files.filter(item => item.group === key);
         if (!group.length) continue;
-        list.append(node('h3', '', label + ' · ' + group.length));
+        list.append(ui(node('h3', ''), label + ' · ' + group.length));
         for (const item of group) {
-          const row = button('changes-file', label + ' · ' + item.name);
+          const row = button('changes-file', label + ' · ' + item.name, '', translateLabel(label) + ' · ' + item.name);
           const path = item.name.replace(/\/$/, '');
           const split = path.lastIndexOf('/') + 1;
           const code = node('span', 'changes-state', item.state);
-          code.title = states[item.state] || label;
+          ui(code, states[item.state] || label, 'title');
           row.append(code, node('span', 'changes-name', item.name.slice(split)));
           if (split) row.append(node('span', 'changes-folder', path.slice(0, split - 1)));
           row.addEventListener('click', () => select(row, item));
           list.append(row);
         }
       }
-      if (skipped) list.append(node('p', '', '另有 ' + skipped + ' 项未显示。'));
+      if (skipped) list.append(ui(node('p', ''), '另有 ' + skipped + ' 项未显示。'));
     });
   }
   back.addEventListener('click', () => {

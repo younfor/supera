@@ -1,3 +1,4 @@
+import { ui, translateLabel } from './i18n.mjs';
 import { icon } from './controls.mjs';
 import { durationLabel } from './workspace.mjs';
 
@@ -81,7 +82,7 @@ export function createActivityView({ element, markdown }) {
       item.dataset.kind = step.kind;
       if (step.status) item.dataset.state = step.status;
       const label = (step.detail && stepNames[step.kind]) || activityNames[step.kind];
-      item.append(icon(stepIcons[step.kind] || 'tool'), element('span', 'step-name', label));
+      item.append(icon(stepIcons[step.kind] || 'tool'), ui(element('span', 'step-name'), label));
       if (step.detail) {
         const text = element('button', 'step-detail', step.detail);
         text.type = 'button';
@@ -92,7 +93,7 @@ export function createActivityView({ element, markdown }) {
         item.append(text);
       }
       if (step.count > 1) item.append(element('span', 'step-count', '×' + step.count));
-      if (step.status && step.status !== 'completed') item.append(element('span', 'step-status', activityStates[step.status]));
+      if (step.status && step.status !== 'completed') item.append(ui(element('span', 'step-status'), activityStates[step.status]));
       return item;
     }
 
@@ -113,7 +114,7 @@ export function createActivityView({ element, markdown }) {
         }
         list.classList.toggle('all-steps', show);
         toggle.setAttribute('aria-expanded', String(show));
-        toggle.textContent = show ? '收起较早的步骤' : '显示前 ' + count + ' 步';
+        ui(toggle, show ? '收起较早的步骤' : '显示前 ' + count + ' 步');
       }
       toggle.addEventListener('click', () => expand(!list.classList.contains('all-steps')));
       more.append(toggle);
@@ -126,7 +127,7 @@ export function createActivityView({ element, markdown }) {
 
   function disclosure(type, label, expanded, build) {
     const details = element('details', type);
-    details.append(element('summary', '', label));
+    details.append(ui(element('summary', ''), label));
     function populate() {
       if (!details.open) return;
       details.removeEventListener('toggle', populate);
@@ -172,7 +173,7 @@ export function createActivityView({ element, markdown }) {
         const count = actions.reduce((n, s) => n + s.count, 0);
         const toggle = disclosure('stage-actions', count + ' 项操作', saved?.open, () => stepList(actions, saved?.list));
         const preview = [activityNames[last.kind], last.detail].filter(Boolean).join(' ');
-        toggle.firstChild.append(element('span', 'stage-last', preview));
+        toggle.firstChild.append(ui(element('span', 'stage-last'), preview, '', [translateLabel(activityNames[last.kind]), last.detail].filter(Boolean).join(' ')));
         stage.append(toggle);
       } else if (actions.length) stage.append(stepList(actions, saved?.list));
       stages.append(stage);
@@ -238,7 +239,7 @@ export function createActivityView({ element, markdown }) {
       data.placeholder?.remove();
       data.placeholder = null;
     } else if (!data.placeholder) {
-      data.placeholder = element('span', 'awaiting-steps', '任务已开始，等待下一条进展。');
+      data.placeholder = ui(element('span', 'awaiting-steps'), '任务已开始，等待下一条进展。');
       content.append(data.placeholder);
     }
   }

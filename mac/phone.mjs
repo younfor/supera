@@ -12,24 +12,34 @@ curtain.innerHTML = `
     #phone-curtain button { appearance: none; border: 0; height: 44px; min-width: 120px; border-radius: 13px;
       background: var(--accent); color: var(--accent-fg); font-weight: 500; }
   </style>
-  <strong id="phone-title">与电脑的连接已断开</strong>
-  <p>请检查 Wi-Fi。如果共享已结束，<br>请在电脑上重新生成配对码。</p>
-  <button type="button">重新连接</button>`;
+  <strong id="phone-title"></strong>
+  <p></p>
+  <button type="button"></button>`;
 curtain.addEventListener('cancel', event => event.preventDefault());
 document.body.append(curtain);
 const retry = curtain.querySelector('button');
 let connection;
+// This safety overlay must work independently of the upstream app bundle.
+function updateLanguage() {
+  const english = document.documentElement.lang === 'en';
+  curtain.querySelector('strong').textContent = english ? 'Disconnected from your computer' : '与电脑的连接已断开';
+  curtain.querySelector('p').textContent = english
+    ? 'Check Wi-Fi. If sharing ended, create a new pairing code on your computer.'
+    : '请检查 Wi-Fi。如果共享已结束，请在电脑上重新生成配对码。';
+  retry.textContent = retry.disabled ? (english ? 'Connecting…' : '连接中…') : (english ? 'Reconnect' : '重新连接');
+}
+new MutationObserver(updateLanguage).observe(document.documentElement, { attributeFilter: ['lang'] });
 function cover() {
   connection?.close();
   connection = null;
   retry.disabled = false;
-  retry.textContent = '重新连接';
+  updateLanguage();
   if (!curtain.open) curtain.showModal();
 }
 function connect() {
   if (connection) return;
   retry.disabled = true;
-  retry.textContent = '连接中…';
+  updateLanguage();
   const stream = connection = new EventSource('/_connection');
   stream.onmessage = () => {
     if (stream === connection && curtain.open) curtain.close();
