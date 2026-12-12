@@ -96,12 +96,12 @@ test('draft recovery keeps only recent bounded text and the newest edit for a sl
 });
 
 test('third-pane drafts are isolated across workspace, task and native handoff changes', async () => {
-  const { detailDraftKey } = await import('../public/inbox.mjs');
+  const { sessionKey } = await import('../public/inbox.mjs');
   const initial = { id: 't1', cwd: '/cwd', harness: 'codex' };
-  const key = detailDraftKey(initial);
-  assert.equal(detailDraftKey({ ...initial, title: 'Renamed' }), key);
+  const key = sessionKey(initial);
+  assert.equal(sessionKey({ ...initial, title: 'Renamed' }), key);
   for (const change of [{ id: 't2' }, { cwd: '/elsewhere' }, { harness: 'claude' }, { revision: 'next' }]) {
-    assert.notEqual(detailDraftKey({ ...initial, ...change }), key);
+    assert.notEqual(sessionKey({ ...initial, ...change }), key);
   }
-  assert.equal(detailDraftKey(null), undefined);
+  assert.equal(sessionKey(null), undefined);
 });

@@ -310,7 +310,7 @@ function sendJson(response, status, body) {
 // The native read and access checks still run every time. A tab that already
 // holds this exact result can skip transferring and parsing the history again.
 function sendHistory(request, response, snapshot) {
-  const json = JSON.stringify(snapshot);
+  const json = Buffer.from(JSON.stringify(snapshot));
   const tag = '"' + createHash('sha256').update(json).digest('base64url') + '"';
   response.setHeader('ETag', tag);
   if (request.headers['if-none-match'] === tag) {
@@ -318,7 +318,7 @@ function sendHistory(request, response, snapshot) {
     response.end();
     return;
   }
-  response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+  response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': json.length });
   response.end(json);
 }
 
