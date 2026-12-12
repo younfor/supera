@@ -528,3 +528,61 @@ test('title clues are optional for older servers, missing summaries, and cancell
   assert.deepEqual(await state.chat.readTitleClues('/managed.sock', { signal: AbortSignal.abort() }), { task: '', reasoning: '' });
   assert.equal(state.calls.length, 0);
 });
+
+test('chat associates public activity with the last answer and keeps native tool data out of the response', async () => {
+  const { chat } = fixture({ turns: [{
+    status: 'completed', durationMs: 164000, startedAt: 1796862480,
+    items: [
+      { id: 'u', type: 'userMessage', content: [{ type: 'text', text: '检查样式' }] },
+      { id: 'a1', type: 'agentMessage', text: '正在检查' },
+      { id: 'internal', type: 'reasoning', summary: ['private summary'] },
+      { type: 'commandExecution', status: 'completed', command: 'private command', aggregatedOutput: 'private content' },
+      { type: 'commandExecution', status: 'completed', cwd: '/private/example' },
+      { type: 'commandExecution', status: 'failed', error: 'private error' },
+      { type: 'mcpToolCall', arguments: { value: 'private argument' }, result: 'private result' },
+      { type: 'fileChange', changes: [{ path: '/private/file' }] },
+      { type: 'unknown', text: 'private text' },
+      { id: 'a2', type: 'agentMessage', text: '已检查' },
+    ],
+  }] });
+  const snapshot = await chat.read('/managed.sock');
+  assert.deepEqual(snapshot.trace, [{
+    promptId: 'u', answerId: 'a2', startedAt: 1796862480000, durationMs: 164000, status: 'completed',
+    steps: [
+      { kind: 'command', status: 'completed', count: 2 },
+      { kind: 'command', status: 'failed', count: 1 },
+      { kind: 'tool', status: null, count: 1 },
+      { kind: 'edit', status: null, count: 1 },
+    ],
+  }]);
+  assert.doesNotMatch(JSON.stringify(snapshot), /private/);
+  assert.deepEqual(snapshot.messages.map(row => row.id), ['u', 'a1', 'a2']);
+});
+
+test('chat shows running steps before the answer and ignores invalid timestamps or status strings', async () => {
+  const { chat } = fixture({ turns: [{
+    status: 'inProgress', durationMs: -1, startedAt: Infinity, items: [
+      { id: 'u', type: 'userMessage', content: [{ type: 'text', text: '检查页面' }] },
+      { type: 'webSearch', status: 'private value' },
+    ],
+  }] });
+  const { trace } = await chat.read('/managed.sock');
+  assert.deepEqual(trace, [{
+    promptId: 'u', answerId: undefined, status: 'inProgress', startedAt: null, durationMs: null,
+    steps: [{ kind: 'search', count: 1, status: null }],
+  }]);
+});
+
+test('legacy history also returns the public trace in conversation order', async () => {
+  const turns = [
+    { status: 'completed', items: [{ type: 'agentMessage', id: 'a', text: '第一条' }] },
+    { status: 'interrupted', items: [{ type: 'agentMessage', id: 'b', text: '第二条' }] },
+  ];
+  const { chat } = fixture({ override(method, params) {
+    if (method === 'thread/turns/list') throw Object.assign(new Error('Unknown method'), { code: -32601 });
+    if (method === 'thread/read' && params.includeTurns) return { thread: { turns } };
+  } });
+  const snapshot = await chat.read('/managed.sock');
+  assert.deepEqual(snapshot.trace.map(item => item.answerId), ['a', 'b']);
+  assert.deepEqual(snapshot.messages.map(item => item.id), ['a', 'b']);
+});
