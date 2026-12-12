@@ -12,6 +12,11 @@ const catalog = [
     load: () => import('./extensions/drafts.mjs'),
   },
   {
+    id: 'directory', title: '显示工作目录', defaultOn: true,
+    note: '在标题和汇总对话中显示目录，点开可复制完整路径。',
+    load: () => import('./extensions/directory.mjs'),
+  },
+  {
     id: 'images', title: '图片拖放与预览', defaultOn: false,
     note: '将图片拖到主输入框，点缩略图查看原图。',
     load: () => import('./extensions/images.mjs'),
