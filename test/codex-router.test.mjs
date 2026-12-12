@@ -3,7 +3,7 @@ import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { classifyWithHarness } from '../harness-router.mjs';
+import { classifyWithHarness } from '../src/routing/harness-router.mjs';
 
 async function cli(t, script) {
   const folder = await mkdtemp(join(tmpdir(), 'supera-test-cli-'));

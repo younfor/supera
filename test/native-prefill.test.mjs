@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canPrefillClaude, readClaudePrefillPrompt } from '../native-submit.mjs';
+import { canPrefillClaude, readClaudePrefillPrompt } from '../src/native/native-submit.mjs';
 
 const terminal = {
   state: 'live',

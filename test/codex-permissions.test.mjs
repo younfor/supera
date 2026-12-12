@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createChat } from '../chat.mjs';
+import { createChat } from '../src/native/chat.mjs';
 
 const id = '01901234-1234-789a-8cde-123456789abc';
 const other = '01901234-2222-789a-8cde-123456789abc';

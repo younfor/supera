@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import { createLocalModel } from '../local-jev.mjs';
+import { createLocalModel } from '../src/routing/local-jev.mjs';
 
 function fixture() {
   const workers = [];

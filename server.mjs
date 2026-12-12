@@ -9,25 +9,25 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
-import { nativeNotes } from './relay-notes.mjs';
-import { workspaceExtensions } from './workspace-extensions.mjs';
-import { createHandoff } from './handoff.mjs';
-import { nativeHandoff } from './handoff-native.mjs';
-import { HerdrClient } from './herdr.mjs';
-import { terminalListReader } from './terminal-list.mjs';
-import { hookArgs, hookFile, readClaudeChat } from './claude-hook.mjs';
-import { chatSocket, createChat } from './chat.mjs';
-import { readPrivateCodexSocket } from './codex-rpc.mjs';
-import { categoryLabel } from './router.mjs';
-import { createRouteProfiles } from './route-profiles.mjs';
-import { createLocalModel } from './local-jev.mjs';
-import { createRecentIndex, retrieveRecent } from './recent-routes.mjs';
-import { localScorer } from './continuation.mjs';
-import { createRouteControl } from './route-control.mjs';
-import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from './native-model.mjs';
-import { isClaudeProcess, canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './native-submit.mjs';
-import { createProjectReader } from './project-context.mjs';
-import { claudeRecap, createSessionTitles, MANUAL_CATEGORY, MANUAL_TITLE } from './session-titles.mjs';
+import { nativeNotes } from './src/native/relay-notes.mjs';
+import { workspaceExtensions } from './src/workspace/workspace-extensions.mjs';
+import { createHandoff } from './src/sessions/handoff.mjs';
+import { nativeHandoff } from './src/native/handoff-native.mjs';
+import { HerdrClient } from './src/native/herdr.mjs';
+import { terminalListReader } from './src/native/terminal-list.mjs';
+import { hookArgs, hookFile, readClaudeChat } from './src/native/claude-hook.mjs';
+import { chatSocket, createChat } from './src/native/chat.mjs';
+import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
+import { categoryLabel } from './src/routing/router.mjs';
+import { createRouteProfiles } from './src/routing/route-profiles.mjs';
+import { createLocalModel } from './src/routing/local-jev.mjs';
+import { createRecentIndex, retrieveRecent } from './src/routing/recent-routes.mjs';
+import { localScorer } from './src/routing/continuation.mjs';
+import { createRouteControl } from './src/routing/route-control.mjs';
+import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from './src/native/native-model.mjs';
+import { isClaudeProcess, canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './src/native/native-submit.mjs';
+import { createProjectReader } from './src/workspace/project-context.mjs';
+import { claudeRecap, createSessionTitles, MANUAL_CATEGORY, MANUAL_TITLE } from './src/sessions/session-titles.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const loopback = '127.0.0.1';
@@ -635,7 +635,7 @@ export async function createSuperA({
   const extensions = await workspaceExtensions(home, {
     retrieval: null,
     async 'category-review'(terminal, body, signal, read) {
-      const { reviewCategory } = await import('./category-review.mjs');
+      const { reviewCategory } = await import('./src/sessions/category-review.mjs');
       const options = {
         routes, read, defaultTitle, categoryRevision,
         write: (id, labels) => query('terminal.label', { terminal: id, labels }, 2000),
@@ -648,7 +648,7 @@ export async function createSuperA({
       } finally { renamingCategory = false; }
     },
     async subtasks(terminal, body, signal) {
-      const { readSubtask } = await import('./native-subtasks.mjs');
+      const { readSubtask } = await import('./src/native/native-subtasks.mjs');
       return withCore(request => readSubtask(request, terminal, body, signal));
     },
     async permissions(terminal, body, signal, read) {
@@ -659,7 +659,7 @@ export async function createSuperA({
       });
     },
     async approvals(terminal, body, signal, read) {
-      const { commandApproval } = await import('./command-approval.mjs');
+      const { commandApproval } = await import('./src/native/command-approval.mjs');
       const socket = codexControl(terminal, body);
       return commandApproval(socket, body, {
         signal, verify: async () => codexControl(await read(), body) === socket,
@@ -764,7 +764,7 @@ export async function createSuperA({
     if (choice.id === 'claude' && process.env.SUPERA_CLAUDE_HOOKS !== '0') labels['supera.claude'] = randomUUID();
     const socket = chatSocket(env.XDG_RUNTIME_DIR, labels);
     const hook = hookFile(env.XDG_RUNTIME_DIR, labels);
-    const argv = socket ? [process.execPath, join(root, 'codex-native.mjs'), choice.executable, socket]
+    const argv = socket ? [process.execPath, join(root, 'src/native/codex-native.mjs'), choice.executable, socket]
       : [choice.executable, ...(hook ? hookArgs(hook) : [])];
     const params = {
       argv,
@@ -1181,7 +1181,7 @@ export async function createSuperA({
       }
       const sessions = terminals.map(sessionView);
       if (all) {
-        const { collectSubtasks } = await import('./native-subtasks.mjs');
+        const { collectSubtasks } = await import('./src/native/native-subtasks.mjs');
         const parents = sessions.map((s, i) => {
           const link = terminals[i].link;
           return link ? { ...s, current: link.members[link.active]?.id } : s;
@@ -1430,7 +1430,7 @@ export async function createSuperA({
       const url = new URL(origin + request.url);
       if (request.headers.origin === origin && url.pathname === '/subtask-events' && extensions.preferences().subtasks) {
         sockets.handleUpgrade(request, socket, head, ws => {
-          void import('./native-subtasks.mjs').then(({ watchSubtasks }) => {
+          void import('./src/native/native-subtasks.mjs').then(({ watchSubtasks }) => {
             if (!extensions.preferences().subtasks || ws.readyState !== WebSocket.OPEN) return ws.close();
             subtaskEvents ??= watchSubtasks(hc, env);
             subtaskEvents.attach(ws);
@@ -1455,7 +1455,7 @@ export async function createSuperA({
           const child = url.searchParams.get('child');
           const created = Number(url.searchParams.get('created'));
           relayTerminal(ws, newClient(), id, size, null, async check => {
-            const { verifySubtask } = await import('./native-subtasks.mjs');
+            const { verifySubtask } = await import('./src/native/native-subtasks.mjs');
             const parent = await ownedSession(id, check);
             const { terminals } = await check('terminal.list', { all: true });
             const task = verifySubtask(terminals, parent, { child, created });

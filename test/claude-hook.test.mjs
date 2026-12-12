@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { hookArgs, hookFile, readClaudeChat } from '../claude-hook.mjs';
+import { hookArgs, hookFile, readClaudeChat } from '../src/native/claude-hook.mjs';
 
 const id = '12345678-abcd-1234-abcd-123456781234';
 const labels = { 'supera.harness': 'claude', 'supera.claude': id };

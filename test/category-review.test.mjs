@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reviewCategory } from '../category-review.mjs';
-import { createRouter } from '../router.mjs';
+import { reviewCategory } from '../src/sessions/category-review.mjs';
+import { createRouter } from '../src/routing/router.mjs';
 import { candidates } from '../public/extensions/category-review.mjs';
 
 function fixture(classify = () => ({ category: '旅行' })) {

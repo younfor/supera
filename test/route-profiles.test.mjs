@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createRouteProfiles } from '../route-profiles.mjs';
+import { createRouteProfiles } from '../src/routing/route-profiles.mjs';
 
 async function fixture(t) {
   const home = await mkdtemp(join(tmpdir(), 'supera-profiles-'));

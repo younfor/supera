@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import { categoryLabel } from './router.mjs';
+import { categoryLabel } from '../routing/router.mjs';
 import { categoryHint, MANUAL_TITLE } from './session-titles.mjs';
 
 // Bind each proposed move to the exact inputs we classified. No workspace
