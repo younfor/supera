@@ -51,7 +51,7 @@ function routeImages(value, count) {
   return { images, key: hash.digest('hex') };
 }
 
-export function createRouteControl({ router, score, alternatives = new Map(), harnesses, inventory, launch, deliver, prepareDraft, remember, readProject }) {
+export function createRouteControl({ router, score, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, prepareDraft, remember, saveCategory, readProject }) {
   const jobs = new Map();
   const allowedHarnesses = harnesses.filter(item => item.executable && item.id !== 'shell');
 
@@ -87,10 +87,18 @@ export function createRouteControl({ router, score, alternatives = new Map(), ha
       message: matched ? '已从咖啡话题接回西湖日落' : decision.mode === 'manual' ? decision.reason : '模型未匹配到西湖日落' };
   }
 
-  async function plan({ text, currentSessionId, defaultHarness, imageCount = 0, currentOnly = false, inbox = false, provider, local = true }, signal) {
+  async function plan({ text, currentSessionId, cwd, defaultHarness, createOnly = false, title, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, local = true }, signal) {
     const start = Date.now();
     signal?.throwIfAborted();
     const classifier = resolveRouter(provider);
+    const categoryModel = categoryProvider === undefined ? classifier
+      : categoryProvider === primaryProvider ? router : resolveRouter(categoryProvider);
+    if (typeof skipCategory !== 'boolean') throw routeError(400, '无效的分类设置。');
+    if (typeof createOnly !== 'boolean' || (createOnly && (currentOnly || !inbox || currentSessionId))) {
+      throw routeError(400, '请选择新会话或已有会话。');
+    }
+    if (createOnly && !allowedHarnesses.some(tool => tool.id === defaultHarness)) throw routeError(400, '所选工具不可用。');
+    if (title !== undefined && (typeof title !== 'string' || Array.from(title).length > 80)) throw routeError(400, '会话名称过长。');
     if (typeof inbox !== 'boolean' || typeof currentOnly !== 'boolean') throw routeError(400, '无效的会话选择。');
     if (!Number.isInteger(imageCount) || imageCount < 0 || imageCount > MAX_ROUTE_IMAGES) {
       throw routeError(400, '每条消息最多可发送 4 张图片。');
@@ -105,37 +113,56 @@ export function createRouteControl({ router, score, alternatives = new Map(), ha
     jobs.set(id, { inProgress: true });
     try {
       const typed = Boolean(text.trim());
-      const eligible = (await inventory({ currentSessionId, includeRecaps: typed && !currentOnly && classifier === router })).filter(session =>
-        session.state !== 'finished' && allowedHarnesses.some(harness => harness.id === session.harness));
+      const eligible = (await inventory({ currentSessionId, includeRecaps: typed && !createOnly && !currentOnly && classifier === router })).filter(session =>
+        (!cwd || session.cwd === cwd) && session.state !== 'finished' && allowedHarnesses.some(harness => harness.id === session.harness));
       const foreground = eligible.find(session => session.id === currentSessionId);
       const harnessIds = allowedHarnesses.map(harness => harness.id);
       const preferred = harnessIds.includes(defaultHarness) ? defaultHarness : (foreground?.harness || harnessIds[0]);
       let decision;
       if (currentOnly && !foreground) throw routeError(409, '当前会话不可用，原文已保留。');
-      const followup = inbox && typed && !currentOnly && !imageCount && await continuation({
+      const followup = inbox && typed && !createOnly && !currentOnly && !imageCount && await continuation({
         text, sessions: eligible, foreground, defaultHarness, score: local === true ? score : null, signal,
       });
-      if (currentOnly || followup || (!typed && foreground)) {
+      if (createOnly) {
+        // The plus button always starts an independent thread, even for a short follow-up.
+        decision = { mode: 'model', action: 'create', harness: preferred,
+          title: title?.trim() || routeSummary(text, 28) || '图片消息', candidates: [] };
+      } else if (currentOnly || followup || (!typed && foreground)) {
         decision = { mode: 'model', action: 'continue', match: 'followup', sessionId: followup?.id || foreground.id,
           ...(followup && { source: followup.source }),
           reason: followup ? ({ context: '承接上次发送的任务。', title: '追问与唯一任务标题匹配。', jev: '本机模型与任务标题匹配一致。' })[followup.source] : currentOnly ? '按你的选择直接发到当前会话。' : '图片会发到当前会话。', candidates: [] };
       } else {
         const sessions = [foreground, ...eligible.slice().reverse().filter(session => session.id !== foreground?.id)]
           .filter(Boolean).slice(0, MAX_SESSIONS);
-        const project = classifier === router && await readProject?.(foreground?.cwd);
+        const project = classifier === router && await readProject?.(cwd || foreground?.cwd);
         decision = await classifier.decide({
           text: typed ? text : '看看这张图片',
           currentSessionId: foreground?.id,
           defaultHarness: preferred,
           harnesses: harnessIds,
           ...(inbox && { inbox }),
+          ...((skipCategory || categoryModel !== classifier) && { separateCategory: true }),
           ...(signal && { signal }),
           sessions,
           ...(project && { project }),
         });
       }
       signal?.throwIfAborted();
-      jobs.set(id, { text, imageCount, inbox, decision, preferred, cwd: foreground?.cwd, expiresAt: Date.now() + PLAN_LIFETIME_MS });
+      // Direct sends never submit text to a classifier. The new-session action
+      // bypasses destination matching but can still use the selected folder model.
+      const separate = inbox && !currentOnly && (createOnly || skipCategory || categoryModel !== classifier);
+      if (separate) {
+        decision = { ...decision };
+        delete decision.category;
+      }
+      let categorize;
+      if (separate && !skipCategory && typed && categoryModel.configured && saveCategory) {
+        const categories = [...new Set(eligible.map(s => s.category).filter(Boolean))].slice(0, MAX_SESSIONS);
+        const excerpt = routeSummary(text, 360);
+        categorize = () => categoryModel.classifyMessage(excerpt, categories);
+      }
+      jobs.set(id, { text, imageCount, inbox, decision, preferred, scope: cwd, cwd: cwd || foreground?.cwd,
+        categorize, named: createOnly && Boolean(title?.trim()), expiresAt: Date.now() + PLAN_LIFETIME_MS });
       return { routeId: id, ...decision, ...(inbox && { durationMs: Date.now() - start }) };
     } catch (error) {
       jobs.delete(id);
@@ -176,11 +203,13 @@ export function createRouteControl({ router, score, alternatives = new Map(), ha
       const session = target.create
         ? await launch(
           { harness: target.harness, title: target.title, cwd: job.cwd, category: target.category },
-          { automaticTitle: true },
+          { automaticTitle: !job.named, ...(job.categorize && { separateCategory: true }) },
         )
         : (await inventory()).find(item => item.id === target.sessionId && item.state !== 'finished');
       if (!session) throw routeError(409, '目标会话已经结束，请重新归线。');
 
+      // A shell can change folders while the classifier is working.
+      if (job.scope && session.cwd !== job.scope) throw routeError(409, '会话的工作目录已变化，请重新发送。');
       let result;
       const managedStart = session.harness === 'codex' && session.chat &&
         (images.length || (job.inbox && job.decision.action === 'create' && job.decision.mode === 'model'));
@@ -208,6 +237,12 @@ export function createRouteControl({ router, score, alternatives = new Map(), ha
         const category = job.inbox && !session.category && job.decision.category;
         const saved = await remember(session.id, savedSummary, category || undefined).catch(() => null);
         if (saved) session.category = saved;
+      }
+      if (job.categorize && !session.category && (target.create || result.delivery === 'sent')) {
+        // A slow or offline folder model must never delay or retry delivery.
+        void Promise.resolve().then(job.categorize).then(category => {
+          if (category) return saveCategory(session.id, category);
+        }).catch(() => { /* Keep unclassified on failure. Never retry a sent turn. */ });
       }
       const { summary, recap, ...publicSession } = session;
       return { session: publicSession, ...result };

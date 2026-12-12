@@ -4,6 +4,8 @@ const shapes = {
   follow: 'M3 6h18M3 12h10M3 18h10m3-10 5 5-5 5',
   inbox: 'M3 7 12 2l9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5',
   current: 'M6 18H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 3z',
+  shell: 'M4 6l6 6-6 6m9 0h7',
+  folder: 'M3 18V5q0-1 1-1h6l3 3h7q1 0 1 1v10q0 2-2 2H5q-2 0-2-2ZM3 10h18',
   codex: 'M8 8l-4 4 4 4m8-8 4 4-4 4m-2-12-4 16',
   claude: 'M12 2v20M2 12h20M5 5l14 14M19 5 5 19M8 3l8 18M3 16l18-8M3 8l18 8M16 3 8 21',
   trae: 'M3 4h18v5h-6v11H9V9H3z',
@@ -43,7 +45,8 @@ export function choiceControl(select, kind) {
   menu.className = 'choice-menu';
   menu.popover = 'auto';
   menu.setAttribute('role', 'menu');
-  const label = kind === 'target' ? '发送方式' : kind === 'view' ? '对话显示方式' : '路由模型';
+  const label = kind === 'target' ? '发送方式' : kind === 'view' ? '对话显示方式'
+    : kind === 'harness' ? '执行工具' : kind === 'category' ? '自动分类模型' : '自动路由模型';
   menu.setAttribute('aria-label', label);
   trigger.setAttribute('aria-controls', menu.id);
   trigger.popoverTargetElement = menu;
@@ -56,7 +59,7 @@ export function choiceControl(select, kind) {
     trigger.disabled = select.disabled;
     const newTool = kind === 'target' && select.value && select.value !== 'current';
     name.textContent = kind === 'view' ? text.slice(0, 2) : newTool ? '新建 · ' + text : kind === 'router' ? '路由 · ' + text : text;
-    trigger.replaceChildren(...(kind === 'settings' || kind === 'view' ? [] : [icon(select.value.split(':')[0])]), name, icon('down'));
+    trigger.replaceChildren(...(kind === 'settings' || kind === 'category' || kind === 'view' ? [] : [icon(select.value.split(':')[0])]), name, icon('down'));
   }
   function heading(text) {
     const row = document.createElement('div');

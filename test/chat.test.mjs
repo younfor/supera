@@ -725,3 +725,11 @@ test('chat and inbox retain distinct searches, safe URLs and command names witho
   assert.equal(steps[7].status, 'failed');
   assert.doesNotMatch(JSON.stringify([trace, timeline]), /sensitive/);
 });
+
+test('the independent task panel uses full session depth without increasing other inbox reads', async () => {
+  const { chat, calls } = fixture({ turns: [] });
+  await chat.read('/thread', { inbox: true });
+  await chat.read('/thread', { inbox: true, detail: true });
+  await chat.read('/thread');
+  assert.deepEqual(calls.filter(c => c.method === 'thread/turns/list').map(c => c.params.limit), [12, 24, 24]);
+});
