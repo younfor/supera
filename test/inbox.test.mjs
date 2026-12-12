@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { includesHistory, inboxRows, nextHistoryReads, sameSession } from '../public/inbox.mjs';
+import { includesHistory, inboxRows, nextHistoryReads, sameSession, sameTurnMessages } from '../public/inbox.mjs';
 import { inlinePanelSize } from '../public/controls.mjs';
 import { createRouteControl } from '../route-control.mjs';
 
@@ -64,6 +64,41 @@ test('history prioritizes the inspected task and waiting requests without a full
   assert.deepEqual(nextHistoryReads(queue, byId, inflight, 6), [6]);
   assert.ok(includesHistory({ ...sessions[25], state: 'done' }, 25, selected, sessions[25]));
   assert.ok(!includesHistory({ ...sessions[25], chat: false }, 25, selected));
+});
+
+test('unconfirmed sends can sync late by turn ID without timing out actual ongoing work', () => {
+  const session = { id: 't1', chat: true, harness: 'codex', cwd: '/a' };
+  const key = 't1/turn';
+  const messages = [{ role: 'user', text: 'question' }];
+  const receipt = { session, key, startedAt: 0, lastActivityAt: 1000, messages, status: 'inProgress' };
+  const receipts = new Map([[key, receipt]]);
+  const read = (status, timeline = [], now = 90_000) => inboxRows(
+    [session], new Map([['t1', { status, timeline }]]), receipts, null, now);
+  assert.equal(read('unavailable', [], 60_999)[0].status, 'inProgress');
+  for (const status of ['unavailable', 'ready', 'starting']) assert.equal(read(status)[0].status, 'unconfirmed');
+  for (const status of ['busy', 'approval']) assert.equal(read(status)[0].status, 'inProgress');
+  const answer = { role: 'assistant', text: 'reply' };
+  const [result, ...rest] = read('ready', [{ id: 'turn', status: 'completed', messages: [answer] }]);
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(result.messages, [...messages, answer]);
+  assert.equal(rest.length, 0);
+  assert.equal(receipt.status, 'inProgress');
+  receipt.lastActivityAt = 89_000;
+  assert.equal(read('unavailable')[0].status, 'inProgress');
+});
+
+test('compact running turns ignore hidden assistant fragments but never ignore visible edits', () => {
+  const user = { role: 'user', text: 'question' };
+  const first = [user, { role: 'assistant', text: 'incomplete' }];
+  const next = [{ ...user }, { role: 'assistant', text: 'complete' }];
+  assert.ok(sameTurnMessages(first, next, true));
+  assert.ok(sameTurnMessages(first, [user], true));
+  assert.ok(!sameTurnMessages(first, [{ ...user, text: 'updated' }], true));
+  assert.ok(!sameTurnMessages(first, next, false));
+  assert.ok(!sameTurnMessages(first, [user], false));
+  assert.ok(sameTurnMessages(next, structuredClone(next), false));
+  const hidden = { role: 'assistant', get text() { assert.fail('hidden body was read'); } };
+  assert.ok(sameTurnMessages(first, [user, hidden], true));
 });
 
 test('one composer launches once, switches topics, resumes the first task and fast-paths simple continuations', async () => {
