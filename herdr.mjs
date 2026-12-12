@@ -12,10 +12,17 @@ const CLOSE = 2;
 const RESIZE = 3;
 const FOCUS = 4;
 
-function rpcError(method, error) {
+export function rpcError(method, error) {
   const kind = error?.data?.kind;
   const safeKind = typeof kind === 'string' && /^[a-z_]{1,40}$/.test(kind) ? kind : 'rpc_error';
-  return Object.assign(new Error(`herdr-core ${method} failed (${safeKind})`), { kind: safeKind });
+  const failure = Object.assign(new Error(`herdr-core ${method} failed (${safeKind})`), { kind: safeKind });
+  // The native helper includes machine and login identifiers in the message.
+  // Retain only a precise indication that this run was rejected before spawn.
+  if (method === 'terminal.run' && safeKind === 'unavailable' && typeof error.message === 'string') {
+    const builds = /^no holder: holder build (\d+(?::\d+){3}) \/ login [^\n]+? is not current for core build (\d+(?::\d+){3}) \/ login [^\n]+ \(draining=false\)$/.exec(error.message);
+    if (builds && builds[1] !== builds[2]) failure.staleCore = true;
+  }
+  return failure;
 }
 
 function checkSize(cols, rows) {

@@ -657,3 +657,23 @@ html[data-theme="dsh"] .rail { background: var(--rail); }
   content: ''; display: inline-block; vertical-align: 2px; width: 7px; height: 7px;
   border-radius: 50%; margin-right: 8px; background: var(--hub-accent);
 }
+
+/* Shell has one input, the terminal. Keep unsent assistant text mounted. */
+#route-panel[data-new-shell] :is(#route-draft, #route-images, #route-image-status, #route-resize),
+#route-panel[data-shell] :is(#route-resize, #route-form),
+#route-panel[data-shell] .route-status > :not(#route-direct) { display: none; }
+#route-panel[data-shell] { display: none; }
+#route-panel[data-new-shell] .route-entry { display: block; }
+#route-panel[data-new-shell] #route-toolbar { padding: 6px; }
+#route-panel[data-new-shell] #launch { background: var(--ink); color: var(--shell); }
+@media (max-width: 768px), (pointer: coarse) {
+  #route-panel[data-shell]:has(#route-direct:not([hidden])) { display: block; }
+  #route-panel[data-shell] #route-direct { min-height: 36px; }
+}
+#hub-welcome:has(#first-use) > :not(.hub-emblem, #first-use),
+.main-area:has(#empty:not([hidden]) #hub-welcome:not([hidden]) #first-use) #route-panel { display: none; }
+#first-use { display: grid; justify-items: center; gap: 12px; max-width: 360px; }
+#first-use #start-shell { background: var(--ink); color: var(--shell); padding: 9px 22px; font-weight: 550; margin: 10px 0 4px; border-radius: 12px; }
+#first-use summary { color: var(--muted); font-size: 13px; cursor: pointer; }
+#first-use summary:hover { color: var(--ink); }
+#first-use details p { padding: 12px 8px 0; font-size: 13px; }
