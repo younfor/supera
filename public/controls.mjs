@@ -32,6 +32,31 @@ export function icon(type) {
   return svg;
 }
 
+// Use the agent's catalog as the source of truth. Saved IDs may no longer
+// exist, or be available only in a different provider's catalog.
+export function matchingModels(models, query, priority = []) {
+  const normalize = value => value.toLowerCase().replace(/[\s._/-]+/g, '');
+  const terms = query.trim().split(/[\s_/-]+/).map(normalize).filter(Boolean);
+  if (terms.length) {
+    const matches = models.filter(({ label, id }) => {
+      const name = normalize(label), key = normalize(id);
+      return terms.every(term => name.includes(term) || key.includes(term));
+    });
+    // Pasting a complete ID then pressing Enter must not pick a longer prefix match.
+    const exact = matches.findIndex(model => model.id === query.trim());
+    if (exact > 0) matches.unshift(...matches.splice(exact, 1));
+    return matches;
+  }
+  if (!priority.length) return models;
+  const catalog = new Map(models.map(model => [model.id, model]));
+  const pinned = [];
+  for (const id of priority) {
+    if (catalog.has(id)) pinned.push(catalog.get(id));
+    catalog.delete(id);
+  }
+  return [...pinned, ...catalog.values()];
+}
+
 export function taskDirectory(path) {
   const button = document.createElement('button');
   button.type = 'button';

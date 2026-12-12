@@ -23,6 +23,14 @@ The bundled runtime looks for agent CLIs in `~/.local/bin`, `/opt/homebrew/bin`,
 
 [Run the renderer and native terminal benchmarks](../bench/README.md)
 
+## Downloads and updates
+
+Run `bash mac/dmg.sh --no-build` after building to package the local app. Preview downloads are ad hoc signed. For stable releases see [signing and notarization](signing.md).
+
+Use **SuperA → 检查更新…** to check GitHub for a compatible stable release. Automatic checks start disabled. The updater verifies the download before opening the disk image for manual installation. It cannot access private releases anonymously.
+
+If the browser service detected a local installation, click **本地工作区** to open the same running workspace in the Mac client. Keep the browser service running while that window is in use.
+
 ## Phone access
 
 **仅在可信的同一局域网内使用。** 手机能查看工作区、操作终端和访问终端可访问的文件。局域网传输使用明文 HTTP。请勿在公共网络、端口转发或共享屏幕时开启。

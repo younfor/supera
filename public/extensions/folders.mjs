@@ -1,3 +1,5 @@
+export const apiVersion = 1;
+
 // Only rank children of the requested parent. Never walk the filesystem.
 export function splitFolder(input, base) {
   if (input === '~') return { parent: '~', query: '' };

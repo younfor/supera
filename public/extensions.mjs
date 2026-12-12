@@ -25,6 +25,15 @@ function install(key, value, signal) {
 
 const catalog = [
   {
+    id: 'route-flight', title: '跨会话动效', apiVersion: 1, defaultOn: true,
+    note: '跟随模式切换任务时，消息飞向侧栏，再展开目标会话。尊重系统的减少动态效果设置。',
+    load: () => import('./extensions/route-flight.mjs'),
+  },
+  {
+    id: 'retrieval', title: '近期会话检索', workspace: true, settingOnly: true,
+    note: '从标题、任务摘要和已读问答匹配追问。问答关键词仅在本机保留 30 分钟，关闭即清空。',
+  },
+  {
     id: 'category-review', title: '重新分类', workspace: true, timeout: 23000,
     note: '从侧栏「自动分类」菜单预览建议。只移动你勾选的会话。',
     load: () => import('./extensions/category-review.mjs'),
@@ -79,7 +88,7 @@ const catalog = [
     load: () => import('./extensions/directory.mjs'),
   },
   {
-    id: 'folders', title: '工作区模糊匹配', defaultOn: true,
+    id: 'folders', apiVersion: 1, title: '工作区模糊匹配', defaultOn: true,
     note: '输入文件夹名或简写，按 Tab 补全路径，回车进入目录。',
     load: () => import('./extensions/folders.mjs'),
   },
@@ -156,6 +165,8 @@ export function lifecycle({ load, apiVersion, context, error }) {
 
 // Static impact descriptions describe where a hook runs, not benchmark estimates.
 export const chatImpact = Object.freeze({
+  'route-flight': ['会话切换', '仅自动切换时播放，不等待动画结束再投递。'],
+  retrieval: ['发送前', '本机检索，命中时跳过路由模型。'],
   subtasks: ['会话刷新', '会话列表包含子任务，并订阅任务变化。'],
   'relay-notes': ['消息收发', '处理跨会话消息来源和回执。'],
   relay: ['消息渲染', '识别并绘制跨会话卡片。'],
@@ -272,6 +283,9 @@ export function mountExtensions(container, { request, activeSession, draftState,
       load: entry.load,
       apiVersion: entry.apiVersion,
       context: ({ signal, guard }) => ({
+        ...(entry.id === 'route-flight' && {
+          register: api => install('flight', { play: guard(api.play), cancel: guard(api.cancel) }, signal),
+        }),
         ...(entry.id === 'desktop' && {
           block,
           openDesktop: () => request('/api/desktop/open', {

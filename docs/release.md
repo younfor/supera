@@ -10,4 +10,4 @@ One composer for multiple native agent sessions. Follow a conversation across to
 | SuperA-iOS-simulator.zip | Xcode iOS Simulator only |
 | younfor-supera-*.tgz | npm CLI, Node.js 22+ and hc |
 
-Mac builds use an ad hoc signature and are not Apple notarized. If macOS blocks a download, build from source. Android CI signs with a temporary debug key. Different builds may require a fresh install. Phone pairing uses plain HTTP and grants terminal access. Use a trusted network only. Compare downloads with SHA256SUMS.
+Mac preview builds use an ad hoc signature without notarization. Stable Mac releases require a Developer ID signature and Apple notarization. If macOS blocks a download, build from source. Android CI signs with a temporary debug key. Different builds may require a fresh install. Phone pairing uses plain HTTP and grants terminal access. Use a trusted network only. Compare downloads with SHA256SUMS.
