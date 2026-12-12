@@ -92,7 +92,7 @@ Open <http://127.0.0.1:4317>. Press **+** for a blank conversation with the curr
 | `SUPERA_ROUTE_MODEL` | `gpt-6.2-astra` for Codex, `qwen4-35b-a3b` for HTTP | Routing model name |
 | `SUPERA_ROUTE_API_KEY` | — | API key, when the endpoint requires one |
 
-The server checks native CLI availability, the visible Codex catalog and loopback model lists on ports 11434 and 1234. Open Settings or click 重新检测 after signing in. Discovery also reads DeepSeek API and compatible endpoint settings from `$XDG_CONFIG_HOME/supera/.env` (default `~/.config/supera/.env`). Detection does not send a prompt. Try a sample to verify account access.
+The server checks native CLI availability, the visible Codex catalog and loopback model lists on ports 11434 and 1234. The routing settings reuse detection results for one minute. Click 重新检测 to rescan immediately after signing in. Discovery also reads DeepSeek API and compatible endpoint settings from `$XDG_CONFIG_HOME/supera/.env` (default `~/.config/supera/.env`). Detection does not send a prompt. Try a sample to verify account access.
 
 Local follow-up scoring is optional and starts disabled. Enable it in 智能路由 to install EdgeJev with Python 3 and uv or pip. The [Laya model and tokenizer](https://huggingface.co/mizchi/laya-multilingual-onnx) use about 682 MB of the roughly 830 MB installation. Files are cached under `SUPERA_HOME/laya-v1` and verified before loading. The worker exits after five idle minutes. Disabling stops it immediately. Restarting the server resets the switch.
 
