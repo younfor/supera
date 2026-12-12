@@ -46,6 +46,7 @@ const assets = new Map([
   ['/extensions/suggestions.mjs', ['public/extensions/suggestions.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.mjs', ['public/extensions/changes.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.css', ['public/extensions/changes.css', 'text/css; charset=utf-8']],
+  ['/extensions/subtasks.mjs', ['public/extensions/subtasks.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/approvals.mjs', ['public/extensions/approvals.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/directory.mjs', ['public/extensions/directory.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/notifications.mjs', ['public/extensions/notifications.mjs', 'text/javascript; charset=utf-8']],
@@ -609,6 +610,10 @@ export async function createSuperA({
   const localCwd = await realpath(defaultCwd);
   const env = await coreEnvironment(home);
   const extensions = await workspaceExtensions(home, {
+    async subtasks(terminal, body, signal) {
+      const { readSubtask } = await import('./native-subtasks.mjs');
+      return withCore(request => readSubtask(request, terminal, body, signal));
+    },
     async approvals(terminal, body, signal, read) {
       const { commandApproval } = await import('./command-approval.mjs');
       const socket = codexControl(terminal, body);
@@ -1022,6 +1027,7 @@ export async function createSuperA({
   });
 
   const attachedSessions = new WeakMap();
+  let subtaskEvents;
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024, perMessageDeflate: false });
   function expectedOrigin(request) {
     const activePort = server.address()?.port;
@@ -1047,8 +1053,11 @@ export async function createSuperA({
       return;
     }
     if (request.method === 'GET' && pathname === '/api/sessions') {
-      const terminals = await ownedTerminals();
-      if (searchParams.get('view') === 'activity') {
+      const activity = searchParams.get('view') === 'activity';
+      const includeTasks = !activity && extensions.preferences().subtasks;
+      const all = includeTasks ? (await query('terminal.list', { all: true })).terminals : null;
+      const terminals = all ? handoff.project(all.filter(owned)) : await ownedTerminals();
+      if (activity) {
         // An opted-in background observer needs no chat, paths, model
         // discovery, title generation or other foreground work.
         const sessions = terminals.filter(t => !archiveState(t)).map(terminal => {
@@ -1057,8 +1066,18 @@ export async function createSuperA({
         });
         return sendJson(response, 200, { sessions });
       }
+      const sessions = terminals.map(sessionView);
+      if (all) {
+        const { collectSubtasks } = await import('./native-subtasks.mjs');
+        const parents = sessions.map((s, i) => {
+          const link = terminals[i].link;
+          return link ? { ...s, current: link.members[link.active]?.id } : s;
+        });
+        const tasks = collectSubtasks(all, parents);
+        for (const session of sessions) if (tasks.has(session.id)) session.subtasks = tasks.get(session.id);
+      }
       sendJson(response, 200, {
-        sessions: terminals.map(sessionView),
+        sessions,
         handoffEnabled: handoff.enabled, handoffAvailable,
         extensions: extensions.preferences(),
         harnesses: harnesses.map(({ id, label, executable }) => ({ id, label, available: Boolean(executable) })),
@@ -1073,6 +1092,7 @@ export async function createSuperA({
     if (request.method === 'PATCH' && preference) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       await extensions.configure(preference[1], (await readJson(request)).enabled);
+      if (!extensions.preferences().subtasks) subtaskEvents?.close();
       sendJson(response, 200, extensions.preferences());
       return;
     }
@@ -1270,6 +1290,16 @@ export async function createSuperA({
     try {
       const origin = expectedOrigin(request);
       const url = new URL(origin + request.url);
+      if (request.headers.origin === origin && url.pathname === '/subtask-events' && extensions.preferences().subtasks) {
+        sockets.handleUpgrade(request, socket, head, ws => {
+          void import('./native-subtasks.mjs').then(({ watchSubtasks }) => {
+            if (!extensions.preferences().subtasks || ws.readyState !== WebSocket.OPEN) return ws.close();
+            subtaskEvents ??= watchSubtasks(hc, env);
+            subtaskEvents.attach(ws);
+          }).catch(() => ws.terminate());
+        });
+        return;
+      }
       const terminal = url.searchParams.get('sessionId');
       if (request.headers.origin !== origin || url.pathname !== '/terminal' || !/^t[0-9a-z]+$/i.test(terminal || '')) {
         throw new RequestError(403, '无效的终端连接。');
@@ -1315,6 +1345,7 @@ export async function createSuperA({
     async close() {
       localModel.toggle(false);
       titles.close();
+      subtaskEvents?.close();
       for (const ws of sockets.clients) ws.terminate();
       sockets.close();
       await new Promise(done => server.close(done));

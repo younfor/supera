@@ -65,6 +65,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   const thread = byId('hub-thread');
   const detailViews = new Map();
   let detailId;
+  let childPanel = false;
   let terminalMode = false;
   let draftId;
   const drafts = new Map();
@@ -120,9 +121,11 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   let previousTop = null;
 
   function panelState(visible) {
-    panel = active && visible;
-    const parent = compact.matches ? byId('empty') : root;
+    panel = (active || childPanel) && visible;
+    const parent = compact.matches ? (!active && childPanel ? byId('active-workspace') : byId('empty')) : root;
     if (side.parentNode !== parent) parent.append(side);
+    const separator = root.querySelector('.pane-split.bottom');
+    if (compact.matches && separator && separator.parentNode !== parent) parent.append(separator);
     side.hidden = !panel;
     toggle.setAttribute('aria-expanded', String(panel));
     root.dataset.panel = String(panel && !compact.matches);
@@ -132,6 +135,11 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
 
   function showDetails(visible, terminal = false) {
+    if (childPanel) {
+      childPanel = false;
+      delete side.dataset.childrenOnly;
+      conversation.subtasks?.hide();
+    }
     terminalMode = terminal;
     if (!visible || !terminal) showDetailTerminal(null);
     detail.hidden = !visible;
@@ -156,6 +164,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
 
   function closePanel() {
+    if (childPanel) showDetails(true);
     panelState(false);
     renderSelection();
     toggle.focus({ preventScroll: true });
@@ -480,7 +489,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   });
 
   function taskProgress(focusTerminal = false) {
-    if (!panel || detail.hidden) return;
+    if (!panel || detail.hidden || childPanel) return;
     const task = pending ? pending.session : sessions.find(s => s.id === detailId);
     const snapshot = snapshots.get(task?.id);
     const rows = inboxRows(task?.id ? [task] : [], snapshots, receipts, pending);
@@ -539,7 +548,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const live = byId('hub-live');
     live.hidden = !sessions.length;
     live.textContent = working ? working + ' 个任务处理中' : count + ' 个分类 · ' + sessions.length + ' 个任务';
-    if (panel && detail.hidden) sideContent(rows);
+    if (panel && detail.hidden && !childPanel) sideContent(rows);
     if (!panel || detail.hidden || terminalMode) {
       for (const [key, view] of detailViews) {
         if (view.node.querySelector('.approval-slot')) { view.node.remove(); detailViews.delete(key); }
@@ -1052,6 +1061,22 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       }
     },
     inspect,
+    showSubtasks(id) {
+      if (active) detailId = id;
+      childPanel = true;
+      terminalMode = false;
+      if (active) showDetailTerminal(null);
+      detail.hidden = byId('hub-activity').hidden = true;
+      side.dataset.childrenOnly = String(!active);
+      for (const tab of [chatTab, terminalTab, byId('hub-activity-tab')]) tab.setAttribute('aria-pressed', 'false');
+      panelState(true);
+      renderSelection();
+    },
+    hideSubtasks() {
+      if (!childPanel) return;
+      showDetails(true);
+      panelState(active);
+    },
     restorePanel: schedule,
     draftKey() { return draftId; },
     unsentDrafts() {
@@ -1065,6 +1090,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     searchText(id) { return snapshots.get(id)?.timeline?.flatMap(turn => turn.messages.map(m => m.text)).join('\n'); },
     useContext(id) { if (sessions.some(s => s.id === id)) last = id; },
     setActive(home, merged, id) {
+      if (childPanel) showDetails(true);
       if (active && !(home && merged)) previousTop = follow() ? -1 : scroll.scrollTop;
       combined = merged;
       active = home && combined;
