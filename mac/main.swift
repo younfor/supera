@@ -31,6 +31,76 @@ final class WorkspaceWindow: NSWindow {
     }
 }
 
+// Keep the normal path free of startup views. Only a slow launch or a
+// failed navigation needs a native surface before WebKit can show the app.
+private enum WorkspaceNotice {
+    case opening, slow, loadFailed, startFailed, disconnected
+
+    func view(_ language: AppLanguage, target: AnyObject, reconnect: Selector) -> NSStackView {
+        let icon = NSImageView(image: NSApp.applicationIconImage)
+        icon.imageScaling = .scaleProportionallyDown
+        icon.setAccessibilityElement(false)
+        icon.widthAnchor.constraint(equalToConstant: 68).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 68).isActive = true
+        let group = NSStackView(views: [icon])
+        group.orientation = .vertical
+        group.alignment = .centerX
+        group.spacing = 14
+        let heading: String
+        let detail: String
+        switch self {
+        case .opening, .slow:
+            let spinner = NSProgressIndicator()
+            spinner.style = .spinning
+            spinner.controlSize = .small
+            spinner.sizeToFit()
+            let label = NSTextField(labelWithString: self == .opening
+                ? language("正在打开工作区…", "Opening workspace…")
+                : language("仍在等待本地服务响应…", "Still waiting for the local service…"))
+            label.textColor = .secondaryLabelColor
+            group.addArrangedSubview(NSStackView(views: [spinner, label]))
+            if self == .slow {
+                let hint = NSTextField(labelWithString: language("可以继续等待，或退出后重新打开 SuperA。",
+                    "You can wait or quit and reopen SuperA."))
+                hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+                hint.textColor = .secondaryLabelColor
+                group.addArrangedSubview(hint)
+            }
+            spinner.startAnimation(nil)
+            return group
+        case .loadFailed:
+            heading = language("无法打开工作区", "Couldn’t open the workspace")
+            detail = language("重新连接不会重启正在运行的终端。", "Reconnecting won’t restart your terminal sessions.")
+        case .startFailed:
+            heading = language("本地服务启动失败", "The local service couldn’t start")
+            detail = language("请退出并重新打开 SuperA。", "Quit and reopen SuperA to try again.")
+        case .disconnected:
+            heading = language("本地服务已断开", "Local service disconnected")
+            detail = language("请退出并重新打开 SuperA。终端会话保留在本机。",
+                              "Quit and reopen SuperA to reconnect.\nYour terminal sessions remain on this Mac.")
+        }
+        let title = NSTextField(labelWithString: heading)
+        title.font = .systemFont(ofSize: 19, weight: .semibold)
+        let note = NSTextField(wrappingLabelWithString: detail)
+        note.textColor = .secondaryLabelColor
+        note.alignment = .center
+        note.preferredMaxLayoutWidth = 340
+        let button: NSButton
+        if self == .loadFailed {
+            button = NSButton(title: language("重新连接", "Reconnect"), target: target, action: reconnect)
+            button.keyEquivalent = "\r"
+        } else {
+            button = NSButton(title: language("退出 SuperA", "Quit SuperA"), target: NSApp, action: #selector(NSApplication.terminate(_:)))
+        }
+        button.bezelStyle = .rounded
+        button.controlSize = .large
+        for item: NSView in [title, note, button] { group.addArrangedSubview(item) }
+        group.setCustomSpacing(6, after: title)
+        group.setCustomSpacing(20, after: note)
+        return group
+    }
+}
+
 final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     lazy var web = WKWebView(frame: .zero)
     lazy var window = WorkspaceWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
@@ -50,6 +120,10 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     private var failed = false
     private var launched = false
     private var initialEvent: [String: Any]?
+    private var opening: WKNavigation?
+    private var waiting: Task<Void, Never>?
+    private var notice: WorkspaceNotice?
+    private var noticeView: NSStackView?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenu()
@@ -58,7 +132,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(stopSharingBeforeSleep), name: NSWorkspace.willSleepNotification, object: nil)
         // Launch the WebContent process while the local service is starting.
-        web.loadHTMLString("<body style='background:#18181b'></body>", baseURL: nil)
+        web.loadHTMLString("<meta name='color-scheme' content='light dark'>", baseURL: nil)
         window.title = "SuperA"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -74,12 +148,15 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         window.contentMinSize = NSSize(width: 640, height: 460)
         window.center()
         window.setFrameAutosaveName("SuperA")
-        window.contentView = web
-        window.backgroundColor = NSColor(calibratedWhite: 0.095, alpha: 1)
+        let surface = window.contentView!
+        web.frame = surface.bounds
+        web.autoresizingMask = [.width, .height]
+        surface.addSubview(web)
+        window.backgroundColor = .windowBackgroundColor
         web.underPageBackgroundColor = window.backgroundColor
         web.navigationDelegate = self
         web.uiDelegate = self
-        web.isHidden = true
+        waitForWorkspace()
         if let file = Bundle.main.url(forResource: "window", withExtension: "js"),
            let source = try? String(contentsOf: file, encoding: .utf8) {
             let controller = web.configuration.userContentController
@@ -115,6 +192,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             guard let raw = message.body as? String, let next = AppLanguage(rawValue: raw),
                   next != language else { return }
             language = next
+            if let notice { showNotice(notice) }
             UserDefaults.standard.set(next.rawValue, forKey: AppLanguage.preference)
             updater.language = next
             pairing.language = next
@@ -145,6 +223,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
 
     func applicationWillTerminate(_ notification: Notification) {
         quitting = true
+        waiting?.cancel()
         for name in ["dragWindow", "language"] {
             web.configuration.userContentController.removeScriptMessageHandler(forName: name, contentWorld: .defaultClient)
         }
@@ -230,7 +309,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             WorkspaceBridge.observeLanguage(on: web.configuration.userContentController, handler: self,
                                              preferred: saved.flatMap(AppLanguage.init(rawValue:)))
             phone.isEnabled = !sharedWorkspace
-            web.load(URLRequest(url: url))
+            loadWorkspace()
         } else if type == "focus" && sharedWorkspace {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -242,20 +321,68 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         }
     }
 
+    private func showNotice(_ state: WorkspaceNotice?) {
+        noticeView?.removeFromSuperview()
+        noticeView = nil
+        notice = state
+        guard let state, let surface = window.contentView else { return }
+        let view = state.view(language, target: self, reconnect: #selector(reconnect))
+        view.translatesAutoresizingMaskIntoConstraints = false
+        surface.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.centerXAnchor.constraint(equalTo: surface.centerXAnchor),
+            view.centerYAnchor.constraint(equalTo: surface.centerYAnchor),
+        ])
+        noticeView = view
+    }
+
+    private func waitForWorkspace() {
+        web.isHidden = true
+        waiting?.cancel()
+        if notice != nil { showNotice(.opening) }
+        waiting = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 350_000_000)
+                if !Task.isCancelled && self?.notice == nil { self?.showNotice(.opening) }
+                try await Task.sleep(nanoseconds: 12_000_000_000)
+                if !Task.isCancelled { self?.showNotice(.slow) }
+            } catch { /* The workspace finished loading or the service stopped. */ }
+        }
+    }
+
+    private func finishOpening(_ state: WorkspaceNotice?) {
+        waiting?.cancel()
+        waiting = nil
+        opening = nil
+        showNotice(state)
+        web.isHidden = state != nil
+    }
+
+    @objc private func reconnect() {
+        guard notice == .loadFailed else { return }
+        waitForWorkspace()
+        loadWorkspace()
+    }
+
+    private func loadWorkspace() {
+        // Reuse only the endpoint received over the original private pipe.
+        // A dead service must never be retried against a recycled port.
+        guard !quitting, !failed, let origin else { return }
+        guard sharedWorkspace || process.isRunning else { return offline() }
+        opening = web.load(URLRequest(url: origin, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
+        if opening == nil { finishOpening(.loadFailed) }
+    }
+
     private func offline() {
         guard !failed, !quitting else { return }
         guard launched else { initialEvent = ["type": "fatal"]; return }
         failed = true
+        let disconnected = origin != nil
         origin = nil
         phone.isEnabled = false
         pairing.panel.close()
         web.stopLoading()
-        web.isHidden = true
-        let alert = NSAlert()
-        alert.messageText = language("本地服务已断开", "Local service disconnected")
-        alert.informativeText = language("请重新打开 SuperA。原生终端会保留在本机。", "Reopen SuperA to reconnect. Your terminal sessions remain on this Mac.")
-        alert.addButton(withTitle: language("退出", "Quit"))
-        alert.beginSheetModal(for: window) { _ in NSApp.terminate(nil) }
+        finishOpening(disconnected ? .disconnected : .startFailed)
     }
 
     private func updatePhone(_ state: String, force: Bool = false) {
@@ -307,8 +434,12 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard let origin, webView.url?.host == origin.host, webView.url?.port == origin.port else { return }
-        webView.isHidden = false
+        guard !quitting, let origin, webView.url?.scheme == origin.scheme, webView.url?.host == origin.host,
+              webView.url?.port == origin.port else { return }
+        if webView.isHidden {
+            guard let opening, navigation === opening else { return }
+        }
+        finishOpening(nil)
         alignHeader()
         if sharedWorkspace {
             webView.evaluateJavaScript("document.getElementById('mac-phone')?.remove()")
@@ -316,8 +447,20 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         window.makeFirstResponder(webView)
     }
 
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        self.webView(webView, didFail: navigation, withError: error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        // Ignore the warm-up document and callbacks from superseded requests.
+        guard !quitting, !failed, let opening, navigation === opening else { return }
+        finishOpening(.loadFailed)
+    }
+
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if origin != nil { webView.reload() }
+        guard origin != nil, !failed, !quitting, notice != .loadFailed else { return }
+        waitForWorkspace()
+        loadWorkspace()
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1254" height="1254" viewBox="0 0 1254 1254">
+  <title>SuperA · 归线</title>
+  <defs>
+    <!-- Keep the long wing intact at every size. The three paths meet at its tip. -->
+    <path id="wing" fill="#ffba00" d="M109 171 783 387C810 396 823 407 848 437L909 510 1028 455Q1032 453 1037 454L1150 475 1077 498Q1059 503 1050 516C978 614 858 769 772 789 755 748 710 701 633 634Z"/>
+    <g id="trails">
+      <path fill="#f9ae00" d="M137 626C273 613 386 598 522 633 626 660 708 720 749 762 632 696 496 689 357 704Z"/>
+      <path fill="#ee9d00" d="M157 799C297 751 409 723 532 728 621 730 703 748 760 779 621 753 464 791 352 834Z"/>
+      <path fill="#e99100" d="M188 989C358 846 582 772 774 788 641 819 522 867 410 932Z"/>
+    </g>
+    <!-- At tab and menu sizes leave more light between the converging tails. -->
+    <g id="small-trails">
+      <path fill="#f6ab00" d="M104 602C360 559 569 625 708 747 572 675 454 674 341 695Z"/>
+      <path fill="#e99800" d="M128 815C334 740 578 714 719 790 593 770 449 811 337 857Z"/>
+      <path fill="#df8400" d="M162 1044C329 907 549 804 771 814 626 859 502 912 404 982Z"/>
+    </g>
+  </defs>
+  <rect width="1254" height="1254" fill="white"/>
+  <use xlink:href="#wing"/>
+  <use xlink:href="#trails"/>
+</svg>

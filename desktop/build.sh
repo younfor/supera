@@ -36,7 +36,13 @@ for os in linux windows; do
       (cd "$stage" && zip -q -X -r "$name.zip" SuperA)
       mv "$stage/$name.zip" "$out/"
     else
-      tar -C "$stage" -czf "$stage/$name.tar.gz" SuperA
+      # Keep local account names and IDs out of portable release archives.
+      if [[ $(tar --version) == *bsdtar* ]]; then
+        owner=(--uid 0 --gid 0 --uname root --gname root)
+      else
+        owner=(--owner=0 --group=0 --numeric-owner)
+      fi
+      tar "${owner[@]}" -C "$stage" -czf "$stage/$name.tar.gz" SuperA
       mv "$stage/$name.tar.gz" "$out/"
     fi
     echo "Built $name"

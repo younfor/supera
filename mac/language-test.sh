@@ -75,9 +75,18 @@ precondition(network.indexOfSelectedItem == 1)
 pairing.receive("paired", ["expiresAt": (Date().timeIntervalSince1970 + 600) * 1000])
 pairing.language = .english
 let labels = pairing.panel.contentView!.subviews.compactMap { $0 as? NSTextField }
-precondition(labels.contains { $0.stringValue.hasPrefix("Disconnects in ") })
+precondition(labels.contains { !$0.isHidden && $0.stringValue.hasPrefix("Disconnects in ") })
+let artwork = pairing.panel.contentView!.subviews.compactMap { $0 as? NSImageView }.first!
+precondition(artwork.isHidden && artwork.image == nil && network.isHidden)
+let pairedStatus = labels.first { $0.stringValue.hasPrefix("Disconnects in ") }!
+pairing.receive("paired", ["expiresAt": (Date().timeIntervalSince1970 + 300) * 1000])
+precondition(pairedStatus.stringValue.hasPrefix("Disconnects in 05:00") ||
+             pairedStatus.stringValue.hasPrefix("Disconnects in 04:59"))
 pairing.receive("error", ["message": "网络地址已变化，请重新选择。"])
-precondition(labels.contains { $0.stringValue.hasPrefix("The network address changed") })
+precondition(labels.contains { !$0.isHidden && $0.stringValue.hasPrefix("The network address changed") })
+precondition(!artwork.isHidden && pairedStatus.stringValue.isEmpty)
+pairing.receive("choices", ["items": [["name": "en0", "address": "192.168.1.2"]]])
+precondition(artwork.isHidden && artwork.image == nil && !network.isHidden)
 web.loadHTMLString(page, baseURL: local)
 waitFor { !web.isLoading }
 precondition(handler.received == [.english, .chinese])

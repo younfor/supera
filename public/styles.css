@@ -692,6 +692,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 .chat-footer:has(#chat-check-terminal:not([hidden])) .chat-state { padding-inline: 8px; }
 #chat-check-terminal { color: var(--accent-ink); font-size: 12px; padding: 4px; }
 .chat-state[data-state="approval"] { color: var(--warn); }
+.chat-footer[data-draft]:has(#chat-state[data-state="starting"]) { display: none; }
 .chat-error { color: var(--danger); }
 .button.chat-jump {
   position: absolute;
@@ -747,7 +748,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   overflow: auto;
   scrollbar-width: thin;
 }
-.route-assist:not(:has(.route-result > :not([hidden]), .route-handoff:not([hidden]))) { display: none; }
+.route-assist:not(:has(.route-result > :not([hidden]), .route-handoff:not([hidden]), #route-kept:not([hidden]))) { display: none; }
 
 .route-entry {
   display: grid;
@@ -915,8 +916,23 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   min-width: 0;
   padding: 2px 4px 5px;
 }
-.route-handoff-actions .button { padding: 3px 6px; font-size: 11px; }
-.route-handoff-actions > span { overflow-wrap: anywhere; }
+.route-draft-label { flex: 1 1 220px; min-width: 0; line-height: 1.55; }
+.route-draft-label > div { display: flex; gap: 8px; align-items: center; }
+#route-draft-state { flex: none; font-weight: 600; color: var(--ink); }
+#route-draft-target, .route-kept-row > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#route-draft-target { font-size: 11px; }
+#route-draft-hint { overflow-wrap: anywhere; }
+#route-copy-status { color: var(--muted); font-size: 11px; }
+.route-handoff[data-phase="unknown"] #route-draft-state { color: var(--warn); }
+.route-handoff-buttons { margin-left: auto; flex-wrap: wrap; gap: 3px; justify-content: end; }
+.route-handoff-actions .button, .route-kept-row .button { padding: 5px 8px; font-size: 12px; }
+#route-takeover { background: var(--muted-surface); color: var(--ink); }
+#route-takeover:hover { background: var(--hover); }
+.route-handoff-actions .primary { background: var(--ink); color: var(--shell); font-weight: 550; }
+.route-kept-row { display: flex; min-width: 0; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.route-kept-row > span:nth-child(2) { flex: 1; }
+.route-kept-row .button { flex: none; }
+.route-kept-row .icon-button { font-size: 16px; padding: 0; }
 .route-handoff pre {
   max-height: 53px;
   overflow: auto;

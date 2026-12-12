@@ -15,7 +15,7 @@ const clip = t => Math.min(1, Math.max(0, t));
 const ramp = (t, start, end) => clip((t - start) / (end - start));
 function ease(t, a, b) { const u = ramp(t, a, b); return u * u * (3 - 2 * u); }
 function out(t, a, b) { return 1 - (1 - ramp(t, a, b)) ** 4; }
-let fox, backdrop;
+let bird, backdrop;
 
 function layer(opacity, draw) {
   if (opacity <= 0) return;
@@ -70,7 +70,7 @@ function background() {
   for (let y = 0; y < 720; y += 24)
     for (let x = 16; x < 1280; x += 24) dot(x,y,.8,'#ffffff20');
 }
-function mark(x,y,size) { c.drawImage(fox,x,y,size,size); }
+function mark(x,y,size) { c.drawImage(bird,x,y,size,size); }
 function arrow(x,y,fill) {
   dot(x,y,20,fill);
   layer(1, () => {
@@ -452,7 +452,7 @@ function score(file) {
   writeFileSync(file,pcm);
 }
 async function main() {
-  fox = await loadImage(join(__dirname,'../../public/supera-mark.png'));
+  bird = await loadImage(join(__dirname,'../../public/supera-mark.png'));
   c.save();
   c.scale(W/1280,H/720);
   background();

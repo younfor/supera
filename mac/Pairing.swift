@@ -1,14 +1,48 @@
 import Cocoa
 import CoreImage
 
+// Draw this only while the panel is visible. No bitmap files or animations.
+private final class PairingDevices: NSView {
+    var connected = false { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let ink = NSColor.labelColor
+        let accent = connected ? NSColor.systemGreen : .systemOrange
+        func shape(_ rect: NSRect, _ radius: CGFloat, _ fill: NSColor, outline: Bool = false) {
+            let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+            fill.setFill()
+            path.fill()
+            if outline {
+                ink.withAlphaComponent(0.45).setStroke()
+                path.lineWidth = 2
+                path.stroke()
+            }
+        }
+        shape(NSRect(x: 12, y: 23, width: 121, height: 78), 8, ink.withAlphaComponent(0.045), outline: true)
+        shape(NSRect(x: 2, y: 16, width: 141, height: 4), 2, ink.withAlphaComponent(0.48))
+        NSApp.applicationIconImage.draw(in: NSRect(x: 49, y: 38, width: 48, height: 48))
+        for index in 0..<3 {
+            let x = 145 + CGFloat(index) * 10
+            shape(NSRect(x: x, y: 54, width: 4, height: 4), 2, accent.withAlphaComponent(0.5 + CGFloat(index) * 0.24))
+        }
+        shape(NSRect(x: 181, y: 17, width: 42, height: 78), 9, accent.withAlphaComponent(0.08), outline: true)
+        shape(NSRect(x: 196, y: 88, width: 12, height: 3), 1.5, ink.withAlphaComponent(0.4))
+        let glyph = NSImage(systemSymbolName: connected ? "checkmark.circle" : "qrcode",
+                            accessibilityDescription: nil)
+        glyph?.withSymbolConfiguration(.init(paletteColors: [connected ? accent : ink.withAlphaComponent(0.63)]))?
+            .draw(in: NSRect(x: 191, y: 45, width: 22, height: 22))
+    }
+}
+
 final class Pairing: NSObject, NSWindowDelegate {
-    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 421),
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 388, height: 422),
                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
     private let send: ([String: String]) -> Void
     private let network = NSPopUpButton()
     private let toggle = NSButton()
     private let android = NSButton()
     private let digest = NSTextField(labelWithString: "")
+    private let devices = PairingDevices(frame: NSRect(x: 81, y: 233, width: 226, height: 116))
     private let icon = NSImageView()
     private let title = NSTextField(labelWithString: "")
     private let caption = NSTextField(wrappingLabelWithString: "")
@@ -53,22 +87,26 @@ final class Pairing: NSObject, NSWindowDelegate {
         panel.titlebarAppearsTransparent = true
         panel.delegate = self
         let box = panel.contentView!
+        devices.setAccessibilityElement(false)
         icon.imageScaling = .scaleProportionallyDown
-        icon.frame = NSRect(x: 70, y: 194, width: 220, height: 220)
+        icon.frame = NSRect(x: 84, y: 128, width: 220, height: 220)
+        icon.wantsLayer = true
+        icon.layer?.cornerRadius = 13
+        icon.layer?.cornerCurve = .continuous
+        icon.layer?.masksToBounds = true
+        icon.setAccessibilityElement(false)
         title.font = .systemFont(ofSize: 19, weight: .semibold)
-        title.frame = NSRect(x: 12, y: 162, width: 336, height: 28)
         caption.font = .systemFont(ofSize: 13)
         caption.textColor = .secondaryLabelColor
         status.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         status.textColor = .secondaryLabelColor
-        status.frame = NSRect(x: 15, y: 70, width: 330, height: 20)
         for field in [title, caption, status] { field.alignment = .center }
-        network.frame = NSRect(x: 73, y: 63, width: 214, height: 32)
-        digest.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        network.frame = NSRect(x: 70, y: 80, width: 248, height: 32)
+        digest.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         digest.alignment = .center
         digest.isSelectable = true
         digest.maximumNumberOfLines = 2
-        digest.frame = NSRect(x: 20, y: 76, width: 320, height: 34)
+        digest.frame = NSRect(x: 24, y: 55, width: 340, height: 30)
         digest.setAccessibilityLabel("SHA-256")
         for button in [toggle, android] {
             button.bezelStyle = .rounded
@@ -77,12 +115,16 @@ final class Pairing: NSObject, NSWindowDelegate {
         }
         toggle.action = #selector(change)
         android.action = #selector(androidAction)
-        for item: NSView in [icon, title, caption, network, status, digest, toggle, android] { box.addSubview(item) }
+        for item: NSView in [devices, icon, title, caption, network, status, digest, toggle, android] { box.addSubview(item) }
         receive("off", [:])
     }
 
     func show(_ window: NSWindow) {
         if !panel.isVisible {
+            if state == "off" {
+                title.stringValue = language("正在检查本机网络…", "Checking Local Network…")
+                caption.stringValue = ""
+            }
             panel.setFrameOrigin(NSPoint(x: window.frame.midX - panel.frame.width / 2,
                                          y: window.frame.midY - panel.frame.height / 2))
         }
@@ -125,6 +167,7 @@ final class Pairing: NSObject, NSWindowDelegate {
         toggle.isEnabled = false
         android.isEnabled = false
         downloadAddress = action == "download" ? address : nil
+        refreshLabels()
         send(["action": action, "address": address])
     }
 
@@ -142,20 +185,22 @@ final class Pairing: NSObject, NSWindowDelegate {
     }
 
     private func layout(download: Bool, twoButtons: Bool) {
-        caption.frame = download ? NSRect(x: 10, y: 112, width: 340, height: 44)
-                                 : NSRect(x: 26, y: 91, width: 308, height: 66)
-        status.frame.origin.y = download ? 53 : 70
+        let scanning = download || state == "qr"
+        devices.isHidden = scanning || state == "error"
+        devices.connected = state == "paired"
+        icon.isHidden = !devices.isHidden
+        icon.layer?.backgroundColor = scanning ? NSColor.white.cgColor : nil
+        icon.frame.origin.y = scanning ? 128 : 181
+        title.frame = NSRect(x: 14, y: scanning ? 379 : 191, width: 360, height: 27)
+        status.frame = NSRect(x: 14, y: scanning ? 356 : 85, width: 360, height: 19)
+        caption.frame = NSRect(x: 24, y: download ? 84 : scanning ? 63 : 116,
+                               width: 340, height: download ? 37 : scanning ? 57 : 63)
         digest.isHidden = !download
         android.isHidden = !twoButtons
-        if twoButtons {
-            android.isBordered = download
-            android.imagePosition = .imageLeading
-            android.image = download ? nil : NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
-        }
-        toggle.frame = twoButtons ? NSRect(x: download ? 23 : 183, y: 17, width: 154, height: 38)
-                                  : NSRect(x: 87, y: 17, width: 186, height: 38)
-        android.frame = download ? NSRect(x: 183, y: 17, width: 154, height: 38)
-                                 : NSRect(x: 23, y: 17, width: 154, height: 38)
+        android.isBordered = download
+        toggle.frame = twoButtons ? NSRect(x: download ? 22 : 198, y: 14, width: 168, height: 38)
+                                  : NSRect(x: 101, y: 14, width: 186, height: 38)
+        android.frame = NSRect(x: download ? 198 : 22, y: 14, width: 168, height: 38)
     }
 
     private func showDownload(_ event: [String: Any], initial: Bool) {
@@ -190,7 +235,7 @@ final class Pairing: NSObject, NSWindowDelegate {
         let downloading = type == "download"
         if (downloading || type == "qr") && !panel.isVisible { return stop() }
         if downloadAddress != nil && (type == "qr" || type == "paired") { return stop() }
-        let initial = state != type || icon.image == nil
+        let initial = state != type || ((downloading || type == "qr") && icon.image == nil)
         state = type
         pending = false
         if downloading { return showDownload(event, initial: initial) }
@@ -208,11 +253,12 @@ final class Pairing: NSObject, NSWindowDelegate {
         network.isHidden = true
         status.isHidden = false
         toggle.isEnabled = true
-        if type != "qr" {
-            let mark = type == "paired" ? "checkmark.circle.fill" : "qrcode.viewfinder"
-            let image = NSImage(systemSymbolName: mark, accessibilityDescription: nil)
-            icon.image = image?.withSymbolConfiguration(.init(pointSize: 84, weight: .light))
-            icon.contentTintColor = type == "paired" ? .systemGreen : .systemOrange
+        if type == "error" {
+            icon.image = NSImage(systemSymbolName: "wifi.exclamationmark", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 56, weight: .light))
+            icon.contentTintColor = .secondaryLabelColor
+        } else if type != "qr" {
+            icon.image = nil
         }
         switch type {
         case "choices":
@@ -255,6 +301,7 @@ final class Pairing: NSObject, NSWindowDelegate {
     // In particular, a pending start/stop must not enable either action again.
     private func refreshLabels() {
         panel.title = language.phoneLabel("off")
+        network.setAccessibilityLabel(language("本机网络地址", "Mac network address"))
         refreshCountdown()
         toggle.title = language("重新检测", "Check Again")
         switch state {
@@ -265,8 +312,8 @@ final class Pairing: NSObject, NSWindowDelegate {
                 caption.stringValue = language("请将 Mac 和手机连接到同一个可信 Wi-Fi，再重新检测网络。",
                     "Connect your Mac and phone to the same trusted Wi-Fi network, then check again.")
             } else {
-                caption.stringValue = language("请在同一可信网络使用，连接为明文 HTTP。\n配对后，手机可查看会话、操作终端。",
-                    "Use a trusted network. HTTP is unencrypted. A paired phone can read chats and control terminals.")
+                caption.stringValue = language("手机可查看会话并操作终端。\nHTTP 连接未加密，请使用同一可信网络。",
+                    "Your phone can read chats and control terminals. HTTP is unencrypted. Use a trusted network.")
                 toggle.title = language("开启扫码", "Show QR Code")
             }
         case "download":
@@ -281,13 +328,13 @@ final class Pairing: NSObject, NSWindowDelegate {
             }
         case "qr":
             title.stringValue = language("用手机相机扫码", "Scan with Your Phone")
-            caption.stringValue = language("手机和 Mac 需连接同一网络。二维码仅限一台设备使用，请勿转发。关闭此窗口将取消扫码。",
+            caption.stringValue = language("两台设备需在同一网络。配对码仅限一台设备，\n请勿转发。关掉窗口即可取消。",
                 "Keep both devices on the same network. This code is for one device only. Don’t share it. Close this window to cancel.")
             toggle.title = language("停止共享", "Stop Sharing")
         case "paired":
-            title.stringValue = language("已授权一台手机", "Phone Connected")
-            caption.stringValue = language("可关闭此面板继续工作。再次点击标题栏的手机图标可停止共享。关闭主窗口也会断开连接。",
-                "You can close this panel. To stop sharing, click the phone icon again or close the main window.")
+            title.stringValue = language("手机已连接", "Phone Connected")
+            caption.stringValue = language("关闭面板不影响连接。\n按 ⇧⌘M 可重新打开面板，随时停止共享。",
+                "Your phone stays connected when you close this panel. Press ⇧⌘M to reopen it and stop sharing.")
             toggle.title = language("停止共享", "Stop Sharing")
         case "error":
             title.stringValue = language("暂时无法连接", "Couldn’t Connect")
@@ -296,6 +343,10 @@ final class Pairing: NSObject, NSWindowDelegate {
             title.stringValue = language("未共享工作区", "Sharing Is Off")
             caption.stringValue = language("二维码和之前的连接均已失效。重新检测网络后可再次配对。",
                 "The previous code and connection have expired. Check your network to pair again.")
+        }
+        if pending {
+            title.stringValue = downloadAddress == nil ? language("正在创建配对码…", "Preparing Pairing Code…")
+                                                      : language("正在生成下载链接…", "Preparing Download…")
         }
     }
 

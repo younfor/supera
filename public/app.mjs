@@ -1,6 +1,6 @@
 import { installLanguage, ui, original, translateLabel } from './i18n.mjs';
 import {
-  compactWorkspaceQuery, planImageInsert, chatReadDelay, visualFrame, drawerAction, atChatEnd,
+  compactWorkspaceQuery, planImageInsert, pendingDraftState, chatReadDelay, visualFrame, drawerAction, atChatEnd,
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from './workspace.mjs';
 
@@ -116,6 +116,8 @@ const routeReason = byId('route-reason');
 const routeHandoff = byId('route-handoff');
 const routeOriginal = byId('route-original');
 const routeResume = byId('route-resume');
+const routeDismiss = byId('route-dismiss');
+const routeKept = byId('route-kept');
 const routeCopy = byId('route-copy');
 const routeOpenTerminal = byId('route-takeover');
 const routeFill = byId('route-fill');
@@ -197,6 +199,7 @@ let routeDraftSession = null;
 let routeDraftImages = [];
 let routeDraftNativeInput = '';
 let routeDraftFillUnknown = false;
+let routeDraftReason = '';
 let routePrefill = null;
 let routePrefillActivity = 0;
 let routeEditorRevision = 0;
@@ -1814,10 +1817,15 @@ function renderRouteControls() {
   byId('route-image-pick').disabled = !canAddImages();
   routeCancel.hidden = !planning;
   routeSend.hidden = Boolean(planning || shell || creating);
-  routeSend.disabled = busy || Boolean(handoffUI.pending && !handoffUI.pending.token) || routeInput.readOnly || routeComposing || Boolean(routePrefill?.sent) || routeImages.some(image => !image.url) ||
-    (!routeInput.value.trim() && routeImages.length === 0);
+  routeSend.disabled = Boolean(routeDraftSession) || cannotSubmitDraft();
   routeOriginal.hidden = routeInput.value === routeOriginal.textContent;
-  renderResumeAction();
+  renderDraftActions();
+}
+
+function cannotSubmitDraft() {
+  return routeBusy || creating || Boolean(handoffUI.pending && !handoffUI.pending.token) ||
+    routeInput.readOnly || routeComposing || Boolean(routePrefill?.sent) ||
+    routeImages.some(image => !image.url) || (!routeInput.value.trim() && routeImages.length === 0);
 }
 
 function showRouteImageStatus(message) {
@@ -1894,7 +1902,6 @@ function renderRouteImages() {
       removeRouteImages([image]);
       if (routeDraftImages.includes(image)) {
         routeDraftNativeInput = '';
-        if (!routeMessageText(routeOriginal.textContent, routeDraftImages.length)) routeHandoff.hidden = true;
         renderDraftActions();
       }
       showRouteImageStatus('');
@@ -1978,29 +1985,86 @@ async function routeRequest(endpoint, body, signal) {
   }, 28000);
 }
 
-function saveRouteOriginal(text, status, session = null, images = [], nativeInput = '') {
+function saveRouteOriginal(text, session, images, nativeInput, reason = '') {
   routeOriginal.textContent = text;
-  ui(byId('route-copy-status'), status);
+  ui(byId('route-copy-status'), '');
+  routeDraftReason = reason;
   routeDraftSession = session;
   routeDraftImages = images;
   routeDraftFillUnknown = false;
   routeDraftNativeInput = images.length && images.every(image => routeImages.includes(image)) && typeof nativeInput === 'string'
     ? nativeInput : '';
-  renderDraftActions();
-  renderRouteControls();
   routeHandoff.toggleAttribute('data-new-draft', composingNew);
   routeHandoff.hidden = false;
+  renderRouteControls();
 }
 
 function clearRouteOriginal(text, sessionId, images = []) {
-  if (routeOriginal.textContent !== text || (routeDraftSession && routeDraftSession.id !== sessionId) ||
+  if (!routeDraftSession || routeOriginal.textContent !== text || routeDraftSession.id !== sessionId ||
       routeDraftImages.length !== images.length || routeDraftImages.some((image, index) => image !== images[index])) return;
   routeDraftSession = null;
   routeDraftImages = [];
   routeDraftNativeInput = '';
   routeDraftFillUnknown = false;
+  routeDraftReason = '';
   routeOriginal.textContent = '';
   routeHandoff.hidden = true;
+  routeResume.hidden = true;
+  byId('chat-state').parentElement.removeAttribute('data-draft');
+  ui(routeSend, '发送', 'title');
+  renderRouteControls();
+}
+
+function sameEditorDraft(text, images) {
+  return routeInput.value === text && routeImages.length === images.length &&
+    images.every((image, index) => image === routeImages[index]);
+}
+
+// If the user started a second message, preserve it verbatim. Switching
+// between drafts swaps the complete snapshots, including attachment markers.
+// No model, terminal input, route token or external storage is involved.
+function keepDraft(text, images, label = '上次草稿') {
+  if (sameEditorDraft(text, images)) return;
+  const row = element('div', 'route-kept-row');
+  const preview = ui(element('span'), label);
+  const sample = element('span', '', text.trim().slice(0, 90));
+  if (images.length) sample.append(' ', ui(element('span'), images.length + ' 张图片'));
+  const restore = ui(element('button', 'button subtle'), '换回草稿');
+  const discard = ui(element('button', 'button subtle icon-button', '×'), '丢弃上次草稿', 'aria-label');
+  restore.type = discard.type = 'button';
+  row.append(preview, sample, restore, discard);
+  routeKept.prepend(row);
+  routeKept.hidden = false;
+  const remove = () => {
+    row.remove();
+    routeKept.hidden = !routeKept.childElementCount;
+  };
+  discard.addEventListener('click', remove);
+  restore.addEventListener('click', () => {
+    if (routeDraftSession || routeBusy || creating || routeComposing || routeInput.readOnly || routeImages.some(image => !image.url)) {
+      ui(preview, '请在输入框可用后恢复');
+      return;
+    }
+    const previous = routeInput.value;
+    const attachments = routeImages;
+    remove();
+    routeInput.value = text;
+    routeImages = images.slice();
+    if (previous || attachments.length) keepDraft(previous, attachments);
+    renderRouteImages();
+    routeInput.dispatchEvent(new Event('input', { bubbles: true }));
+    routeInput.focus({ preventScroll: true });
+  });
+}
+
+function dismissRouteDraft() {
+  if (!routeDraftSession || routePrefill?.sent || routeBusy || creating || routeComposing) return;
+  releaseRoutePrefill();
+  const text = routeOriginal.textContent;
+  const images = routeDraftImages;
+  clearRouteOriginal(text, routeDraftSession.id, images);
+  keepDraft(text, images);
+  routeInput.focus({ preventScroll: true });
 }
 
 function availableTarget(target) {
@@ -2008,13 +2072,14 @@ function availableTarget(target) {
 }
 
 function draftToolChanged() {
-  return routeDraftSession && (handoffUI.pending || !availableTarget(routeDraftSession));
+  return routeDraftSession && (handoffUI.pending || !availableTarget(routeDraftSession) ||
+    sessions.find(s => s.id === routeDraftSession.id)?.createdAt !== routeDraftSession.createdAt);
 }
 
 function pasteTarget() {
   const view = attachment;
   if (view?.setup || draftToolChanged() || routeDraftFillUnknown || routePrefill?.sent || (routeDraftImages.length && !routeDraftNativeInput) ||
-      !routeDraftSession || selected?.id !== routeDraftSession.id ||
+      !sameSession(routeDraftSession, selected) ||
       view?.sessionId !== selected.id) return null;
   if (!['idle', 'ready', 'done'].includes(selected.state)) return null;
   if (!view.attached || view.error || view.ws.readyState !== WebSocket.OPEN || !view.terminal.modes.bracketedPasteMode) return null;
@@ -2023,44 +2088,62 @@ function pasteTarget() {
   return view;
 }
 
-function renderResumeAction() {
-  // A new Codex thread may need a native prompt first. Only offer to
-  // resubmit the unchanged draft once this same session reports ready.
-  const isClaude = routeDraftSession?.harness === 'claude';
-  const ready = isClaude
-    ? sessions.some(s => sameSession(routeDraftSession, s) && s.state === 'idle') && (!selected || sameSession(routeDraftSession, selected))
-    : selected ? routeDraftSession?.id === selected.id && activeChat?.sessionId === selected.id &&
-      activeChat.verified && activeChat.snapshot?.status === 'ready' : inbox.ready(routeDraftSession?.id);
-  routeResume.hidden = Boolean(draftToolChanged()) || (!isClaude && (routeDraftSession?.harness !== 'codex' || !routeDraftSession.chat)) || !ready ||
-    routeOriginal.textContent !== routeInput.value || routeImages.length !== routeDraftImages.length ||
-    routeImages.some((image, index) => image !== routeDraftImages[index]);
-  routeResume.disabled = routeSend.disabled;
-}
-
 function renderDraftActions() {
-  renderResumeAction();
-  const canFill = Boolean(pasteTarget());
-  const archived = routeDraftSession && sessionIsArchived(routeDraftSession);
+  const target = routeDraftSession;
+  if (!target) return;
+  const here = sameSession(target, selected);
+  byId('chat-state').parentElement.toggleAttribute('data-draft', here);
+  const session = sessions.find(s => sameSession(target, s));
+  const available = Boolean(session) && !draftToolChanged();
+  const unchanged = sameEditorDraft(routeOriginal.textContent, routeDraftImages);
+  const inTerminal = here && mode === 'terminal';
+  // Native Claude handles multi-line input and slash commands in the terminal.
+  const terminalOnly = target.harness === 'claude' &&
+    /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|^\s*[!/]/u.test(routeDraftNativeInput || routeOriginal.textContent);
+  const ready = !composingNew && (!selected || here) && (
+    target.harness === 'claude' ? session?.state === 'idle' && !terminalOnly :
+    target.harness === 'codex' && target.chat && (selected
+      ? sameSession(target, activeChat?.session) && activeChat.verified && activeChat.snapshot?.status === 'ready'
+      : inbox.ready(target.id)));
+  const blocked = ['blocked', 'waiting'].includes(session?.state) ||
+    (here && activeChat?.verified && activeChat.snapshot?.status === 'approval');
+  const { phase, title, hint } = pendingDraftState({
+    writing: routePrefill?.sent, unknown: routeDraftFillUnknown, sending: routeBusy, available, unchanged,
+    ready, blocked, canFill: Boolean(pasteTarget()), inTerminal,
+    reason: routeDraftReason || (terminalOnly ? '请在终端中发送多行消息或命令。' : ''),
+  });
+  const busy = routeBusy || creating || routeComposing || phase === 'writing';
+  routeHandoff.dataset.phase = phase;
+  ui(byId('route-draft-state'), title);
+  const name = toolLabel(target.harness) + ' · ' + routeSessionTitle(session || target);
+  const caption = byId('route-draft-target');
+  if (caption.textContent !== name) caption.textContent = caption.title = name;
+  ui(byId('route-draft-hint'), hint);
+  ui(routeDismiss, routeDraftFillUnknown ? '已核对' : '取消等待');
+  ui(routeDismiss, routeDraftFillUnknown ? '已核对终端，保留草稿' : '取消等待，保留草稿', 'title');
+  routeDismiss.disabled = busy;
+  routeResume.hidden = phase !== 'ready';
+  routeResume.disabled = cannotSubmitDraft();
+  routeSend.disabled = routeResume.hidden || routeResume.disabled;
+  ui(routeSend, routeResume.hidden ? '发送' : '发送到此会话', 'title');
   const original = routeMessageText(routeOriginal.textContent, routeDraftImages.length);
-  routeCopy.hidden = !routeDraftNativeInput && !original;
+  routeCopy.hidden = ['writing', 'unknown', 'sending'].includes(phase) ||
+    (!routeDraftNativeInput && (!original || (unchanged && !inTerminal)));
   ui(routeCopy, routeDraftNativeInput
     ? (original ? '复制原文和图片路径' : '复制图片路径')
     : '复制原文');
-  routeFill.toggleAttribute('hidden', !canFill);
-  routeOpenTerminal.toggleAttribute('hidden', !routeDraftSession || Boolean(draftToolChanged()) || Boolean(archived) || canFill || Boolean(routePrefill?.sent));
+  routeFill.hidden = phase !== 'fill';
+  routeFill.disabled = busy;
+  routeOpenTerminal.hidden = !available || inTerminal || !['waiting', 'unknown'].includes(phase);
 }
 
 function showRouteResult(result, text, plan, target = null, imageCount = 0) {
   const name = toolLabel(result.session.harness) + ' · ' + routeSessionTitle(result.session);
-  const sent = result.delivery === 'sent';
-  const original = sent ? Array.from(routeMessageText(text, imageCount).replace(/\s+/gu, ' ').trim()) : [];
+  const original = Array.from(routeMessageText(text, imageCount).replace(/\s+/gu, ' ').trim());
   let excerpt = original.slice(0, 72).join('') + (original.length > 72 ? '…' : '');
-  if (sent && imageCount) excerpt += (excerpt ? ' · ' : '') + imageCount + ' 张图片';
-  let status;
-  if (sent && result.queued === true) status = '已提交到 ' + name + ' · 等待 Claude 处理。';
-  else if (sent) status = '已发送到 ' + name;
-  else status = '未发送 · ' + name + ' · ' + (result.message || '原文已保留');
-  showRouteFeedback(status, sent ? 'ok' : 'notice', target, plan.reason, excerpt);
+  if (imageCount) excerpt += (excerpt ? ' · ' : '') + imageCount + ' 张图片';
+  const status = result.queued === true ? '已提交到 ' + name + ' · 等待 Claude 处理。' : '已发送到 ' + name;
+  showRouteFeedback(status, 'ok', target, plan.reason, excerpt);
 }
 
 function openRouteTarget(session, options) {
@@ -2072,16 +2155,13 @@ function openRouteTarget(session, options) {
 }
 
 function completeRouteFill(original, images, clearInput) {
-  if (clearInput && routeInput.value === original) {
+  clearRouteOriginal(original, routeDraftSession.id, images);
+  if (clearInput && sameEditorDraft(original, images)) {
     routeInput.value = '';
     pinnedDraft = null;
+    if (images.length) removeRouteImages(images);
   }
-  routeDraftSession = null;
-  routeDraftImages = [];
-  if (images.length) removeRouteImages(images);
-  ui(byId('route-copy-status'), '原文已填入终端');
   showRouteFeedback('已填入终端 · 确认后按回车发送', 'ok');
-  renderDraftActions();
   renderRouteControls();
 }
 
@@ -2090,10 +2170,7 @@ function releaseRoutePrefill() {
   if (!pending) return;
   clearTimeout(pending.timer);
   routePrefill = null;
-  if (pending.sent) {
-    renderDraftActions();
-    renderRouteControls();
-  }
+  if (pending.sent) renderRouteControls();
 }
 
 function noteRoutePrefillActivity() {
@@ -2120,11 +2197,10 @@ function receiveRoutePrefill(view, message) {
     if (safeFocus) view.terminal.focus();
   } else if (message.status === 'unknown') {
     routeDraftFillUnknown = true;
-    ui(byId('route-copy-status'), '已保留原文');
-    showRouteFeedback('填入未确认 · 请先查看目标终端，原文已保留。', 'notice', null, pending.plan.reason);
     renderDraftActions();
   } else if (typeof message.message === 'string' && message.message) {
-    showRouteResult({ ...pending.result, message: message.message }, pending.text, pending.plan, null, pending.images.length);
+    routeDraftReason = message.message;
+    renderDraftActions();
   }
 }
 
@@ -2138,7 +2214,8 @@ function stopRoutePrefill(view) {
 function tryRoutePrefill(view) {
   const pending = routePrefill;
   if (pending?.view !== view || pending.sent) return;
-  if (!sameRoutePrefillDraft(pending) || pending.revision !== viewRevision ||
+  if (!sameRoutePrefillDraft(pending) || draftToolChanged() || !sameSession(routeDraftSession, selected) ||
+      !sameEditorDraft(pending.text, pending.images) || pending.revision !== viewRevision ||
       pending.activity !== routePrefillActivity || attachment !== view || mode !== 'terminal' ||
       selected?.id !== view.sessionId || sessionIsArchived(selected) ||
       (pending.images.length && (!routeDraftNativeInput || pending.images.some(image => !routeImages.includes(image))))) {
@@ -2149,7 +2226,6 @@ function tryRoutePrefill(view) {
   clearTimeout(pending.timer);
   pending.sent = true;
   pending.timer = setTimeout(() => stopRoutePrefill(view), 5000);
-  renderDraftActions();
   renderRouteControls();
   try {
     control(view, { type: 'route-prefill', routeId: pending.plan.routeId });
@@ -2164,7 +2240,7 @@ function beginRoutePrefill(plan, result, text, images, activity, editorRevision)
       selected?.id !== result.session.id || selected?.harness !== 'claude' ||
       view.sessionId !== selected.id || view.error || view.ws.readyState >= WebSocket.CLOSING) return;
   routePrefill = {
-    view, plan, result, text, images, activity, editorRevision, revision: viewRevision,
+    view, plan, text, images, activity, editorRevision, revision: viewRevision,
     sent: false, timer: setTimeout(() => stopRoutePrefill(view), 2000),
   };
   tryRoutePrefill(view);
@@ -2196,6 +2272,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     else if (plan.action === 'create' && plan.harness === 'codex') showProgress('正在启动 Codex…');
     else showProgress(plan.action === 'create' ? '新建 · ' + plan.title : '正在投递 · ' + (plannedSession?.title || '当前任务'));
     const body = { routeId: plan.routeId };
+    if (plan.reference) body.reference = plan.reference;
     if (images.length) body.images = images.map(({ type, data }) => ({ type, data }));
     const result = await routeRequest('dispatch', body);
     const { session: deliveredSession, delivery } = result;
@@ -2204,16 +2281,18 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     const existing = sessions.find(item => item.id === deliveredSession.id);
     // A later inventory may already refer to another native thread. A late
     // acknowledgment must never replace it or start a stream on that thread.
-    if ((existing && (existing.archived || existing.state === 'finished' || !sameSession(existing, deliveredSession))) ||
+    if ((existing && (existing.archived || existing.state === 'finished' || !sameSession(existing, deliveredSession) ||
+        existing.createdAt !== deliveredSession.createdAt)) ||
         (!existing && plannedSession)) {
       if (unified) inbox.cancel();
+      clearRouteOriginal(text, deliveredSession.id, images);
       if (delivery === 'sent') {
         if (routeInput.value === text && editorRevision === routeEditorRevision && !routeComposing) routeInput.value = '';
         if (images.length) removeRouteImages(images);
         showRouteFeedback('消息已送达原会话，当前会话已变化。', 'notice');
       } else {
         restorePendingText(text, editorRevision);
-        if (routeInput.value !== text) saveRouteOriginal(text, '原会话的草稿', deliveredSession, images);
+        keepDraft(text, images, '原会话的草稿');
         showRouteFeedback('会话已变化，原文未发送。请重新选择会话。', 'notice');
       }
       void refreshSessions();
@@ -2237,12 +2316,13 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     if (unified) inbox.complete({ ...result, session }, sessions);
     const canNavigate = !unified && !session.archived && revision === viewRevision && !settingsDialog.open;
     const target = !session.archived && !alreadyActive && !canNavigate ? { plan, result, text, imageCount: images.length } : null;
-    if (delivery === 'draft' || (target && !unified) || (unified && selected) || result.queued) {
+    if (delivery === 'sent' && ((target && !unified) || (unified && selected) || result.queued)) {
       showRouteResult(result, text, plan, target, images.length);
-    } else if (!unified) showRouteFeedback('');
+    } else if (!unified || delivery === 'draft') showRouteFeedback('');
     if (delivery === 'draft') {
       restorePendingText(text, editorRevision);
-      saveRouteOriginal(text, images.length ? '图片待提交' : '待提交原文', session, images, result.nativeInput);
+      const reason = plan.action === 'create' && (!images.length || result.nativeInput) ? '' : result.message;
+      saveRouteOriginal(text, session, images, result.nativeInput, reason);
     }
     renderSessions();
     if (!alreadyActive && canNavigate) {
@@ -2258,15 +2338,16 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
       chatScroll.scrollTop = chatScroll.scrollHeight;
       void followReply(activeChat, result.turnId);
     }
-    if (delivery === 'draft' && canNavigate && session.harness === 'claude' && mode === 'chat') switchMode('terminal', false);
     if (delivery === 'draft' && result.autoFill === true && canNavigate) {
+      if (session.harness === 'claude' && mode === 'chat') switchMode('terminal', false);
       beginRoutePrefill(plan, result, text, images, activity, editorRevision);
     }
     void refreshSessions();
   } catch (error) {
     if (unified) inbox.cancel();
     restorePendingText(text, editorRevision);
-    if (routeInput.value !== text) saveRouteOriginal(text, '本次投递的原文', null, images);
+    clearRouteOriginal(text, plan.sessionId, images);
+    keepDraft(text, images, '本次投递的原文');
     showRouteFeedback(deliveryNotice(error), 'error');
   }
 }
@@ -2404,7 +2485,7 @@ async function sendHandoff(text) {
 async function planRoute(resume = false, chosen) {
   const text = routeInput.value;
   renderRouteControls();
-  if (routeSend.disabled || (resume && routeResume.hidden)) return;
+  if (resume ? routeResume.hidden || routeResume.disabled : routeSend.disabled) return;
   if (handoffUI.pending) return sendHandoff(text);
   // A pinned draft stays bound to its original native destination, even if
   // another tab switches tools, archives it or changes the working directory.
@@ -2434,6 +2515,19 @@ async function planRoute(resume = false, chosen) {
   const revision = viewRevision;
   const activity = routePrefillActivity;
   const editorRevision = routeEditorRevision;
+  let shared;
+  if (unified && !resume && !chosen && conversation.shared) {
+    const review = conversation.shared.review({
+      text: routeMessageText(text, images.length), imageCount: images.length, target, inbox,
+    });
+    if (review !== null) {
+      shared = await review;
+      if (!shared || routeBusy || revision !== viewRevision || editorRevision !== routeEditorRevision ||
+          !sameEditorDraft(text, images) || (target && !availableTarget(target)) ||
+          (shared.target && !availableTarget(shared.target))) return;
+      if (shared.target) target = shared.target;
+    }
+  }
   submittedRevision = editorRevision;
   routeBusy = true;
   renderRouteControls();
@@ -2534,12 +2628,18 @@ async function planRoute(resume = false, chosen) {
     if (target && (!availableTarget(target) || plan.action !== 'continue' || plan.sessionId !== target.id)) {
       throw new Error('会话已变化，请重新选择追问。');
     }
+    if (shared?.reference) {
+      if (!conversation.shared || !unified || revision !== viewRevision || !sameSession(shared.target, target)) {
+        throw new Error('引用已失效，原文未发送。');
+      }
+      plan.reference = shared.reference;
+    }
     await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, !direct && !override);
     if (!direct && !override) inbox.report(plan);
   } catch (error) {
     if (unified) inbox.cancel();
     restorePendingText(text, editorRevision);
-    if (routeInput.value !== text) saveRouteOriginal(text, fresh ? '未创建会话 · 上条原文' : '本次归线的原文', null, images);
+    if (!routeDraftSession) keepDraft(text, images, fresh ? '未创建会话 · 上条原文' : '本次归线的原文');
     if (classifier.signal.aborted) showRouteFeedback(typeof classifier.signal.reason === 'string'
       ? classifier.signal.reason : '已取消归线，消息未发送。', 'notice');
     else showRouteFeedback(fresh ? (error.message || '创建失败，原文已保留。') : direct ? '当前会话无法接收消息，原文已保留。' : '自动归线暂不可用，原文已保留。', 'error', null, fresh ? '' : error.message);
@@ -2898,7 +2998,7 @@ function renderChat(view) {
   chatCount.hidden = !chatCount.textContent;
   byId('chat-empty').hidden = records.length > 0 || !view.verified || view.snapshot?.status !== 'ready';
   renderChatStatus(view);
-  renderResumeAction();
+  renderDraftActions();
   restoreAnchor?.();
   if (pinned && mode === 'chat') chatScroll.scrollTop = chatScroll.scrollHeight;
   syncChatJump();
@@ -3384,7 +3484,7 @@ async function toggleArchive(target, undo = false) {
 
 function setNewView(open) {
   composingNew = open;
-  if (!open) routeHandoff.removeAttribute('data-new-draft');
+  routeHandoff.toggleAttribute('data-new-draft', open && Boolean(routeDraftSession));
   workspace.toggleAttribute('data-new', open);
   for (const id of ['new-heading', 'choose-directory', 'new-tool', 'new-intro']) byId(id).hidden = !open;
   routeHarness.parentElement.hidden = open;
@@ -3558,13 +3658,20 @@ routeInput.addEventListener('keydown', event => {
   routeForm.requestSubmit();
 });
 routeResume.addEventListener('click', () => void planRoute(true));
+routeDismiss.addEventListener('click', dismissRouteDraft);
+routeInput.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.isComposing || !routeDraftSession ||
+      routeDraftFillUnknown || handoffUI.pending || routeDismiss.disabled) return;
+  event.preventDefault();
+  dismissRouteDraft();
+});
 routeCancel.addEventListener('click', () => {
   planning?.abort();
   routeInput.focus({ preventScroll: true });
 });
 routeForm.addEventListener('submit', event => {
   event.preventDefault();
-  void planRoute();
+  void planRoute(Boolean(routeDraftSession));
 });
 routeTarget.addEventListener('click', () => {
   if (!routeTargetResult) return;
@@ -3613,6 +3720,8 @@ function focusNativeTerminal(session) {
 }
 
 routeFill.addEventListener('click', () => {
+  renderDraftActions();
+  if (routeFill.hidden || routeFill.disabled) return;
   const view = pasteTarget();
   if (!view) return;
   switchMode('terminal', false);
@@ -4067,7 +4176,7 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
 });
 resizablePanels(workspace);
 const inbox = createInbox({
-  request, element, chatMessageBody, messageActions, durationLabel, activityView, markdown, renderDraft: renderResumeAction, renderRouter,
+  request, element, chatMessageBody, messageActions, durationLabel, activityView, markdown, renderDraft: renderDraftActions, renderRouter,
   renderSelection: renderSessions, showDetailTerminal, routeRequest,
   submitted: session => notificationWatcher?.sent(session),
   home() {
