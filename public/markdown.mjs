@@ -1,3 +1,4 @@
+import { streamPrefix } from './workspace.mjs';
 import { decorateMarkdown } from './extensions.mjs';
 import { marked } from './vendor/marked.mjs';
 
@@ -9,6 +10,18 @@ function node(tag, className) {
   return el;
 }
 
+function tableRow(cells, heading = false) {
+  const line = node('tr');
+  for (const cell of cells) {
+    const item = node(heading ? 'th' : 'td');
+    if (heading) item.scope = 'col';
+    if (cell.align) item.style.textAlign = cell.align;
+    render(item, cell.tokens);
+    line.append(item);
+  }
+  return line;
+}
+
 function table(token) {
   const box = node('div', 'markdown-table');
   box.tabIndex = 0;
@@ -17,19 +30,8 @@ function table(token) {
   const grid = node('table');
   const head = node('thead');
   const body = node('tbody');
-  function row(cells, heading) {
-    const line = node('tr');
-    for (const cell of cells) {
-      const item = node(heading ? 'th' : 'td');
-      if (heading) item.scope = 'col';
-      if (cell.align) item.style.textAlign = cell.align;
-      render(item, cell.tokens);
-      line.append(item);
-    }
-    return line;
-  }
-  head.append(row(token.header, true));
-  for (const cells of token.rows) body.append(row(cells, false));
+  head.append(tableRow(token.header, true));
+  for (const cells of token.rows) body.append(tableRow(cells));
   grid.append(head, body);
   box.append(grid);
   return box;
@@ -84,18 +86,83 @@ function render(parent, tokens) {
   }
 }
 
+function updateParagraph(paragraph, tokens) {
+  const fresh = document.createDocumentFragment();
+  render(fresh, tokens);
+  let old = paragraph.firstChild;
+  while (old && fresh.firstChild) {
+    const next = fresh.firstChild;
+    if (old.nodeType === Node.TEXT_NODE && next.nodeType === Node.TEXT_NODE && next.data.startsWith(old.data)) {
+      if (next.length > old.length) old.appendData(next.data.slice(old.length));
+    } else if (!old.isEqualNode(next)) break;
+    old = old.nextSibling;
+    next.remove();
+  }
+  while (old) {
+    const next = old.nextSibling;
+    old.remove();
+    old = next;
+  }
+  paragraph.append(fresh);
+}
+
+const streams = new WeakMap();
+function renderStream(body, tokens) {
+  const previous = streams.get(body);
+  const state = streamPrefix(previous, tokens);
+  let start = state.keep;
+  const ends = state.ends = previous?.ends.slice(0, start) ?? [];
+  let count = ends.at(-1) ?? 0;
+  const tail = body.childNodes[count];
+  const next = tokens[start];
+  if (state.tableRows && tail?.classList?.contains('markdown-table')) {
+    const rows = tail.querySelector('tbody');
+    while (rows.childElementCount > state.tableRows) rows.lastChild.remove();
+    for (const cells of next.rows.slice(state.tableRows)) rows.append(tableRow(cells));
+    ends.push(++count);
+    start++;
+  } else if (next?.type === 'paragraph' && tail?.tagName === 'P') {
+    updateParagraph(tail, next.tokens);
+    ends.push(++count);
+    start++;
+  } else if (next?.type === 'code' && tail?.tagName === 'PRE' &&
+      previous?.blocks[start]?.type === 'code' && next.lang === previous.blocks[start].language) {
+    const code = tail.firstChild;
+    const text = code.firstChild;
+    if (text && next.text.startsWith(text.data)) text.appendData(next.text.slice(text.length));
+    else code.textContent = next.text;
+    ends.push(++count);
+    start++;
+  }
+  // Tokens such as references render zero nodes. Remember actual boundaries.
+  const fragment = document.createDocumentFragment();
+  for (let i = start; i < tokens.length; i++) {
+    render(fragment, [tokens[i]]);
+    ends.push(count + fragment.childNodes.length);
+  }
+  while (body.childNodes.length > count) body.lastChild.remove();
+  body.append(fragment);
+  streams.set(body, state);
+}
+
 const sources = new WeakMap();
 export function markdown(body, text) {
   if (sources.get(body) === text) return;
-  const fragment = document.createDocumentFragment();
   try {
-    render(fragment, marked.lexer(text, { gfm: true, breaks: true }));
+    const tokens = marked.lexer(text, { gfm: true, breaks: true });
+    if (body.classList.contains('hub-stream')) {
+      renderStream(body, tokens);
+    } else {
+      const fragment = document.createDocumentFragment();
+      render(fragment, tokens);
+      const offsets = [...body.querySelectorAll('.markdown-table, pre')].map(box => box.scrollLeft);
+      body.replaceChildren(fragment);
+      if (offsets.some(Boolean)) body.querySelectorAll('.markdown-table, pre').forEach((box, i) => { box.scrollLeft = offsets[i] || 0; });
+    }
   } catch {
-    fragment.replaceChildren(document.createTextNode(text));
+    streams.delete(body);
+    body.replaceChildren(document.createTextNode(text));
   }
-  const offsets = [...body.querySelectorAll('.markdown-table, pre')].map(box => box.scrollLeft);
-  body.replaceChildren(fragment);
-  if (offsets.some(Boolean)) body.querySelectorAll('.markdown-table, pre').forEach((box, i) => { box.scrollLeft = offsets[i] || 0; });
   body.classList.add('markdown');
   decorateMarkdown(body);
   sources.set(body, text);

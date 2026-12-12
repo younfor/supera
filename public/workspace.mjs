@@ -105,6 +105,33 @@ export function stepInputHistory(cursor, entries, key, draft) {
   return { cursor: { index: position, draft: cursor?.draft ?? draft }, text: entries[position] };
 }
 
+// Markdown references can change earlier blocks after their definition arrives.
+// Keep the lexer authoritative and reuse only a proven stable DOM prefix.
+export function streamPrefix(previous, tokens) {
+  const references = JSON.stringify(tokens.links);
+  let keep = 0;
+  let tableRows = 0;
+  if (previous?.references === references) {
+    while (keep < tokens.length && keep < previous.blocks.length) {
+      const old = previous.blocks[keep];
+      const next = tokens[keep];
+      if (old.type !== next.type || typeof next.raw !== 'string') break;
+      if (old.raw !== next.raw) {
+        // Only the last line of an appending table can still be incomplete.
+        if (next.type === 'table' && old.rows && next.rows.length >= old.rows) {
+          const base = old.raw.replace(/\n$/, '');
+          if (next.raw === base || next.raw.startsWith(base + '\n')) tableRows = old.rows;
+          else if (next.raw.startsWith(old.raw)) tableRows = old.rows - 1;
+        }
+        break;
+      }
+      keep++;
+    }
+  }
+  const blocks = tokens.map(t => ({ type: t.type, raw: t.raw, rows: t.rows?.length, language: t.lang }));
+  return { references, blocks, keep, tableRows };
+}
+
 // Structure only; callers construct elements and assign textContent. Raw HTML is never interpreted.
 export function chatBlocks(source) {
   if (!source) return [];
