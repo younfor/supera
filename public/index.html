@@ -351,9 +351,15 @@
         <button type="button" id="extensions-tab" role="tab" aria-selected="false" aria-controls="extensions-settings" tabindex="-1">扩展</button>
       </div>
       <section id="extensions-settings" role="tabpanel" aria-labelledby="extensions-tab" hidden>
-        <div class="setting-block">
-          <label class="settings-option"><span>跨工具接续</span><input type="checkbox" role="switch" id="toggle-handoff" aria-describedby="handoff-note" disabled></label>
-          <p id="handoff-note" class="archive-description" role="status"></p>
+        <div id="workspace-extensions" role="group" aria-labelledby="workspace-extensions-heading">
+          <h3 id="workspace-extensions-heading">工作区共享</h3>
+          <div class="setting-block">
+            <label class="settings-option"><span>跨工具接续</span><input type="checkbox" role="switch" id="toggle-handoff" aria-describedby="handoff-note" disabled></label>
+            <p id="handoff-note" class="archive-description" role="status"></p>
+          </div>
+        </div>
+        <div id="browser-extensions" role="group" aria-labelledby="browser-extensions-heading">
+          <h3 id="browser-extensions-heading">当前浏览器</h3>
         </div>
       </section>
       <section id="routing-settings" class="route-settings" role="tabpanel" aria-labelledby="routing-tab">

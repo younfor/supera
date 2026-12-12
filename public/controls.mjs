@@ -168,6 +168,14 @@ export function bindPopover(trigger, menu, kind, build = () => {}) {
   window.addEventListener('resize', position);
   window.visualViewport?.addEventListener('resize', position);
   group.closest('dialog')?.addEventListener('scroll', position);
+  const panel = group.closest('#settings-dialog [role="tabpanel"]');
+  panel?.addEventListener('scroll', () => {
+    if (!shown()) return;
+    const bounds = panel.getBoundingClientRect();
+    const triggerRect = trigger.getBoundingClientRect();
+    if (triggerRect.bottom <= bounds.top || triggerRect.top >= bounds.bottom) menu.hidePopover();
+    else position();
+  }, { passive: true });
 }
 
 // The usable space excludes the main composer and changes with the software keyboard.
