@@ -85,3 +85,28 @@
   .hub-meta .task-directory span { display: none; }
   .hub-meta .task-directory { justify-content: center; }
 }
+
+.hub-check { display: inline-flex; align-items: center; gap: 9px; border: 0; padding: 5px 0; background: none; color: var(--secondary); font-size: 13px; }
+.hub-check::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--hub-accent); }
+.hub-check:hover { color: var(--ink); }
+.hub-check.status-waiting { color: var(--hub-accent); }
+@media (prefers-reduced-motion: no-preference) { .hub-check.status-active::before { animation: reply-pulse 1.2s ease-in-out infinite; } }
+.approval-slot { max-width: var(--content-width); margin: 14px auto 6px; }
+.command-card {
+  font-size: 13px; line-height: 1.6; padding: 13px 16px 14px; border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--panel) 75%, var(--shell)); border-radius: 16px;
+}
+.command-head, .command-path, .command-choices, .approval-fallback { display: flex; align-items: center; gap: 8px; }
+.command-card svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; flex: none; }
+.command-head svg { color: var(--hub-accent); }
+.command-head strong { font-weight: 580; font-size: 14px; }
+.command-head button { margin-left: auto; padding: 0 4px; font-size: 12px; height: 26px; flex: none; }
+.command-card p { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--secondary); }
+.command-path { color: var(--muted); overflow-wrap: anywhere; font-size: 12px; margin-top: 8px; }
+.command-card pre { margin: 9px 0 13px; border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; background: var(--shell); font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 26vh; }
+.command-choices { justify-content: end; gap: 6px; flex-wrap: wrap; }
+.command-choices button { font-size: 13px; height: 32px; padding: 0 11px; font-weight: 500; border-radius: 9px; }
+.command-choices span, .approval-fallback { color: var(--muted); font-size: 12px; }
+.command-choices span { margin-right: auto; }
+.command-choices span:empty { display: none; }
+#hub-thread .command-card { padding: 10px 11px; }

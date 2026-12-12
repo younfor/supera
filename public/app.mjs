@@ -3,7 +3,7 @@ import {
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from './workspace.mjs';
 
-import { lifecycle, mountExtensions, suggestions } from './extensions.mjs';
+import { conversation, lifecycle, mountExtensions, suggestions } from './extensions.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
@@ -2354,6 +2354,7 @@ function startChat() {
 function stopChat() {
   rememberChatPosition();
   showApproval(false);
+  byId('chat-approval')?.remove();
   byId('chat-live').hidden = true;
   byId('chat-live').open = false;
   activityView.reset(byId('chat-live'));
@@ -2693,18 +2694,29 @@ function renderChatStatus(view) {
       view.latestProgress = view.processUpdates = view.processSteps = view.processPrompt = null;
     }
   }
-  showApproval(phase === 'approval');
+  const card = phase === 'approval' && view.session.harness === 'codex' && conversation.approval;
+  showApproval(phase === 'approval' && !card);
+  if (card && !byId('chat-approval')) {
+    const slot = element('div', 'approval-slot');
+    slot.id = 'chat-approval';
+    chatScroll.append(slot);
+    card(slot, view.session, () => focusNativeTerminal(view.session), refreshChat);
+  } else if (!card) byId('chat-approval')?.remove();
   const text = phase === 'approval' ? '等待确认 · 请在上方原生提示中选择' :
     detail && detail !== label ? label + ' · ' + detail : label;
-  byId('chat-check-terminal').hidden = !view.verified || !['starting', 'approval', 'unavailable'].includes(phase);
+  byId('chat-check-terminal').hidden = Boolean(card) || !view.verified || !['starting', 'approval', 'unavailable'].includes(phase);
   byId('chat-check-terminal').textContent = phase === 'approval' ? '展开终端 ↗' : '查看终端 ↗';
-  status.hidden = active || (phase === 'ready' && !detail);
+  status.hidden = Boolean(card) || active || (phase === 'ready' && !detail);
   status.dataset.state = phase;
   if (status.textContent !== text) status.textContent = text;
   const error = byId('chat-error');
   if (error.textContent !== view.readError) error.textContent = view.readError;
   error.hidden = !view.readError;
 }
+
+document.addEventListener('conversation-settings', () => {
+  if (activeChat) renderChatStatus(activeChat);
+});
 
 const directoryLocation = byId('directory-location');
 let chosenPath = '';

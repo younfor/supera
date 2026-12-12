@@ -1,3 +1,4 @@
+import { conversation } from './extensions.mjs';
 import { handoffDivider } from './handoff-ui.mjs';
 import { atChatEnd, compactWorkspaceQuery } from './workspace.mjs';
 import { choiceControl, taskDirectory } from './controls.mjs';
@@ -126,8 +127,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     toggle.setAttribute('aria-expanded', String(panel));
     root.dataset.panel = String(panel && !compact.matches);
     root.dataset.inline = String(panel && compact.matches);
-    if (panel) schedule();
-    else showDetailTerminal(null);
+    if (!panel) showDetailTerminal(null);
+    schedule();
   }
 
   function showDetails(visible, terminal = false) {
@@ -220,7 +221,9 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     return tag;
   }
 
-  function turnNode(row, inDetail = false, previous) {
+  document.addEventListener('conversation-settings', schedule);
+
+  function turnNode(row, inDetail, previous, brief, approvalInSide) {
     const { session, messages, status, reason } = row;
     const node = element('article', 'hub-turn');
     node.dataset.key = row.key;
@@ -249,13 +252,13 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     }
     const running = status === 'inProgress' && !row.approval;
     const prior = previous?.querySelector('.live-process[open]');
-    if (!running && row.summary) node.append(activityView.summary(row.summary, Boolean(prior) || previous?.querySelector('.thinking-summary')?.open));
-    if (!running && (row.steps?.length || row.progress?.length)) {
+    if (!brief && !running && row.summary) node.append(activityView.summary(row.summary, Boolean(prior) || previous?.querySelector('.thinking-summary')?.open));
+    if (!brief && !running && (row.steps?.length || row.progress?.length)) {
       const history = prior || previous?.querySelector('.turn-details');
       node.append(activityView.history(row.steps, row.progress?.length ? turnSummary(row) : '执行过程' + stepCountLabel(row.steps),
         history?.open, history, row.progress));
     }
-    const answers = messages.filter(item => item.role === 'assistant');
+    const answers = brief && status === 'inProgress' ? [] : messages.filter(item => item.role === 'assistant');
     for (const message of answers) {
       const body = chatMessageBody(message.text, false);
       body.dataset.source = message.text;
@@ -263,7 +266,19 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       node.append(body);
     }
     if (row.approval) {
-      node.append(action('等待确认 · 查看终端', 'hub-approval', () => viewTerminal(session.id)));
+      const terminal = () => viewTerminal(session.id);
+      if (approvalInSide) {
+        node.append(action('等待确认  ›', 'hub-check status-waiting', () => {
+          inspect(session.id);
+          requestAnimationFrame(() => thread.querySelector('.command-card, .hub-approval')?.scrollIntoView({ block: 'nearest' }));
+        }));
+      } else if (session.harness === 'codex' && conversation.approval) {
+        const slot = element('div', 'approval-slot');
+        node.append(slot);
+        conversation.approval(slot, session, terminal, () => { queue.add(session.id); drain(); });
+      } else node.append(action('等待确认 · 查看终端', 'hub-approval', terminal));
+    } else if (brief && running && !row.note) {
+      node.append(action('子任务运行中  ›', 'hub-check status-active', () => inspect(session.id)));
     } else if (running && !row.note) {
       const live = element('details', 'live-process hub-progress');
       live.append(element('summary'), element('div', 'live-content'));
@@ -343,16 +358,19 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   function renderTurns(rows, container, cache, inDetail = false) {
     const keys = new Set(rows.map(row => row.key));
     for (const [key, view] of cache) if (!keys.has(key)) { view.node.remove(); cache.delete(key); }
+    const brief = !inDetail && conversation.compact;
     for (const [index, row] of rows.entries()) {
       row.approval = row.status === 'inProgress' && snapshots.get(row.session?.id)?.status === 'approval';
       const running = row.status === 'inProgress' && !row.approval && !row.note;
-      const signature = JSON.stringify([row.status, row.handoff?.stamp, row.approval, row.note, row.messages, row.session?.category,
-        row.session?.title, row.session?.cwd, row.durationMs, row.reason, row.startedAt, !running && row.summary, !running && row.steps, !running && row.progress]);
+      const approvalInSide = row.approval && !inDetail && panel && detailId === row.session?.id && !detail.hidden && !terminalMode;
+      const signature = JSON.stringify([brief, row.status, row.handoff?.stamp, row.approval, approvalInSide, row.session?.revision,
+        row.approval && Boolean(conversation.approval), row.note, row.messages, row.session?.category,
+        row.session?.title, row.session?.cwd, row.durationMs, row.reason, row.startedAt, !brief && !running && row.summary, !brief && !running && row.steps, !brief && !running && row.progress]);
       let view = cache.get(row.key);
       let previousSteps;
       if (view?.signature !== signature) {
         if (running) previousSteps = view?.node.querySelector('.live-process, .turn-details');
-        const node = turnNode(row, inDetail, view?.node);
+        const node = turnNode(row, inDetail, view?.node, brief, approvalInSide);
         for (const prev of view?.node.querySelectorAll(':scope > details, .hub-why') || []) {
           const next = node.querySelector('details.' + prev.classList[0]);
           if (next) next.open = prev.open;
@@ -361,14 +379,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         view = { node, signature };
         cache.set(row.key, view);
       }
-      if (running) {
+      if (running && !brief) {
         const live = view.node.querySelector('.live-process');
         const label = processLabel(row.steps) + (row.progress?.length ? '' : stepCountLabel(row.steps));
         if (live.firstChild.textContent !== label) live.firstChild.textContent = label;
         const receipt = receipts.get(row.key);
         activityView.progress(live, row.steps, row.summary || receipt?.liveSummary, previousSteps, row.progress, receipt?.latestProgress);
       }
-      view.live = row.status === 'inProgress' ? row : null;
+      view.live = !brief && running ? row : null;
       if (view.live) paintStream(view.node, row);
       if (container.children[index] !== view.node) container.insertBefore(view.node, container.children[index] || null);
     }
@@ -426,7 +444,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     let delivered = false;
     syncDraft(session);
     try {
-      const plan = await routeRequest('plan', { currentOnly: true, currentSessionId: id, text });
+      const plan = await routeRequest('plan', { currentOnly: true, currentSessionId: id, currentRevision: session.revision, text });
       if (plan.action !== 'continue' || plan.sessionId !== id || !plan.routeId) throw new Error();
       const result = await routeRequest('dispatch', { routeId: plan.routeId });
       if (result.session?.id !== id) throw new Error();
@@ -439,7 +457,10 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       state.notice = result.queued ? '已排队，等待处理。' : '';
       const receipt = { startedAt, messages: [{ role: 'user', text }] };
       recordReply(session, result.turnId, receipt);
-      if (detailId === id) scrollToLatest = true;
+      if (detailId === id) {
+        scrollToLatest = true;
+        previousTop = -1;
+      }
       if (sessions.some(s => s.id === id)) { queue.add(id); drain(); }
     } catch {
       state.notice = '未确认送达，请先查看终端。原文已保留。';
@@ -519,6 +540,11 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     live.hidden = !sessions.length;
     live.textContent = working ? working + ' 个任务处理中' : count + ' 个分类 · ' + sessions.length + ' 个任务';
     if (panel && detail.hidden) sideContent(rows);
+    if (!panel || detail.hidden || terminalMode) {
+      for (const [key, view] of detailViews) {
+        if (view.node.querySelector('.approval-slot')) { view.node.remove(); detailViews.delete(key); }
+      }
+    }
     taskProgress();
     renderDraft();
     if (previousTop !== null) {
