@@ -31,6 +31,20 @@ export function icon(type) {
   return svg;
 }
 
+export function taskDirectory(path) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'task-directory';
+  button.title = path;
+  button.dataset.path = path;
+  button.setAttribute('aria-label', '工作目录 ' + path);
+  button.setAttribute('popovertarget', 'session-path');
+  const name = document.createElement('span');
+  name.textContent = path.split('/').filter(Boolean).at(-1) || '/';
+  button.append(icon('folder'), name);
+  return button;
+}
+
 export function choiceControl(select, kind) {
   const group = select.parentElement;
   const trigger = document.createElement('button');

@@ -7,7 +7,7 @@ import { lifecycle, mountExtensions, suggestions } from './extensions.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
-import { bindPopover, choiceControl, codexWheel, icon, resizablePanels } from './controls.mjs';
+import { bindPopover, choiceControl, codexWheel, icon, resizablePanels, taskDirectory } from './controls.mjs';
 import { createInbox, categoryColor, readChatSnapshot, readReplyStream, recentChats } from './inbox.mjs';
 
 const byId = id => document.getElementById(id);
@@ -1113,8 +1113,13 @@ function renderSessionHeader() {
   byId('active-title').textContent = selected.title;
   renderSessionTool();
   renderModelTrigger();
-  byId('active-cwd').textContent = selected.cwd;
-  byId('active-cwd').title = selected.cwd;
+  const location = byId('active-cwd');
+  if (location.textContent !== (selected.cwd || '')) {
+    location.textContent = location.title = selected.cwd || '';
+    const heading = byId('active-title').parentElement;
+    heading.querySelector('.task-directory')?.remove();
+    if (selected.cwd) heading.append(taskDirectory(selected.cwd));
+  }
   if (selected.state === 'finished') byId('reconnect').hidden = true;
   chatTab.hidden = !selected.chat;
   renderTerminalInput();
