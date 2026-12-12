@@ -317,8 +317,43 @@ export function activate({ host, invoke, signal, register }) {
       document.activeElement?.closest('#hub-compose, .xterm') || byId('hub-draft').value;
   }
 
+  // The sender tag is presentation only. A link is offered exclusively to
+  // an existing child of the receiving session, never a command in the note.
+  function sourceOf(card) {
+    const { relayAddress, recipient, recipientRevision } = card.dataset;
+    if (!relayAddress || !recipient) return;
+    const session = sessions.find(s => s.id === recipient && !s.archived && (s.revision || '') === recipientRevision);
+    const task = session?.subtasks?.find(t => t.id === relayAddress && !t.archived);
+    if (task) return { session, task };
+  }
+  function link(card) {
+    const source = sourceOf(card);
+    const current = card.querySelector('.relay-open');
+    if (source && current?.dataset.key === key(source.task)) return;
+    current?.remove();
+    if (!source) return;
+    const jump = button('', 'relay-open', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const latest = sourceOf(card);
+      if (!latest || key(latest.task) !== jump.dataset.key || signal.aborted) return;
+      open(latest.session, latest.task);
+    });
+    jump.dataset.key = key(source.task);
+    jump.title = '查看子任务 · ' + source.task.title;
+    jump.setAttribute('aria-label', jump.title);
+    jump.append(icon('open'));
+    card.querySelector('.relay-source')?.append(jump);
+  }
+  let inventory;
   function update(next, focus, terminalMode) {
     sessions = next;
+    const ids = next.flatMap(s => s.subtasks?.map(t => [s.id, s.revision, key(t), t.archived]) || []);
+    const version = JSON.stringify(ids);
+    if (version !== inventory) {
+      inventory = version;
+      document.querySelectorAll('.relay-card[data-recipient]').forEach(link);
+    }
     const task = sessions.find(s => s.id === focus);
     if (owner) {
       const current = sessions.find(s => s.id === owner.id && s.revision === owner.revision);
@@ -381,8 +416,9 @@ export function activate({ host, invoke, signal, register }) {
     events?.close();
     host.close();
     hide();
+    document.querySelectorAll('.relay-open').forEach(node => node.remove());
     for (const node of [back, chat, terminal]) node.remove();
     pane.remove();
   }, { once: true });
-  register({ update, group, hide }, signal);
+  register({ update, group, hide, link }, signal);
 }

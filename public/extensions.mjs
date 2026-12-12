@@ -177,7 +177,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
         ...(entry.id === 'subtasks' && {
           host: subtaskHost,
           register: api => install('subtasks', {
-            update: guard(api.update), hide: guard(api.hide),
+            update: guard(api.update), hide: guard(api.hide), link: guard(api.link),
             group: guard(api.group, () => document.createDocumentFragment()),
           }, signal),
         }),

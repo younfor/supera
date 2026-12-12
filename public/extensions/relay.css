@@ -14,6 +14,13 @@
 .relay-card summary::-webkit-details-marker { display: none; }
 .relay-card summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .relay-card summary svg { margin-left: auto; color: var(--secondary); }
-.relay-card details[open] summary span { display: none; }
-.relay-card details[open] summary::before { content: '收起'; color: var(--muted); font-size: 12px; }
-.relay-card details[open] summary svg { transform: rotate(180deg); }
+.relay-card details[open] summary > span { display: none; }
+.relay-card:not([data-relay-status]) details[open] summary::before { content: '收起'; color: var(--muted); font-size: 12px; }
+.relay-card details[open] summary > svg { transform: rotate(180deg); }
+.relay-card[data-relay-status] .relay-source { min-width: 0; margin: 0; }
+.relay-card[data-relay-status] .relay-state { padding-left: 8px; border-left: 1px solid var(--line-strong); line-height: 1.2; }
+.relay-card[data-relay-status] .relay-state.attention { color: var(--hub-accent); }
+.relay-card[data-relay-status] .relay-content {
+  margin-top: 7px; border-top: 1px solid var(--line); padding-top: 7px; font: 12px/1.6 var(--mono);
+  max-height: 12em; overflow: auto; color: var(--secondary); unicode-bidi: plaintext;
+}
