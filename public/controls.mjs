@@ -23,6 +23,57 @@ const shapes = {
   file: 'M14 3H6q-1 0-1 1v16q0 1 1 1h12q1 0 1-1V8zM14 3v5h5M9 12h6M9 16h4',
   tool: 'm14 7 3 3 4-4a6 6 0 0 1-7 8l-7 7-4-4 7-7a6 6 0 0 1 8-7z',
 };
+// Replacing a pressed DOM node between down and up loses its native click.
+// Keep the list still through activation (including Space and delayed touch
+// clicks), then paint once from the latest data. Never synthesize a click.
+export function keepPressTarget(list, paint) {
+  const doc = list.ownerDocument;
+  const host = doc.defaultView;
+  let pressed, timer, pending = false, forced = false;
+
+  function flush() {
+    clearTimeout(timer);
+    pressed = undefined;
+    const refresh = pending, force = forced;
+    pending = forced = false;
+    if (refresh) paint(force);
+  }
+  function release(delay = 0) {
+    clearTimeout(timer);
+    timer = setTimeout(flush, delay);
+  }
+  function hold(key) {
+    pressed = key;
+    release(10000); // Missing up event, e.g. pointer released outside WebKit.
+  }
+  list.addEventListener('pointerdown', event => {
+    if (event.isPrimary && event.button === 0) hold(event.pointerId);
+  }, true);
+  list.addEventListener('keydown', event => {
+    if (event.key === ' ' && !event.repeat) hold('space');
+  }, true);
+  host.addEventListener('pointerup', event => {
+    if (pressed === event.pointerId) release(event.pointerType === 'touch' ? 450 : 0);
+  }, true);
+  host.addEventListener('keyup', event => {
+    if (pressed === 'space' && event.key === ' ') release();
+  }, true);
+  list.addEventListener('click', () => {
+    if (pressed !== undefined) release();
+  }, true);
+  host.addEventListener('pointercancel', event => {
+    if (pressed === event.pointerId) flush();
+  }, true);
+  host.addEventListener('blur', flush);
+  doc.addEventListener('visibilitychange', () => { if (doc.hidden) flush(); });
+
+  return (force = false) => {
+    if (pressed === undefined) return paint(force);
+    pending = true;
+    forced ||= force;
+  };
+}
+
 export function icon(type) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   const path = document.createElementNS(svg.namespaceURI, 'path');
