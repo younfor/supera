@@ -21,6 +21,7 @@ import { readPrivateCodexSocket } from './codex-rpc.mjs';
 import { categoryLabel } from './router.mjs';
 import { createRouteProfiles } from './route-profiles.mjs';
 import { createLocalModel } from './local-jev.mjs';
+import { createRecentIndex, retrieveRecent } from './recent-routes.mjs';
 import { localScorer } from './continuation.mjs';
 import { createRouteControl } from './route-control.mjs';
 import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from './native-model.mjs';
@@ -47,6 +48,7 @@ const assets = new Map([
   ['/extensions.mjs', ['public/extensions.mjs', 'text/javascript; charset=utf-8']],
   ['/herdr.png', ['public/herdr.png', 'image/png']],
   ['/extensions/folders.mjs', ['public/extensions/folders.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/route-flight.mjs', ['public/extensions/route-flight.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/desktop.mjs', ['public/extensions/desktop.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/suggestions.mjs', ['public/extensions/suggestions.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.mjs', ['public/extensions/changes.mjs', 'text/javascript; charset=utf-8']],
@@ -322,10 +324,11 @@ function sendJson(response, status, body) {
 
 // The native read and access checks still run every time. A tab that already
 // holds this exact result can skip transferring and parsing the history again.
-function sendHistory(request, response, snapshot) {
+function sendHistory(request, response, snapshot, observe) {
   const json = Buffer.from(JSON.stringify(snapshot));
   const tag = '"' + createHash('sha256').update(json).digest('base64url') + '"';
   response.setHeader('ETag', tag);
+  observe?.(snapshot, tag);
   if (request.headers['if-none-match'] === tag) {
     response.writeHead(304);
     response.end();
@@ -617,7 +620,9 @@ export async function createSuperA({
   if (!hc) throw new Error('找不到 herdr-core 的 hc。请安装 hc 或设置 SUPERA_HC。');
   const localCwd = await realpath(defaultCwd);
   const { env, notes } = await coreSetup(home);
+  const recentIndex = createRecentIndex();
   const extensions = await workspaceExtensions(home, {
+    retrieval: null,
     async 'category-review'(terminal, body, signal, read) {
       const { reviewCategory } = await import('./category-review.mjs');
       const options = {
@@ -969,6 +974,8 @@ export async function createSuperA({
   const localModel = createLocalModel(resolve(home));
   const score = localScorer(localModel.infer);
   const routing = createRouteControl({
+    localReady: () => localModel.status().state === 'ready',
+    sampleRetrieval: (text, sessions) => extensions.preferences().retrieval ? retrieveRecent(text, sessions) : undefined,
     router, alternatives, score, primaryProvider: routes.current().provider,
     harnesses,
     readProject: readProject && (cwd => readProject(cwd || localCwd)),
@@ -982,8 +989,13 @@ export async function createSuperA({
           terminal.labels?.['supera.lastDelivered']].filter(Boolean).join(' · ');
         return { ...session, summary };
       });
-      if (!includeRecaps || !router.canGenerateTitle) return { sessions };
-      return { sessions, loadRecaps(ids) {
+      let retrieve;
+      if (extensions.preferences().retrieval) {
+        const byId = new Map(terminals.map(t => [t.address, t]));
+        retrieve = (text, eligible) => retrieveRecent(text, eligible, s => recentIndex.lookup(byId.get(s.id)));
+      }
+      if (!includeRecaps || !router.canGenerateTitle) return { sessions, retrieve };
+      return { sessions, retrieve, loadRecaps(ids) {
         const candidates = terminals.filter(t => ids.has(t.address) && !archiving.has(t.address) && claudeRecapCandidate(t));
         if (candidates.length) return withCore(check => readClaudeRoutingRecaps(candidates, currentSessionId, check));
       } };
@@ -1146,6 +1158,7 @@ export async function createSuperA({
       const { enabled } = await readJson(request);
       if (preference[1] === 'relay-notes') await notes.configure(enabled);
       else await extensions.configure(preference[1], enabled);
+      if (!extensions.preferences().retrieval) recentIndex.clear();
       if (!extensions.preferences().subtasks) {
         subtaskEvents?.close();
         for (const ws of childSockets) ws.close(4001, 'Extension disabled');
@@ -1302,6 +1315,9 @@ export async function createSuperA({
       if (request.method === 'POST' && handoff.busy(chatRoute[1])) throw new RequestError(409, '会话正在接续。');
       if (archiveState(terminal) || archiving.has(chatRoute[1])) throw new RequestError(409, '请先恢复已归档的会话。');
       const view = searchParams.get('view');
+      function observe(snapshot, tag) {
+        if (extensions.preferences().retrieval) recentIndex.observe(terminal, snapshot, tag);
+      }
       const historyOptions = { inbox: view === 'inbox' || view === 'detail', detail: view === 'detail' };
       if (terminal.link && request.method === 'GET') {
         sendHistory(request, response, await handoff.history(terminal.link, await adapters.read(terminal), historyOptions.inbox));
@@ -1310,12 +1326,12 @@ export async function createSuperA({
       const hook = hookFile(env.XDG_RUNTIME_DIR, terminal.labels);
       if (hook) {
         if (request.method !== 'GET') throw new RequestError(405, 'Claude Code 仅通过原生终端接收输入。');
-        sendHistory(request, response, await readClaudeChat(terminal, hook, historyOptions));
+        sendHistory(request, response, await readClaudeChat(terminal, hook, historyOptions), observe);
         return;
       }
       const socket = sessionView(terminal).chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
       if (request.method === 'GET') {
-        sendHistory(request, response, await chat.read(socket, historyOptions));
+        sendHistory(request, response, await chat.read(socket, historyOptions), observe);
       } else if (searchParams.get('view') === 'live') {
         const { turnId } = await readJson(request, 1024);
         const controller = new AbortController();
@@ -1422,6 +1438,7 @@ export async function createSuperA({
     warmup: lists.warmup,
     async close() {
       desktopWindow?.close();
+      recentIndex.clear();
       lists.close();
       localModel.toggle(false);
       titles.close();

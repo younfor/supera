@@ -301,8 +301,20 @@
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a7 7 0 1 1 2 5M5 6v6h6"/></svg>
   </template>
   <dialog id="model-picker" class="model-picker" aria-labelledby="model-picker-title">
+    <div id="quick-catalog" hidden>
+      <div class="quick-toolbar">
+        <label class="model-picker-search">
+          <span class="sr-only">搜索当前会话可用的模型</span>
+          <input id="quick-search" type="search" role="combobox" aria-autocomplete="list" aria-controls="quick-options" aria-expanded="true" placeholder="搜索模型或 ID" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false">
+        </label>
+        <button id="quick-manage" type="button" class="button subtle" title="管理模型、收藏和默认值">管理模型</button>
+      </div>
+      <div id="quick-options" role="listbox" tabindex="-1" aria-label="切换当前会话模型"></div>
+      <p id="quick-empty" class="model-picker-empty" role="status" hidden></p>
+    </div>
     <div id="quick-models" hidden></div>
     <div class="model-picker-header">
+      <button id="model-picker-back" class="button subtle icon-button" type="button" title="返回快捷选择" aria-label="返回快捷选择" hidden><span class="quick-chevron" aria-hidden="true"></span></button>
       <div>
         <h2 id="model-picker-title">会话模型</h2>
         <p id="model-picker-current" class="model-picker-current"></p>
@@ -378,8 +390,10 @@
           <div class="settings-option"><span>自动路由</span><select id="settings-provider" aria-label="自动路由模型" aria-describedby="settings-routing-note"></select></div>
           <p id="settings-routing-note" class="archive-description"></p>
           <div class="route-probe">
-            <button type="button" id="route-probe" class="button subtle">测试路由</button>
-            <span id="route-probe-note" role="status">用示例消息测试，不会创建任务</span>
+            <button type="button" id="probe-auto" data-mode="auto" class="button subtle">试试自动匹配</button>
+            <button type="button" id="probe-jev" data-mode="jev" class="button subtle" hidden>测 EdgeJev</button>
+            <button type="button" id="route-probe" data-mode="model" class="button subtle">测试路由模型</button>
+            <span id="route-probe-note" role="status">用示例消息从咖啡接回西湖日落，不会创建任务。</span>
           </div>
         </div>
         <div class="setting-block">
@@ -393,7 +407,7 @@
           </details>
         </div>
         <div class="setting-block">
-          <label id="local-route-row" class="settings-option"><span>本机优先匹配追问</span><input id="local-route" type="checkbox" role="switch" aria-describedby="local-route-note" disabled></label>
+          <label id="local-route-row" class="settings-option"><span>本机语义匹配 · EdgeJev</span><input id="local-route" type="checkbox" role="switch" aria-describedby="local-route-note" disabled></label>
           <p id="local-route-note" class="archive-description" role="status">正在读取本机状态…</p>
           <div id="local-transfer" hidden>
             <progress id="local-progress" max="100" aria-label="本机模型下载进度"></progress>
