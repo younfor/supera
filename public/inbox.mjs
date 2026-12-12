@@ -723,6 +723,11 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       tab.tabIndex = tab === active ? 0 : -1;
       byId(tab.getAttribute('aria-controls')).hidden = tab !== active;
     }
+    if (active === tabs[0]) {
+      const age = Date.now() - detectedAt;
+      if (age < 0 || age >= 60_000) void detectProfiles();
+      if (activity.hidden || lastState === 'error') void updateLocal();
+    } else if (activity.hidden) clearTimeout(poll);
   }
   for (const tab of tabs) {
     tab.addEventListener('click', () => selectTab(tab));
@@ -782,7 +787,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     activity.hidden = !working && !failed;
     activity.textContent = downloading ? percent + '%' : failed ? '需重试' : '准备中';
     activity.title = notes[state];
-    if (working || (dialog.open && ['idle', 'ready', 'unavailable'].includes(state))) {
+    if (working || (dialog.open && !byId('routing-settings').hidden && ['idle', 'ready', 'unavailable'].includes(state))) {
       poll = setTimeout(updateLocal, working ? 650 : 5000);
     }
   }
@@ -807,8 +812,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     }
   }
   byId('open-settings').addEventListener('click', () => {
-    if (!activity.hidden) selectTab(tabs[0]);
-    updateLocal();
+    if (!activity.hidden || !byId('routing-settings').hidden) selectTab(tabs[0]);
   });
   dialog.addEventListener('close', () => { if (activity.hidden) clearTimeout(poll); });
   local.addEventListener('change', () => updateLocal(local.checked));
@@ -913,25 +917,41 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   });
   const detect = byId('route-detect');
   const found = byId('route-found');
+  let detectedAt = 0;
+  function showDetected() {
+    const count = [...settings.options].filter(o => !o.disabled).length;
+    const logins = router.needsLogin?.length ? ' · 请登录 ' + router.needsLogin.join('、') : '';
+    found.textContent = (count ? '本机找到 ' + count + ' 个选项，选中后可测试' : '未检测到模型') + logins;
+  }
   async function detectProfiles() {
     if (detect.disabled) return;
     detect.disabled = true;
     found.textContent = '正在检测本机服务…';
     try {
-      configure(await request('/api/route/detect', { method: 'POST' }, 5500));
-      const count = [...settings.options].filter(o => !o.disabled).length;
-      const logins = router.needsLogin?.length ? ' · 请登录 ' + router.needsLogin.join('、') : '';
-      found.textContent = (count ? '本机找到 ' + count + ' 个选项，选中后可测试' : '未检测到模型') + logins;
+      const result = await request('/api/route/detect', { method: 'POST' }, 5500);
+      configure({ detectedAt: Date.now(), ...result });
+      showDetected();
     } catch {
       found.textContent = '检测失败，已保留原有选项。';
     } finally { detect.disabled = false; }
   }
   detect.addEventListener('click', detectProfiles);
-  byId('open-settings').addEventListener('click', detectProfiles);
 
-  function configure(config) {
-    if (!config) return;
-    if (JSON.stringify(config) === JSON.stringify(router)) return;
+  function configure(snapshot, reconnect = false) {
+    if (!snapshot) return;
+    // Session polling can finish out of order with a manual scan. An older
+    // inventory must not undo a fresh login or change the user's selection.
+    const { detectedAt: checked, ...config } = snapshot;
+    if (checked && checked <= detectedAt && Date.now() >= detectedAt) {
+      if (reconnect) showRouter();
+      return;
+    }
+    if (checked) detectedAt = checked;
+    if (JSON.stringify(config) === JSON.stringify(router)) {
+      if (checked) showDetected();
+      if (reconnect) showRouter();
+      return;
+    }
     router = config;
     const profiles = [...(router.configured ? [router] : []), ...(router.alternatives || [])];
     const selected = choice ? profiles.find(option => option.provider === choice) : router.configured && router;
@@ -977,11 +997,16 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       input.disabled = options.length < 2;
     }
     showRouter();
+    showDetected();
   }
   return {
     update, configure,
     routeProfile, categoryProfile,
-    resumeTransfer() { updateLocal(); },
+    syncTransfer(transferring) {
+      // Downloads can start in another tab. Once noticed, the existing
+      // progress reader follows them independently of the settings dialog.
+      if ((transferring && activity.hidden) || (!transferring && lastState === 'error')) void updateLocal();
+    },
     report(plan) {
       if (!Number.isFinite(plan.durationMs)) return;
       const fast = { title: '本机匹配', context: '本机续聊', jev: 'EdgeJev' }[plan.source];
