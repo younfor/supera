@@ -1,66 +1,70 @@
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/banner-dark.svg">
-    <img src="docs/brand/banner-light.svg" alt="SuperA" width="860">
+    <img src="docs/brand/banner-light.svg" alt="SuperA" width="452">
   </picture>
-  <h2>一个输入框，随时接回任何一件事。</h2>
-  <p>SuperA 在 Mac 上把消息送回对应的编程助手。话题随你切换，每个任务保留自己的终端和上下文。</p>
+  <p><strong>一个输入框，自动接回每个任务的原生会话。</strong><br>
+  在 Codex 和 Claude Code 之间随时换话题，SuperA 帮你找到该接着聊的那一页。</p>
   <p>
-    <a href="https://github.com/younfor/supera/releases"><b>下载预览版</b></a>
-    &nbsp; · &nbsp; <a href="docs/guide.zh-CN.md">使用指南</a>
-    &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/actions/workflows/ci.yml">构建记录</a>
-    &nbsp; · &nbsp; <a href="README.md">English</a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-arm64.dmg"><img alt="Mac · Apple Silicon" src="docs/brand/mac.svg" width="156"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-x86_64.dmg"><img alt="Mac · Intel" src="docs/brand/intel.svg" width="106"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-windows-amd64.zip"><img alt="Windows · WSL2" src="docs/brand/win.svg" width="146"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-linux-amd64.tar.gz"><img alt="Linux" src="docs/brand/linux.svg" width="80"></a>
+    <a href="#npm"><img alt="Web · npm" src="docs/brand/web.svg" width="105"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-debug.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-iOS-simulator.zip"><img alt="iOS Simulator" src="docs/brand/ios.svg" width="101"></a>
   </p>
-  <img src="docs/supera-follow.gif" width="860" alt="先查结账性能，再改深色模式，最后一句缓存运费又回到结账任务">
-  <br>
-  <sub>演示用例 · Codex 查结账延迟 → Claude Code 改深色模式 →「把运费缓存一下」回到 Codex</sub>
+  <sub><a href="README.md">English</a> · 简体中文 &nbsp; · &nbsp; <a href="#install">安装说明与 ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.56">预览版 56 · 全部下载</a> &nbsp; · &nbsp; <a href="#features">功能</a></sub>
 </div>
 
-## 用 npm 安装
+<a id="npm"></a>
 
-在 macOS 或 Linux 上准备好 Node.js 22+、[hc](https://herdr.dev/core/) 和编程助手 CLI，进入项目文件夹后运行
+**Mac** 下载上方 DMG，拖入「应用程序」。**网页版** 在项目目录运行下方命令，需要 Node.js 22+ 和 [hc](https://herdr.dev/core/)。
 
 ```sh
 npm install -g github:younfor/supera
 supera
 ```
 
-打开 <http://127.0.0.1:4317>。在「设置 → 外观与偏好 → 界面语言」可选中文或 English。[固定版本与升级](docs/guide.zh-CN.md#启动)
+<div align="center">
+  <a href="https://raw.githubusercontent.com/younfor/supera/main/docs/tour/supera.mp4"><img src="docs/tour/preview.webp" width="100%" alt="从结账慢聊到深色模式，再一句话回到运费缓存，切到原生终端运行测试"></a>
+  <br>
+  <sub><a href="https://raw.githubusercontent.com/younfor/supera/main/docs/tour/supera.mp4"><b>▶ 34 秒看懂 SuperA · 1080p MP4</b></a> &nbsp; · &nbsp; 双语动画演示 &nbsp; · &nbsp; <a href="docs/tour/">视频源码</a></sub>
+</div>
 
-## 在 Mac 上开始
+<a id="features"></a>
 
-在[发布页](https://github.com/younfor/supera/releases)选择 `SuperA-arm64.dmg`（Apple 芯片）或 `SuperA-x86_64.dmg`（Intel）。需要 macOS 14+ 和已登录的编程助手 CLI。应用内含 Node.js 和 [herdr-core](https://herdr.dev/core/)。
+## 话题随时换，任务接着做
 
-预览版仅有本地签名，未经 Apple 公证。请先核对同一发布页的 `SHA256SUMS`。若系统无法验证开发者，确认来源可信后可按 [Apple 指引](https://support.apple.com/zh-cn/102445) 打开，或[从源码构建](docs/mac.md)。
+先让 Codex 查结账为什么慢，再让 Claude Code 修深色模式。接着说一句 **「把运费缓存一下」**，SuperA 就能接回结账任务。刚才的终端、文件和讨论都还在。
 
-```sh
-git clone https://github.com/younfor/supera.git
-cd supera
-npm run build:mac
-open dist/SuperA.app
-```
+<img src="docs/brand/views.svg" alt="跟随模式打开正在执行的对话，汇总模式在右栏显示独立会话" width="100%">
 
-打开「设置 → 智能路由」，选择检测到的模型，试一次跨话题追问。想单独开个任务就按 **⌘N**，直接输入，第一条消息发出前都能换工作目录。
-
-## 你负责提问，SuperA 负责找回现场
-
-| 你在做什么 | SuperA 怎么配合 |
+| 跟随模式 | 汇总模式 |
 | --- | --- |
-| 来回切换话题 | **跟随**打开实际执行的会话。输入框留在原位，任务之间各自保留历史。 |
-| 同时跟进好几件事 | **汇总**只看问题、进展和结论。右栏自动打开任务，能看过程、切终端、继续追问。 |
-| 接手原生工具 | **对话和终端**连接同一任务。Codex 使用 App Server，Claude Code 通过钩子读取可核验的记录。Pi、TRAE、Gemini 和 Shell 可在终端使用。 |
-| 换助手继续做 | **会话转接**先预览要带走的内容，发送时交给 Codex 或 Claude Code。原线程仍可回去。 |
-| 整理已有工作 | **自动分类**可单独选模型。点侧栏「自动分类 → 重新分类」先预览再应用，也可以手动给分组改名。 |
+| 主界面直接打开正在执行的会话，输入框位置不变。适合在多个话题间来回切换。 | 主栏集中看问题、状态和结论。右栏自动展开子会话，可以继续追问、看过程或切到终端。 |
 
-**为什么有些追问几乎不用等？** 本机会用标题、短摘要和近期对话找候选。匹配明确时直接接回，遇到歧义再交给路由模型。可选的 EdgeJev 只在手动开启后下载。远程路由会收到本次消息文字和有限的候选信息。[数据范围与模型设置](docs/guide.zh-CN.md#选择路由模型)
+- **自动路由**结合标题、摘要和近期问答寻找会话。匹配明确时在本机完成。需要模型判断时，路由模型可收到消息正文和部分候选信息。[路由与隐私](docs/guide.zh-CN.md#选择路由模型)
+- **自动分类**单独选模型。可以手动改分类名，也能先预览重新分类的建议，再勾选应用。
+- **原生终端**和对话共用同一会话。Codex 读取 App Server 事件，Claude Code 通过钩子识别本地记录。Pi、TRAE、Gemini 和 Shell 可在终端使用。
+- **跨工具接续**在切换助手前预览要带走的上下文，原会话仍可继续使用。
+- **按需扩展**在设置里开关本机检索、命令确认卡片和子任务等功能。EdgeJev 仅在手动开启后下载。[扩展说明](docs/extensions.md)
 
-## 其他入口
+<a id="install"></a>
 
-| 平台 | 用法 |
+## 下载与安装
+
+| 平台 | 安装方式 |
 | --- | --- |
-| [Windows 和 Linux](desktop/README.md) | 桌面启动器支持 amd64 和 arm64。Windows 需要在 WSL2 内安装 Node.js、`hc` 和助手。 |
-| [手机浏览器](devices/README.md) · [Android](android/README.md) · [iOS](ios/README.md) | 在 Mac 按 **⇧⌘M** 临时开启局域网扫码。点「下载安卓端」扫码安装，连接时自动检查更新，也可开启 GitHub 检查。iOS 提供模拟器构建。 |
+| **macOS 14+** | [Apple 芯片](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-arm64.dmg) · [Intel](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-x86_64.dmg)。内含 Node.js 和 hc，先登录编程助手 CLI。[Mac 指南](docs/mac.md) |
+| **网页版** | 在 macOS 或 Linux 上[用 npm 安装](#npm)，打开 <http://127.0.0.1:4317>。[固定版本和升级](docs/guide.zh-CN.md#启动) |
+| **Windows** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-windows-amd64.zip) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-windows-arm64.zip)。在 WSL2 内安装 Node.js 22+、hc 和助手，解压后打开 `SuperA.exe`。 |
+| **Linux** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-linux-amd64.tar.gz) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-linux-arm64.tar.gz)。准备 Node.js 22+、hc 和助手，解压后运行 `./SuperA.sh`。[启动器指南](desktop/README.md#中文版) |
+| **Android 8+** | [下载 APK](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-debug.apk) · [配对与更新](android/README.md)。扫码后在浏览器里连接 Mac，可选从 GitHub 检查更新。 |
+| **iPhone 和 iPad** | [用 Safari 扫码连接](devices/README.md)。[iOS 安装包](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-iOS-simulator.zip)仅适用于 [Xcode 模拟器](ios/README.md)。 |
 
-手机配对后可操作终端。连接使用明文 HTTP，仅适合可信局域网。[关闭共享](docs/mac.md#phone-access)
+**第一次打开**，在「设置 → 智能路由」选路由模型。「外观与偏好 → 界面语言」可切换中文和 English。按 **⌘N** 打开新对话，发送前可选项目目录。
 
-[扩展接口](docs/extensions.md) · [性能测试](bench/README.md) · [更新记录](CHANGELOG.md) · [参与开发](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [MIT](LICENSE)
+**预览版**请核对 [SHA256SUMS](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SHA256SUMS)。Mac 版为本地签名，未经 Apple 公证。系统提示无法验证时可查看 [Apple 指引](https://support.apple.com/zh-cn/102445)或[从源码构建](docs/mac.md)。在 Mac 按 **⇧⌘M** 可开启手机配对。配对后可以操作终端，连接为明文 HTTP，请只在可信局域网使用。
+
+[使用指南](docs/guide.zh-CN.md) · [性能测试](bench/README.md) · [更新记录](CHANGELOG.md) · [参与开发](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [MIT](LICENSE)
