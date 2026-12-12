@@ -2,12 +2,42 @@ import AppKit
 import WebKit
 import UniformTypeIdentifiers
 
-final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
+// AppKit owns the actual drag. WebKit only identifies non-interactive parts
+// of the top row so a click on a tab, disclosure button or text field is safe.
+final class WorkspaceWindow: NSWindow {
+    private var down: NSEvent?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown {
+            down = event.locationInWindow.y >= frame.height - 90 ? event : nil
+        } else if event.type == .leftMouseUp {
+            down = nil
+        }
+        super.sendEvent(event)
+    }
+
+    func dragTitle() {
+        guard let event = down, ProcessInfo.processInfo.systemUptime - event.timestamp < 0.5 else { return }
+        down = nil
+        if event.clickCount == 2 {
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "Minimize": miniaturize(nil)
+            case "None": break
+            default: performZoom(nil)
+            }
+        } else {
+            performDrag(with: event)
+        }
+    }
+}
+
+final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     lazy var web = WKWebView(frame: .zero)
-    lazy var window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+    lazy var window = WorkspaceWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
-    lazy var phone = NSButton()
+    private lazy var phone = NSMenuItem()
+    private var phoneState = "off"
     lazy var pairing = Pairing { [weak self] in self?.send($0) }
     private let process = Process()
     private let commands = Pipe()
@@ -25,6 +55,15 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         // Launch the WebContent process while the local service is starting.
         web.loadHTMLString("<body style='background:#18181b'></body>", baseURL: nil)
         window.title = "SuperA"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.toolbarStyle = .unified
+        let toolbar = NSToolbar(identifier: "SuperA")
+        toolbar.showsBaselineSeparator = false
+        toolbar.allowsUserCustomization = false
+        window.toolbar = toolbar
+        window.standardWindowButton(.toolbarButton)?.isHidden = true
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 640, height: 460)
@@ -36,17 +75,13 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         web.navigationDelegate = self
         web.uiDelegate = self
         web.isHidden = true
-        phone.frame = NSRect(x: 0, y: 0, width: 46, height: 24)
-        phone.isBordered = false
-        phone.imagePosition = .imageOnly
-        phone.target = self
-        phone.action = #selector(showPhone)
-        phone.isEnabled = false
-        updatePhone("off")
-        let accessory = NSTitlebarAccessoryViewController()
-        accessory.layoutAttribute = .right
-        accessory.view = phone
-        window.addTitlebarAccessoryViewController(accessory)
+        if let file = Bundle.main.url(forResource: "window", withExtension: "js"),
+           let source = try? String(contentsOf: file, encoding: .utf8) {
+            let controller = web.configuration.userContentController
+            controller.add(self, contentWorld: .defaultClient, name: "dragWindow")
+            controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentEnd,
+                                                  forMainFrameOnly: true, in: .defaultClient))
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         launched = true
@@ -66,6 +101,27 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         send(["action": "stop"])
     }
 
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "dragWindow", message.webView === web, message.frameInfo.isMainFrame,
+              let local = origin, message.frameInfo.securityOrigin.host == local.host,
+              message.frameInfo.securityOrigin.port == local.port else { return }
+        window.dragTitle()
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) { alignHeader() }
+    func windowDidExitFullScreen(_ notification: Notification) { alignHeader() }
+
+    private func alignHeader() {
+        let full = window.styleMask.contains(.fullScreen)
+        let edge = window.standardWindowButton(.zoomButton).map { $0.convert($0.bounds, to: nil).maxX } ?? 72
+        let inset = full ? 16.0 : max(82, edge + 15) / web.pageZoom
+        let height = full ? 50.0 : max(46, (window.frame.height - window.contentLayoutRect.maxY + 2) / web.pageZoom)
+        web.evaluateJavaScript("""
+            document.documentElement.style.setProperty('--mac-inset', '\(inset)px')
+            document.documentElement.style.setProperty('--mac-head', '\(height)px')
+        """)
+    }
+
     func windowWillClose(_ notification: Notification) {
         pairing.panel.close()
         send(["action": "stop"])
@@ -73,6 +129,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
 
     func applicationWillTerminate(_ notification: Notification) {
         quitting = true
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "dragWindow", contentWorld: .defaultClient)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         if process.isRunning {
             send(["action": "quit"])
@@ -163,14 +220,21 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         alert.beginSheetModal(for: window) { _ in NSApp.terminate(nil) }
     }
 
-    private func updatePhone(_ state: String) {
-        let sharing = state == "paired" || state == "qr"
-        let label = state == "paired" ? "手机已连接" : sharing ? "等待扫码" : "连接手机"
-        phone.image = NSImage(systemSymbolName: sharing ? "iphone.radiowaves.left.and.right" : "iphone",
-                              accessibilityDescription: label)
-        phone.contentTintColor = sharing ? .systemOrange : .secondaryLabelColor
-        phone.toolTip = label + "  ⇧⌘M"
-        phone.setAccessibilityLabel(label)
+    private func updatePhone(_ state: String, force: Bool = false) {
+        let next = state == "paired" || state == "qr" ? state : "off"
+        guard force || next != phoneState else { return }
+        phoneState = next
+        let label = next == "paired" ? "手机已连接" : next == "qr" ? "等待扫码" : "连接手机"
+        phone.title = label + "…"
+        web.evaluateJavaScript("""
+           (() => {
+             const link = document.getElementById('mac-phone')
+             if (!link) return
+             link.dataset.state = '\(next)'
+             link.title = '\(label)  ⇧⌘M'
+             link.setAttribute('aria-label', '\(label)')
+           })()
+        """)
     }
 
     @objc func showPhone() {
@@ -189,6 +253,11 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
            url.host == local.host && url.port == local.port && (url.path.isEmpty || url.path == "/") {
             return decisionHandler(.allow)
         }
+        if action.navigationType == .linkActivated && url.absoluteString == "supera://phone" &&
+           action.sourceFrame.isMainFrame && action.sourceFrame.securityOrigin.host == local.host &&
+           action.sourceFrame.securityOrigin.port == local.port {
+            showPhone()
+        }
         if action.navigationType == .linkActivated && ["https", "http"].contains(url.scheme) {
             NSWorkspace.shared.open(url)
         }
@@ -198,6 +267,8 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let origin, webView.url?.host == origin.host, webView.url?.port == origin.port else { return }
         webView.isHidden = false
+        alignHeader()
+        updatePhone(phoneState, force: true)
         window.makeFirstResponder(webView)
     }
 
@@ -226,6 +297,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
 
     @objc func zoom(_ item: NSMenuItem) {
         web.pageZoom = item.tag == 0 ? 1 : min(1.6, max(0.8, web.pageZoom + CGFloat(item.tag) / 10))
+        alignHeader()
     }
 
     private func setupMenu() {
@@ -248,11 +320,15 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         app.addItem(.separator())
         app.addItem(withTitle: "隐藏 SuperA", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "退出 SuperA", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        let file = menu("会话")
+        let file = menu("工作区")
         control(file, "新建会话", "n", "new-session")
-        let device = file.addItem(withTitle: "连接手机…", action: #selector(showPhone), keyEquivalent: "m")
-        device.keyEquivalentModifierMask = [.command, .shift]
-        device.target = self
+        phone.title = "连接手机…"
+        phone.action = #selector(showPhone)
+        phone.keyEquivalent = "m"
+        phone.keyEquivalentModifierMask = [.command, .shift]
+        phone.target = self
+        phone.isEnabled = false
+        file.addItem(phone)
         file.addItem(.separator())
         file.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = menu("编辑")
