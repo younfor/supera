@@ -76,7 +76,7 @@ export function createHandoffUI({ request, selected, busy, change, feedback, sta
     toggle.disabled = false;
     toggle.checked = enabled;
     note.textContent = !enabled ? '已接续的会话仍可查看，当前工具保持不变。'
-      : available ? '在会话菜单中切换 Codex 和 Claude Code。发送时才会把预览中的文字交给另一个工具。'
+      : available ? '预览要交给 Codex 或 Claude Code 的上下文。'
         : '需要本机同时支持 Codex 对话和 Claude Code 会话记录。';
     if (!target() && pending && !pending.sending) dismiss();
     render();
