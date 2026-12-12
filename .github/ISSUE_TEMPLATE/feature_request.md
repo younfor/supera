@@ -1,19 +1,20 @@
 ---
-name: Feature request
-about: Suggest a capability SuperA does not have
+name: Feature request · 功能建议
+about: Describe a workflow you want to improve
 title: ''
 labels: enhancement
-assignees: ''
 ---
 
-**The problem**
+<!-- English or 中文. Use examples with fictional data. -->
 
-What are you trying to do that SuperA makes hard or impossible today?
+## Goal · 想解决的问题
 
-**Proposed solution**
+What are you trying to do, and where does the current workflow get in the way?
 
-**Alternatives considered**
+## Proposed behavior · 期望体验
 
-**Scope check**
+Describe one example from start to finish. What would show the change works?
 
-Does this belong in SuperA, or in the harness itself? SuperA deliberately stays a thin layer over native harness interfaces — no hooks, no prompt edits.
+## Scope · 适用范围
+
+Which clients, tools or views would this affect? Would an optional extension fit?

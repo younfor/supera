@@ -535,6 +535,28 @@ test('a compatible model such as Luna uses only the server configuration', async
   assert.equal(result.category, '旅行');
 });
 
+test('inbox sends only applicable project and classification instructions', async () => {
+  let sent;
+  const router = createRouter({ environment: localEnvironment, fetchImpl: async (_, options) => {
+    const { messages } = JSON.parse(options.body);
+    sent = { prompt: messages[0].content, data: JSON.parse(messages[1].content) };
+    return completion({ action: 'create', title: '更新终端' });
+  } });
+  const inbox = { ...context, inbox: true };
+  const project = { name: 'Project' };
+  await router.decide(inbox);
+  assert.doesNotMatch(sent.prompt, /使用同项目的已有文件夹|分类不明确时省略/);
+  assert.match(sent.prompt, /新任务一定填写 category/);
+  await router.decide({ ...inbox, project });
+  assert.match(sent.prompt, /使用同项目的已有文件夹/);
+  assert.deepEqual(sent.data.project, project);
+  await router.decide({ ...inbox, project, separateCategory: true });
+  assert.equal(sent.data.project, undefined);
+  assert.match(sent.prompt, /请省略 category/);
+  assert.doesNotMatch(sent.prompt, /"category"|新任务一定填写 category|使用同项目的已有文件夹/);
+  assert.match(sent.prompt, /跨任务续接必须有具体证据/);
+});
+
 test('message-only categorization keeps background project data local and validates the result', async () => {
   let seen;
   let result = { category: '开发' };

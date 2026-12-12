@@ -37,8 +37,10 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
     private lazy var phone = NSMenuItem()
+    @MainActor private lazy var updater = SuperAUpdater()
     private var phoneState = "off"
     lazy var pairing = Pairing { [weak self] in self?.send($0) }
+    private let sharedWorkspace = Array(CommandLine.arguments.dropFirst()) == ["--shared-workspace"]
     private let process = Process()
     private let commands = Pipe()
     private let output = Pipe()
@@ -50,6 +52,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenu()
+        updater.start()
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(stopSharingBeforeSleep), name: NSWorkspace.willSleepNotification, object: nil)
         // Launch the WebContent process while the local service is starting.
@@ -144,6 +147,10 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     }
 
     func launchServer() {
+        if sharedWorkspace {
+            listen(FileHandle.standardInput)
+            return
+        }
         guard let resources = Bundle.main.resourceURL else { return offline() }
         let helpers = resources.deletingLastPathComponent().appendingPathComponent("Helpers")
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -169,11 +176,20 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             DispatchQueue.main.async { self?.offline() }
         }
         do { try process.run() } catch { return offline() }
+        listen(reader)
+    }
+
+    private func listen(_ reader: FileHandle) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var buffer = Data()
             while true {
                 let data = reader.availableData
-                if data.isEmpty { break }
+                if data.isEmpty {
+                    DispatchQueue.main.async {
+                        if self?.sharedWorkspace == true { NSApp.terminate(nil) }
+                    }
+                    break
+                }
                 buffer.append(data)
                 while let end = buffer.firstIndex(of: 10) {
                     let line = buffer.prefix(upTo: end)
@@ -194,8 +210,11 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             guard origin == nil, let value = event["url"] as? String, let url = URL(string: value),
                   url.scheme == "http", url.host == "127.0.0.1", url.port != nil else { return offline() }
             origin = url
-            phone.isEnabled = true
+            phone.isEnabled = !sharedWorkspace
             web.load(URLRequest(url: url))
+        } else if type == "focus" && sharedWorkspace {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
         } else if type == "fatal" {
             offline()
         } else {
@@ -237,6 +256,10 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         """)
     }
 
+    @objc private func openBrowser() {
+        if let origin { NSWorkspace.shared.open(origin) }
+    }
+
     @objc func showPhone() {
         guard phone.isEnabled else { return }
         window.makeKeyAndOrderFront(nil)
@@ -268,7 +291,9 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         guard let origin, webView.url?.host == origin.host, webView.url?.port == origin.port else { return }
         webView.isHidden = false
         alignHeader()
-        updatePhone(phoneState, force: true)
+        if sharedWorkspace {
+            webView.evaluateJavaScript("document.getElementById('mac-phone')?.remove()")
+        } else { updatePhone(phoneState, force: true) }
         window.makeFirstResponder(webView)
     }
 
@@ -300,7 +325,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         alignHeader()
     }
 
-    private func setupMenu() {
+    @MainActor private func setupMenu() {
         let bar = NSMenu()
         NSApp.mainMenu = bar
         func menu(_ name: String) -> NSMenu {
@@ -316,6 +341,11 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         }
         let app = menu("SuperA")
         app.addItem(withTitle: "关于 SuperA", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(withTitle: "检查更新…", action: #selector(SuperAUpdater.checkForUpdates(_:)), keyEquivalent: "").target = updater
+        let automatic = app.addItem(withTitle: "自动检查更新", action: #selector(SuperAUpdater.toggleAutomaticChecks(_:)), keyEquivalent: "")
+        automatic.target = updater
+        automatic.state = updater.automaticChecks ? .on : .off
+        app.addItem(.separator())
         control(app, "设置…", ",", "open-settings")
         app.addItem(.separator())
         app.addItem(withTitle: "隐藏 SuperA", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -328,7 +358,8 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         phone.keyEquivalentModifierMask = [.command, .shift]
         phone.target = self
         phone.isEnabled = false
-        file.addItem(phone)
+        if !sharedWorkspace { file.addItem(phone) }
+        file.addItem(withTitle: "在浏览器打开当前工作区", action: #selector(openBrowser), keyEquivalent: "").target = self
         file.addItem(.separator())
         file.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = menu("编辑")

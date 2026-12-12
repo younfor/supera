@@ -122,6 +122,8 @@ test('HTTP forwards only same-origin paired requests and preserves streaming, CS
     assert.equal((await call('/api/sessions', headers)).status, 403);
   }
   assert.equal((await call('/api/config', { Cookie: cookie }, 'PATCH')).status, 403);
+  assert.equal((await call('/api/desktop/open', { Cookie: cookie, Origin: site }, 'POST')).status, 403);
+  assert.equal((await call('/_desktop/proof', { Cookie: cookie })).status, 403);
   assert.equal(requests.length, 0);
   const result = await call('/api/config?x=1', {
     Origin: site, Cookie: cookie, Authorization: 'unused', 'Content-Type': 'application/json', 'If-None-Match': '"v0"',

@@ -1,0 +1,2 @@
+SuperA for Android includes ZXing Core 3.5.3, distributed under the Apache License 2.0.
+Copyright The ZXing authors. See LICENSE-ZXing.txt and https://github.com/zxing/zxing.

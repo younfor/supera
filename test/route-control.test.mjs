@@ -455,6 +455,16 @@ test('an explicit continuation skips all terminal recap reads and project lookup
   assert.equal(state.seen, undefined);
 });
 
+test('a separate category provider skips project reads but keeps routing recaps', async () => {
+  const state = fixture({ mode: 'model', action: 'continue', sessionId: claude.id },
+    'sent', () => assert.fail('unneeded project read'), { t2: '示例摘要' },
+    { alternatives: new Map([['other', {}]]) });
+  await state.api.plan({ inbox: true, text: '去哪吃晚饭', categoryProvider: 'other' });
+  assert.equal(state.seen.separateCategory, true);
+  assert.equal(state.seen.project, undefined);
+  assert.equal(state.seen.sessions.find(item => item.id === claude.id).recap, '示例摘要');
+});
+
 test('the model receives recaps for eligible workspaces only', async () => {
   const state = fixture({ action: 'create', harness: 'pi' }, 'sent', undefined, { t2: 'unrelated information' });
   state.entries[1] = { ...claude, cwd: '/somewhere-else' };
