@@ -57,6 +57,7 @@ const assets = new Map([
   ['/supera-mark.png', ['public/supera-mark.png', 'image/png']],
   ['/markdown.mjs', ['public/markdown.mjs', 'text/javascript; charset=utf-8']],
   ['/vendor/marked.mjs', ['node_modules/marked/lib/marked.esm.js', 'text/javascript; charset=utf-8']],
+  ['/activity-view.mjs', ['public/activity-view.mjs', 'text/javascript; charset=utf-8']],
   ['/controls.mjs', ['public/controls.mjs', 'text/javascript; charset=utf-8']],
   ['/inbox.mjs', ['public/inbox.mjs', 'text/javascript; charset=utf-8']],
   ['/inbox.css', ['public/inbox.css', 'text/css; charset=utf-8']],

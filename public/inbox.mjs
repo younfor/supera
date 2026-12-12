@@ -1,6 +1,7 @@
 import { handoffDivider } from './handoff-ui.mjs';
 import { atChatEnd, compactWorkspaceQuery } from './workspace.mjs';
 import { choiceControl } from './controls.mjs';
+import { processLabel, stepCountLabel } from './activity-view.mjs';
 
 // Use native turn IDs, never a text comparison, to reconcile pending sends
 // against the history reported asynchronously by several Codex processes.
@@ -52,7 +53,7 @@ function action(label, className, onClick) {
   return button;
 }
 
-export function createInbox({ request, element, chatMessageBody, messageActions, durationLabel, stepList, stepCountLabel, markdown, open, home, renderDraft, renderRouter, renderSelection, thinkingSummary, showDetailTerminal, routeRequest }) {
+export function createInbox({ request, element, chatMessageBody, messageActions, durationLabel, activityView, markdown, open, home, renderDraft, renderRouter, renderSelection, showDetailTerminal, routeRequest }) {
   const root = document.querySelector('.workspace');
   const scroll = byId('hub-scroll');
   const log = byId('hub-log');
@@ -246,11 +247,12 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       node.append(meta);
     }
     const running = status === 'inProgress' && !row.approval;
-    if (!running && row.summary) node.append(thinkingSummary(row.summary));
+    const prior = previous?.querySelector('.live-process[open]');
+    if (!running && row.summary) node.append(activityView.summary(row.summary, Boolean(prior) || previous?.querySelector('.thinking-summary')?.open));
     if (!running && row.steps?.length) {
-      const steps = element('details', 'turn-details');
-      steps.append(element('summary', '', '执行过程' + stepCountLabel(row.steps)), stepList(row.steps, previous));
-      node.append(steps);
+      const history = prior || previous?.querySelector('.turn-details');
+      node.append(activityView.history(row.steps, '执行过程' + stepCountLabel(row.steps),
+        history?.open, history?.querySelector('.steps')));
     }
     const answers = messages.filter(item => item.role === 'assistant');
     for (const message of answers) {
@@ -263,11 +265,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       node.append(action('等待确认 · 查看终端', 'hub-approval', () => viewTerminal(session.id)));
     } else if (running && !row.note) {
       const live = element('details', 'live-process hub-progress');
-      const content = element('div', 'live-content');
-      if (row.summary) content.append(chatMessageBody(row.summary, false));
-      if (row.steps?.length) content.append(stepList(row.steps, previous));
-      if (!content.childElementCount) content.append(element('span', 'awaiting-steps', '任务已开始，等待下一条进展。'));
-      live.append(element('summary', '', '正在处理' + stepCountLabel(row.steps)), content);
+      live.append(element('summary'), element('div', 'live-content'));
+      live.open = Boolean(prior);
       node.append(live);
     } else if (row.note || statusNames[status]) {
       const state = element('div', 'hub-progress', row.note || statusNames[status]);
@@ -345,11 +344,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     for (const [key, view] of cache) if (!keys.has(key)) { view.node.remove(); cache.delete(key); }
     for (const [index, row] of rows.entries()) {
       row.approval = row.status === 'inProgress' && snapshots.get(row.session?.id)?.status === 'approval';
+      const running = row.status === 'inProgress' && !row.approval && !row.note;
       const signature = JSON.stringify([row.status, row.handoff?.stamp, row.approval, row.note, row.messages, row.session?.category,
-        row.session?.title, row.durationMs, row.reason, row.startedAt, row.summary, row.steps]);
+        row.session?.title, row.durationMs, row.reason, row.startedAt, !running && row.summary, !running && row.steps]);
       let view = cache.get(row.key);
+      let previousSteps;
       if (view?.signature !== signature) {
-        const node = turnNode(row, inDetail, view?.node.querySelector('.steps'));
+        if (running) previousSteps = view?.node.querySelector('.steps');
+        const node = turnNode(row, inDetail, view?.node);
         for (const prev of view?.node.querySelectorAll('details') || []) {
           const next = node.querySelector('details.' + prev.classList[0]);
           if (next) next.open = prev.open;
@@ -357,6 +359,12 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         view?.node.replaceWith(node);
         view = { node, signature };
         cache.set(row.key, view);
+      }
+      if (running) {
+        const live = view.node.querySelector('.live-process');
+        const label = processLabel(row.steps) + stepCountLabel(row.steps);
+        if (live.firstChild.textContent !== label) live.firstChild.textContent = label;
+        activityView.progress(live, row.steps, row.summary || receipts.get(row.key)?.liveSummary, previousSteps);
       }
       view.live = row.status === 'inProgress' ? row : null;
       if (view.live) paintStream(view.node, row);
@@ -553,13 +561,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const receipt = receipts.get(row.key);
     const parts = receipt?.parts;
     if (receipt?.liveSummary && !row.summary) {
-      const content = node.querySelector('.live-content');
-      if (content) {
-        content.querySelector('.awaiting-steps')?.remove();
-        let summary = content.querySelector('.chat-message-body');
-        if (!summary) { summary = element('div', 'chat-message-body'); content.prepend(summary); }
-        markdown(summary, receipt.liveSummary);
-      }
+      const live = node.querySelector('.live-process');
+      if (live) activityView.progress(live, row.steps, receipt.liveSummary);
     }
     if (!parts?.size) return;
     const text = [...parts].filter(([id]) => !row.messages.some(message => message.id === id))
