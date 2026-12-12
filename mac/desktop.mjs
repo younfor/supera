@@ -15,13 +15,20 @@ export function lanChoices(interfaces) {
 }
 
 export async function runDesktop({ app, input, emit, interfaces = networkInterfaces,
-  connect = async options => (await import('./lan.mjs')).startLan(options) }) {
+  connect = async options => (await import('./lan.mjs')).startLan(options),
+  readAndroid = async () => (await import('./android.mjs')).readAndroid(),
+  download = async options => (await import('./android.mjs')).startAndroidDownload(options) }) {
   const lines = createInterface({ input, terminal: false });
-  let connection, timer;
+  let connection, timer, servingApk = false;
+  // Only read the optional, signed companion when the user opens this panel.
+  let companion;
+  const androidPackage = () => companion ??= Promise.resolve().then(readAndroid).catch(() => null);
+  let androidInfo;
   async function stop() {
     clearInterval(timer);
     const previous = connection;
     connection = null;
+    servingApk = false;
     await previous?.close();
   }
   const status = () => {
@@ -31,6 +38,7 @@ export async function runDesktop({ app, input, emit, interfaces = networkInterfa
       void stop();
       return emit({ type: 'off' });
     }
+    if (servingApk) return emit({ type: 'download', expiresAt: active.expiresAt, url: active.url, android: androidInfo });
     const paired = active.paired();
     emit({ type: paired ? 'paired' : 'qr', expiresAt: active.expiresAt, ...(paired ? {} : { url: active.url }) });
   };
@@ -45,15 +53,30 @@ export async function runDesktop({ app, input, emit, interfaces = networkInterfa
         status();
       } else if (message?.action === 'list') {
         if (connection) status();
-        else emit({ type: 'choices', items: lanChoices(interfaces()) });
-      } else if (message?.action === 'start' && !connection) {
+        else {
+          const android = await androidPackage();
+          androidInfo = android?.manifest;
+          emit({ type: 'choices', items: lanChoices(interfaces()), ...(androidInfo && { android: androidInfo }) });
+        }
+      } else if (['start', 'download'].includes(message?.action) && !connection) {
         const { address } = message;
         if (!lanChoices(interfaces()).some(item => item.address === address)) {
           emit({ type: 'error', message: '网络地址已变化，请重新选择。' });
           continue;
         }
         try {
-          connection = await connect({ origin: app.url, address });
+          const android = await androidPackage();
+          if (message.action === 'download') {
+            if (!android) {
+              emit({ type: 'error', message: '当前版本未附带安卓安装包。' });
+              continue;
+            }
+            androidInfo = android.manifest;
+            connection = await download({ address, android });
+            servingApk = true;
+          } else {
+            connection = await connect({ origin: app.url, address, ...(android && { android }) });
+          }
           timer = setInterval(status, 1000);
           status();
         } catch {

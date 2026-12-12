@@ -117,6 +117,9 @@ jobs:
           retention-days: 14
 
   mac:
+    needs: android
+    env:
+      SUPERA_ANDROID_DIR: ${{ github.workspace }}/android/build
     name: Mac · ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -133,6 +136,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-debug
+          path: android/build
       - run: test "$(uname -m)" = "${{ matrix.arch }}"
       - run: bash mac/update-test.sh
       - run: bash mac/sign-test.sh
@@ -192,10 +199,17 @@ jobs:
           java-version: 17
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"'
       - run: bash android/build.sh
+      - name: Verify offline-signed companion against the fresh APK
+        if: github.repository == 'younfor/supera' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash android/verify-preview.sh
       - uses: actions/upload-artifact@v4
         with:
           name: android-debug
-          path: android/build/SuperA-debug.apk
+          path: |
+            android/build/SuperA-debug.apk
+            android/build/manifest.json
           if-no-files-found: error
           retention-days: 14
 
@@ -236,6 +250,7 @@ jobs:
             options+=(--prerelease --target "$GITHUB_SHA")
           fi
           cd packages
+          mv manifest.json SuperA-android.json
           for file in SuperA-{arm64,x86_64}.{dmg,zip} SuperA-linux-{amd64,arm64}.tar.gz SuperA-windows-{amd64,arm64}.zip SuperA-debug.apk SuperA-iOS-simulator.zip "younfor-supera-$version.tgz"; do
             test -s "$file"
           done

@@ -29,11 +29,13 @@ Run `bash mac/dmg.sh --no-build` after building to package the local app. Previe
 
 Use **SuperA → 检查更新…** to check GitHub for a compatible stable release. Automatic checks start disabled. The updater verifies the download before opening the disk image for manual installation. It cannot access private releases anonymously. When the stable release is unavailable, click **查看发布页** to open GitHub in a browser and sign in with an authorized account. Preview-to-preview updates are manual. Mac preview builds marked with `SUPERA_PREVIEW=1` can also detect a stable release with the same version number.
 
-For a downloaded preview, compare `shasum -a 256 SuperA-arm64.dmg` (Intel uses `SuperA-x86_64.dmg`) with the matching entry in the release’s `SHA256SUMS.txt`. Drag SuperA into Applications and launch it. If the developer cannot be verified and you trust the source, see [Apple’s instructions](https://support.apple.com/102445). Stop if the checksum differs or macOS reports malware or damage.
+For a downloaded preview, compare `shasum -a 256 SuperA-arm64.dmg` (Intel uses `SuperA-x86_64.dmg`) with the matching entry in the release’s `SHA256SUMS`. Drag SuperA into Applications and launch it. If the developer cannot be verified and you trust the source, see [Apple’s instructions](https://support.apple.com/102445). Stop if the checksum differs or macOS reports malware or damage.
 
 If the browser service detected a local installation, click **本地工作区** to open the same running workspace in the Mac client. Keep the browser service running while that window is in use.
 
 ## Phone access
+
+**⇧⌘M → 下载安卓端** opens a two-minute link for the bundled [Android companion](../android/README.md). Close the panel to revoke it. This download uses a separate listener with no workspace access. On a subsequent pairing, the Android app can check the confirmed Mac for a newer APK with the same signing certificate. Android requires confirmation before installation. Builds without a bundled APK still support pairing.
 
 **仅在可信的同一局域网内使用。** 手机能查看工作区、操作终端和访问终端可访问的文件。局域网传输使用明文 HTTP。请勿在公共网络、端口转发或共享屏幕时开启。
 
