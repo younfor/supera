@@ -8,11 +8,26 @@ source_file=${1:-}
 work=$(mktemp -d build/verify.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 apk="$work/SuperA.apk"
+# The installed app reads preview.json, even while the release is queued.
+# A separate candidate can be staged without interrupting that feed.
+pin_file=preview.json
+if [[ -f candidate.json ]]; then pin_file=candidate.json; fi
+read -r blob tag < <(python3 - "$pin_file" <<'PY'
+import json, re, sys
+live = json.load(open('preview.json'))
+if not re.fullmatch(r'v\d+\.\d+\.\d+-preview\.[1-9]\d*', live.get('release', '')):
+    sys.exit('Keep preview.json pinned to a published release')
+pin = json.load(open(sys.argv[1]))
+if sys.argv[1] == 'candidate.json':
+    if 'release' in pin or pin['versionCode'] <= live['versionCode'] or pin['signer'] != live['signer']:
+        sys.exit('Expected a newer, unpublished Android candidate with the same signer')
+print(pin['blob'], pin.get('release', ''))
+PY
+)
+[[ $blob =~ ^[0-9a-f]{40}$ ]]
 if [[ -n $source_file ]]; then
   cp "$source_file" "$apk"
 else
-  read -r blob tag < <(python3 -c 'import json; p=json.load(open("preview.json")); print(p["blob"],p.get("release",""))')
-  [[ $blob =~ ^[0-9a-f]{40}$ ]]
   if [[ -n $tag ]]; then
     [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+$ ]]
     gh release download "$tag" --repo younfor/supera --pattern SuperA-debug.apk --output "$apk"
@@ -21,17 +36,17 @@ else
     gh api "repos/younfor/supera/git/blobs/$blob" --jq .content | base64 --decode > "$apk"
   fi
 fi
-python3 - "$apk" <<'PY'
+python3 - "$apk" "$pin_file" <<'PY'
 import hashlib, json, pathlib, sys
-pin = json.load(open('preview.json'))
+pin = json.load(open(sys.argv[2]))
 data = pathlib.Path(sys.argv[1]).read_bytes()
 if not (0 < len(data) == pin['size'] <= 8388608 and hashlib.sha256(data).hexdigest() == pin['sha256']):
     sys.exit('Preview APK size or digest does not match the pinned package')
 PY
 bash companion.sh "$apk" "$work/manifest.json"
-python3 - "$work/manifest.json" "$apk" "$input" <<'PY'
+python3 - "$work/manifest.json" "$apk" "$input" "$pin_file" <<'PY'
 import json, sys, zipfile
-pin = json.load(open('preview.json'))
+pin = json.load(open(sys.argv[4]))
 pin.pop('blob')
 pin.pop('release', None)
 if pin != json.load(open(sys.argv[1])):

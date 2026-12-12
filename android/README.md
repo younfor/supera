@@ -48,4 +48,4 @@ android/build.sh
 
 在仓库根目录运行 `SUPERA_ANDROID_DIR="$PWD/android/build" npm run build:dmg`。打包只复制已校验的 APK 与 manifest.json。未指定目录的源码构建仍支持正常配对。
 
-官方预览包使用离线签名。CI 先独立构建，再用 `verify-preview.sh` 比对固定版本的文件内容和签名。维护者升级时须增加 versionCode，使用原有的本地预览密钥（可用 `SUPERA_ANDROID_PREVIEW_KEY` 指定其绝对路径）运行 build.sh。通过 GitHub Git Data API 将**已签名的 APK** 暂存为 blob，在 preview.json 记录 blob 的 Git SHA 和生成的 manifest 字段。首次发布后增加 release 字段，填入实际的预览标签，后续构建直接从该发布页取包。不要上传密钥。
+官方预览包使用离线签名。CI 先独立构建，再用 `verify-preview.sh` 比对固定版本的文件内容和签名。维护者升级时须增加 versionCode，使用原有的本地预览密钥（可用 `SUPERA_ANDROID_PREVIEW_KEY` 指定其绝对路径）运行 build.sh。通过 GitHub Git Data API 将**已签名的 APK** 暂存为 blob，在 `android/candidate.json` 填写生成的 manifest 字段和 `blob`（Git SHA）。构建期间保留 `android/preview.json` 指向上一次已发布版本，保证手机仍可检查更新。新版本发布后先匿名下载并核验 APK，再将候选清单移到 `android/preview.json`，加上实际预览标签 `release`，同一次提交删除候选文件。后续构建直接从该发布页取包。不要上传密钥。
