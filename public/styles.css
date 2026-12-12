@@ -254,7 +254,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   position: relative;
   isolation: isolate;
   display: grid;
-  grid-template-columns: clamp(232px, 28vw, 275px) minmax(0, 1fr);
+  grid-template-columns: clamp(196px, var(--task-width, clamp(232px, 28vw, 275px)), min(40vw, 440px)) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   width: 100%;
   min-height: 0;
@@ -610,14 +610,14 @@ html[data-theme="dsh"] .rail {
 
 /* The transcript aligns with the inner edge of the composer. */
 .chat-panel { position: relative; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-.chat-scroll, .trace-panel {
+.chat-scroll {
   overflow: auto;
   min-height: 0;
   padding: 21px calc(var(--main-gutter) + 16px) 12px;
   scrollbar-width: thin;
   overscroll-behavior: contain;
 }
-.chat-history, .trace-list, .chat-empty { max-width: var(--content-width); margin: 0 auto; }
+.chat-history, .chat-empty { max-width: var(--content-width); margin: 0 auto; }
 .chat-history { display: flex; flex-direction: column; gap: 18px; }
 .chat-empty { margin-block: 12cqh 0; text-align: center; color: var(--muted); }
 .chat-message { display: flex; flex-direction: column; min-width: 0; scroll-margin-block-start: 20px; }
@@ -678,8 +678,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   background: transparent;
   line-height: 24px;
 }
-.turn-event:hover { color: var(--ink); }
-.turn-details, .trace-row p, .steps { font-size: 14px; line-height: 24px; color: var(--muted); }
+.turn-details, .steps { font-size: 14px; line-height: 24px; color: var(--muted); }
 .turn-details { padding-bottom: 9px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
 .turn-details summary { cursor: pointer; list-style: none; width: fit-content; }
 .turn-details summary::-webkit-details-marker { display: none; }
@@ -689,10 +688,6 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 .steps { padding: 0; margin: 8px 0 0; list-style: none; }
 .step { display: flex; align-items: center; gap: 7px; padding: 4px 0; }
 .step span { margin-inline-start: auto; font-size: 12px; }
-.trace-row { padding: 18px 0; border-bottom: 1px solid var(--line); }
-.trace-row:first-child { padding-top: 0; }
-.trace-row h3 { font-weight: 560; font-size: 15px; line-height: 24px; margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.trace-row p { margin: 6px 0 0; font-size: 13px; }
 .turn-nav { position: absolute; right: 0; top: 50%; transform: translateY(-50%); max-height: 74%; overflow: auto; scrollbar-width: none; }
 .turn-nav button { display: flex; justify-content: end; align-items: center; width: 30px; height: 12px; padding: 0 4px; background: transparent; border: 0; }
 .turn-nav button::before { content: ""; width: 8px; height: 2px; background: var(--line-strong); border-radius: 3px; }
@@ -888,23 +883,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   color: var(--secondary);
   min-width: 0;
 }
-.route-harness select {
-  field-sizing: content;
-  min-width: 0;
-  height: 32px;
-  padding: 0 17px 0 21px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  appearance: none;
-  cursor: pointer;
-}
-.route-harness svg { position: absolute; left: 2px; pointer-events: none; }
-.route-harness svg:last-child { left: auto; right: 2px; color: var(--muted); }
-.route-harness select:hover, .session-model-control:has(button:not([hidden])):hover { background: var(--hover); }
+.session-model-control:has(button:not([hidden])):hover { background: var(--hover); }
 .session-model-control {
   position: relative;
   display: flex;
@@ -1360,8 +1339,6 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   .session-model-control { margin-right: 0; padding-left: 0; font-size: 12px; }
   .route-toolbar { gap: 6px; }
   .route-harness { max-width: 35%; flex-shrink: 0; }
-  .route-harness select { width: 100%; padding: 0 13px 0 2px; font-size: 12px; text-overflow: ellipsis; }
-  .route-harness svg:first-child { display: none; }
   .route-status { font-size: 11px; gap: 8px; }
   .route-status:has(#route-direct:not([hidden])) #chat-count { display: none; }
 }
@@ -1434,7 +1411,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   .terminal-frame { padding: 10px 12px; }
   .terminal-search { max-height: min(101px, 48cqh); overflow: auto; }
   .terminal-search input { min-width: 5ch; }
-  .chat-scroll, .trace-panel { padding: 16px 18px 10px; }
+  .chat-scroll { padding: 16px 18px 10px; }
   .chat-history { gap: 12px; }
   .chat-message.user .chat-message-body { max-width: 92%; }
   .message-actions { opacity: 1; }
@@ -1453,7 +1430,6 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   .route-entry textarea { --route-editor-min: 42px; padding: 10px 8px; font-size: 16px; line-height: 22px; }
   .route-entry textarea::placeholder { font-size: 14px; }
   .session-model { line-height: var(--touch); }
-  .route-harness select { height: var(--touch); }
   .route-handoff-buttons { flex-wrap: wrap; }
   .drawer-search, .dialog-fields input, .dialog-fields select, .model-picker-search input, .model-picker-effort select, .terminal-search input, .command-search { font-size: 16px; }
   .route-image { width: 68px; height: 61px; }
@@ -1508,7 +1484,6 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
     .session-model-control { max-width: 16cqw; }
     .session-model-control:has(button:not([hidden])) { min-width: var(--touch); }
     .route-harness { max-width: 22cqw; flex-shrink: 1; }
-    .route-harness select { padding-inline: 2px; font-size: 12px; }
     .route-harness svg { display: none; }
     .chat-scroll, .terminal-frame { padding-block: 4px; }
   }

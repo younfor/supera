@@ -36,6 +36,9 @@ const execute = promisify(execFile);
 const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/supera-mark.png', ['public/supera-mark.png', 'image/png']],
+  ['/controls.mjs', ['public/controls.mjs', 'text/javascript; charset=utf-8']],
+  ['/inbox.mjs', ['public/inbox.mjs', 'text/javascript; charset=utf-8']],
+  ['/inbox.css', ['public/inbox.css', 'text/css; charset=utf-8']],
   ['/app.mjs', ['public/app.mjs', 'text/javascript; charset=utf-8']],
   ['/workspace.mjs', ['public/workspace.mjs', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['public/manifest.webmanifest', 'application/manifest+json; charset=utf-8']],
@@ -134,6 +137,7 @@ export async function coreEnvironment(home, environment = process.env) {
   delete env.HC_SOCKET;
   delete env.HC_TERMINAL_ID;
   delete env.SUPERA_ROUTE_API_KEY;
+  delete env.DEEPSEEK_API_KEY;
   return env;
 }
 
@@ -203,6 +207,7 @@ async function restoreFromCodexHome(executable, home, runtime, restore) {
     const socket = join(directory, 'codex.sock');
     const env = { ...process.env, CODEX_HOME: home };
     delete env.SUPERA_ROUTE_API_KEY;
+    delete env.DEEPSEEK_API_KEY;
     child = spawn(executable, ['app-server', '--listen', 'unix://' + socket], { cwd: home, env, stdio: 'ignore', shell: false });
     let exited = false;
     stopped = new Promise(resolve => {
@@ -550,6 +555,13 @@ export async function createSuperA({
   };
   if (process.env.XDG_RUNTIME_DIR) harnessEnv.XDG_RUNTIME_DIR = process.env.XDG_RUNTIME_DIR;
   if (process.env.CODEX_HOME) harnessEnv.CODEX_HOME = process.env.CODEX_HOME;
+  // herdr-core launches from the daemon environment. Forward network
+  // settings explicitly for new harnesses, never the router's credentials.
+  for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY']) {
+    for (const name of [key, key.toLowerCase()]) {
+      if (process.env[name]) harnessEnv[name] = process.env[name];
+    }
+  }
   const harnesses = await Promise.all([
     ['codex', 'Codex', process.env.SUPERA_CODEX || 'codex'],
     ['claude', 'Claude Code', 'claude'],
@@ -557,7 +569,24 @@ export async function createSuperA({
     ['shell', 'Shell', process.env.SHELL || '/bin/sh'],
   ].map(async ([id, label, name]) => ({ id, label, executable: await findExecutable(name, path) })));
   const chat = createChat();
-  const router = createRouter();
+  // Resolve executables and endpoints on the server. The browser can only
+  // select a named profile, never supply a shell command, key or URL.
+  const installedDsh = await findExecutable(process.env.SUPERA_DSH || 'dsh', path) ||
+    (!process.env.SUPERA_DSH && process.platform === 'darwin' &&
+      await findExecutable('/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh', path));
+  const profiles = { ...process.env, SUPERA_DSH: installedDsh || process.env.SUPERA_DSH };
+  const primary = profiles.SUPERA_ROUTE_PROVIDER || 'http';
+  const router = createRouter({ environment: profiles });
+  const alternatives = new Map();
+  const enabled = (profiles.SUPERA_ROUTE_ALTERNATES ?? 'dsh,codex,deepseek,http').split(',').map(s => s.trim());
+  for (const provider of ['dsh', 'codex', 'deepseek', 'http']) {
+    if (provider === primary || !enabled.includes(provider)) continue;
+    if (provider === 'dsh' && !installedDsh) continue;
+    if (provider === 'codex' && !harnesses.find(h => h.id === 'codex')?.executable) continue;
+    const candidate = createRouter({ environment: { ...profiles, SUPERA_ROUTE_PROVIDER: provider,
+      SUPERA_ROUTE_MODEL: provider === 'codex' ? undefined : profiles.SUPERA_ROUTE_MODEL } });
+    if (candidate.configured) alternatives.set(provider, candidate);
+  }
   const readProject = router.canGenerateTitle ? createProjectReader() : undefined;
   const codexChat = await supportsCodexChat(harnesses.find(choice => choice.id === 'codex').executable);
   const nativeSubmitting = new Set();
@@ -785,7 +814,7 @@ export async function createSuperA({
   }
 
   const routing = createRouteControl({
-    router,
+    router, alternatives,
     harnesses,
     readProject: readProject && (cwd => readProject(cwd || localCwd)),
     inventory({ currentSessionId, includeRecaps = false } = {}) {
@@ -823,11 +852,11 @@ export async function createSuperA({
       if (terminal.status?.state === 'blocked') {
         return { delivery: 'draft', message: '目标终端在等待确认。原文已保留。' };
       }
-      const startupDeadline = Date.now() + 5000;
+      const startupDeadline = Date.now() + 9500;
       for (;;) {
         try {
-          await chat.sendCurrent(socket, text, images);
-          return { delivery: 'sent' };
+          const { turnId } = await chat.sendCurrent(socket, text, images, true);
+          return { delivery: 'sent', ...(turnId && { turnId }) };
         } catch (error) {
           if (!error.turnRequestStarted && created && error.starting && Date.now() < startupDeadline) {
             await delay(200);
@@ -840,8 +869,15 @@ export async function createSuperA({
         }
       }
     },
-    async remember(terminal, summary) {
-      await query('terminal.label', { terminal, labels: { 'supera.lastDelivered': summary } });
+    async remember(terminal, summary, suggestion) {
+      const labels = { 'supera.lastDelivered': summary };
+      const category = categoryLabel(suggestion);
+      if (category) {
+        const current = await query('terminal.get', { terminal });
+        if (owned(current) && !archiveState(current) && !current.labels['supera.category']) labels['supera.category'] = category;
+      }
+      await query('terminal.label', { terminal, labels });
+      return labels['supera.category'];
     },
   });
 
@@ -891,7 +927,9 @@ export async function createSuperA({
         sessions: terminals.map(sessionView),
         harnesses: harnesses.map(({ id, label, executable }) => ({ id, label, available: Boolean(executable) })),
         defaultCwd: localCwd,
-        router: { configured: router.configured, model: router.model },
+        router: { configured: router.configured, model: router.model,
+          provider: primary,
+          alternatives: [...alternatives].map(([provider, option]) => ({ provider, model: option.model })) },
       });
       titles.observe(terminals, searchParams.get('active'));
       return;
@@ -924,9 +962,9 @@ export async function createSuperA({
       sendJson(response, 200, await listDirectories({ path, showHidden }));
       return;
     }
-    if (request.method === 'POST' && (pathname === '/api/route/plan' || pathname === '/api/route/dispatch')) {
+    if (request.method === 'POST' && ['/api/route/plan', '/api/route/dispatch', '/api/route/probe'].includes(pathname)) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
-      const body = await readJson(request, pathname === '/api/route/plan' ? 256 * 1024 : IMAGE_DISPATCH_LIMIT);
+      const body = await readJson(request, pathname === '/api/route/dispatch' ? IMAGE_DISPATCH_LIMIT : 256 * 1024);
       if (pathname === '/api/route/dispatch') {
         sendJson(response, 200, await routing.dispatch(body));
         return;
@@ -936,7 +974,7 @@ export async function createSuperA({
       response.once('close', () => {
         if (!response.writableFinished) controller.abort();
       });
-      const result = await routing.plan(body, controller.signal);
+      const result = await (pathname === '/api/route/probe' ? routing.probe : routing.plan)(body, controller.signal);
       if (!response.destroyed) sendJson(response, 200, result);
       return;
     }
@@ -979,7 +1017,21 @@ export async function createSuperA({
       if (archiveState(terminal) || archiving.has(terminal.address)) throw new RequestError(409, '请先恢复已归档的会话。');
       const socket = sessionView(terminal).chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
       if (request.method === 'GET') {
-        sendJson(response, 200, await chat.read(socket));
+        sendJson(response, 200, await chat.read(socket, { inbox: searchParams.get('view') === 'inbox' }));
+      } else if (searchParams.get('view') === 'live') {
+        const { turnId } = await readJson(request, 1024);
+        const controller = new AbortController();
+        response.once('close', () => controller.abort());
+        response.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' });
+        response.flushHeaders();
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]);
+        try {
+          await chat.watchTurn(socket, turnId, signal, event => {
+            if (!signal.aborted && !response.write(JSON.stringify(event) + '\n')) controller.abort();
+          });
+        } finally {
+          if (!response.destroyed) response.end();
+        }
       } else {
         const { threadId, text } = await readJson(request, 256 * 1024);
         sendJson(response, 200, await chat.send(socket, threadId, text));

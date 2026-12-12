@@ -11,10 +11,11 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icon-180.png">
   <meta name="description" content="SuperA 原生终端工作区">
-  <title>SuperA · 终端工作区</title>
+  <title>SuperA · 智能对话</title>
   <link rel="icon" type="image/png" href="/supera-mark.png">
   <link rel="stylesheet" href="/vendor/xterm.css">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/inbox.css">
   <script src="/vendor/xterm.js" defer></script>
   <script src="/vendor/addon-fit.js" defer></script>
   <script src="/vendor/addon-search.js" defer></script>
@@ -28,14 +29,22 @@
         <div class="brand"><svg class="brand-mark" width="26" height="24" viewBox="0 0 28 24" aria-hidden="true" fill="currentColor"><path d="M27 2H12C8 2 5 5 5 8.5c0 3 2.1 5 5.4 5.5h5.2l3.2-4.2H11a1.7 1.7 0 1 1 0-3.4h12.8z"/><path d="M1 22h15c4 0 7-3 7-6.5 0-3-2.1-5-5.4-5.5h-5.2L9.2 14.2H17a1.7 1.7 0 1 1 0 3.4H4.2z"/></svg><strong>SuperA</strong></div>
         <button id="drawer-close" class="button subtle icon-button drawer-close" type="button" aria-label="收起侧栏" title="收起侧栏" aria-controls="session-rail"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5v17M4.5 3.5h15a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/></svg></button>
       </header>
-      <button id="new-session" type="button" class="button create-button" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19.5 3 21l.8-4.8A9 9 0 1 1 7.5 20M12 7.8v8M8 11.8h8"/></svg>新会话</button>
+      <div class="hub-navigation">
+        <button id="hub-home" type="button" class="button" aria-current="page"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 7 9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5"/></svg>智能对话</button>
+        <div class="conversation-mode" title="选择对话显示方式">
+          <select id="conversation-mode" aria-label="对话显示方式">
+            <option value="follow">跟随任务</option><option value="inbox">汇总对话</option>
+          </select>
+        </div>
+        <button id="new-session" type="button" class="button icon-button" title="新建独立会话" aria-label="新建会话" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      </div>
       <nav class="rail-tools" aria-label="会话工具">
         <button id="session-command" type="button" class="button" aria-haspopup="dialog" aria-controls="command-dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5"/></svg>搜索会话 <kbd id="command-key">Ctrl K</kbd></button>
         <button id="running-filter" type="button" class="button" aria-pressed="false" aria-controls="session-list"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 0 1 19 0ZM12 6v6l4 2"/></svg>运行中</button>
         <button id="archive-filter" type="button" class="button" aria-pressed="false" aria-controls="session-list"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v4H3zM4.5 8v10.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5V8M10 12h4"/></svg>已归档</button>
       </nav>
       <div class="rail-heading">
-        <h2>工作区</h2>
+        <h2>自动分类</h2>
         <span id="session-count" class="sr-only" hidden></span>
         <span id="session-alerts" role="status" hidden></span>
         <button id="list-search" class="button subtle icon-button" type="button" aria-label="筛选会话" title="筛选会话" aria-controls="drawer-search" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5"/></svg></button>
@@ -59,7 +68,11 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5v17M4.5 3.5h15a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/></svg>
             <span id="mobile-alerts" class="mobile-alerts" aria-hidden="true" hidden></span>
           </button>
-          <span class="mobile-brand">SuperA</span>
+          <button id="hub-return" class="button subtle" title="返回智能对话" aria-label="返回智能对话" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+          <div id="hub-heading">
+            <h1>智能对话</h1><span id="hub-live" hidden></span>
+            <button id="hub-panel-toggle" class="button subtle icon-button" type="button" aria-label="任务动态" title="任务动态" aria-controls="hub-side" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1M15 4v16"/></svg></button>
+          </div>
           <div class="session-identity">
             <h1 id="active-title"></h1>
             <span class="session-meta"><span id="active-symbol" aria-hidden="true"></span><span id="active-harness"></span></span>
@@ -81,19 +94,37 @@
         </div>
         <div id="mode-tabs" class="mode-tabs" role="tablist" aria-label="会话视图">
           <button id="chat-tab" type="button" role="tab" aria-selected="false" aria-controls="chat-panel" tabindex="-1">对话</button>
-          <button id="trace-tab" type="button" role="tab" aria-selected="false" aria-controls="trace-panel" tabindex="-1">轨迹</button>
           <button id="terminal-tab" type="button" role="tab" aria-selected="true" aria-controls="terminal-panel">终端</button>
         </div>
       </header>
-      <div id="empty" class="empty">
-        <div class="empty-content">
-          <svg class="brand-mark" width="26" height="24" viewBox="0 0 28 24" aria-hidden="true" fill="currentColor"><path d="M27 2H12C8 2 5 5 5 8.5c0 3 2.1 5 5.4 5.5h5.2l3.2-4.2H11a1.7 1.7 0 1 1 0-3.4h12.8z"/><path d="M1 22h15c4 0 7-3 7-6.5 0-3-2.1-5-5.4-5.5h-5.2L9.2 14.2H17a1.7 1.7 0 1 1 0 3.4H4.2z"/></svg>
-          <h1>今天想做什么？</h1>
-          <p id="empty-message">我会自动把消息归到对的会话。</p>
-          <div id="session-presets" class="preset-grid" aria-label="选择工具"></div>
-          <p id="empty-directory" class="empty-directory" hidden><span>工作目录</span> <code></code></p>
+      <section id="empty" class="hub" aria-label="智能对话">
+        <div id="hub-scroll">
+          <div id="hub-welcome">
+            <div class="hub-emblem" aria-hidden="true">
+              <svg width="160" height="86" viewBox="0 0 160 86" fill="none">
+                <g stroke="currentColor" stroke-width="1.5"><path d="M12 43h136" opacity=".34"/><path d="M12 43C46 43 43 13 73 13h75M12 43c34 0 31 30 61 30h75" opacity=".45"/></g>
+                <circle cx="12" cy="43" r="5" fill="currentColor"/><circle cx="147" cy="13" r="4" fill="#ac9cf8"/><circle cx="147" cy="43" r="4" fill="#75afff"/><circle cx="147" cy="73" r="4" fill="#62dabc"/>
+                <rect x="58" y="21" width="44" height="44" rx="14" fill="var(--composer)" stroke="var(--line-strong)"/><path d="M91 33H77a5 5 0 0 0 0 10h6a5 5 0 0 1 0 10H69" stroke="currentColor" stroke-width="4.5"/>
+              </svg>
+            </div>
+            <h2>想到什么，直接说。</h2>
+            <p id="hub-intro">新话题自动分类，追问接回原任务。所有回复都在这里。</p>
+            <div class="hub-examples" aria-label="点一下填入示例">
+              <button type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/></svg>排查登录超时</button>
+              <button type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19h16M6 15v-4m6 4V5m6 10V8"/></svg>分析本周数据</button>
+              <button type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Zm-5 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>规划周末旅行</button>
+            </div>
+            <details class="hub-manual">
+              <summary>手动启动工具</summary>
+              <p id="empty-message"></p>
+              <div id="session-presets" class="preset-grid" aria-label="选择工具"></div>
+              <p id="empty-directory" class="empty-directory" hidden><code></code></p>
+            </details>
+          </div>
+          <div id="hub-log" role="log" aria-label="各任务的最近消息" aria-relevant="additions"></div>
         </div>
-      </div>
+        <button id="hub-jump" class="button chat-jump" type="button" aria-label="回到最新" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg></button>
+      </section>
       <section id="active-workspace" class="active-workspace" aria-label="当前会话" hidden>
         <section id="terminal-panel" class="terminal-panel" role="tabpanel" aria-labelledby="terminal-tab">
           <div id="terminal-search" class="terminal-search" role="search" aria-label="终端查找" hidden>
@@ -119,9 +150,6 @@
           </div>
           <nav id="turn-nav" class="turn-nav" aria-label="跳到提问"></nav>
           <button id="chat-jump" class="button chat-jump" type="button" aria-label="回到最新" title="回到最新" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-        </section>
-        <section id="trace-panel" class="trace-panel" role="tabpanel" aria-labelledby="trace-tab" hidden inert>
-          <div id="trace-list" class="trace-list"></div>
         </section>
         <footer class="chat-footer" hidden>
           <p id="chat-state" class="chat-state" role="status"></p>
@@ -155,6 +183,10 @@
           </div>
           <div class="route-entry">
             <div id="route-editor" class="route-editor">
+              <div id="hub-reply" hidden>
+                <span></span>
+                <button class="button subtle icon-button" type="button" aria-label="取消指定追问" title="取消指定追问（Esc）">×</button>
+              </div>
               <p id="route-feedback" class="route-feedback" role="status" hidden>
                 <span id="route-feedback-text"></span>
                 <span id="route-preview" class="route-preview" hidden></span>
@@ -167,11 +199,12 @@
             <div id="route-toolbar" class="route-toolbar">
               <button id="route-image-pick" class="button subtle icon-button" type="button" aria-label="添加图片" title="添加图片"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></button>
               <input id="route-image-file" type="file" accept="image/*" multiple hidden>
-              <label class="route-harness" for="route-harness" title="发送方式与新会话工具">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V6m0 0a2.5 2.5 0 1 1 0-5 2.5 2.5 0 1 1 0 5ZM6 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm12-11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm0 0c0 6-5 8-9 8"/></svg>
+              <div class="route-harness" title="发送方式与新会话工具">
                 <select id="route-harness" aria-label="发送方式与新会话工具"><option value="">自动选择</option></select>
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-              </label>
+              </div>
+              <div id="hub-route" title="智能路由模型">
+                <select id="hub-provider" aria-label="路由模型"></select>
+              </div>
               <span id="active-model-control" class="session-model-control" hidden>
                 <span id="active-model" class="session-model" role="status" hidden><span id="active-model-name" class="session-model-name"></span><span id="active-model-source" class="session-model-source" hidden></span></span>
                 <button id="active-model-toggle" class="session-model-toggle" type="button" aria-label="切换当前会话模型" aria-haspopup="dialog" aria-controls="model-picker" aria-expanded="false" title="切换当前会话模型" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
@@ -186,12 +219,24 @@
           </div>
         </form>
         <div class="route-status">
+          <span id="follow-status" role="status" hidden></span>
+          <span id="hub-status" role="status"></span>
           <span id="chat-count" hidden></span>
           <span class="router-info"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19a10 10 0 1 1 16 0M12 13l5-5M11 13a1 1 0 1 0 2 0 1 1 0 0 0-2 0"/></svg><span id="route-model" class="route-model" role="status">读取路由配置…</span></span>
           <button id="route-direct" class="button subtle" type="button" hidden>在终端输入</button>
         </div>
       </section>
     </main>
+    <div id="hub-shade" hidden></div>
+    <aside id="hub-side" aria-labelledby="hub-side-title" hidden>
+      <header><h2 id="hub-side-title">任务动态</h2><button class="button subtle icon-button" type="button" id="hub-side-close" aria-label="收起任务动态"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button></header>
+      <div class="hub-side-content">
+        <section id="hub-process" hidden><h3>当前任务</h3><div></div></section>
+        <section id="hub-alerts" hidden><h3>需要处理</h3><div></div></section>
+        <section><h3>最近路由</h3><div id="hub-routes"></div></section>
+        <section><h3>任务成果</h3><div id="hub-outputs"></div></section>
+      </div>
+    </aside>
   </div>
   <template id="folder-open-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18V5a2 2 0 0 1 2-2h5l3 3h7a2 2 0 0 1 2 2v3M2 20l2.4-8a1.5 1.5 0 0 1 1.5-1.1H22l-2.4 8a1.5 1.5 0 0 1-1.5 1.1Z"/></svg></template>
   <template id="copy-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2m-2-10v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2Z"/></svg></template>
@@ -251,6 +296,18 @@
   <dialog id="settings-dialog" class="session-dialog settings-dialog" aria-labelledby="settings-heading">
     <form method="dialog">
       <div class="dialog-header"><h2 id="settings-heading">设置</h2></div>
+      <div class="route-settings">
+        <div class="settings-option"><span>路由模型</span><select id="settings-provider" aria-label="路由模型" aria-describedby="settings-routing-note"></select></div>
+        <p id="settings-routing-note" class="archive-description"></p>
+        <div class="route-probe">
+          <button type="button" id="route-probe" class="button subtle">测试路由</button>
+          <span id="route-probe-note" role="status">使用示例测试跨话题追问，不创建任务。</span>
+        </div>
+        <details><summary>如何添加模型</summary>
+          <p>登录 DeepSeek Harness 或 Codex，重启 SuperA 即可选择。DeepSeek API 可用 DEEPSEEK_API_KEY 配置。</p>
+          <p>如需接入 Luna 等兼容接口，启动时设置 SUPERA_ROUTE_BASE_URL、SUPERA_ROUTE_MODEL 和所需的 SUPERA_ROUTE_API_KEY。</p>
+        </details>
+      </div>
       <fieldset class="theme-settings">
         <legend>外观</legend>
         <div class="theme-options">

@@ -61,7 +61,7 @@ function serverError(error) {
   return rpcError(code, 'Codex app server rejected the request');
 }
 
-export async function openCodex(socketPath) {
+export async function openCodex(socketPath, { onNotification, onDisconnect } = {}) {
   await checkCodexSocketDirectory(socketPath);
   const address = await readPrivateCodexSocket(socketPath);
   if (!address) {
@@ -90,6 +90,7 @@ export async function openCodex(socketPath) {
     rejectOpening(error);
     for (const finish of pending.values()) finish(error);
     socket.terminate();
+    onDisconnect?.();
   }
 
   socket.on('error', error => {
@@ -105,7 +106,11 @@ export async function openCodex(socketPath) {
       if (binary) throw new Error('Unexpected binary message');
       const message = JSON.parse(payload.toString('utf8'));
       // A server request can use the same numeric ID. Only responses without a method settle our requests.
-      if (!message || Object.hasOwn(message, 'method')) return;
+      if (!message) return;
+      if (Object.hasOwn(message, 'method')) {
+        if (!Object.hasOwn(message, 'id')) onNotification?.(message.method, message.params);
+        return;
+      }
       const finish = pending.get(message.id);
       if (!finish) return;
       if (message.error) finish(serverError(message.error));
