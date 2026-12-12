@@ -46,6 +46,7 @@ const assets = new Map([
   ['/extensions/suggestions.mjs', ['public/extensions/suggestions.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.mjs', ['public/extensions/changes.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.css', ['public/extensions/changes.css', 'text/css; charset=utf-8']],
+  ['/extensions/notifications.mjs', ['public/extensions/notifications.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/drafts.mjs', ['public/extensions/drafts.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/images.mjs', ['public/extensions/images.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/images.css', ['public/extensions/images.css', 'text/css; charset=utf-8']],
@@ -1029,6 +1030,15 @@ export async function createSuperA({
     }
     if (request.method === 'GET' && pathname === '/api/sessions') {
       const terminals = await ownedTerminals();
+      if (searchParams.get('view') === 'activity') {
+        // An opted-in background observer needs no chat, paths, model
+        // discovery, title generation or other foreground work.
+        const sessions = terminals.filter(t => !archiveState(t)).map(terminal => {
+          const { id, state, updatedAt, revision } = sessionView(terminal);
+          return { id, state, updatedAt, revision };
+        });
+        return sendJson(response, 200, { sessions });
+      }
       sendJson(response, 200, {
         sessions: terminals.map(sessionView),
         handoffEnabled: handoff.enabled, handoffAvailable,
