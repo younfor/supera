@@ -1,0 +1,70 @@
+export function activate({ signal }) {
+  const panel = document.createElement('div');
+  panel.id = 'session-path';
+  panel.popover = 'auto';
+  panel.setAttribute('role', 'group');
+  panel.setAttribute('aria-label', '工作目录');
+  const label = document.createElement('span');
+  label.textContent = '工作目录';
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'button subtle';
+  const path = document.createElement('code');
+  const status = document.createElement('span');
+  status.setAttribute('role', 'status');
+  panel.append(label, copy, path, status);
+  document.body.append(panel);
+  document.documentElement.classList.add('show-directory');
+
+  let anchor;
+  const resize = new ResizeObserver(position);
+  function position() {
+    if (!panel.matches(':popover-open')) return;
+    if (!anchor?.getClientRects().length) return panel.hidePopover();
+    const box = anchor.getBoundingClientRect();
+    const frame = window.visualViewport;
+    const x = (frame?.offsetLeft || 0) + 8;
+    const y = (frame?.offsetTop || 0) + 8;
+    const bottom = y + (frame?.height || innerHeight) - 16;
+    const right = x + (frame?.width || innerWidth) - 16;
+    panel.style.left = Math.max(x, Math.min(box.left, right - panel.offsetWidth)) + 'px';
+    const top = bottom - box.bottom > panel.offsetHeight + 8 ? box.bottom + 6 : box.top - panel.offsetHeight - 6;
+    panel.style.top = Math.max(y, Math.min(top, bottom - panel.offsetHeight)) + 'px';
+  }
+  document.addEventListener('click', event => {
+    const target = event.target.closest('.task-directory');
+    if (!target) return;
+    anchor = target;
+    copy.textContent = '复制路径';
+    status.textContent = '';
+    path.textContent = target.dataset.path;
+  }, { signal, capture: true });
+  panel.addEventListener('beforetoggle', event => {
+    resize.disconnect();
+    if (event.newState === 'closed') { anchor = null; return; }
+    if (!anchor) return event.preventDefault();
+    resize.observe(anchor);
+    resize.observe(panel);
+    requestAnimationFrame(position);
+  });
+  window.addEventListener('resize', position, { signal });
+  window.addEventListener('scroll', event => {
+    if (anchor && (event.target === window || event.target.contains?.(anchor))) panel.hidePopover();
+  }, { signal, capture: true, passive: true });
+  copy.addEventListener('click', async () => {
+    const source = anchor;
+    try {
+      await navigator.clipboard.writeText(path.textContent);
+      if (source === anchor) copy.textContent = '已复制';
+    } catch {
+      if (source !== anchor) return;
+      window.getSelection().selectAllChildren(path);
+      status.textContent = '路径已选中，请手动复制。';
+    }
+  });
+  signal.addEventListener('abort', () => {
+    resize.disconnect();
+    panel.remove();
+    document.documentElement.classList.remove('show-directory');
+  }, { once: true });
+}
