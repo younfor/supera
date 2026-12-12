@@ -1,8 +1,9 @@
 {
-  "blob": "0746ef4e2e6a6f1ff81e72a332d4c50266852195",
-  "versionCode": 4,
-  "versionName": "0.2.2",
-  "size": 287400,
-  "sha256": "fe4e2db4e53b1b6206ae13ed2cec86a2880e6d8ebe5db743899e23b7712938b2",
+  "release": "v0.2.0-preview.56",
+  "blob": "c26ab82f6ab95e8ecfe87d2d259d955adba76611",
+  "versionCode": 3,
+  "versionName": "0.2.1",
+  "size": 430784,
+  "sha256": "f5437d89b45e0ca97fa1d67531769b9ea5020791d0112774655737ad591986a9",
   "signer": "bd8f4d9d38eed1ef3413d7100d16667e56fc7902581419c53469317c6cb2a0d9"
 }
