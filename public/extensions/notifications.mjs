@@ -1,3 +1,4 @@
+import { t } from '../i18n.mjs';
 import { sessionTransitions } from '../workspace.mjs';
 
 const active = new Set(['working', 'running', 'live']);
@@ -63,10 +64,10 @@ export function activate({ signal, request, currentSessions, subscribe }) {
       const batch = changes.filter(change => change.kind === kind);
       if (!batch.length) continue;
       const { id } = batch[0].session;
-      const title = currentSessions().find(s => s.id === id)?.title || '任务';
-      const extra = batch.length > 1 ? ' 等 ' + batch.length + ' 个任务' : '';
+      const title = currentSessions().find(s => s.id === id)?.title || t('任务');
+      const extra = batch.length > 1 ? t(' 等 ' + batch.length + ' 个任务') : '';
       try {
-        const notice = new Notification(kind === 'waiting' ? 'SuperA · 需要你确认' : 'SuperA · 已完成',
+        const notice = new Notification(t(kind === 'waiting' ? 'SuperA · 需要你确认' : 'SuperA · 已完成'),
           { body: title + extra, tag: 'supera-' + id });
         open.add(notice);
         notice.onerror = notice.onclose = () => open.delete(notice);

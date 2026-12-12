@@ -36,10 +36,11 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     lazy var window = WorkspaceWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
+    private var language = AppLanguage(rawValue: UserDefaults.standard.string(forKey: AppLanguage.preference) ?? "") ?? .chinese
     private lazy var phone = NSMenuItem()
     @MainActor private lazy var updater = SuperAUpdater()
     private var phoneState = "off"
-    lazy var pairing = Pairing { [weak self] in self?.send($0) }
+    lazy var pairing = Pairing(language: language) { [weak self] in self?.send($0) }
     private let sharedWorkspace = Array(CommandLine.arguments.dropFirst()) == ["--shared-workspace"]
     private let process = Process()
     private let commands = Pipe()
@@ -52,6 +53,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenu()
+        updater.language = language
         updater.start()
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(stopSharingBeforeSleep), name: NSWorkspace.willSleepNotification, object: nil)
@@ -105,11 +107,21 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         updatePhone("off")
     }
 
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == "dragWindow", message.webView === web, message.frameInfo.isMainFrame,
-              let local = origin, message.frameInfo.securityOrigin.host == local.host,
-              message.frameInfo.securityOrigin.port == local.port else { return }
-        window.dragTitle()
+    @MainActor func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard WorkspaceBridge.allows(message, web: web, origin: origin) else { return }
+        switch message.name {
+        case "dragWindow": window.dragTitle()
+        case "language":
+            guard let raw = message.body as? String, let next = AppLanguage(rawValue: raw),
+                  next != language else { return }
+            language = next
+            UserDefaults.standard.set(next.rawValue, forKey: AppLanguage.preference)
+            updater.language = next
+            pairing.language = next
+            setupMenu()
+            if !sharedWorkspace { updatePhone(phoneState, force: true) }
+        default: break
+        }
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) { alignHeader() }
@@ -133,7 +145,9 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
 
     func applicationWillTerminate(_ notification: Notification) {
         quitting = true
-        web.configuration.userContentController.removeScriptMessageHandler(forName: "dragWindow", contentWorld: .defaultClient)
+        for name in ["dragWindow", "language"] {
+            web.configuration.userContentController.removeScriptMessageHandler(forName: name, contentWorld: .defaultClient)
+        }
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         if process.isRunning {
             pairing.stop()
@@ -205,13 +219,16 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         }
     }
 
-    private func receive(_ event: [String: Any]) {
+    @MainActor private func receive(_ event: [String: Any]) {
         guard !failed, !quitting, let type = event["type"] as? String else { return }
         guard launched else { initialEvent = event; return }
         if type == "ready" {
             guard origin == nil, let value = event["url"] as? String, let url = URL(string: value),
                   url.scheme == "http", url.host == "127.0.0.1", url.port != nil else { return offline() }
             origin = url
+            let saved = UserDefaults.standard.string(forKey: AppLanguage.preference)
+            WorkspaceBridge.observeLanguage(on: web.configuration.userContentController, handler: self,
+                                             preferred: saved.flatMap(AppLanguage.init(rawValue:)))
             phone.isEnabled = !sharedWorkspace
             web.load(URLRequest(url: url))
         } else if type == "focus" && sharedWorkspace {
@@ -235,9 +252,9 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         web.stopLoading()
         web.isHidden = true
         let alert = NSAlert()
-        alert.messageText = "本地服务已断开"
-        alert.informativeText = "请重新打开 SuperA。原生终端会保留在本机。"
-        alert.addButton(withTitle: "退出")
+        alert.messageText = language("本地服务已断开", "Local service disconnected")
+        alert.informativeText = language("请重新打开 SuperA。原生终端会保留在本机。", "Reopen SuperA to reconnect. Your terminal sessions remain on this Mac.")
+        alert.addButton(withTitle: language("退出", "Quit"))
         alert.beginSheetModal(for: window) { _ in NSApp.terminate(nil) }
     }
 
@@ -245,7 +262,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         let next = ["paired", "qr", "download"].contains(state) ? state : "off"
         guard force || next != phoneState else { return }
         phoneState = next
-        let label = ["paired": "手机已连接", "qr": "等待扫码", "download": "安卓下载链接已开启"][next] ?? "连接手机"
+        let label = language.phoneLabel(next)
         phone.title = label + "…"
         web.evaluateJavaScript("""
            (() => {
@@ -306,6 +323,8 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         let picker = NSOpenPanel()
+        picker.title = language("选择图片", "Choose Images")
+        picker.prompt = language("打开", "Open")
         picker.allowedContentTypes = [.png, .jpeg, .webP]
         picker.allowsMultipleSelection = parameters.allowsMultipleSelection
         picker.beginSheetModal(for: window) { completionHandler($0 == .OK ? picker.urls : nil) }
@@ -329,6 +348,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
 
     @MainActor private func setupMenu() {
         let bar = NSMenu()
+        phone.menu?.removeItem(phone)
         NSApp.mainMenu = bar
         func menu(_ name: String) -> NSMenu {
             let submenu = NSMenu(title: name)
@@ -342,46 +362,46 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             item.representedObject = ids
         }
         let app = menu("SuperA")
-        app.addItem(withTitle: "关于 SuperA", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
-        app.addItem(withTitle: "检查更新…", action: #selector(SuperAUpdater.checkForUpdates(_:)), keyEquivalent: "").target = updater
-        let automatic = app.addItem(withTitle: "自动检查更新", action: #selector(SuperAUpdater.toggleAutomaticChecks(_:)), keyEquivalent: "")
+        app.addItem(withTitle: language("关于 SuperA", "About SuperA"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(withTitle: language("检查更新…", "Check for Updates…"), action: #selector(SuperAUpdater.checkForUpdates(_:)), keyEquivalent: "").target = updater
+        let automatic = app.addItem(withTitle: language("自动检查更新", "Check for Updates Automatically"), action: #selector(SuperAUpdater.toggleAutomaticChecks(_:)), keyEquivalent: "")
         automatic.target = updater
         automatic.state = updater.automaticChecks ? .on : .off
         app.addItem(.separator())
-        control(app, "设置…", ",", "open-settings")
+        control(app, language("设置…", "Settings…"), ",", "open-settings")
         app.addItem(.separator())
-        app.addItem(withTitle: "隐藏 SuperA", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        app.addItem(withTitle: "退出 SuperA", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        let file = menu("工作区")
-        control(file, "新建会话", "n", "new-session")
-        phone.title = "连接手机…"
+        app.addItem(withTitle: language("隐藏 SuperA", "Hide SuperA"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: language("退出 SuperA", "Quit SuperA"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let file = menu(language("工作区", "Workspace"))
+        control(file, language("新建会话", "New Session"), "n", "new-session")
+        phone.title = language.phoneLabel(phoneState) + "…"
         phone.action = #selector(showPhone)
         phone.keyEquivalent = "m"
         phone.keyEquivalentModifierMask = [.command, .shift]
         phone.target = self
-        phone.isEnabled = false
+        phone.isEnabled = origin != nil && !sharedWorkspace
         if !sharedWorkspace { file.addItem(phone) }
-        file.addItem(withTitle: "在浏览器打开当前工作区", action: #selector(openBrowser), keyEquivalent: "").target = self
+        file.addItem(withTitle: language("在浏览器打开当前工作区", "Open Workspace in Browser"), action: #selector(openBrowser), keyEquivalent: "").target = self
         file.addItem(.separator())
-        file.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        let edit = menu("编辑")
-        for (name, op, key) in [("撤销","undo:","z"),("重做","redo:","Z"),("剪切","cut:","x"),
-                               ("复制","copy:","c"),("粘贴","paste:","v"),("全选","selectAll:","a")] {
+        file.addItem(withTitle: language("关闭窗口", "Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let edit = menu(language("编辑", "Edit"))
+        for (name, op, key) in [(language("撤销", "Undo"),"undo:","z"),(language("重做", "Redo"),"redo:","Z"),(language("剪切", "Cut"),"cut:","x"),
+                               (language("复制", "Copy"),"copy:","c"),(language("粘贴", "Paste"),"paste:","v"),(language("全选", "Select All"),"selectAll:","a")] {
             edit.addItem(withTitle: name, action: Selector(op), keyEquivalent: key)
         }
-        let view = menu("显示")
-        control(view, "对话", "1", "hub-detail-tab chat-tab")
-        control(view, "终端", "2", "hub-terminal-tab terminal-tab")
-        control(view, "在终端中查找", "f", "terminal-find")
+        let view = menu(language("显示", "View"))
+        control(view, language("对话", "Chat"), "1", "hub-detail-tab chat-tab")
+        control(view, language("终端", "Terminal"), "2", "hub-terminal-tab terminal-tab")
+        control(view, language("在终端中查找", "Find in Terminal"), "f", "terminal-find")
         view.addItem(.separator())
-        for (title, key, tag) in [("放大","=",1),("缩小","-",-1),("实际大小","0",0)] {
+        for (title, key, tag) in [(language("放大", "Zoom In"),"=",1),(language("缩小", "Zoom Out"),"-",-1),(language("实际大小", "Actual Size"),"0",0)] {
             let item = view.addItem(withTitle: title, action: #selector(zoom(_:)), keyEquivalent: key)
             item.tag = tag
             item.target = self
         }
-        let windows = menu("窗口")
-        windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windows.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        let windows = menu(language("窗口", "Window"))
+        windows.addItem(withTitle: language("最小化", "Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: language("缩放", "Zoom"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         NSApp.windowsMenu = windows
     }
 }

@@ -48,3 +48,5 @@
 .image-viewer footer button:nth-child(2) svg { transform: rotate(-90deg); }
 .image-viewer .button { width: 40px; height: 38px; border-radius: 11px; }
 .image-viewer .button:last-child { font-size: 21px; }
+
+html:lang(en) #route-form.image-drop::after { content: 'Drop to attach images'; }

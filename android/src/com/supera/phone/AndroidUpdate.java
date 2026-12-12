@@ -31,10 +31,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** One foreground, user-initiated connection. No persistent pairing data or background service. */
+/** One foreground check. No persistent pairing data or background service. */
 public final class AndroidUpdate {
     interface Listener {
         void available(String version);
+        void current();
         void skip();
         void confirmInstall(Intent intent);
         void installFailed();
@@ -46,6 +47,8 @@ public final class AndroidUpdate {
     private static WeakReference<AndroidUpdate> installing = new WeakReference<>(null);
 
     private final Context context;
+    private final UpdatePolicy.Source source;
+    final boolean online;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Listener listener;
     private final Runnable timeout;
@@ -56,16 +59,17 @@ public final class AndroidUpdate {
     private UpdatePolicy offer;
     private volatile int sessionId = -1;
 
-    AndroidUpdate(Context context, Listener listener) {
+    AndroidUpdate(Context context, Listener listener, UpdatePolicy.Source source) {
         this.context = context.getApplicationContext();
+        this.source = source;
+        this.online = source == UpdatePolicy.Source.GITHUB;
         this.listener = listener;
         this.timeout = listener::skip;
     }
 
-    void check(PairLink link) {
-        String base = UpdatePolicy.base(link);
-        main.postDelayed(timeout, 1700);
-        worker = new Thread(() -> download(base), "SuperA-check");
+    void check() {
+        main.postDelayed(timeout, online ? 9000 : 1700);
+        worker = new Thread(this::download, "SuperA-check");
         worker.start();
     }
 
@@ -94,10 +98,17 @@ public final class AndroidUpdate {
             if (cancelled) throw new IOException();
             http.setInstanceFollowRedirects(false);
             http.setUseCaches(false);
-            http.setConnectTimeout(800);
-            http.setReadTimeout(1100);
+            http.setConnectTimeout(online ? 4000 : 800);
+            http.setReadTimeout(online ? 4500 : 1100);
             http.setRequestProperty("Accept-Encoding", "identity");
-            if (http.getResponseCode() != 200) throw new IOException();
+            if (online) http.setRequestProperty("User-Agent", "SuperA-Android");
+            int status = http.getResponseCode();
+            if (status != 200) {
+                String target = http.getHeaderField("Location");
+                if (expected < 1 || !source.allowsRedirect(url, status, target)) throw new IOException();
+                close(http);
+                return request(target, expected);
+            }
             String encoding = http.getContentEncoding();
             if (encoding != null && !"identity".equalsIgnoreCase(encoding)) throw new IOException();
             long bytes = http.getContentLengthLong();
@@ -121,8 +132,8 @@ public final class AndroidUpdate {
         return UpdatePolicy.hash(certs[0].toByteArray());
     }
 
-    private UpdatePolicy manifest(String base, PackageInfo local) throws IOException {
-        HttpURLConnection http = request(base + "manifest.json", 0);
+    private HashMap<String, Object> manifest() throws IOException {
+        HttpURLConnection http = request(source.manifest, 0);
         ByteArrayOutputStream data = new ByteArrayOutputStream();
         try (InputStream input = http.getInputStream()) {
             byte[] buffer = new byte[1024];
@@ -144,26 +155,28 @@ public final class AndroidUpdate {
                 else throw new IOException();
             }
             reader.endObject();
-            if (reader.peek() != JsonToken.END_DOCUMENT || fields.size() != 5) throw new IOException();
+            if (reader.peek() != JsonToken.END_DOCUMENT) throw new IOException();
         }
-        return new UpdatePolicy(fields.get("versionCode"), fields.get("versionName"), fields.get("size"),
-                fields.get("sha256"), fields.get("signer"), code(local), signer(local));
+        return fields;
     }
 
-    private void download(String base) {
+    private void download() {
         File file = null;
         try {
             PackageManager pm = context.getPackageManager();
             PackageInfo local = pm.getPackageInfo(UpdatePolicy.PACKAGE, INFO_FLAGS);
-            UpdatePolicy update = manifest(base, local);
+            HashMap<String, Object> fields = manifest();
+            String apkUrl = source.packageUrl(fields);
+            UpdatePolicy update = new UpdatePolicy(fields.get("versionCode"), fields.get("versionName"),
+                    fields.get("size"), fields.get("sha256"), fields.get("signer"), code(local), signer(local));
             if (cancelled) return;
             main.post(() -> {
                 if (cancelled) return;
                 main.removeCallbacks(timeout);
-                main.postDelayed(timeout, 10000);
+                main.postDelayed(timeout, online ? 30000 : 10000);
             });
             file = File.createTempFile("supera-", ".apk", context.getCacheDir());
-            HttpURLConnection http = request(base + "SuperA.apk", update.size);
+            HttpURLConnection http = request(apkUrl, update.size);
             try (InputStream input = http.getInputStream(); FileOutputStream out = new FileOutputStream(file)) {
                 update.copyChecked(input, out);
             } finally { close(http); }
@@ -180,6 +193,8 @@ public final class AndroidUpdate {
                 offer = update;
                 listener.available(update.versionName);
             });
+        } catch (UpdatePolicy.AlreadyCurrent unchanged) {
+            main.post(() -> { if (!cancelled) listener.current(); });
         } catch (Exception ignored) {
             if (file != null) file.delete();
             main.post(() -> { if (!cancelled) listener.skip(); });

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_title">连接到 Mac</string>
+    <string name="home_help">让手机和 Mac 连上同一个可信 Wi-Fi。\n在 Mac 的 SuperA 按 ⇧⌘M，开启扫码。</string>
+    <string name="scan">扫码连接</string>
+    <string name="paste">粘贴配对链接</string>
+    <string name="no_link">剪贴板里没有配对链接。</string>
+    <string name="invalid_link">无法识别，请使用 SuperA 显示的配对二维码。</string>
+    <string name="confirm_mac">核对 Mac 地址</string>
+    <string name="warning">确认这是你的 Mac。连接使用局域网明文 HTTP，配对后可以查看会话、操作终端。</string>
+    <string name="connect">在浏览器中连接</string>
+    <string name="cancel">取消</string>
+    <string name="checking">正在检查更新…</string>
+    <string name="install">安装更新</string>
+    <string name="preparing">正在准备安装…</string>
+    <string name="install_error">未能打开系统安装界面，可以重试或先连接。</string>
+    <string name="no_browser">请先设置默认浏览器，再重新连接。</string>
+    <string name="camera_denied">相机权限未开启，也可以粘贴配对链接。</string>
+    <string name="install_denied">尚未允许 SuperA 安装更新，可以先连接。</string>
+    <string name="scan_title">扫描配对二维码</string>
+    <string name="scan_hint">将 Mac 上的二维码放入取景框</string>
+    <string name="stop_scan">取消扫码</string>
+    <string name="camera_error">相机暂不可用，请稍后重试或粘贴配对链接。</string>
+    <string name="online_switch">从 GitHub 检查更新</string>
+    <string name="mac_switch">连接时检查更新</string>
+    <string name="online_ready">进入首页时自动检查 · 点此立即检查</string>
+    <string name="online_checking">正在检查 GitHub 更新…</string>
+    <string name="online_available">SuperA %1$s 已就绪 · 查看更新</string>
+    <string name="online_current">暂无新版 · 点此重新检查</string>
+    <string name="online_failed">无法核对更新 · 点此重试</string>
+    <string name="not_now">暂不安装</string>
+    <string name="connect_first">先连接</string>
+    <string name="update_title">更新至 SuperA %1$s</string>
+    <string name="confirm_install">安装需系统确认，完成后请重新扫码。</string>
+    <string name="allow_install">首次安装更新需前往系统设置允许此来源。返回后再次点安装，完成后请重新扫码。</string>
+    <string name="source_online">已从 GitHub 下载并核对签名。</string>
+    <string name="source_mac">已从你的 Mac 下载并核对签名。</string>
+</resources>

@@ -1,3 +1,4 @@
+import { ui, original } from '../i18n.mjs';
 import { bindPopover, icon, popoverOpen } from '../controls.mjs';
 
 export const apiVersion = 1;
@@ -27,7 +28,7 @@ function mount(anchor, detail, { signal, invoke }) {
   menu.id = detail ? 'detail-permissions' : 'session-permissions';
   menu.popover = 'auto';
   menu.setAttribute('role', 'menu');
-  menu.setAttribute('aria-label', '会话权限');
+  ui(menu, '会话权限', 'aria-label');
   trigger.setAttribute('popovertarget', menu.id);
   document.body.append(menu);
   let target, pending;
@@ -50,8 +51,8 @@ function mount(anchor, detail, { signal, invoke }) {
     const full = view?.scope === 'dangerFullAccess';
     trigger.dataset.mode = full ? 'full' : view?.mode || '';
     const label = view ? ' · ' + (modes[view.mode]?.[0] || '自定义权限') : '';
-    trigger.title = '会话权限' + label;
-    trigger.setAttribute('aria-label', trigger.title);
+    ui(trigger, '会话权限' + label, 'title');
+    ui(trigger, original(trigger, 'title'), 'aria-label');
   }
 
   function show(...items) {
@@ -64,7 +65,7 @@ function mount(anchor, detail, { signal, invoke }) {
   }
 
   function choices(view) {
-    const heading = el('div', 'choice-heading', '仅此会话 · ' + target.title);
+    const heading = ui(el('div', 'choice-heading'), '仅此会话 · ' + target.title);
     heading.title = target.title;
     const scope = view.restricted === 'readOnly' ? '只读限制' : '工作区限制';
     const note = view.scope === 'dangerFullAccess' ? '切回请求批准或帮我批准，将恢复' + scope
@@ -75,8 +76,8 @@ function mount(anchor, detail, { signal, invoke }) {
       row.dataset.mode = mode;
       row.setAttribute('role', 'menuitemradio');
       row.setAttribute('aria-checked', String(mode === view.mode));
-      const text = el('span', '', label);
-      text.append(el('small', '', subtitle));
+      const text = ui(el('span', ''), label);
+      text.append(ui(el('small', ''), subtitle));
       row.append(icon(shape), text);
       if (mode === view.mode) row.append(icon('check'));
       row.onclick = () => {
@@ -86,15 +87,14 @@ function mount(anchor, detail, { signal, invoke }) {
       };
       return row;
     });
-    show(heading, ...options, el('div', 'permission-note', note));
+    show(heading, ...options, ui(el('div', 'permission-note'), note));
   }
 
   function confirm(view) {
     const message = el('div', 'permission-warning');
-    message.append(el('strong', '', '允许完全访问？'), el('p', '',
-      '「' + target.title + '」可在工作目录外读写文件、运行命令和访问网络，无需再次询问你。'));
-    const cancel = el('button', 'button subtle', '取消');
-    const grant = el('button', 'button', '允许完全访问');
+    message.append(ui(el('strong', ''), '允许完全访问？'), ui(el('p', ''), '「' + target.title + '」可在工作目录外读写文件、运行命令和访问网络，无需再次询问你。'));
+    const cancel = ui(el('button', 'button subtle'), '取消');
+    const grant = ui(el('button', 'button'), '允许完全访问');
     cancel.type = grant.type = 'button';
     cancel.onclick = () => choices(view);
     grant.onclick = event => {
@@ -110,7 +110,7 @@ function mount(anchor, detail, { signal, invoke }) {
     pending?.abort();
     const controller = pending = new AbortController();
     const revision = target.revision || '';
-    const message = el('div', 'choice-heading', change ? '正在应用权限…' : '正在读取会话权限…');
+    const message = ui(el('div', 'choice-heading'), change ? '正在应用权限…' : '正在读取会话权限…');
     message.setAttribute('role', 'status');
     show(message);
     try {
@@ -121,7 +121,7 @@ function mount(anchor, detail, { signal, invoke }) {
       else choices(view);
     } catch (error) {
       if (controller.signal.aborted) return;
-      message.textContent = /[\u4e00-\u9fff]/.test(error.message) ? error.message : '暂时无法确认权限，请在终端中查看。';
+      ui(message, /[\u4e00-\u9fff]/.test(error.message) ? error.message : '暂时无法确认权限，请在终端中查看。');
       position();
     }
   }
