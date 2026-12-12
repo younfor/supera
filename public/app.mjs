@@ -405,6 +405,7 @@ function visibleSessions() {
 }
 
 function renderSessions(force = false) {
+  conversation.permissions?.main(selected);
   const unarchived = sessions.filter(session => !session.archived);
   const hasArchives = unarchived.length < sessions.length;
   const visible = visibleSessions();
@@ -831,7 +832,7 @@ function renderQuickModels(view, busy) {
       rows.at(-1).title = 'Codex 暂未提供此模型的可选推理等级。';
       if (view.effort) rows.at(-1).lastChild.remove();
     }
-    if (approvalLabels[view.approval]) link('approval', '确认模式', approvalLabels[view.approval], busy);
+    if (!conversation.permissions && approvalLabels[view.approval]) link('approval', '确认模式', approvalLabels[view.approval], busy);
     if (typeof view.fast === 'boolean') {
       const fast = row('fast', 'Fast 模式', () => void applyPreference(view, { fast: !view.fast }), busy);
       fast.setAttribute('role', 'switch');
@@ -3690,6 +3691,7 @@ syncVisualViewport();
 if (compactQuery.matches) routeInput.rows = 1;
 
 const syncExtensions = mountExtensions(byId('extensions-settings'), {
+  categoryHost: { sessions: () => sessions, model: () => inbox.categoryModel(), refresh: refreshSessions },
   request, activeSession: () => selected || sessions.find(item => item.id === inbox.selectedId()),
   subtaskHost: {
     open(id) { setDrawer(false); inbox.showSubtasks(id); },

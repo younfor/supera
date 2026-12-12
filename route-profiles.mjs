@@ -128,6 +128,7 @@ export function createRouteProfiles({ environment: env, findExecutable, home = h
     }
     snapshot = {
       detectedAt: Date.now(), configured, ...profile(primary, router), needsLogin, codexCatalog: Boolean(signedIn && catalog.length),
+      ...(router.canGenerateTitle && { backgroundCategoryModel: router.model }),
       alternatives: [...next].map(([provider, entry]) => profile(provider, entry)),
     };
     return snapshot;

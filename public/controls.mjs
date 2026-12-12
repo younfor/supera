@@ -128,7 +128,7 @@ export function choiceControl(select, kind) {
   return sync;
 }
 
-export function bindPopover(trigger, menu, kind, build = () => {}) {
+export function bindPopover(trigger, menu, kind, build = () => {}, signal) {
   const group = trigger.parentElement;
   const shown = () => menu.matches(':popover-open');
   function position() {
@@ -180,9 +180,9 @@ export function bindPopover(trigger, menu, kind, build = () => {}) {
     const next = rows.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : -1);
     rows[event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : (next + rows.length) % rows.length]?.focus();
   });
-  window.addEventListener('resize', position);
-  window.visualViewport?.addEventListener('resize', position);
-  group.closest('dialog')?.addEventListener('scroll', position);
+  window.addEventListener('resize', position, { signal });
+  window.visualViewport?.addEventListener('resize', position, { signal });
+  group.closest('dialog')?.addEventListener('scroll', position, { signal });
   const panel = group.closest('#settings-dialog [role="tabpanel"]');
   panel?.addEventListener('scroll', () => {
     if (!shown()) return;
@@ -190,7 +190,8 @@ export function bindPopover(trigger, menu, kind, build = () => {}) {
     const triggerRect = trigger.getBoundingClientRect();
     if (triggerRect.bottom <= bounds.top || triggerRect.top >= bounds.bottom) menu.hidePopover();
     else position();
-  }, { passive: true });
+  }, { passive: true, signal });
+  return position;
 }
 
 // The usable space excludes the main composer and changes with the software keyboard.
