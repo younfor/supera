@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { includesHistory, inboxRows, nextHistoryReads, sameSession, sameTurnMessages } from '../public/inbox.mjs';
+import {
+  detailSelection, directRoute, includesHistory, inboxRows, latestDelivery, nextHistoryReads, sameSession, sameTurnMessages,
+} from '../public/inbox.mjs';
 import { inlinePanelSize } from '../public/controls.mjs';
 import { createRouteControl } from '../route-control.mjs';
 
@@ -43,6 +45,56 @@ test('a handoff neither relabels a pending receipt nor merges it into a reused n
   const renamed = { ...session, title: 'Second' };
   assert.ok(sameSession(session, renamed));
   assert.equal(inboxRows([renamed], snapshots, receipts)[0].messages.length, 2);
+});
+
+test('explicit targets pin the original revision and directory at plan and dispatch', async () => {
+  const original = { id: 't1', harness: 'codex', cwd: '/a', state: 'done' };
+  const request = { ...directRoute(original), inbox: true, text: '继续' };
+  assert.deepEqual(request, { currentOnly: true, currentSessionId: 't1', currentRevision: '', cwd: '/a', inbox: true, text: '继续' });
+  let current = original;
+  const control = createRouteControl({
+    harnesses: [{ id: 'codex', executable: '/codex' }],
+    async inventory() { return { sessions: [current] }; },
+    async deliver() { assert.fail('a changed destination must not receive the message'); },
+  });
+  for (const change of [{ cwd: '/b' }, { revision: 'next' }]) {
+    current = original;
+    const plan = await control.plan(request);
+    current = { ...original, ...change };
+    await assert.rejects(control.plan(request), { status: 409 });
+    await assert.rejects(control.dispatch(plan), { status: 409 });
+  }
+});
+
+test('a newer side-panel send sets the next continuation even if an older send finishes later', async () => {
+  const a = { id: 't1', harness: 'codex', cwd: '/a', state: 'done' };
+  const b = { ...a, id: 't2', cwd: '/b', revision: 'next' };
+  const last = latestDelivery(latestDelivery(null, a, 1), b, 3);
+  assert.equal(latestDelivery(last, a, 2), last);
+  assert.equal(directRoute(last).currentRevision, 'next');
+  assert.equal(directRoute(last).cwd, '/b');
+  const control = createRouteControl({
+    harnesses: [{ id: 'codex', executable: '/codex' }],
+    async inventory() { return { sessions: [a, b] }; },
+  });
+  const plan = await control.plan({ inbox: true, text: '继续', currentSessionId: last.id });
+  assert.equal(plan.sessionId, b.id);
+  assert.equal(plan.source, 'context');
+});
+
+test('manual task inspection replaces the side preview for only the current main send', () => {
+  const a = { id: 'a' };
+  const b = { id: 'b' };
+  const request = { key: 'sending-1', order: 1, session: null };
+  assert.deepEqual(detailSelection(b, request), { session: null, pending: request });
+  const inspect = request.order;
+  assert.deepEqual(detailSelection(b, request, inspect), { session: b, pending: null });
+  request.session = a;
+  assert.deepEqual(detailSelection(b, request, inspect), { session: b, pending: null });
+  assert.equal(inboxRows([a, b], new Map(), new Map(), request).at(-1), request);
+  assert.deepEqual(detailSelection(b, null, inspect), { session: b, pending: null });
+  const next = { ...request, key: 'sending-2', order: 2 };
+  assert.deepEqual(detailSelection(b, next, inspect), { session: a, pending: next });
 });
 
 test('history prioritizes the inspected task and waiting requests without a full idle scan', () => {

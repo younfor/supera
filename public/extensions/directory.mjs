@@ -1,7 +1,10 @@
+import { popoverOpen, preparePopover } from '../controls.mjs';
+
 export function activate({ signal }) {
   const panel = document.createElement('div');
   panel.id = 'session-path';
   panel.popover = 'auto';
+  preparePopover(panel, null, signal);
   panel.setAttribute('role', 'group');
   panel.setAttribute('aria-label', '工作目录');
   const label = document.createElement('span');
@@ -19,7 +22,7 @@ export function activate({ signal }) {
   let anchor;
   const resize = new ResizeObserver(position);
   function position() {
-    if (!panel.matches(':popover-open')) return;
+    if (!popoverOpen(panel)) return;
     if (!anchor?.getClientRects().length) return panel.hidePopover();
     const box = anchor.getBoundingClientRect();
     const frame = window.visualViewport;

@@ -56,6 +56,25 @@ export function sameSession(target, current) {
     target.harness === current.harness && target.cwd === current.cwd);
 }
 
+// The first native thread has no revision. Its explicit empty value lets the
+// server reject a handoff even before the next inventory reaches this tab.
+export function directRoute(session) {
+  return { currentOnly: true, currentSessionId: session.id, currentRevision: session.revision || '', cwd: session.cwd };
+}
+
+export function latestDelivery(previous, session, order) {
+  if (previous && previous.order >= order) return previous;
+  const { id, harness, cwd, revision } = session;
+  return { id, harness, cwd, revision, order };
+}
+
+// A manual selection displaces only the current preview. The send remains
+// visible in the main feed and the next send follows its own destination.
+export function detailSelection(current, request, inspectedOrder) {
+  const pending = request && request.order !== inspectedOrder ? request : null;
+  return { session: pending ? pending.session : current, pending };
+}
+
 // "live" also describes idle PTYs. Only explicit task states bypass the
 // history window, including one final read when a task exits such a state.
 const waitingStates = new Set(['waiting', 'blocked', 'failed']);
@@ -162,7 +181,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   let combined = false;
   let panel = false;
   let pending = null;
-  let last = '';
+  let inspectedOrder;
+  let last;
   let router = {};
   let panelSignature = '';
   let sequence = 0;
@@ -200,16 +220,21 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     schedule();
   }
 
-  function inspect(id) {
+  function selectedDetail() {
+    return detailSelection(allowed.get(detailId), pending, inspectedOrder);
+  }
+
+  function inspect(id, manual = true) {
     if (!active) return;
     detailId = id;
     // The editor can receive keystrokes before the next animation frame.
-    const target = sessions.find(s => s.id === id);
-    syncDraft(!pending && target?.chat ? target : null);
+    const target = allowed.get(id);
+    if (manual && pending && target) inspectedOrder = pending.order;
+    syncDraft(!selectedDetail().pending && target?.chat ? target : null);
     scrollToLatest = true;
     showDetails(true);
     panelState(true);
-    if (id && sessions.some(s => s.id === id && s.chat)) { queue.add(id); drain(); }
+    if (target?.chat) { queue.add(id); drain(); }
     renderSelection();
   }
 
@@ -221,14 +246,15 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
   compact.addEventListener('change', () => panelState(panel));
   toggle.addEventListener('keydown', event => { if (panel && event.key === 'Escape') closePanel(); });
-  toggle.addEventListener('click', () => panel ? closePanel() : inspect(detailId));
+  toggle.addEventListener('click', () => panel ? closePanel() : inspect(detailId, false));
   byId('hub-detail-tab').addEventListener('click', () => showDetails(true));
   function viewTerminal(id) {
-    if (id !== detailId) inspect(id);
+    if (!allowed.has(id)) return;
+    if (id !== detailId || selectedDetail().pending) inspect(id);
     showDetails(true, true);
     taskProgress(true);
   }
-  terminalTab.addEventListener('click', () => viewTerminal(detailId));
+  terminalTab.addEventListener('click', () => viewTerminal(selectedDetail().session?.id));
   byId('hub-activity-tab').addEventListener('click', () => showDetails(false));
   byId('hub-side-close').addEventListener('click', closePanel);
   side.addEventListener('keydown', event => {
@@ -510,16 +536,17 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const key = draftId;
     const session = sessions.find(s => s.id === id);
     if (!active || !panel || compose.hidden || !session || key !== sessionKey(session) ||
-        pending || send.disabled || draft.value.length > draft.maxLength) return;
+        selectedDetail().pending || send.disabled || draft.value.length > draft.maxLength) return;
     const text = draft.value;
     const startedAt = Date.now();
+    const order = ++sequence;
     const state = { text: '', sending: true, notice: '正在发送…' };
     drafts.set(key, state);
     draft.value = '';
     let delivered = false;
     syncDraft(session);
     try {
-      const plan = await routeRequest('plan', { currentOnly: true, currentSessionId: id, currentRevision: session.revision || '', cwd: session.cwd, text });
+      const plan = await routeRequest('plan', { ...directRoute(session), text });
       if (plan.action !== 'continue' || plan.sessionId !== id || !plan.routeId) throw new Error();
       if (!sessions.some(s => sameSession(session, s))) {
         state.notice = '会话已变化，原文未发送。';
@@ -535,7 +562,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       if (!sessions.some(s => sameSession(session, s))) return;
       if (!result.queued) submitted(result.session);
       state.notice = result.queued ? '已排队，等待处理。' : '';
-      const receipt = { startedAt, messages: [{ role: 'user', text }] };
+      const receipt = { startedAt, order, messages: [{ role: 'user', text }] };
       recordReply(session, result.turnId, receipt);
       if (detailId === id) {
         scrollToLatest = true;
@@ -561,14 +588,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
 
   function taskProgress(focusTerminal = false) {
     if (!panel || detail.hidden || childPanel) return;
-    const task = pending ? pending.session : sessions.find(s => s.id === detailId);
+    const { session: task, pending: preview } = selectedDetail();
     const snapshot = snapshots.get(task?.id);
-    const rows = inboxRows(task?.id ? [task] : [], snapshots, receipts, pending);
+    const rows = inboxRows(task?.id ? [task] : [], snapshots, receipts, preview);
     const current = rows.at(-1);
     const needsInput = snapshot?.status === 'approval' || task?.state === 'blocked';
-    const busy = Boolean(pending || current?.status === 'inProgress' || snapshot?.status === 'busy' ||
+    const busy = Boolean(preview || current?.status === 'inProgress' || snapshot?.status === 'busy' ||
       (!task?.chat && task?.state === 'working'));
-    const state = pending?.note || (needsInput ? '等待确认' : busy ? '正在处理' :
+    const state = preview?.note || (needsInput ? '等待确认' : busy ? '正在处理' :
       !task ? '发送消息后自动跟随任务' : !task.chat ? '原生终端' :
       snapshot?.status === 'unavailable' ? '暂时无法读取' :
       !snapshot || snapshot.status === 'starting' ? '正在连接…' :
@@ -597,7 +624,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     chatTab.setAttribute('aria-pressed', String(!terminal));
     thread.hidden = terminal;
     terminalSlot.hidden = !terminal;
-    syncDraft(terminal || pending ? null : task);
+    syncDraft(terminal || preview ? null : task);
     showDetailTerminal(terminal ? task : null, focusTerminal);
     if (terminal) return;
     const pinned = scrollToLatest || thread.scrollHeight - thread.clientHeight - thread.scrollTop < 48;
@@ -687,6 +714,9 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
 
   function recordReply(session, turnId, source) {
+    // Both composers advance the same context, in submission order. Merely
+    // inspecting a task or receiving a late acknowledgment cannot steal it.
+    last = latestDelivery(last, session, source.order);
     const key = session.id + '/' + (turnId || source.key);
     const receipt = { ...source, session, key, lastActivityAt: Date.now(), note: '', status: session.chat ? 'inProgress' : 'native' };
     if (session.chat && !turnId) recentNative.set(session.id, Date.now() + 12000);
@@ -828,6 +858,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     }
     if (pending?.session?.id && !sameSession(pending.session, allowed.get(pending.session.id))) pending = null;
     if (detailId ? !allowed.has(detailId) : sessions.length) {
+      inspectedOrder = undefined;
       terminalMode = false;
       if (active) showDetailTerminal(null);
       detailId = sessions.find(s => s.state === 'working')?.id || sessions[0]?.id;
@@ -1205,7 +1236,10 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     },
     selectedId() { return active && panel ? detailId : null; },
     searchText(id) { return snapshots.get(id)?.timeline?.flatMap(turn => turn.messages.map(m => m.text)).join('\n'); },
-    useContext(id) { if (sessions.some(s => s.id === id)) last = id; },
+    useContext(id) {
+      const session = allowed.get(id);
+      if (session) last = latestDelivery(last, session, ++sequence);
+    },
     setActive(home, merged, id) {
       if (childPanel) showDetails(true);
       if (active && !(home && merged)) previousTop = follow() ? -1 : scroll.scrollTop;
@@ -1242,14 +1276,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       }
       if (home && router.provider) showRouter();
       panelState(active);
-      if (active) inspect(sessions.some(s => s.id === id) ? id : detailId);
+      if (active) inspect(allowed.has(id) ? id : detailId, false);
       if (active) {
         restoreHistory();
         schedule();
       }
     },
     context() {
-      if (sessions.some(s => s.id === last)) return last;
+      if (sameSession(last, allowed.get(last?.id))) return last.id;
       return inboxRows(sessions, snapshots, receipts).at(-1)?.session.id;
     },
     ready(id) { return snapshots.get(id)?.status === 'ready'; },
@@ -1262,7 +1296,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       }
       previousTop = -1;
       pending = {
-        key: 'sending-' + ++sequence, startedAt: Date.now(), note: body.currentOnly ? '正在投递…' : '正在匹配任务…',
+        key: 'sending-' + ++sequence, order: sequence, startedAt: Date.now(), note: body.currentOnly ? '正在投递…' : '正在匹配任务…',
         session: body.currentOnly ? sessions.find(s => s.id === body.currentSessionId) : null,
         replyTarget: body.currentOnly ? replyTo : null,
         messages: [{ role: 'user', text: text || '[图片 ×' + imageCount + ']' }],
@@ -1280,14 +1314,13 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     },
     complete(result, next) {
       const { session, turnId } = result;
-      if (active) {
+      if (active && selectedDetail().pending) {
         detailId = session.id;
         scrollToLatest = true;
         renderSelection();
       }
       if (result.delivery === 'sent' && pending) {
         if (pending.replyTarget && pending.replyTarget === replyTo && sameSession(replyTo, session)) reply();
-        last = session.id;
         recordReply(session, turnId, pending);
       }
       pending = null;

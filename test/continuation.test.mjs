@@ -17,11 +17,24 @@ test('a single explicit continuation can switch tasks before model routing', asy
 });
 
 test('ambiguous, conflicting or unrelated messages never take the shortcut', async () => {
+  for (const text of ['先不聊之前的冰拿铁，帮我订机票', '忘掉之前的冰拿铁，看看日落', '先放下之前的冰拿铁，帮我订机票']) {
+    assert.equal(await check(text, { score: assert.fail }), undefined);
+  }
   for (const text of ['上海看日出推荐几个地方', '别用之前的冰拿铁配比', '之前的西湖日落和冰拿铁',
     '新建一个冰拿铁任务', '之前的冰拿铁，另外帮我看看航班', '之前的那个呢', '杭州西湖日落']) {
     assert.equal(await check(text, { score: assert.fail }), undefined);
   }
   assert.equal(await check('之前的冰拿铁', { sessions: [drink, { ...drink, id: 't4' }] }), undefined);
+});
+
+test('shared follow-up language in a renamed title does not count as topic evidence', async () => {
+  for (const [title, text] of [
+    ['刚刚那份文档', '刚刚那份咖啡原料是多少？'],
+    ['回到上面那个提案', '回到上面那个餐厅，几点开门？'],
+    ['Continue the last conversation', 'Back to last conversation on GitHub'],
+  ]) assert.equal(await check(text, { sessions: [{ ...trip, title }], score: assert.fail }), undefined);
+  const renamed = { ...trip, title: '回到上面那个西湖日落' };
+  assert.deepEqual(await check('之前说的西湖日落', { sessions: [renamed] }), { id: trip.id, source: 'title' });
 });
 
 const route = { type: 'choice', choice: 'a', probabilities: { a: .96, b: .02, new: .02 }, confidence: .91 };
