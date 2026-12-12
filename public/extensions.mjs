@@ -3,27 +3,27 @@
 const catalog = [
   {
     id: 'changes', title: '工作区改动', workspace: true,
-    note: '在会话右上角查看当前目录的 Git 差异。仅在打开时读取，本机所有窗口共用此开关。',
+    note: '点会话右上角的 Git 图标查看文件差异。',
     load: () => import('./extensions/changes.mjs'),
   },
   {
     id: 'drafts', title: '刷新后找回草稿', defaultOn: false,
-    note: '只在当前标签页临时保留未发文字，不保存图片。刷新后手动恢复，关闭即清除备份。',
+    note: '当前标签页只暂存文字。关闭开关会清除备份。',
     load: () => import('./extensions/drafts.mjs'),
   },
   {
     id: 'suggestions', title: '会话建议', defaultOn: true,
-    note: '匹配不明确时，按标题和分类排列候选会话。选择后才会发送。',
+    note: '匹配不明确时，推荐相关任务。点选后发送。',
     load: () => import('./extensions/suggestions.mjs'),
   },
   {
     id: 'code', title: '代码块工具', defaultOn: true,
-    note: '单独复制代码、切换换行，或收起较长的代码块。',
+    note: '复制、换行或折叠长代码。',
     load: () => import('./extensions/code.mjs'),
   },
   {
     id: 'quote', title: '选文引用', defaultOn: true,
-    note: '选中回复中的文字，引用到输入框。发送前可以编辑。',
+    note: '选中回复中的文字，引用到同一栏的输入框。',
     load: () => import('./extensions/quote.mjs'),
   },
 ];
@@ -76,7 +76,8 @@ export function mountExtensions(container, { request, activeSession, draftState 
     toggle.setAttribute('aria-describedby', note.id);
     label.append(title, toggle);
     block.append(label, note);
-    container.append(block);
+    const group = entry.workspace ? '#workspace-extensions' : '#browser-extensions';
+    (container.querySelector(group) || container).append(block);
 
     const set = lifecycle({
       load: entry.load,
