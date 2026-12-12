@@ -1,3 +1,5 @@
+import { classifyWithCodex } from './codex-router.mjs';
+
 const DEFAULT_MODEL = 'qwen4-35b-a3b';
 const ROUTE_TIMEOUT_MS = 20_000;
 const BACKGROUND_TIMEOUT_MS = 10_000;
@@ -201,9 +203,10 @@ async function readBoundedJson(response, signal) {
   }
 }
 
-export function createRouter({ environment = process.env, fetchImpl = fetch } = {}) {
-  const endpoint = completionEndpoint(environment.SUPERA_ROUTE_BASE_URL?.trim());
-  const model = environment.SUPERA_ROUTE_MODEL?.trim() || DEFAULT_MODEL;
+export function createRouter({ environment = process.env, fetchImpl = fetch, classify = classifyWithCodex } = {}) {
+  const codex = environment.SUPERA_ROUTE_PROVIDER === 'codex';
+  const endpoint = !codex && completionEndpoint(environment.SUPERA_ROUTE_BASE_URL?.trim());
+  const model = environment.SUPERA_ROUTE_MODEL?.trim() || (codex ? 'gpt-6.2-astra' : DEFAULT_MODEL);
   const apiKey = environment.SUPERA_ROUTE_API_KEY?.trim();
   const canGenerateTitle = Boolean(endpoint?.loopback);
 
@@ -211,6 +214,9 @@ export function createRouter({ environment = process.env, fetchImpl = fetch } = 
     const timeout = AbortSignal.timeout(timeoutMs);
     const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
     deadline.throwIfAborted();
+    if (codex) return classify({
+      executable: environment.SUPERA_CODEX || 'codex', model, prompt, data, signal: deadline,
+    });
     const response = await fetchImpl(endpoint.href, {
       method: 'POST',
       redirect: 'error',
@@ -237,7 +243,7 @@ export function createRouter({ environment = process.env, fetchImpl = fetch } = 
   }
 
   return {
-    configured: Boolean(endpoint),
+    configured: codex || Boolean(endpoint),
     canGenerateTitle,
     model,
     async generateTitle(context, { currentTitle, signal } = {}) {
@@ -302,7 +308,7 @@ export function createRouter({ environment = process.env, fetchImpl = fetch } = 
       const active = sessionMap.get(currentSessionId);
       const candidates = [active, ...eligible.filter(session => session !== active)].filter(Boolean).map(candidate);
       const manual = reason => ({ mode: 'manual', action: 'clarify', reason, candidates });
-      if (!endpoint) return manual('自动归线未配置。');
+      if (!codex && !endpoint) return manual('自动归线未配置。');
       if (typeof text !== 'string' || !text.trim()) return manual('请输入消息。');
 
       try {
@@ -318,7 +324,7 @@ export function createRouter({ environment = process.env, fetchImpl = fetch } = 
         if (decision === undefined) return manual('自动归线暂不可用。');
         return validateDecision(decision, { text, sessions: sessionMap, active, harnesses: available, defaultHarness: preferred });
       } catch {
-        return manual('自动归线未能确定会话。');
+        return manual(codex ? 'GPT 归线失败，请检查 Codex 登录、网络和模型，也可以仅发当前会话。' : '自动归线未能确定会话。');
       }
     },
   };
