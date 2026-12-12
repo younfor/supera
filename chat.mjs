@@ -141,15 +141,15 @@ async function recentHistory(rpc, threadId, limit, display = displayHistory) {
   return display((result.data || []).slice().reverse());
 }
 
-async function history(rpc, thread, display) {
+async function history(rpc, thread, display, limit) {
   try {
-    return await recentHistory(rpc, thread.id, display === inboxHistory ? 12 : 24, display);
+    return await recentHistory(rpc, thread.id, limit, display);
   } catch (error) {
     if (error.reason === 'unmaterialized') return { messages: [] };
     if (error.code !== -32601 && error.code !== -32602) throw error;
     try {
       const result = await rpc.request('thread/read', { threadId: thread.id, includeTurns: true });
-      return display((result.thread.turns || []).slice(display === inboxHistory ? -12 : -24));
+      return display((result.thread.turns || []).slice(-limit));
     } catch (legacyError) {
       // Codex may not have stored anything on a new thread until its first turn.
       if (legacyError.reason === 'unmaterialized') return { messages: [] };
@@ -638,7 +638,7 @@ export function createChat({ open = openCodex } = {}) {
         close();
       }
     },
-    async read(socket, { inbox = false } = {}) {
+    async read(socket, { inbox = false, detail = false } = {}) {
       const display = inbox ? inboxHistory : displayHistory;
       if (!socket) return blocked('unavailable', '此终端使用原生输入。新建支持聊天的 Codex 会话即可切换视图。');
       let rpc;
@@ -656,7 +656,7 @@ export function createChat({ open = openCodex } = {}) {
         if (limitedHistories.get(socket) !== thread.id) {
           limitedHistories.delete(socket);
           try {
-            return { ...snapshot, ...await history(rpc, thread, display) };
+            return { ...snapshot, ...await history(rpc, thread, display, inbox && !detail ? 12 : 24) };
           } catch (error) {
             if (error.code !== 'CODEX_RPC_OVERSIZE') throw error;
           }

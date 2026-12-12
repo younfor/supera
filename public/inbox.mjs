@@ -47,7 +47,7 @@ function action(label, className, onClick) {
   return button;
 }
 
-export function createInbox({ request, element, chatMessageBody, messageActions, durationLabel, stepList, stepCountLabel, markdown, open, home, renderDraft, renderRouter, renderSelection, thinkingSummary }) {
+export function createInbox({ request, element, chatMessageBody, messageActions, durationLabel, stepList, stepCountLabel, markdown, open, home, renderDraft, renderRouter, renderSelection, thinkingSummary, showDetailTerminal, routeRequest }) {
   const root = document.querySelector('.workspace');
   const scroll = byId('hub-scroll');
   const log = byId('hub-log');
@@ -58,6 +58,16 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   const thread = byId('hub-thread');
   const detailViews = new Map();
   let detailId;
+  let terminalMode = false;
+  let draftId;
+  const drafts = new Map();
+  const compose = byId('hub-compose');
+  const draft = byId('hub-draft');
+  const send = byId('hub-send');
+  const composeStatus = byId('hub-compose-status');
+  const terminalTab = byId('hub-terminal-tab');
+  const chatTab = byId('hub-detail-tab');
+  const terminalSlot = byId('hub-terminal');
   let scrollToLatest = true;
   const selector = byId('hub-provider');
   const replyChip = byId('hub-reply');
@@ -110,12 +120,16 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     root.dataset.panel = String(panel && !compact.matches);
     root.dataset.inline = String(panel && compact.matches);
     if (panel) schedule();
+    else showDetailTerminal(null);
   }
 
-  function showDetails(visible) {
+  function showDetails(visible, terminal = false) {
+    terminalMode = terminal;
+    if (!visible || !terminal) showDetailTerminal(null);
     detail.hidden = !visible;
     byId('hub-activity').hidden = visible;
-    byId('hub-detail-tab').setAttribute('aria-pressed', String(visible));
+    chatTab.setAttribute('aria-pressed', String(visible && !terminal));
+    terminalTab.setAttribute('aria-pressed', String(visible && terminal));
     byId('hub-activity-tab').setAttribute('aria-pressed', String(!visible));
     schedule();
   }
@@ -139,9 +153,17 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   toggle.addEventListener('keydown', event => { if (panel && event.key === 'Escape') closePanel(); });
   toggle.addEventListener('click', () => panel ? closePanel() : inspect(detailId));
   byId('hub-detail-tab').addEventListener('click', () => showDetails(true));
+  function viewTerminal(id) {
+    if (id !== detailId) inspect(id);
+    showDetails(true, true);
+    taskProgress(true);
+  }
+  terminalTab.addEventListener('click', () => viewTerminal(detailId));
   byId('hub-activity-tab').addEventListener('click', () => showDetails(false));
   byId('hub-side-close').addEventListener('click', closePanel);
-  side.addEventListener('keydown', event => { if (event.key === 'Escape') closePanel(); });
+  side.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.isComposing && !terminalSlot.contains(event.target)) closePanel();
+  });
   byId('hub-home').addEventListener('click', home);
   byId('hub-return').addEventListener('click', home);
   for (const button of document.querySelectorAll('.hub-examples button')) button.addEventListener('click', () => {
@@ -210,7 +232,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       node.append(body);
     }
     if (row.approval) {
-      node.append(action('等待确认 · 查看终端 ↗', 'hub-approval', () => open(session.id, true)));
+      node.append(action('等待确认 · 查看终端', 'hub-approval', () => viewTerminal(session.id)));
     } else if (running && !row.note) {
       const live = element('details', 'live-process hub-progress');
       const content = element('div', 'live-content');
@@ -229,11 +251,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       const duration = durationLabel(row.durationMs);
       if (duration) actions.prepend(element('span', '', duration));
       const ask = action('追问', 'hub-ask', () => {
-        reply(session);
-        if (!inDetail) inspect(session.id);
-        composer.focus({ preventScroll: true });
+        if (inDetail) draft.focus({ preventScroll: true });
+        else {
+          reply(session);
+          inspect(session.id);
+          composer.focus({ preventScroll: true });
+        }
       });
-      ask.title = '只将下一条消息发到「' + session.title + '」';
+      ask.title = inDetail ? '在本栏继续对话' : '只将下一条消息发到「' + session.title + '」';
       actions.append(ask);
       node.append(actions);
     }
@@ -310,7 +335,73 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     }
   }
 
-  function taskProgress() {
+  function syncDraft(session) {
+    const id = session?.id;
+    compose.hidden = !id;
+    if (id !== draftId) {
+      if (document.activeElement === draft) draft.blur();
+      draftId = id;
+      draft.value = drafts.get(id)?.text || '';
+    }
+    const placeholder = id ? '回复「' + session.title + '」' : '';
+    if (draft.placeholder !== placeholder) draft.placeholder = placeholder;
+    const state = drafts.get(id);
+    send.disabled = !id || !draft.value.trim() || Boolean(state?.sending);
+    composeStatus.hidden = !state?.notice;
+    composeStatus.textContent = state?.notice || '';
+  }
+  draft.addEventListener('input', () => {
+    if (!draftId) return;
+    drafts.set(draftId, { text: draft.value, sending: drafts.get(draftId)?.sending });
+    send.disabled = !draft.value.trim() || Boolean(drafts.get(draftId).sending);
+    composeStatus.hidden = true;
+  });
+  draft.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!send.disabled) compose.requestSubmit();
+  });
+  compose.addEventListener('submit', async event => {
+    event.preventDefault();
+    const id = draftId;
+    const session = sessions.find(s => s.id === id);
+    if (!active || !panel || compose.hidden || !session || id !== detailId || pending || send.disabled) return;
+    const text = draft.value;
+    const startedAt = Date.now();
+    const state = { text, sending: true, notice: '正在发送…' };
+    drafts.set(id, state);
+    syncDraft(session);
+    try {
+      const plan = await routeRequest('plan', { currentOnly: true, currentSessionId: id, text });
+      if (plan.action !== 'continue' || plan.sessionId !== id || !plan.routeId) throw new Error();
+      const result = await routeRequest('dispatch', { routeId: plan.routeId });
+      if (result.session?.id !== id) throw new Error();
+      if (result.delivery !== 'sent') {
+        state.notice = result.message || '未发送，请切到终端查看。';
+        return;
+      }
+      state.text = '';
+      state.notice = result.queued ? '已排队，等待处理。' : '';
+      const receipt = { startedAt, messages: [{ role: 'user', text }] };
+      recordReply(session, result.turnId, receipt);
+      if (draftId === id && drafts.get(id) === state) draft.value = '';
+      if (detailId === id) scrollToLatest = true;
+      if (sessions.some(s => s.id === id)) { queue.add(id); drain(); }
+    } catch {
+      state.notice = '未确认送达，请先查看终端。原文已保留。';
+    } finally {
+      const current = drafts.get(id);
+      if (current) {
+        current.sending = false;
+        current.notice = state.notice;
+        if (current !== state && state.text) current.text = text + '\n' + current.text;
+        if (draftId === id && current.text !== draft.value) draft.value = current.text;
+      }
+      schedule();
+    }
+  });
+
+  function taskProgress(focusTerminal = false) {
     if (!panel || detail.hidden) return;
     const task = pending ? pending.session : sessions.find(s => s.id === detailId);
     const snapshot = snapshots.get(task?.id);
@@ -340,6 +431,16 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         box.replaceChildren(expand, line);
       } else box.replaceChildren(element('strong', '', title), line);
     }
+    const terminal = Boolean(task?.id && (terminalMode || !task.chat));
+    terminalTab.disabled = !task?.id;
+    chatTab.disabled = Boolean(task?.id && !task.chat);
+    terminalTab.setAttribute('aria-pressed', String(terminal));
+    chatTab.setAttribute('aria-pressed', String(!terminal));
+    thread.hidden = terminal;
+    terminalSlot.hidden = !terminal;
+    syncDraft(terminal || pending ? null : task);
+    showDetailTerminal(terminal ? task : null, focusTerminal);
+    if (terminal) return;
     const pinned = scrollToLatest || thread.scrollHeight - thread.clientHeight - thread.scrollTop < 48;
     renderTurns(rows, thread, detailViews, true);
     if (pinned) thread.scrollTop = thread.scrollHeight;
@@ -400,6 +501,19 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     markdown(body, text);
   }
 
+  function recordReply(session, turnId, source) {
+    const key = session.id + '/' + (turnId || source.key);
+    const receipt = { ...source, session, key, note: '', status: session.chat ? 'inProgress' : 'native' };
+    if (session.chat && !turnId) recentNative.set(session.id, Date.now() + 12000);
+    if (!session.chat || turnId) receipts.set(key, receipt);
+    if (session.chat && turnId && active && !document.hidden) void streamReply(receipt, turnId);
+    if (receipts.size > 80) {
+      const oldest = receipts.keys().next().value;
+      streams.get(oldest)?.abort();
+      receipts.delete(oldest);
+    }
+  }
+
   async function streamReply(receipt, turnId) {
     const { session, key } = receipt;
     const controller = new AbortController();
@@ -427,7 +541,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       if (!sessions.some(s => s.id === id && s.chat)) continue;
       const controller = new AbortController();
       inflight.set(id, controller);
-      request('/api/sessions/' + encodeURIComponent(id) + '/chat?view=inbox', { signal: controller.signal })
+      const scope = panel && id === detailId ? 'detail' : 'inbox';
+      request('/api/sessions/' + encodeURIComponent(id) + '/chat?view=' + scope, { signal: controller.signal })
         .then(snapshot => {
           if (controller.signal.aborted) return;
           const old = snapshots.get(id);
@@ -483,6 +598,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       .sort((a, b) => b.updatedAt - a.updatedAt);
     const allowed = new Set(sessions.map(s => s.id));
     if (detailId ? !allowed.has(detailId) : sessions.length) {
+      terminalMode = false;
+      if (active) showDetailTerminal(null);
       detailId = sessions.find(s => s.state === 'working')?.id || sessions[0]?.id;
       scrollToLatest = true;
       if (active) renderSelection();
@@ -504,6 +621,10 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
 
   const preference = 'supera.route-provider';
   const settings = byId('settings-provider');
+  const categorySelect = byId('category-provider');
+  const categoryPreference = 'supera.category-provider';
+  let categoryChoice = '';
+  try { categoryChoice = localStorage.getItem(categoryPreference) || ''; } catch { /* In-memory only. */ }
   const local = byId('local-route');
   const dialog = byId('settings-dialog');
   const tabs = [...dialog.querySelectorAll('[role="tab"]')];
@@ -607,6 +728,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   const providerName = id => providers[id?.split(':')[0]] || '路由服务';
   const syncProvider = choiceControl(selector, 'router');
   const syncSettings = choiceControl(settings, 'settings');
+  const syncCategory = choiceControl(categorySelect, 'category');
   const probe = byId('route-probe');
   const note = byId('route-probe-note');
   const hint = note.textContent;
@@ -643,7 +765,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   });
   function routeProfile() {
     if (!selector.value) return null;
-    return selector.value === router.provider ? {} : { provider: selector.value };
+    return {
+      ...(selector.value !== router.provider && { provider: selector.value }),
+      ...categoryProfile(),
+    };
+  }
+  function categoryProfile() {
+    if (!categoryChoice) return selector.value ? {} : { skipCategory: true };
+    return categorySelect.value === categoryChoice ? { categoryProvider: categoryChoice } : { skipCategory: true };
   }
   let choice;
   try { choice = localStorage.getItem(preference); } catch { /* Session only. */ }
@@ -670,13 +799,27 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       ? (combined ? '新话题自动分类，追问接回原任务。所有回复都在这里。' : '直接提问，页面自动跟随任务。每个话题保留自己的上下文。')
       : '请先在设置中选择路由模型，或直接启动原生工具。';
     byId('settings-routing-note').textContent = configured
-      ? '遇到新话题或无法匹配时，' + providerName(chosen.provider) + ' 会根据消息、候选标题和任务摘要选择会话和分类。'
-      : '请选择服务。未配置时仍可在独立会话中直接发送。';
+      ? providerName(chosen.provider) + ' 根据消息、候选标题和摘要，决定续聊或新建。'
+      : '先选择一个模型。独立会话仍可直接发送。';
+    const follow = categorySelect.querySelector('option[value=""]');
+    if (follow) follow.textContent = configured ? '跟随路由 · ' + modelName(chosen) : '跟随路由';
+    const unavailable = categoryChoice && categorySelect.value !== categoryChoice;
+    syncCategory();
+    byId('category-note').textContent = unavailable ? '上次选择的分类模型不可用，已暂停分类，请重新选择。'
+      : !configured && !categoryChoice ? '选好路由模型后，新话题会自动归入文件夹。'
+      : !categoryChoice || categoryChoice === selector.value
+        ? '匹配会话时一并归类。点「＋」新建时，另发消息节选和已有分类名。'
+        : '未分类时，将消息节选和分类名发给 ' + providerName(categoryChoice) + '。分类在后台完成。';
     renderRouter({ ...chosen, model: modelName(chosen), configured });
   }
   for (const input of [selector, settings]) input.addEventListener('change', () => {
     selector.value = choice = input.value;
     try { localStorage.setItem(preference, choice); } catch { /* Session only. */ }
+    showRouter();
+  });
+  categorySelect.addEventListener('change', () => {
+    categoryChoice = categorySelect.value;
+    try { localStorage.setItem(categoryPreference, categoryChoice); } catch { /* In-memory only. */ }
     showRouter();
   });
   const detect = byId('route-detect');
@@ -705,7 +848,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const selected = choice ? profiles.find(option => option.provider === choice) : router.configured && router;
     const sourceOrder = [...new Set(profiles.map(p => providerName(p.provider)))];
     profiles.sort((a, b) => sourceOrder.indexOf(providerName(a.provider)) - sourceOrder.indexOf(providerName(b.provider)));
-    for (const input of [selector, settings]) {
+    for (const input of [selector, settings, categorySelect]) {
       const options = profiles.map(profile => {
         const title = modelName(profile);
         const option = new Option(title, profile.provider);
@@ -720,6 +863,21 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         else if (['studio', 'ollama'].includes(type)) option.dataset.source += ' · 本机服务';
         return option;
       });
+      if (input === categorySelect) {
+        const follow = new Option('跟随路由', '');
+        follow.dataset.source = '与自动路由同步';
+        options.unshift(follow);
+        const missing = categoryChoice && !profiles.some(p => p.provider === categoryChoice);
+        if (missing) {
+          const lost = new Option('模型不可用', 'unavailable');
+          lost.disabled = true;
+          options.unshift(lost);
+        }
+        input.replaceChildren(...options);
+        input.value = missing ? 'unavailable' : categoryChoice;
+        input.disabled = !profiles.length;
+        continue;
+      }
       if (!selected) {
         const placeholder = new Option(options.length ? '选择模型' : '未配置', '');
         placeholder.disabled = true;
@@ -733,7 +891,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
   return {
     update, configure,
-    routeProfile,
+    routeProfile, categoryProfile,
     resumeTransfer() { updateLocal(); },
     report(plan) {
       if (!Number.isFinite(plan.durationMs)) return;
@@ -746,6 +904,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       }
     },
     inspect,
+    restorePanel: schedule,
     selectedId() { return active && panel ? detailId : null; },
     searchText(id) { return snapshots.get(id)?.timeline?.flatMap(turn => turn.messages.map(m => m.text)).join('\n'); },
     useContext(id) { if (sessions.some(s => s.id === id)) last = id; },
@@ -818,16 +977,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       if (result.delivery === 'sent' && pending) {
         if (pending.replyTarget && replyTo === session.id) reply();
         last = session.id;
-        const key = session.id + '/' + (turnId || pending.key);
-        const receipt = { ...pending, session, key, note: '', status: session.chat ? 'inProgress' : 'native' };
-        if (session.chat && !turnId) recentNative.set(session.id, Date.now() + 12000);
-        if (!session.chat || turnId) receipts.set(key, receipt);
-        if (session.chat && turnId && active && !document.hidden) void streamReply(receipt, turnId);
-        if (receipts.size > 80) {
-          const oldest = receipts.keys().next().value;
-          streams.get(oldest)?.abort();
-          receipts.delete(oldest);
-        }
+        recordReply(session, turnId, pending);
       }
       pending = null;
       if (session.chat) queue.add(session.id);

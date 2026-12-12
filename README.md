@@ -22,12 +22,12 @@ Running several coding agents at once means juggling several terminals, and ever
 
 - **Native terminals, not reimplementations.** Keyboard, paste, resize and interrupt bytes go straight to the harness through herdr-core's attach streams. Closing the page detaches; the process keeps running.
 - **Follow the task.** The composer stays put as the page follows the actual task selected by the router. Topics retain separate native histories. A new Codex task can receive the first message as soon as its thread is ready. Approval prompts keep the draft intact.
-- **Optional combined conversation.** Change the view next to 智能对话 to 汇总对话 for a shared feed of recent Codex and verified Claude Code turns. A one-shot reply targets a specific task. On wide screens the task panel automatically opens for new requests. It shows live progress, replies and names of changed files. Drag either divider or double-click to reset it.
+- **Optional combined conversation.** Change the view next to 智能对话 to 汇总对话 for a shared feed of recent Codex and verified Claude Code turns. A one-shot reply targets a specific task. On wide screens the task panel automatically opens for new requests. The panel has its own draft for each task, a direct reply box and a terminal tab connected to the same process. The center composer still routes across tasks. Drag either divider or double-click to reset it.
 - **Chat and terminal.** Compatible Codex sessions use native App Server text events with history polling as a fallback. Expand the progress line to see recent searches, page paths, filenames and short command labels. The last six rows appear first. Longer captions expand on click. Codex mouse reporting in full-screen mode uses the displayed row height to translate trackpad deltas. Claude Code uses per-process lifecycle hooks to identify the active local transcript. Native prompts remain interactive in the terminal. Pi, TRAE and Gemini use terminal drafts.
 - **Conversation controls.** Markdown tables, lists, quotes and code work in both views. Expand the live status for public reasoning summaries and tool activity. Compatible idle Codex threads offer effort, approval and Fast controls. Usage events supply context occupancy and estimated output tokens per second across a turn.
-- **Automatic naming and grouping.** Model routing suggests a folder when choosing a destination. Short follow-ups can reuse an existing folder. Only a default loopback router can fill in titles and categories in the background. Use the pencil beside a category to rename the group. This name takes precedence over generated categories.
+- **Automatic naming and grouping.** Choose separate models for routing and grouping in Settings. By default a single routing decision also suggests a folder. When the models differ, ungrouped tasks can be classified after dispatch. Only a default loopback router can backfill older threads from local history. Use the pencil beside a category to rename the group. This name takes precedence over generated categories.
 - **Image input.** Paste PNG/JPEG/WebP into the global box. Codex receives native images, Claude Code gets file references, Pi, Gemini and TRAE get paths in the draft.
-- **Archive, resume, reattach.** One click archives a session. Undo within six seconds or use 自动分类 → 已归档 to restore it. The same menu contains the running filter and list refresh.
+- **Archive, resume, reattach.** One click archives a session. Undo within six seconds or use 自动分类 → 已归档 to restore it. The same menu contains the running filter. The session list refreshes automatically.
 - **Works on a phone.** The same page is a first-class mobile workspace: a swipeable session drawer, session search, terminal find, and an input box that keeps clear of the on-screen keyboard. Add it to the home screen and it opens full screen.
 
 ## Mobile
@@ -68,7 +68,7 @@ npm ci
 npm start
 ```
 
-Open <http://127.0.0.1:4317> and pick a harness. New sessions start in the current session's working directory; use **Choose folder** to browse elsewhere.
+Open <http://127.0.0.1:4317>. Press **+** for a blank conversation with the current working directory preselected. Click the folder name to choose another directory. Single-click to select, double-click to enter, or paste a path. The first send creates an independent session. The terminal shortcut starts the selected tool without sending anything.
 
 ### Configuration
 
@@ -92,7 +92,7 @@ The server checks native CLI availability, the visible Codex catalog and loopbac
 
 Local follow-up scoring is optional and starts disabled. Enable it in 智能路由 to install EdgeJev with Python 3 and uv or pip. The [Laya model and tokenizer](https://huggingface.co/mizchi/laya-multilingual-onnx) use about 682 MB of the roughly 830 MB installation. Files are cached under `SUPERA_HOME/laya-v1` and verified before loading. The worker exits after five idle minutes. Disabling stops it immediately. Restarting the server resets the switch.
 
-Choose a router in Settings → 智能路由 and try the built-in sample. It uses synthetic topics without reading your sessions or dispatching a task. The selected profile persists in this browser independently of the execution model. The server controls endpoints and credentials.
+Choose a router in Settings → 智能路由 and try the built-in sample. It uses synthetic topics without reading your sessions or dispatching a task. Both model choices persist in this browser independently of the execution model. Explicit new chats bypass routing. For separate classification and explicit new chats, the folder model can receive up to 360 characters of the message and up to 24 existing folder names. Direct replies from the task panel bypass both models. The server controls endpoints and credentials.
 
 The DeepSeek account menu reads the installed macOS client's bundled catalog for Flash and V4 Pro labels, with the request ID below each. If no catalog is available, the menu shows the Flash alias alone. Test a route to check access. The catalog cannot establish the deployed server version.
 

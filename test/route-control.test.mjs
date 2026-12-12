@@ -21,7 +21,8 @@ function fixture(decision, delivery = 'draft', readProject, recaps = {}, options
   const inventoryReads = [];
   const entries = [pi, claude, shell, stopped];
   const api = createRouteControl({
-    router: { async decide(input) { seen = input; return decision; } }, harnesses, readProject,
+    router: { async decide(input) { seen = input; return decision; }, ...options.primary }, harnesses, readProject,
+    alternatives: options.alternatives, primaryProvider: options.primaryProvider, saveCategory: options.saveCategory,
     async inventory(options) {
       inventoryReads.push(options);
       return entries.map(session => options?.includeRecaps && recaps[session.id]
@@ -357,4 +358,78 @@ test('abandoning a pending route cancels classification without creating a dispa
   });
   await assert.rejects(control.plan({ text: '取消测试' }, controller.signal), { name: 'AbortError' });
   assert.equal(called, true);
+});
+
+test('plus starts exactly one new native thread in the chosen workspace without matching an old task', async () => {
+  const state = fixture(null, 'sent', null, {}, { chat: true });
+  const body = { text: '继续', inbox: true, createOnly: true, cwd: '/new project', defaultHarness: 'codex', title: '标题' };
+  const { routeId, action } = await state.api.plan(body);
+  assert.equal(action, 'create');
+  assert.equal(state.seen, undefined);
+  assert.equal(state.launches.length, 0);
+  await Promise.all([state.api.dispatch({ routeId }), state.api.dispatch({ routeId })]);
+  assert.equal(state.launches.length, 1);
+  assert.equal(state.launches[0].input.cwd, body.cwd);
+  assert.equal(state.launches[0].input.title, '标题');
+  assert.equal(state.launches[0].options.automaticTitle, false);
+  assert.equal(state.deliveries[0].text, '继续');
+  assert.equal(state.deliveries[0].session.harness, 'codex');
+  await assert.rejects(state.api.plan({ ...body, defaultHarness: 'shell' }), { status: 400 });
+  await assert.rejects(state.api.plan({ ...body, currentOnly: true, currentSessionId: pi.id }), { status: 400 });
+});
+
+test('scoped matching excludes other folders and checks the live directory again at dispatch', async () => {
+  const state = fixture({ mode: 'model', action: 'create', title: '新项目', harness: 'pi' });
+  const plan = await state.api.plan({ cwd: '/other', text: '继续', currentSessionId: pi.id, inbox: true });
+  assert.deepEqual(state.seen.sessions, []);
+  const result = await state.api.dispatch(plan);
+  assert.equal(result.session.cwd, '/other');
+  const direct = await state.api.plan({ cwd: pi.cwd, text: '继续', currentOnly: true, currentSessionId: pi.id });
+  state.entries[0] = { ...pi, cwd: '/other' };
+  await assert.rejects(state.api.dispatch(direct), { status: 409 });
+  assert.equal(state.deliveries.length, 0);
+});
+
+test('independent folder model never gates dispatch or overwrites a classified thread', async () => {
+  const done = Promise.withResolvers();
+  const saved = Promise.withResolvers();
+  let calls = 0;
+  const categoryModel = { configured: true, classifyMessage(text) {
+    ++calls;
+    assert.equal(text, '独立测试');
+    return done.promise;
+  } };
+  const state = fixture({ mode: 'model', action: 'create', title: '新标题', harness: 'codex', category: '路由建议' },
+    'sent', null, {}, { chat: true, alternatives: new Map([['other', categoryModel]]),
+      saveCategory(id, value) { saved.resolve({ id, value }); } });
+  const input = { inbox: true, text: '独立测试', categoryProvider: 'other' };
+  const plan = await state.api.plan(input);
+  assert.equal(plan.category, undefined);
+  assert.equal(state.seen.separateCategory, true);
+  assert.equal(calls, 0);
+  const result = await state.api.dispatch(plan);
+  assert.equal(result.delivery, 'sent');
+  assert.equal(state.launches[0].input.category, undefined);
+  done.resolve('我的分类');
+  assert.deepEqual(await saved.promise, { id: result.session.id, value: '我的分类' });
+  await state.api.dispatch(plan);
+  const direct = await state.api.plan({ ...input, currentOnly: true, currentSessionId: pi.id });
+  await state.api.dispatch(direct);
+  assert.equal(calls, 1);
+  await assert.rejects(state.api.plan({ ...input, categoryProvider: 'missing' }), { status: 400 });
+});
+
+test('same model reuses its routing result, plus can classify with the primary while routing elsewhere', async () => {
+  let calls = 0;
+  const state = fixture({ mode: 'model', action: 'create', title: '任务', harness: 'pi', category: '分类' },
+    'draft', null, {}, { primaryProvider: 'main', primary: { configured: true, classifyMessage() { ++calls; } },
+      alternatives: new Map([['other', {}]]), saveCategory() {} });
+  const body = { inbox: true, text: '新任务测试', categoryProvider: 'main' };
+  const plan = await state.api.plan(body);
+  await state.api.dispatch(plan);
+  assert.equal(state.launches[0].input.category, '分类');
+  assert.equal(calls, 0);
+  const plus = await state.api.plan({ ...body, provider: 'other', createOnly: true, defaultHarness: 'pi' });
+  await state.api.dispatch(plus);
+  assert.equal(calls, 1);
 });

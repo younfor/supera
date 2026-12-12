@@ -534,3 +534,18 @@ test('a compatible model such as Luna uses only the server configuration', async
   assert.deepEqual(actual, ['http://127.0.0.1:8000/v1/chat/completions', 'luna']);
   assert.equal(result.category, '旅行');
 });
+
+test('message-only categorization keeps background project data local and validates the result', async () => {
+  let seen;
+  let result = { category: '开发' };
+  const model = createRouter({ environment: { SUPERA_ROUTE_PROVIDER: 'codex' }, classify: async ({ data }) => {
+    seen = data;
+    return result;
+  } });
+  assert.equal(await model.generateCategory('private'), undefined);
+  assert.equal(seen, undefined);
+  assert.equal(await model.classifyMessage('优化工具', ['开发', '开发']), '开发');
+  assert.deepEqual(seen, { context: '优化工具', categories: ['开发'] });
+  result = { category: '/invalid/path' };
+  assert.equal(await model.classifyMessage('测试', []), undefined);
+});
