@@ -47,7 +47,7 @@ function action(label, className, onClick) {
   return button;
 }
 
-export function createInbox({ request, element, chatMessageBody, messageActions, durationLabel, stepList, markdown, open, home, renderDraft, renderRouter, renderSelection, thinkingSummary }) {
+export function createInbox({ request, element, chatMessageBody, messageActions, durationLabel, stepList, stepCountLabel, markdown, open, home, renderDraft, renderRouter, renderSelection, thinkingSummary }) {
   const root = document.querySelector('.workspace');
   const scroll = byId('hub-scroll');
   const log = byId('hub-log');
@@ -170,7 +170,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     return tag;
   }
 
-  function turnNode(row, inDetail = false) {
+  function turnNode(row, inDetail = false, previous) {
     const { session, messages, status, reason } = row;
     const node = element('article', 'hub-turn');
     node.dataset.key = row.key;
@@ -197,9 +197,9 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     }
     const running = status === 'inProgress' && !row.approval;
     if (!running && row.summary) node.append(thinkingSummary(row.summary));
-    if (!running && inDetail && row.steps?.length) {
+    if (!running && row.steps?.length) {
       const steps = element('details', 'turn-details');
-      steps.append(element('summary', '', '执行过程'), stepList(row.steps));
+      steps.append(element('summary', '', '执行过程' + stepCountLabel(row.steps)), stepList(row.steps, previous));
       node.append(steps);
     }
     const answers = messages.filter(item => item.role === 'assistant');
@@ -215,9 +215,9 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       const live = element('details', 'live-process hub-progress');
       const content = element('div', 'live-content');
       if (row.summary) content.append(chatMessageBody(row.summary, false));
-      if (row.steps?.length) content.append(stepList(row.steps));
+      if (row.steps?.length) content.append(stepList(row.steps, previous));
       if (!content.childElementCount) content.append(element('span', 'awaiting-steps', '任务已开始，等待下一条进展。'));
-      live.append(element('summary', '', '正在处理'), content);
+      live.append(element('summary', '', '正在处理' + stepCountLabel(row.steps)), content);
       node.append(live);
     } else if (row.note || statusNames[status]) {
       const state = element('div', 'hub-progress', row.note || statusNames[status]);
@@ -293,10 +293,10 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     for (const [index, row] of rows.entries()) {
       row.approval = row.status === 'inProgress' && snapshots.get(row.session?.id)?.status === 'approval';
       const signature = JSON.stringify([row.status, row.approval, row.note, row.messages, row.session?.category,
-        row.session?.title, row.durationMs, row.reason, row.startedAt, row.summary, (inDetail || row.status === 'inProgress') && row.steps]);
+        row.session?.title, row.durationMs, row.reason, row.startedAt, row.summary, row.steps]);
       let view = cache.get(row.key);
       if (view?.signature !== signature) {
-        const node = turnNode(row, inDetail);
+        const node = turnNode(row, inDetail, view?.node.querySelector('.steps'));
         for (const prev of view?.node.querySelectorAll('details') || []) {
           const next = node.querySelector('details.' + prev.classList[0]);
           if (next) next.open = prev.open;
@@ -603,7 +603,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   dialog.addEventListener('close', () => { if (activity.hidden) clearTimeout(poll); });
   local.addEventListener('change', () => updateLocal(local.checked));
   localAction.addEventListener('click', () => updateLocal(lastState === 'unavailable' ? undefined : lastState === 'error'));
-  const providers = { dsh: 'DeepSeek', codex: 'Codex', deepseek: 'DeepSeek API', http: '兼容接口', ollama: 'Ollama', studio: 'LM Studio' };
+  const providers = { dsh: 'DeepSeek 账号', codex: 'Codex', deepseek: 'DeepSeek API', http: '兼容接口', ollama: 'Ollama', studio: 'LM Studio' };
   const providerName = id => providers[id?.split(':')[0]] || '路由服务';
   const syncProvider = choiceControl(selector, 'router');
   const syncSettings = choiceControl(settings, 'settings');
@@ -648,9 +648,10 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   let choice;
   try { choice = localStorage.getItem(preference); } catch { /* Session only. */ }
 
-  function modelName({ model, provider }) {
+  function modelName({ model, provider, displayName }) {
+    if (displayName) return displayName;
     if (provider?.split(':')[0] === 'deepseek') return 'DeepSeek Flash · API';
-    if (provider === 'dsh') return 'DeepSeek Flash';
+    if (provider?.split(':')[0] === 'dsh') return model === 'deepseek-flash' ? 'DeepSeek Flash' : model;
     return model?.replace(/^gpt-(\d+(?:\.\d+)?)-(astra|sol|luna|terra)$/i, (_, version, family) =>
       'GPT-' + version + ' ' + family[0].toUpperCase() + family.slice(1));
   }
@@ -669,7 +670,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       ? (combined ? '新话题自动分类，追问接回原任务。所有回复都在这里。' : '直接提问，页面自动跟随任务。每个话题保留自己的上下文。')
       : '请先在设置中选择路由模型，或直接启动原生工具。';
     byId('settings-routing-note').textContent = configured
-      ? '遇到新话题或无法匹配时，' + providerName(chosen.provider) + ' 会根据消息、候选标题和任务摘要选择会话。'
+      ? '遇到新话题或无法匹配时，' + providerName(chosen.provider) + ' 会根据消息、候选标题和任务摘要选择会话和分类。'
       : '请选择服务。未配置时仍可在独立会话中直接发送。';
     renderRouter({ ...chosen, model: modelName(chosen), configured });
   }
@@ -688,7 +689,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       configure(await request('/api/route/detect', { method: 'POST' }, 5500));
       const count = [...settings.options].filter(o => !o.disabled).length;
       const logins = router.needsLogin?.length ? ' · 请登录 ' + router.needsLogin.join('、') : '';
-      found.textContent = (count ? '本机检测到 ' + count + ' 个路由模型' : '未检测到模型') + logins;
+      found.textContent = (count ? '本机找到 ' + count + ' 个选项，选中后可测试' : '未检测到模型') + logins;
     } catch {
       found.textContent = '检测失败，已保留原有选项。';
     } finally { detect.disabled = false; }
@@ -708,7 +709,15 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       const options = profiles.map(profile => {
         const title = modelName(profile);
         const option = new Option(title, profile.provider);
+        const type = profile.provider.split(':')[0];
         option.dataset.source = providerName(profile.provider);
+        if (type === 'dsh') {
+          option.dataset.detail = profile.model + (profile.displayName ? ' · 客户端目录' : ' · 模型别名');
+        } else if (type === 'codex') {
+          option.dataset.source += router.codexCatalog ? ' · 本机模型目录' : ' · 默认配置';
+        } else if (type === 'deepseek') option.dataset.detail = profile.model + ' · 模型别名';
+        else if (type === 'http') option.dataset.source += ' · 本机配置';
+        else if (['studio', 'ollama'].includes(type)) option.dataset.source += ' · 本机服务';
         return option;
       });
       if (!selected) {

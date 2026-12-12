@@ -3,6 +3,7 @@ import { lstat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseEnv, promisify } from 'node:util';
+import { deepseekCatalog } from './deepseek-catalog.mjs';
 import { readBounded } from './native-model.mjs';
 import { createRouter, readBoundedJson } from './router.mjs';
 
@@ -68,13 +69,14 @@ export function createRouteProfiles({ environment: env, findExecutable, home = h
     const dsh = allow('dsh') && (await findExecutable(env.SUPERA_DSH || 'dsh') ||
       (!env.SUPERA_DSH && process.platform === 'darwin' &&
         await findExecutable('/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh')));
-    const [signedIn, catalog, account, config, local] = await Promise.all([
+    const [signedIn, catalog, account, config, local, names] = await Promise.all([
       codex && login(codex),
       codex && codexModels(env.CODEX_HOME || join(home, '.codex')).catch(() => []),
       dsh && lstat(join(env.DSH_HOME || join(home, '.dsh'), '.credentials.yaml'))
         .then(stat => stat.isFile() && stat.size > 0).catch(() => false),
       userConfig(env, home).catch(() => ({})),
       discoverLocal ? Promise.all(localServices.map(([, base]) => localModels(base, fetchImpl).catch(() => []))) : [],
+      dsh ? deepseekCatalog(dsh).catch(() => ({})) : {},
     ]);
     const next = new Map();
     const add = (id, environment) => {
@@ -82,7 +84,14 @@ export function createRouteProfiles({ environment: env, findExecutable, home = h
       if (!entry.configured || id === primary || (restrict && !enabled.has(environment.SUPERA_ROUTE_PROVIDER))) return;
       next.set(id, entry);
     };
-    if (dsh && account) add('dsh', { SUPERA_ROUTE_PROVIDER: 'dsh', SUPERA_DSH: dsh });
+    if (dsh && account) {
+      const base = { SUPERA_ROUTE_PROVIDER: 'dsh', SUPERA_DSH: dsh };
+      if (primary === 'dsh' && router.model !== 'deepseek-flash') add('dsh:deepseek-flash', base);
+      else add('dsh', base);
+      if (names['deepseek-v4-pro'] && !(primary === 'dsh' && router.model === 'deepseek-v4-pro')) {
+        add('dsh:deepseek-v4-pro', { ...base, SUPERA_ROUTE_MODEL: 'deepseek-v4-pro' });
+      }
+    }
     if (signedIn) {
       const base = { SUPERA_ROUTE_PROVIDER: 'codex', SUPERA_CODEX: codex };
       const usual = primary === 'codex' ? router.model : createRouter({ environment: base }).model;
@@ -113,9 +122,13 @@ export function createRouteProfiles({ environment: env, findExecutable, home = h
     if (dsh && !account) needsLogin.push('DeepSeek');
     alternatives.clear();
     for (const [id, entry] of next) alternatives.set(id, entry);
+    function profile(provider, { model }) {
+      const displayName = provider.split(':')[0] === 'dsh' && names[model];
+      return { provider, model, ...(displayName && { displayName }) };
+    }
     snapshot = {
-      configured, model: router.model, provider: primary, needsLogin,
-      alternatives: [...next].map(([provider, entry]) => ({ provider, model: entry.model })),
+      configured, ...profile(primary, router), needsLogin, codexCatalog: Boolean(signedIn && catalog.length),
+      alternatives: [...next].map(([provider, entry]) => profile(provider, entry)),
     };
     return snapshot;
   }
