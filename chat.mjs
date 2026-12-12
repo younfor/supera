@@ -48,7 +48,7 @@ async function identifyThread(rpc) {
 function displayMessages(turn) {
   return (turn.items || []).flatMap(item => {
     if (!item.id) return [];
-    if (item.type === 'agentMessage' && typeof item.text === 'string' && item.text) {
+    if (item.type === 'agentMessage' && item.phase !== 'commentary' && typeof item.text === 'string' && item.text) {
       return [{ id: item.id, role: 'assistant', text: item.text }];
     }
     if (item.type === 'userMessage' && Array.isArray(item.content)) {
@@ -73,15 +73,23 @@ const publicStates = new Set(['completed', 'inProgress', 'failed', 'interrupted'
 
 function activitySteps(turn) {
   const steps = [];
+  const progress = [];
   for (const item of turn.items || []) {
+    // Preserve the author's public progress updates at their native position.
+    // Older clients without a phase keep their original assistant messages.
+    if (item.type === 'agentMessage' && item.phase === 'commentary' && item.id &&
+        typeof item.text === 'string' && item.text.trim()) {
+      progress.push({ id: item.id, text: item.text, after: steps.length });
+      continue;
+    }
     const activity = codexActivity(item);
     if (!activity) continue;
     const status = publicStates.has(item.status) ? item.status : null;
-    const previous = steps.at(-1);
+    const previous = progress.at(-1)?.after === steps.length ? null : steps.at(-1);
     if (previous?.kind === activity.kind && previous.status === status && previous.detail === activity.detail) previous.count++;
     else steps.push({ ...activity, status, count: 1 });
   }
-  return steps;
+  return { steps, ...(progress.length && { progress }) };
 }
 
 // The unified feed groups replies by native turn. File entries are names
@@ -106,7 +114,7 @@ function inboxHistory(turns) {
     const messages = displayMessages(turn);
     if (!messages.length && !files.length) continue;
     timeline.push({
-      id: turn.id, messages, files, steps: activitySteps(turn), ...publishedSummary(turn),
+      id: turn.id, messages, files, ...activitySteps(turn), ...publishedSummary(turn),
       startedAt: Number.isFinite(turn.startedAt) && turn.startedAt > 0 && turn.startedAt < 1e11
         ? Math.floor(turn.startedAt * 1000) : null,
       durationMs: Number.isSafeInteger(turn.durationMs) && turn.durationMs >= 0 ? turn.durationMs : null,
@@ -122,16 +130,16 @@ function displayHistory(turns) {
   for (const turn of turns) {
     const visible = displayMessages(turn);
     messages.push(...visible);
-    const steps = activitySteps(turn);
+    const activity = activitySteps(turn);
     const status = publicStates.has(turn.status) ? turn.status : null;
     const durationMs = Number.isSafeInteger(turn.durationMs) && turn.durationMs >= 0 ? turn.durationMs : null;
     const startedAt = Number.isFinite(turn.startedAt) && turn.startedAt > 0 && turn.startedAt < 1e11
       ? Math.floor(turn.startedAt * 1000) : null;
     const published = publishedSummary(turn);
-    if (!published.summary && !steps.length && !status && !startedAt && durationMs === null) continue;
+    if (!published.summary && !activity.progress && !activity.steps.length && !status && !startedAt && durationMs === null) continue;
     const prompt = visible.find(message => message.role === 'user');
     const answer = visible.findLast(message => message.role === 'assistant');
-    trace.push({ promptId: prompt?.id, answerId: answer?.id, status, startedAt, durationMs, steps, ...published });
+    trace.push({ promptId: prompt?.id, answerId: answer?.id, status, startedAt, durationMs, ...activity, ...published });
   }
   return trace.length ? { messages, trace } : { messages };
 }
@@ -422,7 +430,7 @@ export function createChat({ open = openCodex } = {}) {
       if (!socket || !uuid.test(turnId) || signal.aborted) return;
       let threadId;
       let rpc;
-      const seen = new Set();
+      const seen = new Map();
       const end = Promise.withResolvers();
       const finish = () => end.resolve();
       signal.addEventListener('abort', finish, { once: true });
@@ -453,16 +461,17 @@ export function createChat({ open = openCodex } = {}) {
         // A connection may start mid-paragraph. Wait for an authoritative
         // completed message if the beginning of that item was missed.
         if (method === 'item/started' && item?.type === 'agentMessage' && typeof item.id === 'string') {
-          seen.add(item.id);
+          seen.set(item.id, item.phase === 'commentary');
         } else if (method === 'item/reasoning/summaryTextDelta' && typeof params.itemId === 'string' &&
             typeof params.delta === 'string' && Number.isSafeInteger(params.summaryIndex) && params.summaryIndex >= 0) {
           emit({ summary: true, id: params.itemId + '/' + params.summaryIndex, delta: params.delta });
         } else if (method === 'item/agentMessage/delta' && seen.has(params.itemId) && typeof params.delta === 'string') {
-          emit({ id: params.itemId, delta: params.delta });
+          emit({ id: params.itemId, delta: params.delta, ...(seen.get(params.itemId) && { commentary: true }) });
         } else if (method === 'item/completed' && item?.type === 'agentMessage' &&
             typeof item.id === 'string' && typeof item.text === 'string') {
+          const commentary = item.phase === 'commentary' || (!item.phase && seen.get(item.id));
           seen.delete(item.id);
-          emit({ id: item.id, text: item.text });
+          emit({ id: item.id, text: item.text, ...(commentary && { commentary: true }) });
         }
       }
       try {

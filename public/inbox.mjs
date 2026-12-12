@@ -1,7 +1,7 @@
 import { handoffDivider } from './handoff-ui.mjs';
 import { atChatEnd, compactWorkspaceQuery } from './workspace.mjs';
 import { choiceControl, taskDirectory } from './controls.mjs';
-import { processLabel, stepCountLabel } from './activity-view.mjs';
+import { processLabel, stepCountLabel, turnSummary } from './activity-view.mjs';
 
 // Use native turn IDs, never a text comparison, to reconcile pending sends
 // against the history reported asynchronously by several Codex processes.
@@ -250,10 +250,10 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const running = status === 'inProgress' && !row.approval;
     const prior = previous?.querySelector('.live-process[open]');
     if (!running && row.summary) node.append(activityView.summary(row.summary, Boolean(prior) || previous?.querySelector('.thinking-summary')?.open));
-    if (!running && row.steps?.length) {
+    if (!running && (row.steps?.length || row.progress?.length)) {
       const history = prior || previous?.querySelector('.turn-details');
-      node.append(activityView.history(row.steps, '执行过程' + stepCountLabel(row.steps),
-        history?.open, history?.querySelector('.steps')));
+      node.append(activityView.history(row.steps, row.progress?.length ? turnSummary(row) : '执行过程' + stepCountLabel(row.steps),
+        history?.open, history, row.progress));
     }
     const answers = messages.filter(item => item.role === 'assistant');
     for (const message of answers) {
@@ -347,13 +347,13 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       row.approval = row.status === 'inProgress' && snapshots.get(row.session?.id)?.status === 'approval';
       const running = row.status === 'inProgress' && !row.approval && !row.note;
       const signature = JSON.stringify([row.status, row.handoff?.stamp, row.approval, row.note, row.messages, row.session?.category,
-        row.session?.title, row.session?.cwd, row.durationMs, row.reason, row.startedAt, !running && row.summary, !running && row.steps]);
+        row.session?.title, row.session?.cwd, row.durationMs, row.reason, row.startedAt, !running && row.summary, !running && row.steps, !running && row.progress]);
       let view = cache.get(row.key);
       let previousSteps;
       if (view?.signature !== signature) {
-        if (running) previousSteps = view?.node.querySelector('.steps');
+        if (running) previousSteps = view?.node.querySelector('.live-process, .turn-details');
         const node = turnNode(row, inDetail, view?.node);
-        for (const prev of view?.node.querySelectorAll('details') || []) {
+        for (const prev of view?.node.querySelectorAll(':scope > details, .hub-why') || []) {
           const next = node.querySelector('details.' + prev.classList[0]);
           if (next) next.open = prev.open;
         }
@@ -363,9 +363,10 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       }
       if (running) {
         const live = view.node.querySelector('.live-process');
-        const label = processLabel(row.steps) + stepCountLabel(row.steps);
+        const label = processLabel(row.steps) + (row.progress?.length ? '' : stepCountLabel(row.steps));
         if (live.firstChild.textContent !== label) live.firstChild.textContent = label;
-        activityView.progress(live, row.steps, row.summary || receipts.get(row.key)?.liveSummary, previousSteps);
+        const receipt = receipts.get(row.key);
+        activityView.progress(live, row.steps, row.summary || receipt?.liveSummary, previousSteps, row.progress, receipt?.latestProgress);
       }
       view.live = row.status === 'inProgress' ? row : null;
       if (view.live) paintStream(view.node, row);
@@ -563,18 +564,18 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   function paintStream(node, row) {
     const receipt = receipts.get(row.key);
     const parts = receipt?.parts;
-    if (receipt?.liveSummary && !row.summary) {
+    if (receipt?.liveSummary || receipt?.latestProgress) {
       const live = node.querySelector('.live-process');
-      if (live) activityView.progress(live, row.steps, receipt.liveSummary);
+      if (live) activityView.progress(live, row.steps, row.summary || receipt.liveSummary, null, row.progress, receipt.latestProgress);
     }
-    if (!parts?.size) return;
-    const text = [...parts].filter(([id]) => !row.messages.some(message => message.id === id))
+    if (!parts) return;
+    const text = [...parts].filter(([id]) => !row.messages.some(message => message.id === id) && !row.progress?.some(p => p.id === id))
       .map(([, text]) => text).join('\n\n');
     let body = node.querySelector('.hub-stream');
     if (!text) { body?.remove(); return; }
     if (!body) {
       body = element('div', 'chat-message-body hub-stream');
-      node.insertBefore(body, node.querySelector('.hub-progress, .hub-approval, .message-actions'));
+      node.insertBefore(body, node.querySelector('.progress-preview, .hub-progress, .hub-approval, .message-actions'));
     }
     markdown(body, text);
   }
@@ -599,7 +600,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const parts = new Map();
     receipt.parts = parts;
     try {
-      await readReplyStream(session.id, turnId, controller, parts, () => scheduleStream(key), text => { receipt.liveSummary = text; });
+      await readReplyStream(session.id, turnId, controller, parts, () => scheduleStream(key), text => { receipt.liveSummary = text; },
+        update => { receipt.latestProgress = update; });
     }
     finally {
       streams.delete(key);
@@ -1178,7 +1180,8 @@ export function recentChats(limit = 12, maxBytes = 8 * 1024 * 1024) {
   };
 }
 
-export async function readReplyStream(id, turnId, controller, parts, paint, onSummary) {
+export async function readReplyStream(id, turnId, controller, parts, paint, onSummary, onProgress) {
+  let latest;
   const summaries = new Map();
   try {
     const response = await fetch('/api/sessions/' + encodeURIComponent(id) + '/chat?view=live', {
@@ -1201,7 +1204,15 @@ export async function readReplyStream(id, turnId, controller, parts, paint, onSu
         if (event.summary === true) {
           summaries.set(event.id, (summaries.get(event.id) || '') + event.delta);
           onSummary?.([...summaries.values()].join('\n\n').slice(0, 8192));
-        } else parts.set(event.id, event.text ?? (parts.get(event.id) || '') + event.delta);
+        } else if (event.commentary === true) {
+          const prior = latest?.id === event.id ? latest.text : parts.get(event.id) || '';
+          parts.delete(event.id);
+          latest = { id: event.id, text: event.text ?? prior + event.delta };
+          onProgress?.(latest);
+        } else {
+          parts.set(event.id, event.text ?? (parts.get(event.id) || '') + event.delta);
+          if (latest) { latest = null; onProgress?.(null); }
+        }
       }
       paint();
     }

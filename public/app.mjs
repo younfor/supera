@@ -2373,7 +2373,8 @@ function stopChat() {
 }
 
 function paintPartial(view) {
-  const text = [...view.parts].filter(([id]) => !view.messages.has(id)).map(([, value]) => value).join('\n\n');
+  const updates = view.snapshot?.trace?.at(-1)?.progress;
+  const text = [...view.parts].filter(([id]) => !view.messages.has(id) && !updates?.some(p => p.id === id)).map(([, value]) => value).join('\n\n');
   view.partial.hidden = !text;
   if (text) markdown(view.partial, text);
   if (view.snapshot?.status === 'busy') updateProcess(view);
@@ -2384,6 +2385,7 @@ async function followReply(view, turnId) {
   view.stream?.abort();
   view.partial?.remove();
   view.summary = '';
+  view.latestProgress = null;
   const controller = view.stream = new AbortController();
   view.parts = new Map();
   view.partial = element('div', 'chat-message-body hub-stream task-stream');
@@ -2399,6 +2401,8 @@ async function followReply(view, turnId) {
   }, text => {
     if (view !== activeChat || view.stream !== controller) return;
     view.summary = text;
+  }, update => {
+    if (view === activeChat && view.stream === controller) view.latestProgress = update;
   });
   if (view === activeChat && view.stream === controller) refreshChat();
 }
@@ -2596,8 +2600,8 @@ function renderChat(view) {
         if (user) row.append(summary);
         else row.prepend(summary);
       }
-      if (displayed?.steps.length) {
-        const details = activityView.history(displayed.steps, turnSummary(displayed), previous?.open, previous?.querySelector('.steps'));
+      if (displayed?.steps?.length || displayed?.progress?.length) {
+        const details = activityView.history(displayed.steps, turnSummary(displayed), previous?.open, previous, displayed.progress);
         if (user) row.append(details);
         else row.prepend(details);
       } else if (!user && displayed) {
@@ -2643,11 +2647,12 @@ function updateProcess(view) {
   const label = processLabel(turn?.steps, view.partial && !view.partial.hidden);
   const caption = byId('chat-live-label');
   if (caption.textContent !== label) caption.textContent = label;
-  if (view.processSteps !== turn?.steps) {
-    byId('live-count').textContent = stepCountLabel(turn?.steps);
+  if (view.processSteps !== turn?.steps || view.processUpdates !== turn?.progress) {
+    byId('live-count').textContent = turn?.progress?.length ? '' : stepCountLabel(turn?.steps);
     view.processSteps = turn?.steps;
+    view.processUpdates = turn?.progress;
   }
-  activityView.progress(live, turn?.steps, turn?.summary || view.summary || '');
+  activityView.progress(live, turn?.steps, turn?.summary || view.summary || '', null, turn?.progress, view.latestProgress);
 }
 
 byId('chat-live').addEventListener('toggle', event => {
@@ -2685,7 +2690,7 @@ function renderChatStatus(view) {
       activityView.reset(live);
       byId('live-count').textContent = '';
       view.summary = '';
-      view.processSteps = view.processPrompt = null;
+      view.latestProgress = view.processUpdates = view.processSteps = view.processPrompt = null;
     }
   }
   showApproval(phase === 'approval');
