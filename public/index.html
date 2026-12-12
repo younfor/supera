@@ -357,6 +357,7 @@
         <button type="button" id="extensions-tab" role="tab" aria-selected="false" aria-controls="extensions-settings" tabindex="-1">扩展</button>
       </div>
       <section id="extensions-settings" role="tabpanel" aria-labelledby="extensions-tab" hidden>
+        <p class="archive-description">更新后保留开关设置。遇到兼容问题时，仅暂停受影响的扩展。</p>
         <div id="workspace-extensions" role="group" aria-labelledby="workspace-extensions-heading">
           <h3 id="workspace-extensions-heading">工作区共享</h3>
           <div class="setting-block">
@@ -380,6 +381,12 @@
         <div class="setting-block">
           <div class="settings-option"><span>自动分类</span><select id="category-provider" aria-label="自动分类模型" aria-describedby="category-note"></select></div>
           <p id="category-note" class="archive-description"></p>
+          <details class="category-guide">
+            <summary>分类规则</summary>
+            <p>按话题优先沿用已有文件夹，没有合适的再新建。手动改过名的分类会保留。分类只整理侧栏，不改变对话内容和执行模型。</p>
+            <p id="category-background"></p>
+            <p id="category-review-hint" hidden>在侧栏点「自动分类 → 重新分类」，先预览，再勾选要移动的会话。</p>
+          </details>
         </div>
         <div class="setting-block">
           <label id="local-route-row" class="settings-option"><span>本机优先匹配追问</span><input id="local-route" type="checkbox" role="switch" aria-describedby="local-route-note" disabled></label>

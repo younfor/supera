@@ -1,18 +1,34 @@
 // Only bundled modules may be activated. A preference is a boolean, never
 // a script name or a URL supplied by the workspace, model or storage.
 export const conversation = { compact: false, approval: null };
+export const EXTENSION_API_VERSION = 1;
+
+class IncompatibleExtension extends Error {}
+
+// An omitted declaration always means the original v1 contract, even if
+// a future host bumps its version. Reject unknown versions before activation.
+function checkVersion(version = 1) {
+  if (version !== EXTENSION_API_VERSION) throw new IncompatibleExtension('扩展接口版本不兼容');
+}
 
 function install(key, value, signal) {
+  if (signal.aborted) return;
   const previous = conversation[key];
   conversation[key] = value;
-  document.dispatchEvent(new Event('conversation-settings'));
   signal.addEventListener('abort', () => {
     conversation[key] = previous;
-    document.dispatchEvent(new Event('conversation-settings'));
+    // A callback can fail mid-render. Finish that render before falling back.
+    queueMicrotask(() => document.dispatchEvent(new Event('conversation-settings')));
   }, { once: true });
+  document.dispatchEvent(new Event('conversation-settings'));
 }
 
 const catalog = [
+  {
+    id: 'category-review', title: '重新分类', workspace: true, timeout: 23000,
+    note: '从侧栏「自动分类」菜单预览建议。只移动你勾选的会话。',
+    load: () => import('./extensions/category-review.mjs'),
+  },
   {
     id: 'subtasks', title: '原生子任务', workspace: true,
     note: '将子任务收在父会话下。新任务在右栏显示，结束后可查看最近的终端输出。',
@@ -22,6 +38,11 @@ const catalog = [
     id: 'compact', title: '精简汇总', defaultOn: true,
     note: '主栏只展示问题、任务状态和答复。点任务名在右栏查看完整过程。',
     load: async () => ({ activate: ({ signal }) => install('compact', true, signal) }),
+  },
+  {
+    id: 'permissions', title: '会话权限菜单', workspace: true,
+    note: '在输入框旁调整当前 Codex 会话的批准方式。关闭菜单会保留已有权限。',
+    load: () => import('./extensions/permissions.mjs'),
   },
   {
     id: 'approvals', title: '命令确认卡片', workspace: true,
@@ -71,7 +92,7 @@ export function decorateMarkdown(body) {
   for (const decorate of decorators) decorate(body);
 }
 
-export function lifecycle({ load, context, error }) {
+export function lifecycle({ load, apiVersion, context, error }) {
   let current;
   return async enabled => {
     if (Boolean(current) === enabled) return;
@@ -79,19 +100,42 @@ export function lifecycle({ load, context, error }) {
     current = undefined;
     if (!enabled) return;
     const controller = current = new AbortController();
-    try {
-      const plugin = await load();
-      if (!controller.signal.aborted) plugin.activate({ ...context, signal: controller.signal });
-    } catch (reason) {
-      if (current !== controller) return;
-      controller.abort();
+    const { signal } = controller;
+    function fail(reason) {
+      if (current !== controller || signal.aborted) return;
       current = undefined;
+      controller.abort();
       error(reason);
+    }
+    // Host callbacks run long after activation. Leave synchronous render
+    // results synchronous and contain late failures in their own activation.
+    function guard(fn, fallback) {
+      if (typeof fn !== 'function') throw new IncompatibleExtension('缺少扩展接口');
+      return (...args) => {
+        if (!signal.aborted) {
+          try {
+            const value = fn(...args);
+            return value?.then ? Promise.resolve(value).catch(fail) : value;
+          } catch (reason) { fail(reason); }
+        }
+        return fallback?.();
+      };
+    }
+    try {
+      checkVersion(apiVersion);
+      const plugin = await load();
+      if (signal.aborted) return;
+      checkVersion(plugin?.apiVersion);
+      if (typeof plugin?.activate !== 'function') throw new IncompatibleExtension('缺少扩展入口');
+      const hooks = typeof context === 'function' ? context({ signal, guard }) : context;
+      await plugin.activate({ ...hooks, apiVersion: EXTENSION_API_VERSION, signal });
+    } catch (reason) {
+      fail(reason);
     }
   };
 }
 
-export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost }) {
+export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, categoryHost }) {
   const shared = new Map();
   const controls = new Map();
   for (const entry of catalog) {
@@ -118,9 +162,20 @@ export function mountExtensions(container, { request, activeSession, draftState,
 
     const set = lifecycle({
       load: entry.load,
-      context: {
-        ...(entry.id === 'subtasks' && { host: subtaskHost, register: (api, signal) => install('subtasks', api, signal) }),
-        ...(entry.id === 'approvals' && { register: (render, signal) => install('approval', render, signal) }),
+      apiVersion: entry.apiVersion,
+      context: ({ signal, guard }) => ({
+        ...(entry.id === 'category-review' && { host: categoryHost }),
+        ...(entry.id === 'subtasks' && {
+          host: subtaskHost,
+          register: api => install('subtasks', {
+            update: guard(api.update), hide: guard(api.hide),
+            group: guard(api.group, () => document.createDocumentFragment()),
+          }, signal),
+        }),
+        ...(entry.id === 'permissions' && {
+          register: api => install('permissions', { main: guard(api.main), detail: guard(api.detail) }, signal),
+        }),
+        ...(entry.id === 'approvals' && { register: render => install('approval', guard(render), signal) }),
         ...(entry.id === 'images' && { imageInput }),
         ...(entry.id === 'drafts' && { draftState }),
         ...(entry.workspace && {
@@ -128,31 +183,41 @@ export function mountExtensions(container, { request, activeSession, draftState,
           invoke(session, body, signal) {
             return request('/api/sessions/' + encodeURIComponent(session.id) + '/extensions/' + entry.id, {
               method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-            }, 16000);
+            }, entry.timeout ?? 16000);
           },
         }),
-        onSuggestions(render, signal) {
+        onSuggestions(render) {
+          if (signal.aborted) return;
           let cleanup;
-          suggestions.render = options => {
-            cleanup?.();
-            cleanup = render(options);
-            return () => { cleanup?.(); cleanup = null; };
-          };
-          signal.addEventListener('abort', () => {
-            cleanup?.();
+          const clear = () => {
+            const remove = cleanup;
             cleanup = null;
+            remove?.();
+          };
+          suggestions.render = guard(options => {
+            clear();
+            cleanup = render(options);
+            return guard(clear);
+          });
+          signal.addEventListener('abort', () => {
             suggestions.render = null;
+            try { clear(); } catch { /* The extension has already stopped. */ }
           }, { once: true });
         },
-        onMarkdown(decorate, signal) {
-          decorators.add(decorate);
-          signal.addEventListener('abort', () => decorators.delete(decorate), { once: true });
-          document.querySelectorAll('.chat-message-body.markdown').forEach(decorate);
+        onMarkdown(decorate) {
+          if (signal.aborted) return;
+          const visit = guard(decorate);
+          decorators.add(visit);
+          signal.addEventListener('abort', () => decorators.delete(visit), { once: true });
+          document.querySelectorAll('.chat-message-body.markdown').forEach(visit);
         },
-      },
-      error() {
-        toggle.checked = false;
-        note.textContent = '扩展未能启动，请重新开启。';
+      }),
+      error(reason) {
+        // Keep the saved preference. Otherwise each workspace refresh would
+        // see a different switch value and repeatedly load a broken module.
+        note.textContent = reason instanceof IncompatibleExtension
+          ? '此扩展与当前版本不兼容，已暂停。请更新 SuperA 后刷新页面。'
+          : '此扩展在本页已暂停。关闭后重新开启可重试。';
       },
     });
     function apply(value) {
@@ -165,7 +230,16 @@ export function mountExtensions(container, { request, activeSession, draftState,
       note.textContent = entry.note;
       let saving = false;
       const sync = data => {
-        if (saving || typeof data?.[entry.id] !== 'boolean') return;
+        if (saving) return;
+        // A page left open across an upgrade may have a newer catalog than
+        // its server. Stop the local integration without writing preferences.
+        if (typeof data?.[entry.id] !== 'boolean') {
+          if (toggle.checked) apply('off');
+          toggle.disabled = true;
+          note.textContent = '当前服务不支持此扩展。请检查版本并刷新页面。';
+          return;
+        }
+        if (toggle.disabled) note.textContent = entry.note;
         toggle.disabled = false;
         if (toggle.checked !== data[entry.id]) apply(data[entry.id] ? 'on' : 'off');
       };
