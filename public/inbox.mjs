@@ -79,7 +79,7 @@ export function inboxRows(sessions, snapshots, receipts, pending, now = Date.now
   return result.slice(-80);
 }
 
-const folderPalette = ['#77b6ff', '#72d5b3', '#b99afa', '#ffb675', '#f394af', '#79d2ec'];
+const folderPalette = ['blue', 'green', 'violet', 'orange', 'rose', 'cyan'].map(name => 'var(--category-' + name + ')');
 export function categoryColor(label = '') {
   let hash = 0;
   for (const ch of label) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
@@ -225,6 +225,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   const chatTab = byId('hub-detail-tab');
   const terminalSlot = byId('hub-terminal');
   let scrollToLatest = true;
+  let requestedTurn;
+  let rememberDetailPosition;
   const selector = byId('hub-provider');
   const replyChip = byId('hub-reply');
   const composer = byId('route-draft');
@@ -304,11 +306,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     return detailSelection(allowed.get(detailId), pending, inspectedOrder);
   }
 
-  function inspect(id, manual = true) {
+  function inspect(id, manual = true, turnKey) {
     if (!active) return;
     detailId = id;
     // The editor can receive keystrokes before the next animation frame.
     const target = allowed.get(id);
+    requestedTurn = turnKey && target && conversation.turnLinks && {
+      key: turnKey, session: target, thread: snapshots.get(id)?.threadId,
+    };
     if (manual && pending && target) inspectedOrder = pending.order;
     syncDraft(!selectedDetail().pending && target?.chat ? target : null);
     scrollToLatest = true;
@@ -362,6 +367,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       if (pane.clientHeight !== height || pane.clientWidth !== width) return;
       pinned = atChatEnd(pane, 2);
       if (pane === scroll) syncJump();
+      else conversation.turnLinks?.sync(pinned);
+    };
+    // A link can open a hidden panel and scroll it in one frame. Remember
+    // the new geometry before ResizeObserver can pin it to the previous end.
+    if (pane === thread) rememberDetailPosition = () => {
+      width = pane.clientWidth;
+      height = pane.clientHeight;
+      remember();
     };
     pane.addEventListener('scroll', remember, { passive: true });
     new ResizeObserver(() => {
@@ -373,8 +386,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     }).observe(pane);
   }
   byId('hub-jump').addEventListener('click', () => scroll.scrollTo({ top: scroll.scrollHeight, behavior: motion() }));
-  function jump(key) {
-    inspect(sessions.find(s => key.startsWith(s.id + '/'))?.id);
+  function jump(key, id) {
+    inspect(id, true, key);
     const row = views.get(key)?.node;
     row?.scrollIntoView({ block: 'center', behavior: motion() });
     if (row && motion() === 'smooth') row.animate([{ opacity: .55 }, { opacity: 1 }], { duration: 460 });
@@ -402,7 +415,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     }
     if (session && !inDetail) {
       const meta = element('div', 'hub-meta');
-      const title = session.id ? action(session.title, 'hub-target', () => inspect(session.id))
+      const title = session.id ? action(session.title, 'hub-target', () => inspect(session.id, true, row.key))
         : element('span', 'hub-target', session.title);
       ui(title, '查看对话详情 · ' + session.title, 'title');
       meta.append(stamp(session), title);
@@ -478,7 +491,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         if (inDetail) draft.focus({ preventScroll: true });
         else {
           reply(session);
-          inspect(session.id);
+          inspect(session.id, true, row.key);
           composer.focus({ preventScroll: true });
         }
       });
@@ -510,7 +523,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     alerts.hidden = !notices.length;
     alerts.querySelector('div').replaceChildren(...notices.map(s => action(s.title + ' ↗', 'hub-notice', () => open(s.id, true))));
     const trail = recent.slice(0, 6).map((row, index) => {
-      const item = action('', 'hub-route-item', () => jump(row.key));
+      const item = action('', 'hub-route-item', () => jump(row.key, row.session.id));
       const tag = stamp(row.session);
       item.style.setProperty('--task-hue', categoryColor(category(row.session)));
       const continued = recent.slice(index + 1).some(older => older.session.id === row.session.id);
@@ -532,14 +545,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       for (const file of row.files || []) {
         if (outputs.length >= 6 || done.has(row.session.id + '/' + file.name)) continue;
         done.add(row.session.id + '/' + file.name);
-        const item = action('', 'hub-output', () => jump(row.key));
+        const item = action('', 'hub-output', () => jump(row.key, row.session.id));
         item.append(element('strong', '', file.name), ui(element('span', ''), fileNames[file.kind] + ' · ' + row.session.title, '', translateLabel(fileNames[file.kind]) + ' · ' + row.session.title));
         outputs.push(item);
       }
       const answer = row.messages.findLast(m => m.role === 'assistant');
       if (row.status !== 'completed' || !answer || done.has(row.session.id) || outputs.length >= 6) continue;
       done.add(row.session.id);
-      const item = action('', 'hub-output', () => jump(row.key));
+      const item = action('', 'hub-output', () => jump(row.key, row.session.id));
       item.append(element('strong', '', row.session.title), element('span', '', answer.text.slice(0, 120)));
       outputs.push(item);
     }
@@ -680,6 +693,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   });
 
   function taskProgress(focusTerminal = false) {
+    const link = requestedTurn;
+    requestedTurn = null;
     if (!panel || detail.hidden || childPanel) return;
     const { session: task, pending: preview } = selectedDetail();
     const snapshot = snapshots.get(task?.id);
@@ -722,7 +737,13 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     if (terminal) return;
     const pinned = scrollToLatest || thread.scrollHeight - thread.clientHeight - thread.scrollTop < 48;
     renderTurns(rows, thread, detailViews, true);
-    if (pinned) thread.scrollTop = thread.scrollHeight;
+    const target = link && !preview && sameSession(link.session, task) &&
+      link.thread === snapshot?.threadId && detailViews.get(link.key)?.node;
+    if (target && conversation.turnLinks?.locate(target)) rememberDetailPosition();
+    else if (pinned) {
+      thread.scrollTop = thread.scrollHeight;
+      conversation.turnLinks?.sync(true);
+    }
     scrollToLatest = false;
   }
 
@@ -1340,6 +1361,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       if (session) last = latestDelivery(last, session, ++sequence);
     },
     setActive(home, merged, id) {
+      requestedTurn = null;
       if (childPanel) showDetails(true);
       if (active && !(home && merged)) previousTop = follow() ? -1 : scroll.scrollTop;
       combined = merged;

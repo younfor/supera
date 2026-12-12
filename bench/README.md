@@ -7,7 +7,7 @@ Run `npm ci` with Node.js 22 or later. These checks run on demand. They do not s
 - On a Mac, run `npm run bench:mac`. This compiles a small Swift harness and opens three temporary WebKit windows in succession. Leave the windows visible until they close.
 - For a browser, run `npm run bench:web` and open the printed loopback URL. Use a viewport of 1180 × 780 at 2× scale for comparison. Inspect `window.__superaBench` in the console after the run. Reload for independent samples and stop the server with Ctrl+C.
 
-Both use the production interface with local fixtures for eight sessions and 80 Markdown turns. The benchmark checks the selected session and all ten visible detail turns after each of 30 switches. It inserts 60 characters one at a time and checks the composer contents, focus and send button. The server serves only static assets. Unexpected API calls fail the run.
+Both use the production interface with local fixtures for eight sessions and 80 Markdown turns. The benchmark checks the selected session and all ten visible detail turns after each of 30 switches. It inserts 60 characters one at a time and checks the composer contents, focus and send button. After the timed loop, it reopens a closed detail pane at an older question and checks that the draft survived. The server serves only static assets. Unexpected API calls fail the run.
 
 `readyMs` measures navigation to the populated workspace after fonts and an animation frame. It excludes starting the desktop process and local services. `switchMs` and `inputMs` run from a synthetic event to the next animation frame callback. `frameMs` tracks intervals between callbacks. All values are milliseconds. Record the viewport, browser version, display refresh rate and power mode with comparisons. These measurements exclude hardware input latency, screen presentation and model inference.
 
@@ -47,7 +47,7 @@ SUPERA_HC="$PWD/dist/SuperA.app/Contents/Helpers/hc" node bench/retrieval.mjs
 
 The same isolated workspace runs 4, then 28 temporary PTYs. The Codex executable is replaced with `/bin/cat` so no coding agent starts. Three synthetic topics appear only in the earliest sessions’ `supera.lastDelivered` summaries. The foreground is always an unrelated session. Each size runs 45 sequential requests to `POST /api/route/plan`, cycling through all three targets. A wrong destination, an unexpected fallback or an automatic match for missing, duplicate or removed evidence fails the run.
 
-`planMs` reports median and p95 wall time in milliseconds for successful matches after warmup, including loopback HTTP, native inventory, ranking and reading the response. Setup and ambiguity checks are untimed. No message is dispatched. The benchmark excludes model inference, conversation history reads and rendering. Its hit count checks these fixed cases only.
+`planMs` reports median and p95 wall time in milliseconds for successful matches after warmup, including loopback HTTP, native inventory, ranking and reading the response. A second set of 45 requests measures `planToDraftMs`, including the dispatch endpoint's fresh inventory and final target check. The idle PTYs have no chat transport, so every dispatch must yield an unsent draft. Setup and ambiguity checks are untimed. The benchmark excludes model inference, conversation history reads and rendering. Its hit count checks these fixed cases only.
 
 ## Local reference
 

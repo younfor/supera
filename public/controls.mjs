@@ -109,6 +109,36 @@ export function matchingModels(models, query, priority = []) {
   return [...pinned, ...catalog.values()];
 }
 
+// A pixel offset alone drifts when a narrower window wraps earlier replies.
+// Keep only the visible message ID and a position inside it, never DOM nodes.
+export function readingAnchor(scroller, messages) {
+  const rows = [...messages];
+  const edge = scroller.getBoundingClientRect().top;
+  let low = 0, high = rows.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (rows[mid][1].getBoundingClientRect().bottom <= edge) low = mid + 1;
+    else high = mid;
+  }
+  if (low === rows.length) return;
+  const [id, row] = rows[low];
+  const rect = row.getBoundingClientRect();
+  return { id, offset: edge - rect.top, height: rect.height };
+}
+
+export function restoreReadingAnchor(scroller, messages, anchor) {
+  const row = messages.get(anchor.id);
+  // A rolling transcript may have evicted the entire exchange.
+  if (!row) {
+    scroller.scrollTop = 0;
+    return;
+  }
+  const rect = row.getBoundingClientRect();
+  const offset = anchor.height && anchor.offset > 0
+    ? anchor.offset * rect.height / anchor.height : anchor.offset;
+  scroller.scrollTop += Math.round(rect.top - scroller.getBoundingClientRect().top + offset);
+}
+
 // The native history window advances by dropping old turns. Remove those
 // rows first so inserting the tail never detaches the surviving selection.
 // Only a reader away from the bottom needs an anchor when the head changes.

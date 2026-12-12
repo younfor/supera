@@ -76,6 +76,11 @@ const catalog = [
     load: async () => ({ activate: ({ signal }) => install('compact', true, signal) }),
   },
   {
+    id: 'turn-links', title: '定位原对话', apiVersion: 1, defaultOn: true,
+    note: '在汇总中点任务名，右栏跳到对应问答。点向下箭头回到最新。',
+    load: () => import('./extensions/turn-links.mjs'),
+  },
+  {
     id: 'permissions', title: '会话权限菜单', workspace: true,
     note: '在输入框旁调整当前 Codex 会话的批准方式。关闭菜单会保留已有权限。',
     load: () => import('./extensions/permissions.mjs'),
@@ -188,6 +193,7 @@ export function lifecycle({ load, apiVersion, context, error }) {
 
 // Static impact descriptions describe where a hook runs, not benchmark estimates.
 export const chatImpact = Object.freeze({
+  'turn-links': ['会话切换', '只定位已经显示的问答，不额外读取会话。'],
   'route-flight': ['会话切换', '仅自动切换时播放，不等待动画结束再投递。'],
   'codex-http': ['新建会话', '启动前检查 Codex 配置，跳过 WebSocket 重试。'],
   retrieval: ['发送前', '本机检索，命中时跳过路由模型。'],
@@ -309,6 +315,9 @@ export function mountExtensions(container, { request, activeSession, draftState,
       load: entry.load,
       apiVersion: entry.apiVersion,
       context: ({ signal, guard }) => ({
+        ...(entry.id === 'turn-links' && {
+          register: api => install('turnLinks', { locate: guard(api.locate), sync: guard(api.sync) }, signal),
+        }),
         ...(entry.id === 'route-flight' && {
           register: api => install('flight', { play: guard(api.play), cancel: guard(api.cancel) }, signal),
         }),
