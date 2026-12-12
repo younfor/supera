@@ -1,3 +1,4 @@
+import { ui } from '../i18n.mjs';
 // Only an explicit click inserts text. Never submit or alter the routing mode.
 export function quotedDraft(text, draft, limit) {
   const quote = text.trim().split(/\r?\n/).map(line => '> ' + line).join('\n');
@@ -9,7 +10,7 @@ export function activate({ signal }) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'quote-selection';
-  button.textContent = '引用到输入框';
+  ui(button, '引用到输入框');
   button.hidden = true;
   document.body.append(button);
   let source;
@@ -30,7 +31,7 @@ export function activate({ signal }) {
     const rect = range.getBoundingClientRect();
     if (!rect.height) return hide();
     source = { input, body, text: selection.toString(), range, top: rect.top };
-    button.textContent = '引用到输入框';
+    ui(button, '引用到输入框');
     button.hidden = false;
     const left = Math.min(window.innerWidth - button.offsetWidth - 8, Math.max(8, rect.left + (rect.width - button.offsetWidth) / 2));
     const top = rect.top > 46 ? rect.top - button.offsetHeight - 6 : rect.bottom + 6;
@@ -57,7 +58,7 @@ export function activate({ signal }) {
     const { input, text } = source;
     if (input.disabled || input.readOnly || !input.getClientRects().length) return hide();
     const next = quotedDraft(text, input.value, input.maxLength);
-    if (!next) { button.textContent = '选文过长，请缩短'; return; }
+    if (!next) { ui(button, '选文过长，请缩短'); return; }
     input.value = next;
     hide();
     document.getSelection().removeAllRanges();

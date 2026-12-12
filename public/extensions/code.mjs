@@ -1,9 +1,10 @@
+import { ui } from '../i18n.mjs';
 function control(label, hint) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.textContent = label;
-  button.title = hint;
-  button.setAttribute('aria-label', hint);
+  ui(button, label);
+  ui(button, hint, 'title');
+  ui(button, hint, 'aria-label');
   return button;
 }
 
@@ -20,7 +21,7 @@ function decorate(body) {
     const lines = code.textContent.split('\n').length;
     const language = pre.dataset.language || '代码';
     const name = document.createElement('span');
-    name.textContent = language;
+    ui(name, language);
     if (lines >= 12) {
       const fold = control(language + ' · ' + lines + ' 行', '折叠或展开代码');
       fold.className = 'code-fold';
@@ -43,10 +44,10 @@ function decorate(body) {
     copy.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(code.textContent);
-        copy.textContent = '已复制';
-      } catch { copy.textContent = '请手动复制'; }
+        ui(copy, '已复制');
+      } catch { ui(copy, '请手动复制'); }
       clearTimeout(timeout);
-      timeout = setTimeout(() => { copy.textContent = '复制'; }, 1600);
+      timeout = setTimeout(() => { ui(copy, '复制'); }, 1600);
     });
     tools.append(wrap, copy);
     pre.replaceWith(block);

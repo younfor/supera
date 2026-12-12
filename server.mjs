@@ -81,6 +81,8 @@ const assets = new Map([
   ['/inbox.mjs', ['public/inbox.mjs', 'text/javascript; charset=utf-8']],
   ['/inbox.css', ['public/inbox.css', 'text/css; charset=utf-8']],
   ['/app.mjs', ['public/app.mjs', 'text/javascript; charset=utf-8']],
+  ['/i18n.mjs', ['public/i18n.mjs', 'text/javascript; charset=utf-8']],
+  ['/english.mjs', ['public/english.mjs', 'text/javascript; charset=utf-8']],
   ['/workspace.mjs', ['public/workspace.mjs', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['public/manifest.webmanifest', 'application/manifest+json; charset=utf-8']],
   ...[180, 192, 512].map(size => ['/icon-' + size + '.png', ['public/icon-' + size + '.png', 'image/png']]),
@@ -668,6 +670,11 @@ export async function createSuperA({
   });
 
   const extensionSettings = () => ({ ...extensions.preferences(), 'relay-notes': notes.enabled });
+  let httpRevision = 0;
+  async function checkHttpMode(directory) {
+    const { checkCodexHttp } = await import('./src/native/codex-http.mjs');
+    await checkCodexHttp(codexChat && harnesses.find(item => item.id === 'codex').executable, directory);
+  }
 
   function codexControl(terminal, body) {
     const socket = terminal.labels['supera.harness'] === 'codex' && chatSocket(env.XDG_RUNTIME_DIR, terminal.labels);
@@ -766,6 +773,10 @@ export async function createSuperA({
     const hook = hookFile(env.XDG_RUNTIME_DIR, labels);
     const argv = socket ? [process.execPath, join(root, 'src/native/codex-native.mjs'), choice.executable, socket]
       : [choice.executable, ...(hook ? hookArgs(hook) : [])];
+    if (choice.id === 'codex' && extensions.preferences()['codex-http']) {
+      await checkHttpMode(directory);
+      if (extensions.preferences()['codex-http']) argv.push('--openai-http');
+    }
     const params = {
       argv,
       cwd: directory,
@@ -1217,6 +1228,11 @@ export async function createSuperA({
     if (request.method === 'PATCH' && preference) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       const { enabled } = await readJson(request);
+      if (preference[1] === 'codex-http' && typeof enabled === 'boolean') {
+        const revision = ++httpRevision;
+        if (enabled) await checkHttpMode(localCwd);
+        if (revision !== httpRevision) throw new RequestError(409, '设置已变化，请重试。');
+      }
       if (preference[1] === 'relay-notes') await notes.configure(enabled);
       else await extensions.configure(preference[1], enabled);
       if (!extensions.preferences().retrieval) recentIndex.clear();

@@ -146,11 +146,15 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       // Measure the actual worker request. An installed but disabled or busy
       // worker returns immediately and does not count as a fallback.
       const timing = {};
-      const retrieval = inbox && typed && !createOnly && !currentOnly && !imageCount
+      // With no destination to choose, avoid a round trip just to generate a
+      // title. Explicit tool requests still go to the router for interpretation.
+      const first = inbox && !createOnly && !currentOnly && !currentSessionId && !eligible.length &&
+        !/(?:codex|claude|gemini|trae|\bpi\b|克劳德|切换工具)/iu.test(text);
+      const retrieval = inbox && typed && !first && !createOnly && !currentOnly && !imageCount
         ? source.retrieve?.(text, eligible) : undefined;
       if (retrieval) timing.retrieved = retrieval.candidates;
       let localStart;
-      const followup = inbox && typed && !createOnly && !currentOnly && !imageCount && await continuation({
+      const followup = inbox && typed && !first && !createOnly && !currentOnly && !imageCount && await continuation({
         text, sessions: eligible, foreground, defaultHarness, retrieval, score: local === true ? score : null, signal,
         onLocal(state) {
           if (state === 'started') localStart = Date.now();
@@ -158,10 +162,11 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         },
       });
       if (localStart !== undefined) timing.jevMs = Date.now() - localStart;
-      if (createOnly) {
+      if (createOnly || first) {
         // The plus button always starts an independent thread, even for a short follow-up.
         decision = { mode: 'model', action: 'create', harness: preferred,
-          title: title?.trim() || routeSummary(text, 28) || '图片消息', candidates: [] };
+          ...(first && { source: 'first', reason: '没有可接续的会话，直接使用默认工具。' }),
+          title: (createOnly && title?.trim()) || routeSummary(text, 28) || '图片消息', candidates: [] };
       } else if (currentOnly || followup || (!typed && foreground)) {
         decision = { mode: 'model', action: 'continue', match: 'followup', sessionId: followup?.id || foreground.id,
           ...(followup && { source: followup.source }),
@@ -200,13 +205,14 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       signal?.throwIfAborted();
       // Direct sends never submit text to a classifier. The new-session action
       // bypasses destination matching but can still use the selected folder model.
-      const separate = inbox && !currentOnly && (createOnly || skipCategory || categoryModel !== classifier);
+      const separate = inbox && !currentOnly && (first || createOnly || skipCategory || categoryModel !== classifier);
       if (separate) {
         decision = { ...decision };
         delete decision.category;
       }
       let categorize;
-      if (separate && !skipCategory && typed && followup?.source !== 'context' && categoryModel.configured && saveCategory) {
+      const greeting = first && /^(?:你好[呀啊]?|您好|嗨|哈[啰喽]|hello|hey|hi)[！。.!…\s]*$/iu.test(text.trim());
+      if (separate && !skipCategory && typed && !greeting && followup?.source !== 'context' && categoryModel.configured && saveCategory) {
         const categories = [...new Set(eligible.map(s => s.category).filter(Boolean))].slice(0, MAX_SESSIONS);
         const excerpt = routeSummary(text, 360);
         categorize = () => categoryModel.classifyMessage(excerpt, categories);
@@ -283,7 +289,9 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         (images.length || (job.inbox && job.decision.action === 'create' && job.decision.mode === 'model'));
       if (target.create && !managedStart) {
         // A newly started native harness may show an authorization or startup dialog.
-        result = { delivery: 'draft', message: '会话已新建。原文已保留，终端就绪后可以继续。' };
+        result = { delivery: 'draft', message: session.harness === 'claude'
+          ? '请在终端核对工作目录和启动提示。就绪后，点「发送到此会话」继续。'
+          : '会话已新建。原文已保留，终端就绪后可以继续。' };
         if (images.length && prepareDraft) {
           try {
             result = { ...result, ...await prepareDraft(session, job.text, images) };

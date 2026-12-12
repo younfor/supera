@@ -1,3 +1,4 @@
+import { installLanguage, ui, original, translateLabel } from './i18n.mjs';
 import {
   compactWorkspaceQuery, planImageInsert, chatReadDelay, visualFrame, drawerAction, atChatEnd,
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
@@ -9,6 +10,8 @@ import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, matchingModels, resizablePanels, taskDirectory, trimChatRows } from './controls.mjs';
 import { createInbox, categoryColor, deliveryNotice, directRoute, explainRoute, readChatSnapshot, readReplyStream, recentChats, sameSession, sessionKey } from './inbox.mjs';
+
+installLanguage();
 
 const byId = id => document.getElementById(id);
 const toolMarks = { codex: '⌘', claude: '✳', pi: 'π', trae: 'T', gemini: '✦', shell: '›_' };
@@ -295,14 +298,14 @@ function renderToolOptions(harnesses) {
   routeHarness.replaceChildren(new Option('自动路由', ''), new Option('仅当前会话', 'current'), ...routeTools.map(item => new Option(item.label, item.id)));
   syncCreateTool();
   renderRouteControls();
-  byId('empty-message').textContent = routeTools.length ? '直接输入任务，或选择工具新建会话。'
-    : first ? '新建终端，选择工作目录后即可开始。' : '当前没有可用工具。';
+  ui(byId('empty-message'), routeTools.length ? '直接输入任务，或选择工具新建会话。'
+    : first ? '新建终端，选择工作目录后即可开始。' : '当前没有可用工具。');
   const presets = harnesses.map(item => {
     const button = element('button', 'preset');
     button.type = 'button';
     button.disabled = !item.available;
     button.append(toolSymbol(item.id), element('strong', '', item.label));
-    button.append(element('span', 'preset-action', item.available ? '启动' : '不可用'));
+    button.append(ui(element('span', 'preset-action'), item.available ? '启动' : '不可用'));
     button.addEventListener('click', () => showCreate(item.id));
     return button;
   });
@@ -321,10 +324,11 @@ function sessionRow(session) {
   const scope = { codex: '原生归档', workspace: 'SuperA 归档', pending: '原生归档待确认' };
   const detail = session.archived ? scope[session.archiveScope] || '已归档' : state;
   const label = [session.title, harness, detail, session.chat && '可对话'].filter(Boolean).join(' · ');
-  row.title = label;
-  row.setAttribute('aria-label', label);
+  const enLabel = [session.title, harness, translateLabel(detail), session.chat && 'Chat available'].filter(Boolean).join(' · ');
+  ui(row, label, 'title', enLabel);
+  ui(row, label, 'aria-label', enLabel);
   const age = sessionAge(session.updatedAt);
-  row.append(element('span', 'row-title', session.title), element('span', 'row-age', age || harness));
+  row.append(element('span', 'row-title', session.title), ui(element('span', 'row-age'), age || harness));
   entry.append(row);
   if (!session.archived) {
     row.type = 'button';
@@ -343,8 +347,8 @@ function sessionRow(session) {
     const rename = element('button', 'session-rename');
     rename.type = 'button';
     rename.dataset.renameSessionId = session.id;
-    rename.title = '重命名会话';
-    rename.setAttribute('aria-label', '重命名：' + session.title);
+    ui(rename, '重命名会话', 'title');
+    ui(rename, '重命名：' + session.title, 'aria-label');
     rename.append(activeRename.firstElementChild.cloneNode(true));
     rename.addEventListener('click', () => showRename(session, false));
     entry.append(rename);
@@ -352,8 +356,8 @@ function sessionRow(session) {
   const archive = element('button', 'session-archive');
   archive.type = 'button';
   archive.dataset.archiveSessionId = session.id;
-  archive.title = session.archived ? '取消归档' : '归档会话';
-  archive.setAttribute('aria-label', (session.archived ? '恢复：' : '归档：') + session.title);
+  ui(archive, session.archived ? '取消归档' : '归档会话', 'title');
+  ui(archive, (session.archived ? '恢复：' : '归档：') + session.title, 'aria-label');
   archive.append(byId(session.archived ? 'restore-icon' : 'archive-icon').content.cloneNode(true));
   archive.disabled = pendingArchives.has(session.id);
   archive.addEventListener('click', () => toggleArchive(session));
@@ -381,16 +385,19 @@ function renderSessionFolder(key, label, items, reveal) {
   if (key.startsWith('category:')) folder.style.setProperty('--folder-hue', categoryColor(label));
   folder.open = reveal || (folderStates.get(key) ?? (key !== 'finished'));
   const summary = element('summary', 'folder-toggle');
-  summary.title = label;
+  if (key.startsWith('category:')) summary.title = label;
+  else ui(summary, label, 'title');
   const icon = element('span', 'folder-icon');
   icon.setAttribute('aria-hidden', 'true');
   icon.append(byId('folder-open-icon').content.cloneNode(true));
-  summary.append(icon, element('span', 'folder-name', label), element('span', 'session-count', items.length));
+  const name = element('span', 'folder-name', label);
+  if (!key.startsWith('category:')) ui(name, label);
+  summary.append(icon, name, element('span', 'session-count', items.length));
   if (key.startsWith('category:')) {
     const edit = element('button', 'session-rename category-rename');
     edit.type = 'button';
-    edit.title = '重命名分类';
-    edit.setAttribute('aria-label', '重命名分类 ' + label);
+    ui(edit, '重命名分类', 'title');
+    ui(edit, '重命名分类 ' + label, 'aria-label');
     edit.append(activeRename.firstElementChild.cloneNode(true));
     edit.addEventListener('click', event => {
       event.preventDefault();
@@ -472,7 +479,7 @@ function renderSessions(force = false) {
     : sessionFilter === 'running' ? '没有运行中的会话'
     : sessionFilter === 'archive' ? '没有已归档的会话'
     : hasArchives ? '没有未归档会话' : '还没有会话';
-  list.replaceChildren(...(folders.length ? folders : [element('p', 'rail-message', empty)]));
+  list.replaceChildren(...(folders.length ? folders : [ui(element('p', 'rail-message'), empty)]));
   if (focusedId) {
     const row = findSessionRow(focusedId);
     const folder = row?.closest('details');
@@ -540,13 +547,13 @@ async function refreshSessions() {
     if (requestId !== listRequest) return;
     engineIndicator.dataset.ready = 'false';
     routeModel.dataset.configured = 'false';
-    routeModel.textContent = '无法读取路由配置';
+    ui(routeModel, '无法读取路由配置');
     routeModel.removeAttribute('title');
     renderDirectRouteInput();
     const message = byId('list-error');
-    message.textContent = '读取会话失败 · ' + error.message;
+    ui(message, '读取会话失败 · ' + error.message);
     message.hidden = false;
-    if (!listFingerprint) list.replaceChildren(element('p', 'rail-message', '暂时无法读取会话'));
+    if (!listFingerprint) list.replaceChildren(ui(element('p', 'rail-message'), '暂时无法读取会话'));
   } finally {
     --pendingReads;
   }
@@ -555,8 +562,8 @@ async function refreshSessions() {
 function renderActiveModel() {
   activeModel.hidden = activeModelState === null;
   if (!activeModelState) {
-    activeModelName.textContent = '';
-    activeModelSource.textContent = '';
+    ui(activeModelName, '');
+    ui(activeModelSource, '');
     activeModelSource.hidden = true;
     activeModel.removeAttribute('title');
     activeModel.removeAttribute('aria-label');
@@ -572,11 +579,11 @@ function renderActiveModel() {
   activeModel.dataset.known = String(Boolean(model));
   const tool = tools.get(selected?.harness)?.label;
   activeModelName.dataset.tool = tool && !text.toLowerCase().startsWith(tool.toLowerCase()) ? tool + ' · ' : '';
-  if (activeModelName.textContent !== text) activeModelName.textContent = text;
-  if (activeModelSource.textContent !== source) activeModelSource.textContent = source;
+  if (original(activeModelName) !== text) ui(activeModelName, text, '', model ? text : undefined);
+  if (original(activeModelSource) !== source) ui(activeModelSource, source);
   activeModelSource.hidden = !source;
-  activeModel.title = tool ? tool + ' · ' + label : label;
-  activeModel.setAttribute('aria-label', activeModel.title);
+  ui(activeModel, tool ? tool + ' · ' + label : label, 'title');
+  ui(activeModel, original(activeModel, 'title'), 'aria-label');
   renderModelTrigger();
   const view = modelPickerView;
   if (view?.kind === 'native' && modelPickerOwns(view) && view.id === activeModelState.id) {
@@ -631,8 +638,10 @@ function renderModelTrigger() {
   const label = kind === 'managed' ? '模型与执行设置' : '切换当前会话模型';
   activeModelToggle.hidden = !kind;
   activeModelToggle.disabled = pending;
-  activeModelToggle.title = activeModel.title ? activeModel.title + '\n' + label : label;
-  activeModelToggle.setAttribute('aria-label', label);
+  const title = original(activeModel, 'title');
+  ui(activeModelToggle, title ? title + '\n' + label : label, 'title',
+    title ? translateLabel(title) + '\n' + translateLabel(label) : undefined);
+  ui(activeModelToggle, label, 'aria-label');
   activeModelToggle.setAttribute('aria-busy', String(pending));
   activeModelToggle.setAttribute('aria-expanded', String(modelPicker.open));
 }
@@ -651,7 +660,7 @@ function placeModelPicker() {
 }
 
 function setModelPickerStatus(message, error = false) {
-  modelPickerStatus.textContent = message;
+  ui(modelPickerStatus, message);
   modelPickerStatus.hidden = !message;
   modelPickerStatus.dataset.error = String(error);
   placeModelPicker();
@@ -750,8 +759,8 @@ function renderModelPickerRows(view, busy) {
     favorite.type = 'button';
     favorite.disabled = busy;
     favorite.dataset.modelId = model.id;
-    favorite.title = starred ? '取消收藏' : '收藏模型';
-    favorite.setAttribute('aria-label', (starred ? '取消收藏 ' : '收藏 ') + model.label);
+    ui(favorite, starred ? '取消收藏' : '收藏模型', 'title');
+    ui(favorite, (starred ? '取消收藏 ' : '收藏 ') + model.label, 'aria-label');
     favorite.setAttribute('aria-pressed', String(starred));
     favorite.addEventListener('click', () => toggleModelPickerFavorite(view, model.id));
     if (focused?.dataset.modelId === model.id) {
@@ -765,7 +774,7 @@ function renderModelPickerRows(view, busy) {
       : view.tab === 'favorites' ? '还没有可用的收藏模型。'
       : view.tab === 'recent' ? '还没有在此切换过模型。'
       : '当前会话没有可选模型。';
-    rows.push(element('p', 'model-picker-empty', message));
+    rows.push(ui(element('p', 'model-picker-empty'), message));
   }
   modelPickerOptions.replaceChildren(...rows);
   modelPickerOptions.scrollTop = scrollTop;
@@ -779,9 +788,9 @@ function renderModelPickerActions(view, choice, busy) {
   modelPickerDefault.hidden = !view.defaultModel;
   modelPickerDefault.disabled = busy ||
     (view.defaultModel === view.model && (view.defaultEffort === null || view.defaultEffort === view.effort));
-  modelPickerDefault.title = view.defaultModel
+  ui(modelPickerDefault, view.defaultModel
     ? ['恢复', view.defaultModel, view.defaultEffort && (effortLabels.get(view.defaultEffort) || view.defaultEffort)].filter(Boolean).join(' ')
-    : '';
+    : '', 'title');
 }
 
 function quickModelPage(view, page, focusKey) {
@@ -855,7 +864,7 @@ function renderQuickCatalog(view) {
     if (duplicates.has(label)) option.append(element('span', 'quick-id', id));
     if (current) option.append(element('span', 'quick-check', '✓'));
     else if (favorites.includes(id)) option.append(element('span', 'quick-star', '★'));
-    else if (recent.includes(id)) option.append(element('span', 'quick-value', '最近'));
+    else if (recent.includes(id)) option.append(ui(element('span', 'quick-value'), '最近'));
     option.addEventListener('pointermove', event => {
       if (event.pointerType === 'mouse') highlightQuickModel(option, false);
     });
@@ -867,15 +876,15 @@ function renderQuickCatalog(view) {
     return option;
   });
   quickManage.disabled = Boolean(modelAction);
-  quickSearch.placeholder = view.models.length ? '搜索 ' + view.models.length + ' 个模型' : '搜索模型或 ID';
-  quickSearch.title = ['Codex', view.provider, '搜索名称或模型 ID'].filter(Boolean).join(' · ');
+  ui(quickSearch, view.models.length ? '搜索 ' + view.models.length + ' 个模型' : '搜索模型或 ID', 'placeholder');
+  ui(quickSearch, ['Codex', view.provider, '搜索名称或模型 ID'].filter(Boolean).join(' · '), 'title');
   quickSearch.disabled = Boolean(modelAction);
   quickOptions.setAttribute('aria-busy', String(Boolean(view.read || modelAction)));
   quickOptions.replaceChildren(...options);
   quickOptions.scrollTop = 0;
   quickEmpty.hidden = Boolean(matches.length);
-  if (!matches.length) quickEmpty.textContent = view.read ? '正在读取可用模型…'
-    : view.models.length ? '没有匹配的模型' : '暂无可用模型，可在管理中刷新';
+  if (!matches.length) ui(quickEmpty, view.read ? '正在读取可用模型…'
+    : view.models.length ? '没有匹配的模型' : '暂无可用模型，可在管理中刷新');
   highlightQuickModel(options[0], false);
 }
 
@@ -887,7 +896,7 @@ function renderQuickModels(view, busy) {
     button.type = 'button';
     button.dataset.key = key;
     button.disabled = disabled;
-    button.append(element('span', 'quick-label', title));
+    button.append(ui(element('span', 'quick-label'), title));
     button.addEventListener('click', () => {
       if (modelPickerOwns(view)) action(button);
     });
@@ -898,14 +907,14 @@ function renderQuickModels(view, busy) {
   if (view.page === 'home') {
     const link = (key, title, value, disabled) => {
       const button = row(key, title, () => quickModelPage(view, key), disabled);
-      button.append(element('span', 'quick-value', value), element('span', 'quick-chevron'));
-      button.title = title + ' · ' + value;
+      button.append(ui(element('span', 'quick-value'), value), element('span', 'quick-chevron'));
+      ui(button, title + ' · ' + value, 'title');
     };
     renderQuickCatalog(view);
     link('effort', '推理等级', effortLabels.get(view.effort) || view.effort || (view.read ? '…' : current?.efforts.length ? '默认' : '不可用'),
       busy || !current?.efforts.length);
     if (!busy && !current?.efforts.length) {
-      rows.at(-1).title = 'Codex 暂未提供此模型的可选推理等级。';
+      ui(rows.at(-1), 'Codex 暂未提供此模型的可选推理等级。', 'title');
       if (view.effort) rows.at(-1).lastChild.remove();
     }
     if (!conversation.permissions && approvalLabels[view.approval]) link('approval', '确认模式', approvalLabels[view.approval], busy);
@@ -913,7 +922,7 @@ function renderQuickModels(view, busy) {
       const fast = row('fast', 'Fast 模式', () => void applyPreference(view, { fast: !view.fast }), busy);
       fast.setAttribute('role', 'switch');
       fast.setAttribute('aria-checked', String(view.fast));
-      fast.append(element('span', 'quick-value', '用量较高'), element('span', 'quick-switch'));
+      fast.append(ui(element('span', 'quick-value'), '用量较高'), element('span', 'quick-switch'));
     }
     if (handoffUI.target()) {
       const transfer = row('switch-tool', '接续工具', startHandoff, Boolean(modelAction || routeBusy));
@@ -922,7 +931,7 @@ function renderQuickModels(view, busy) {
     link('harness', '新任务默认工具', tools.get(newSessionHarness)?.label || '自动选择', Boolean(modelAction));
   } else if (view.page === 'harness') {
     row('back', '新任务工具', () => quickModelPage(view, 'home', 'harness')).prepend(element('span', 'quick-chevron'));
-    rows.push(element('div', 'quick-hint', '只影响新建任务，追问沿用原会话的工具。'));
+    rows.push(ui(element('div', 'quick-hint'), '只影响新建任务，追问沿用原会话的工具。'));
     const available = [...tools.values()].filter(tool => tool.available && tool.id !== 'shell');
     for (const option of [{ id: '', label: '自动选择' }, ...available]) {
       const button = row('tool-' + option.id, option.label, () => {
@@ -937,7 +946,7 @@ function renderQuickModels(view, busy) {
     row('back', '确认模式', () => quickModelPage(view, 'home', 'approval')).prepend(element('span', 'quick-chevron'));
     for (const [approval, note] of [['on-request', '由 Codex 判断何时询问'], ['untrusted', '更多命令需先征得同意']]) {
       const button = row(approval, approvalLabels[approval], () => void applyPreference(view, { approval }), busy);
-      button.append(element('span', 'quick-value', note));
+      button.append(ui(element('span', 'quick-value'), note));
       button.setAttribute('aria-current', String(view.approval === approval));
       if (view.approval === approval) button.append(element('span', 'quick-check', '✓'));
     }
@@ -1023,10 +1032,10 @@ function renderModelPicker(view) {
   modelPickerNative.hidden = view.kind !== 'native';
   if (quick) return renderQuickModels(view, Boolean(view.read || modelAction));
   const busy = Boolean(view.read || modelAction);
-  modelPickerCurrent.textContent = view.model ? [
-    view.recent ? '最近使用' : '当前模型', view.model,
-    view.effort && (effortLabels.get(view.effort) || view.effort),
-  ].filter(Boolean).join(' · ') : '当前会话模型未知';
+  const current = view.recent ? '最近使用' : '当前模型';
+  const effort = view.effort && (effortLabels.get(view.effort) || view.effort);
+  ui(modelPickerCurrent, view.model ? [current, view.model, effort].filter(Boolean).join(' · ') : '当前会话模型未知',
+    '', view.model ? [translateLabel(current), view.model, translateLabel(effort)].filter(Boolean).join(' · ') : undefined);
   if (view.kind === 'native') {
     modelPickerNativeOpen.disabled = busy;
     placeModelPicker();
@@ -1044,12 +1053,12 @@ function renderModelPicker(view) {
 
   const choice = modelPickerChoice(view);
   modelPickerSettings.hidden = !choice && !view.defaultModel;
-  modelPickerSelection.textContent = choice ? choice.label : '选择模型';
+  ui(modelPickerSelection, choice ? choice.label : '选择模型', '', choice?.label);
   modelPickerEffortField.hidden = !choice?.efforts.length;
   modelPickerEffort.disabled = busy;
   if (choice?.efforts.length) {
-    const entries = choice.efforts.map(value => new Option(effortLabels.get(value) || value, value));
-    if (view.chosenEffort === null) entries.unshift(new Option('选择力度', ''));
+    const entries = choice.efforts.map(value => ui(new Option('', value), effortLabels.get(value) || value));
+    if (view.chosenEffort === null) entries.unshift(ui(new Option('', ''), '选择力度'));
     modelPickerEffort.replaceChildren(...entries);
     modelPickerEffort.value = view.chosenEffort ?? '';
   } else {
@@ -1133,8 +1142,8 @@ function openModelPicker(kind) {
   quickManage.autofocus = kind === 'managed' && matchMedia('(pointer: coarse)').matches;
   modelPicker.scrollTop = 0;
   renderModelPicker(view);
-  if (kind === 'native') modelPickerNativeNote.textContent = view.harness === 'claude'
-    ? '按 s 可只切换当前会话。' : '确认后也会更新 Pi 新会话的默认模型。';
+  if (kind === 'native') ui(modelPickerNativeNote, view.harness === 'claude'
+    ? '按 s 可只切换当前会话。' : '确认后也会更新 Pi 新会话的默认模型。');
   modelPickerSearch.value = '';
   setModelPickerStatus('');
   activeModelToggle.focus({ preventScroll: true });
@@ -1221,7 +1230,7 @@ function renderSessionTool() {
   const harness = setup ? handoffUI.pending.to : selected.harness;
   byId('active-symbol').textContent = toolMarks[harness] ?? '›_';
   byId('active-symbol').dataset.tool = harness;
-  byId('active-harness').textContent = toolLabel(harness) + (setup ? ' · 待接续' : '');
+  ui(byId('active-harness'), toolLabel(harness) + (setup ? ' · 待接续' : ''));
 }
 
 function renderSessionHeader() {
@@ -1248,11 +1257,11 @@ function setConnection(state, error = '') {
   const labels = { connecting: '连接中', attached: '', closed: '已断开', error: '连接异常' };
   label.closest('.terminal-footer').hidden = state === 'attached';
   label.dataset.state = state;
-  label.textContent = labels[state];
+  ui(label, labels[state]);
   byId('reconnect').hidden = (detailTerminal || selected)?.state === 'finished' || (state !== 'closed' && state !== 'error');
   const panel = byId('connection-error');
   panel.hidden = !error;
-  panel.textContent = error;
+  ui(panel, error);
   renderTerminalInput();
   renderDraftActions();
 }
@@ -1516,7 +1525,7 @@ function attachTerminal(session) {
   if (search) terminal.loadAddon(search);
   search?.onDidChangeResults?.(({ resultIndex, resultCount }) => {
     if (attachment !== view) return;
-    byId('terminal-search-status').textContent = resultCount > 0 ? (resultIndex + 1) + ' / ' + resultCount : '无匹配';
+    ui(byId('terminal-search-status'), resultCount > 0 ? (resultIndex + 1) + ' / ' + resultCount : '无匹配');
   });
   terminal.open(surface);
   const setup = mode === 'terminal' && selected?.id === session.id && handoffUI.pending?.setup;
@@ -1644,8 +1653,11 @@ function renderRouter(router) {
   const configured = router?.configured === true;
   routeModel.dataset.configured = String(configured);
   const name = router?.model === 'deepseek-flash' ? 'DeepSeek Flash' : router?.model;
-  routeModel.textContent = configured ? (name ? '路由 · ' + name : '路由已就绪') : '路由模型未配置';
-  routeModel.title = configured ? '智能归线 · ' + routeModel.textContent : '';
+  const label = configured ? (name ? '路由 · ' + name : '路由已就绪') : '路由模型未配置';
+  const english = configured && name ? translateLabel('路由') + ' · ' + name : undefined;
+  ui(routeModel, label, '', english);
+  ui(routeModel, configured ? '智能归线 · ' + label : '', 'title',
+    english ? translateLabel('智能归线') + ' · ' + english : undefined);
   renderDirectRouteInput();
 }
 
@@ -1681,9 +1693,9 @@ function renderDirectRouteInput() {
   routeHarness.value = direct ? 'current' : managed ? '' : newSessionHarness;
   syncHarness();
   routeHarness.parentElement.dataset.direct = String(Boolean(direct));
-  routeHarness.parentElement.title = direct ? '跳过归线，直接发送到 ' + selected.title : managed ? '自动匹配任务或仅发给当前会话' : '发送方式与新会话工具';
-  routeInput.placeholder = composingNew ? (harnessPicker.value === 'shell' ? '打开终端后输入命令' : '描述你想做的事…') : direct ? '发送到当前会话' : '说说你想做的事，或直接追问…';
-  if (handoffUI.pending) routeInput.placeholder = '交给 ' + toolLabel(handoffUI.pending.to) + ' 继续…';
+  ui(routeHarness.parentElement, direct ? '跳过归线，直接发送到 ' + selected.title : managed ? '自动匹配任务或仅发给当前会话' : '发送方式与新会话工具', 'title');
+  ui(routeInput, composingNew ? (harnessPicker.value === 'shell' ? '打开终端后输入命令' : '描述你想做的事…') : direct ? '发送到当前会话' : '说说你想做的事，或直接追问…', 'placeholder');
+  if (handoffUI.pending) ui(routeInput, '交给 ' + toolLabel(handoffUI.pending.to) + ' 继续…', 'placeholder');
   const terminalOnly = selected?.harness === 'shell';
   byId('route-direct').hidden = !selected || selected.state === 'finished' || (!terminalOnly && routeModel.dataset.configured !== 'false');
   if (routePanel.hasAttribute('data-shell') !== terminalOnly) {
@@ -1694,14 +1706,14 @@ function renderDirectRouteInput() {
 
 function showRouteFeedback(text, tone = '', target = null, reason = '', preview = '') {
   routeFeedback.dataset.tone = tone;
-  routeFeedbackText.textContent = text;
+  ui(routeFeedbackText, text);
   routePreview.textContent = preview;
   routePreview.hidden = !preview;
   routeFeedback.hidden = !text;
   routeTargetResult = target;
   renderRouteTarget();
-  routeReason.querySelector('summary').textContent = tone === 'error' ? '查看详情' : '归线依据';
-  routeReason.querySelector('p').textContent = reason;
+  ui(routeReason.querySelector('summary'), tone === 'error' ? '查看详情' : '归线依据');
+  ui(routeReason.querySelector('p'), reason);
   routeReason.open = false;
   routeReason.hidden = !reason;
 }
@@ -1780,11 +1792,11 @@ function renderRouteControls() {
   byId('launch').hidden = !composingNew;
   if (routePanel.hasAttribute('data-new-shell') !== shell) {
     routePanel.toggleAttribute('data-new-shell', shell);
-    byId('new-intro').querySelector('h2').textContent = shell ? '选择终端工作区' : '今天想做什么？';
+    ui(byId('new-intro').querySelector('h2'), shell ? '选择终端工作区' : '今天想做什么？');
   }
   routeInput.readOnly = shell || selected?.harness === 'shell';
   byId('launch').disabled = busy;
-  byId('launch').querySelector('span').textContent = creating ? '正在打开…' : '打开终端';
+  ui(byId('launch').querySelector('span'), creating ? '正在打开…' : '打开终端');
   byId('launch').classList.toggle('standalone', shell || creating);
   byId('route-image-pick').hidden = shell;
   byId('route-image-pick').disabled = !canAddImages();
@@ -1797,7 +1809,7 @@ function renderRouteControls() {
 }
 
 function showRouteImageStatus(message) {
-  routeImageStatus.textContent = message;
+  ui(routeImageStatus, message);
   routeImageStatus.hidden = !message;
 }
 
@@ -1856,16 +1868,16 @@ function renderRouteImages() {
     if (image.url) {
       const thumbnail = element('img');
       thumbnail.src = image.url;
-      thumbnail.alt = '待发送' + label;
+      ui(thumbnail, '待发送' + label, 'alt');
       item.append(thumbnail);
     } else {
-      item.append(element('span', 'route-image-loading', '读取中…'));
+      item.append(ui(element('span', 'route-image-loading'), '读取中…'));
     }
-    const caption = element('span', 'route-image-label', label);
+    const caption = ui(element('span', 'route-image-label'), label);
     if (image.url) caption.setAttribute('aria-hidden', 'true');
     const remove = element('button', 'route-image-remove', '×');
     remove.type = 'button';
-    remove.setAttribute('aria-label', '移除' + label);
+    ui(remove, '移除' + label, 'aria-label');
     remove.addEventListener('click', () => {
       removeRouteImages([image]);
       if (routeDraftImages.includes(image)) {
@@ -1956,7 +1968,7 @@ async function routeRequest(endpoint, body, signal) {
 
 function saveRouteOriginal(text, status, session = null, images = [], nativeInput = '') {
   routeOriginal.textContent = text;
-  byId('route-copy-status').textContent = status;
+  ui(byId('route-copy-status'), status);
   routeDraftSession = session;
   routeDraftImages = images;
   routeDraftFillUnknown = false;
@@ -2002,9 +2014,12 @@ function pasteTarget() {
 function renderResumeAction() {
   // A new Codex thread may need a native prompt first. Only offer to
   // resubmit the unchanged draft once this same session reports ready.
-  const ready = selected ? routeDraftSession?.id === selected.id && activeChat?.sessionId === selected.id &&
-    activeChat.verified && activeChat.snapshot?.status === 'ready' : inbox.ready(routeDraftSession?.id);
-  routeResume.hidden = Boolean(draftToolChanged()) || routeDraftSession?.harness !== 'codex' || !routeDraftSession.chat || !ready ||
+  const isClaude = routeDraftSession?.harness === 'claude';
+  const ready = isClaude
+    ? sessions.some(s => sameSession(routeDraftSession, s) && s.state === 'idle') && (!selected || sameSession(routeDraftSession, selected))
+    : selected ? routeDraftSession?.id === selected.id && activeChat?.sessionId === selected.id &&
+      activeChat.verified && activeChat.snapshot?.status === 'ready' : inbox.ready(routeDraftSession?.id);
+  routeResume.hidden = Boolean(draftToolChanged()) || (!isClaude && (routeDraftSession?.harness !== 'codex' || !routeDraftSession.chat)) || !ready ||
     routeOriginal.textContent !== routeInput.value || routeImages.length !== routeDraftImages.length ||
     routeImages.some((image, index) => image !== routeDraftImages[index]);
   routeResume.disabled = routeSend.disabled;
@@ -2016,9 +2031,9 @@ function renderDraftActions() {
   const archived = routeDraftSession && sessionIsArchived(routeDraftSession);
   const original = routeMessageText(routeOriginal.textContent, routeDraftImages.length);
   routeCopy.hidden = !routeDraftNativeInput && !original;
-  routeCopy.textContent = routeDraftNativeInput
+  ui(routeCopy, routeDraftNativeInput
     ? (original ? '复制原文和图片路径' : '复制图片路径')
-    : '复制原文';
+    : '复制原文');
   routeFill.toggleAttribute('hidden', !canFill);
   routeOpenTerminal.toggleAttribute('hidden', !routeDraftSession || Boolean(draftToolChanged()) || Boolean(archived) || canFill || Boolean(routePrefill?.sent));
 }
@@ -2052,7 +2067,7 @@ function completeRouteFill(original, images, clearInput) {
   routeDraftSession = null;
   routeDraftImages = [];
   if (images.length) removeRouteImages(images);
-  byId('route-copy-status').textContent = '原文已填入终端';
+  ui(byId('route-copy-status'), '原文已填入终端');
   showRouteFeedback('已填入终端 · 确认后按回车发送', 'ok');
   renderDraftActions();
   renderRouteControls();
@@ -2093,7 +2108,7 @@ function receiveRoutePrefill(view, message) {
     if (safeFocus) view.terminal.focus();
   } else if (message.status === 'unknown') {
     routeDraftFillUnknown = true;
-    byId('route-copy-status').textContent = '已保留原文';
+    ui(byId('route-copy-status'), '已保留原文');
     showRouteFeedback('填入未确认 · 请先查看目标终端，原文已保留。', 'notice', null, pending.plan.reason);
     renderDraftActions();
   } else if (typeof message.message === 'string' && message.message) {
@@ -2146,7 +2161,7 @@ function beginRoutePrefill(plan, result, text, images, activity, editorRevision)
 function showProgress(text) {
   const label = byId('follow-status');
   label.hidden = !text;
-  label.textContent = text;
+  ui(label, text);
 }
 
 function restorePendingText(text, editorRevision) {
@@ -2166,6 +2181,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
       revision = viewRevision;
     }
     if (unified) inbox.planned(plan);
+    else if (plan.action === 'create' && plan.harness === 'codex') showProgress('正在启动 Codex…');
     else showProgress(plan.action === 'create' ? '新建 · ' + plan.title : '正在投递 · ' + (plannedSession?.title || '当前任务'));
     const body = { routeId: plan.routeId };
     if (images.length) body.images = images.map(({ type, data }) => ({ type, data }));
@@ -2263,7 +2279,7 @@ function routeChoices(targets, choose, pending, text = '', reason = '') {
   const title = byId('wait-title');
   const elapsed = byId('wait-time');
   waitBox.dataset.pending = String(pending);
-  elapsed.textContent = '';
+  ui(elapsed, '');
   const candidates = targets.filter(s => s && !s.archived && s.state !== 'finished' && s.harness !== 'shell');
   function chooseVisible(target) {
     endWait();
@@ -2277,12 +2293,12 @@ function routeChoices(targets, choose, pending, text = '', reason = '') {
     choose(target);
   }
   const valid = candidates.slice(0, 2);
-  if (valid.length) waitOptions.append(element('span', '', '直接发给'));
+  if (valid.length) waitOptions.append(ui(element('span', ''), '直接发给'));
   for (const target of valid) {
     const button = element('button', 'wait-target', target.title);
     button.type = 'button';
-    button.title = '将刚才的消息发给「' + target.title + '」';
-    button.setAttribute('aria-label', button.title);
+    ui(button, '将刚才的消息发给「' + target.title + '」', 'title');
+    ui(button, original(button, 'title'), 'aria-label');
     button.style.setProperty('--task-hue', categoryColor(target.category));
     button.addEventListener('click', () => {
       if (!waitOptions.contains(button)) return;
@@ -2292,7 +2308,7 @@ function routeChoices(targets, choose, pending, text = '', reason = '') {
     waitOptions.append(button);
   }
   if (!pending) {
-    title.textContent = '还没发送。选一个会话，或补充话题后重试。';
+    ui(title, '还没发送。选一个会话，或补充话题后重试。');
     closeSuggestions = suggestions.render?.({
       targets: candidates, text, reason, title, container: waitOptions, categoryColor, toolLabel,
       choose: chooseVisible,
@@ -2305,8 +2321,8 @@ function routeChoices(targets, choose, pending, text = '', reason = '') {
     const seconds = Math.floor((performance.now() - started) / 1000);
     if (!seconds) return;
     const label = seconds >= 5 ? '还在核对，可以继续写下一条' : '正在核对话题，匹配后自动发送';
-    if (title.textContent !== label) title.textContent = label;
-    elapsed.textContent = seconds + ' 秒';
+    if (original(title) !== label) ui(title, label);
+    ui(elapsed, seconds + ' 秒');
     waitBox.hidden = false;
   }, 500);
 }
@@ -2414,7 +2430,12 @@ async function planRoute(resume = false, chosen) {
   showRouteFeedback('');
   if (!unified) showProgress(direct ? '正在投递…' : '正在匹配 · ' + (text.trim().slice(0, 80) || '图片'));
   const profile = inbox.routeProfile();
-  if (!direct && !profile) {
+  // The very first task has no competing destinations. A router isn't
+  // required just to start the selected local agent.
+  const firstTool = !direct && !selected && !inbox.context() &&
+    !sessions.some(s => !s.archived && s.state !== 'finished' && s.harness !== 'shell') &&
+    (newSessionHarness || [...tools.values()].find(t => t.available && t.id !== 'shell')?.id);
+  if (!direct && !profile && !firstTool) {
     showProgress('');
     routeBusy = false;
     renderRouteControls();
@@ -2435,6 +2456,8 @@ async function planRoute(resume = false, chosen) {
     const title = byId('session-title').value.trim();
     if (title) body.title = title;
     if (!profile) Object.assign(body, inbox.categoryProfile());
+  } else if (firstTool && !profile) {
+    Object.assign(body, inbox.categoryProfile(), { createOnly: true, defaultHarness: firstTool });
   } else if (target) Object.assign(body, directRoute(target));
   else {
     body.currentSessionId = unified ? inbox.context() : selected?.id;
@@ -2451,7 +2474,7 @@ async function planRoute(resume = false, chosen) {
   let classifier = new AbortController();
   let override;
   const candidates = sessions;
-  if (!direct) {
+  if (!direct && !firstTool) {
     planning = classifier;
     renderRouteControls();
     const latest = [...sessions]
@@ -2562,10 +2585,10 @@ function stopChat() {
   byId('chat-live').hidden = true;
   byId('chat-live').open = false;
   activityView.reset(byId('chat-live'));
-  byId('live-count').textContent = '';
+  ui(byId('live-count'), '');
   const view = activeChat;
   activeChat = null;
-  chatCount.textContent = '';
+  ui(chatCount, '');
   chatCount.hidden = true;
   if (!view) return;
   clearInterval(view.clock);
@@ -2712,13 +2735,15 @@ const chatTime = new Intl.DateTimeFormat('zh-CN', {
   month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 
+const englishChatTime = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
 function messageActions(body, startedAt) {
   const actions = element('div', 'message-actions');
-  if (startedAt) actions.append(element('time', '', chatTime.format(startedAt)));
+  if (startedAt) actions.append(ui(element('time', ''), chatTime.format(startedAt), '', englishChatTime.format(startedAt)));
   const copy = element('button', 'button subtle icon-button');
   copy.type = 'button';
-  copy.title = '复制消息';
-  copy.setAttribute('aria-label', copy.title);
+  ui(copy, '复制消息', 'title');
+  ui(copy, original(copy, 'title'), 'aria-label');
   copy.append(byId('copy-icon').content.cloneNode(true));
   const note = element('span', 'copy-note');
   note.setAttribute('role', 'status');
@@ -2726,12 +2751,12 @@ function messageActions(body, startedAt) {
   copy.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(body.dataset.source);
-      note.textContent = '已复制';
+      ui(note, '已复制');
     } catch {
-      note.textContent = '请选中文字复制';
+      ui(note, '请选中文字复制');
     }
     clearTimeout(timer);
-    timer = setTimeout(() => { note.textContent = ''; }, 1800);
+    timer = setTimeout(() => { ui(note, ''); }, 1800);
   });
   actions.append(copy, note);
   return actions;
@@ -2762,7 +2787,7 @@ function renderTurnNav(view, prompts) {
       marks.set(id, button);
     }
     button.title = title.slice(0, 120);
-    button.setAttribute('aria-label', '跳到提问 ' + button.title);
+    ui(button, '跳到提问 ' + button.title, 'aria-label');
     if (nav.children[index] !== button) nav.insertBefore(button, nav.children[index] || null);
     index++;
   }
@@ -2802,7 +2827,7 @@ function renderChat(view) {
     let row = view.messages.get(message.id);
     if (!row) {
       row = element('article', 'chat-message ' + message.role);
-      row.setAttribute('aria-label', user ? '你' : view.author);
+      ui(row, user ? '你' : view.author, 'aria-label');
       row.append(element('div', 'chat-message-body'));
       if (append && pinned && !reducedMotion.matches) row.classList.add('turn-enter');
     }
@@ -2811,7 +2836,7 @@ function renderChat(view) {
       body.dataset.source = message.text;
       if (user) {
         body.replaceChildren(...chatMessageBody(message.text, true, view.session).childNodes);
-        row.setAttribute('aria-label', body.querySelector('.relay-card') ? '跨会话消息' : '你');
+        ui(row, body.querySelector('.relay-card') ? '跨会话消息' : '你', 'aria-label');
       } else markdown(body, message.text);
     }
     if (user && !body.querySelector('.relay-card')) prompts.set(message.id, message.text);
@@ -2837,7 +2862,7 @@ function renderChat(view) {
         else row.prepend(details);
       } else if (!user && displayed) {
         const title = turnSummary(displayed);
-        if (title) row.prepend(element('div', 'turn-details', title));
+        if (title) row.prepend(ui(element('div', 'turn-details'), title));
       }
     }
     if (chatHistory.children[index] !== row) chatHistory.insertBefore(row, chatHistory.children[index] || null);
@@ -2853,11 +2878,11 @@ function renderChat(view) {
     usage?.rate && ('≈' + usage.rate + ' tok/s'),
     usage?.limit && ('上下文 ' + Math.round(100 * usage.used / usage.limit) + '%'),
   ].filter(Boolean).join('  ·  ');
-  chatCount.title = usage ? [
+  ui(chatCount, usage ? [
     usage.limit && ('上次调用 ' + usage.used.toLocaleString() + ' / ' + usage.limit.toLocaleString() + ' tokens'),
     usage.rate && '速率按已记录的输出 token 和整轮耗时估算',
-  ].filter(Boolean).join(' · ') : '';
-  if (chatCount.textContent !== count) chatCount.textContent = count;
+  ].filter(Boolean).join(' · ') : '', 'title');
+  if (original(chatCount) !== count) ui(chatCount, count);
   chatCount.hidden = !chatCount.textContent;
   byId('chat-empty').hidden = records.length > 0 || !view.verified || view.snapshot?.status !== 'ready';
   renderChatStatus(view);
@@ -2875,9 +2900,9 @@ function updateProcess(view) {
   view.processPrompt = turn?.promptId;
   const label = processLabel(turn?.steps, view.partial && !view.partial.hidden);
   const caption = byId('chat-live-label');
-  if (caption.textContent !== label) caption.textContent = label;
+  if (original(caption) !== label) ui(caption, label);
   if (view.processSteps !== turn?.steps || view.processUpdates !== turn?.progress) {
-    byId('live-count').textContent = turn?.progress?.length ? '' : stepCountLabel(turn?.steps);
+    ui(byId('live-count'), turn?.progress?.length ? '' : stepCountLabel(turn?.steps));
     view.processSteps = turn?.steps;
     view.processUpdates = turn?.progress;
   }
@@ -2905,10 +2930,10 @@ function renderChatStatus(view) {
     view.since ??= (turn?.status === 'inProgress' && turn.startedAt) || Date.now();
     const time = live.querySelector('time');
     if (!view.clock) {
-      time.textContent = '';
+      ui(time, '');
       view.clock = setInterval(() => {
         const seconds = Math.floor((Date.now() - view.since) / 1000);
-        time.textContent = seconds > 0 ? seconds + ' 秒' : '';
+        ui(time, seconds > 0 ? seconds + ' 秒' : '');
       }, 1000);
     }
   } else {
@@ -2917,7 +2942,7 @@ function renderChatStatus(view) {
     if (phase === 'ready') {
       live.open = false;
       activityView.reset(live);
-      byId('live-count').textContent = '';
+      ui(byId('live-count'), '');
       view.summary = '';
       view.latestProgress = view.processUpdates = view.processSteps = view.processPrompt = null;
     }
@@ -2933,12 +2958,12 @@ function renderChatStatus(view) {
   const text = phase === 'approval' ? '等待确认 · 请在上方原生提示中选择' :
     detail && detail !== label ? label + ' · ' + detail : label;
   byId('chat-check-terminal').hidden = Boolean(card) || !view.verified || !['starting', 'approval', 'unavailable'].includes(phase);
-  byId('chat-check-terminal').textContent = phase === 'approval' ? '展开终端 ↗' : '查看终端 ↗';
+  ui(byId('chat-check-terminal'), phase === 'approval' ? '展开终端 ↗' : '查看终端 ↗');
   status.hidden = Boolean(card) || active || (phase === 'ready' && !detail);
   status.dataset.state = phase;
-  if (status.textContent !== text) status.textContent = text;
+  if (original(status) !== text) ui(status, text);
   const error = byId('chat-error');
-  if (error.textContent !== view.readError) error.textContent = view.readError;
+  if (original(error) !== view.readError) ui(error, view.readError);
   error.hidden = !view.readError;
 }
 
@@ -2962,12 +2987,12 @@ function setWorkingDirectory(path) {
   workingDirectory = path;
   byId('cwd-display').textContent = folderName(path);
   chooseDirectory.title = path;
-  chooseDirectory.setAttribute('aria-label', '工作区 ' + path + '，点击更换');
+  ui(chooseDirectory, '工作区 ' + path + '，点击更换', 'aria-label');
 }
 
 function showDirectoryStatus(text, error = false) {
   const status = byId('directory-status');
-  status.textContent = text;
+  ui(status, text);
   status.hidden = !text;
   status.dataset.tone = error ? 'error' : '';
 }
@@ -2988,7 +3013,7 @@ function renderDirectoryControls() {
   directoryHome.disabled = loading;
   directoryHidden.disabled = loading;
   directoryConfirm.disabled = loading || !path;
-  directoryConfirm.title = '选择 ' + path;
+  ui(directoryConfirm, '选择 ' + path, 'title');
   const label = byId('directory-selection');
   label.textContent = path ? folderName(path) : '';
   label.title = path;
@@ -3023,8 +3048,8 @@ function folderRow(entry) {
   });
   const arrow = element('button', 'directory-enter');
   arrow.type = 'button';
-  arrow.title = '进入 ' + entry.name;
-  arrow.setAttribute('aria-label', arrow.title);
+  ui(arrow, '进入 ' + entry.name, 'title');
+  ui(arrow, original(arrow, 'title'), 'aria-label');
   arrow.append(icon('down'));
   arrow.addEventListener('click', enter);
   item.append(button, arrow);
@@ -3060,7 +3085,7 @@ async function browseDirectory(path, { confirm = false, preserve = false } = {})
     if (!preserve || !view.entries.some(item => item.path === chosenPath)) chosenPath = '';
     directoryList.replaceChildren(...view.entries.map(folderRow));
     if (!preserve) directoryList.scrollTop = 0;
-    if (!view.entries.length) directoryList.append(element('li', 'directory-empty', '没有可见的子文件夹'));
+    if (!view.entries.length) directoryList.append(ui(element('li', 'directory-empty'), '没有可见的子文件夹'));
   } catch (error) {
     if (directoryRequest === controller && directoryDialog.open) showDirectoryStatus(error.message, true);
   } finally {
@@ -3075,7 +3100,7 @@ async function browseDirectory(path, { confirm = false, preserve = false } = {})
 chooseDirectory.addEventListener('click', () => {
   directoryView = null;
   directoryBase = workingDirectory;
-  directoryLocation.placeholder = conversation.folders ? '路径或文件夹名称 · Tab 补全' : '粘贴路径，回车打开';
+  ui(directoryLocation, conversation.folders ? '路径或文件夹名称 · Tab 补全' : '粘贴路径，回车打开', 'placeholder');
   chosenPath = '';
   directoryList.replaceChildren();
   directoryLocation.value = workingDirectory;
@@ -3102,7 +3127,7 @@ function searchFolders(refresh = false) {
     directoryView = view;
     const matches = search.matchFolders(view.entries, query);
     directoryList.replaceChildren(...matches.map(folderRow));
-    if (!matches.length) directoryList.append(element('li', 'directory-empty', query ? '没有匹配的文件夹' : '没有可见的子文件夹'));
+    if (!matches.length) directoryList.append(ui(element('li', 'directory-empty'), query ? '没有匹配的文件夹' : '没有可见的子文件夹'));
     directoryList.scrollTop = 0;
     renderDirectoryControls();
   }
@@ -3169,15 +3194,15 @@ directoryDialog.addEventListener('close', () => {
 function showRename(session, fromHeader, category, saveChild) {
   if (renameTarget) return;
   renameTarget = { id: session.id, fromHeader, category, saveChild };
-  byId('rename-heading').textContent = category ? '重命名分类' : '重命名会话';
-  renameDialog.querySelector('label').textContent = category ? '分类名称' : '会话标题';
+  ui(byId('rename-heading'), category ? '重命名分类' : '重命名会话');
+  ui(renameDialog.querySelector('label'), category ? '分类名称' : '会话标题');
   const note = byId('rename-note');
   note.hidden = !category;
-  if (category) note.textContent = '将更新此分类下的 ' + sessions.filter(s => s.category === category).length + ' 个会话，保留原有会话标题。';
+  if (category) ui(note, '将更新此分类下的 ' + sessions.filter(s => s.category === category).length + ' 个会话，保留原有会话标题。');
   renameTitle.value = session.title;
   renameTitle.removeAttribute('aria-invalid');
   renameError.hidden = true;
-  renameError.textContent = '';
+  ui(renameError, '');
   renameDialog.showModal();
   ++viewRevision;
   renameTitle.select();
@@ -3203,7 +3228,7 @@ sessionMenu.addEventListener('keydown', event => {
 renameTitle.addEventListener('input', () => {
   renameTitle.removeAttribute('aria-invalid');
   renameError.hidden = true;
-  renameError.textContent = '';
+  ui(renameError, '');
 });
 renameCancel.addEventListener('click', () => renameDialog.close());
 renameDialog.addEventListener('cancel', event => {
@@ -3234,7 +3259,7 @@ byId('rename-form').addEventListener('submit', async event => {
   if (!title || Array.from(title).length > limit) {
     renameTitle.setAttribute('aria-invalid', 'true');
     const field = category ? '分类名' : '会话标题';
-    renameError.textContent = title ? field + '最多 ' + limit + ' 个字符。' : '请输入' + field + '。';
+    ui(renameError, title ? field + '最多 ' + limit + ' 个字符。' : '请输入' + field + '。');
     renameError.hidden = false;
     renameTitle.focus();
     return;
@@ -3243,9 +3268,9 @@ byId('rename-form').addEventListener('submit', async event => {
   renameTitle.readOnly = true;
   renameCancel.disabled = true;
   renameSave.disabled = true;
-  renameSave.textContent = '保存中…';
+  ui(renameSave, '保存中…');
   renameError.hidden = true;
-  renameError.textContent = '';
+  ui(renameError, '');
   try {
     if (renameTarget.saveChild) {
       await renameTarget.saveChild(title);
@@ -3285,7 +3310,7 @@ byId('rename-form').addEventListener('submit', async event => {
     renderSessions();
     renameDialog.close();
   } catch (error) {
-    renameError.textContent = error.message;
+    ui(renameError, error.message);
     renameError.hidden = false;
     renameTitle.focus();
   } finally {
@@ -3293,7 +3318,7 @@ byId('rename-form').addEventListener('submit', async event => {
     renameTitle.readOnly = false;
     renameCancel.disabled = false;
     renameSave.disabled = false;
-    renameSave.textContent = '保存';
+    ui(renameSave, '保存');
   }
 });
 
@@ -3304,7 +3329,7 @@ async function toggleArchive(target, undo = false) {
   pendingArchives.add(id);
   ++viewRevision;
   const notice = element('div', 'archive-notice');
-  const label = element('span', '', archived ? '正在归档…' : '正在恢复…');
+  const label = ui(element('span', ''), archived ? '正在归档…' : '正在恢复…');
   notice.append(label);
   archiveNotices.querySelector('[data-session-id="' + id + '"]')?.remove();
   notice.dataset.sessionId = id;
@@ -3325,17 +3350,17 @@ async function toggleArchive(target, undo = false) {
     else inbox.update(sessions);
     renderRouteTarget();
     renderDraftActions();
-    label.textContent = (archived ? '已归档' : '已恢复') + ' · ' + title;
-    label.title = label.textContent;
+    ui(label, (archived ? '已归档' : '已恢复') + ' · ' + title);
+    ui(label, original(label), 'title');
     if (!undo) {
-      const action = element('button', '', '撤销');
+      const action = ui(element('button', ''), '撤销');
       action.type = 'button';
       action.addEventListener('click', () => toggleArchive(session, true));
       notice.append(action);
     }
   } catch (error) {
     notice.classList.add('failed');
-    label.textContent = error.message;
+    ui(label, error.message);
     timeout = 10000;
     void refreshSessions();
   } finally {
@@ -3542,11 +3567,11 @@ routeCopy.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(text);
     if ((routeDraftNativeInput || routeOriginal.textContent) === text) {
-      byId('route-copy-status').textContent = routeDraftNativeInput ? '图片路径已复制' : '原文已复制';
+      ui(byId('route-copy-status'), routeDraftNativeInput ? '图片路径已复制' : '原文已复制');
     }
   } catch {
     if ((routeDraftNativeInput || routeOriginal.textContent) === text) {
-      byId('route-copy-status').textContent = routeDraftNativeInput ? '无法自动复制图片路径。' : '无法自动复制，可选中下方原文复制。';
+      ui(byId('route-copy-status'), routeDraftNativeInput ? '无法自动复制图片路径。' : '无法自动复制，可选中下方原文复制。');
     }
   }
 });
@@ -3555,7 +3580,7 @@ routeOpenTerminal.addEventListener('click', () => {
   const session = sessions.find(item => item.id === routeDraftSession.id) ?? routeDraftSession;
   if (sessionIsArchived(session)) return;
   if (session.state === 'finished') {
-    byId('route-copy-status').textContent = '目标会话已退出，仍可复制原文。';
+    ui(byId('route-copy-status'), '目标会话已退出，仍可复制原文。');
     return;
   }
   if (selected?.id !== session.id) openRouteTarget(session);
@@ -3763,7 +3788,7 @@ function setSessionFilter(value) {
   for (const option of railChoices.querySelectorAll('[data-filter]')) {
     const active = option.dataset.filter === value;
     option.setAttribute('aria-checked', String(active));
-    if (active) railView.querySelector('span').textContent = option.textContent;
+    if (active) ui(railView.querySelector('span'), original(option.querySelector('span')));
   }
   if (value === 'archive') folderStates.set('archived', true);
   renderSessions();
@@ -3794,7 +3819,7 @@ byId('drawer-search').addEventListener('input', event => {
 function noteSessionActivity() {
   const waiting = sessions.filter(session => !session.archived && ['blocked', 'waiting', 'failed'].includes(session.state));
   const badge = byId('session-alerts');
-  badge.textContent = waiting.length ? waiting.length + ' 待处理' : '';
+  ui(badge, waiting.length ? waiting.length + ' 待处理' : '');
   badge.hidden = waiting.length === 0;
   const dot = byId('mobile-alerts');
   dot.textContent = waiting.length ? String(waiting.length) : '';
@@ -3813,8 +3838,8 @@ const setNotifications = lifecycle({
   },
   error() {
     wantsNotifications = false;
-    notificationButton.textContent = '重试';
-    notificationNote.textContent = '通知组件未能启动，请重试。';
+    ui(notificationButton, '重试');
+    ui(notificationNote, '通知组件未能启动，请重试。');
   },
 });
 
@@ -3823,12 +3848,12 @@ function renderNotificationSetting() {
   const permission = supported ? Notification.permission : 'unsupported';
   const enabled = supported && permission === 'granted' && wantsNotifications;
   void setNotifications(enabled);
-  notificationButton.textContent = !supported ? '不支持' : enabled ? '关闭' : permission === 'denied' ? '被浏览器拒绝' : '启用';
+  ui(notificationButton, !supported ? '不支持' : enabled ? '关闭' : permission === 'denied' ? '被浏览器拒绝' : '启用');
   notificationButton.disabled = !supported || permission === 'denied';
-  notificationNote.textContent = !supported ? '这个浏览器不支持通知。'
+  ui(notificationNote, !supported ? '这个浏览器不支持通知。'
     : permission === 'denied' ? '浏览器已拒绝通知权限，需要在站点设置里重新允许。'
     : enabled ? '页面在后台时，任务完成或等待输入会提醒你。关闭页面后停止。'
-    : '开启后，会话完成或需要你输入时提醒你。';
+    : '开启后，会话完成或需要你输入时提醒你。');
 }
 
 notificationButton.addEventListener('click', async () => {
@@ -3872,7 +3897,7 @@ function setTerminalSearch(open) {
     terminalQuery.select();
   } else if (attachment) {
     terminalQuery.value = '';
-    terminalSearchStatus.textContent = '';
+    ui(terminalSearchStatus, '');
     if (mode === 'terminal') attachment.terminal.focus();
   }
 }
@@ -3881,7 +3906,7 @@ function findTerminal(direction) {
   const view = attachment;
   const query = terminalQuery.value;
   if (!view?.search || !query) {
-    terminalSearchStatus.textContent = query ? '此会话不支持查找' : '';
+    ui(terminalSearchStatus, query ? '此会话不支持查找' : '');
     return;
   }
   const options = { caseSensitive: false, incremental: false };
@@ -3889,7 +3914,7 @@ function findTerminal(direction) {
     if (direction === 'prev') view.search.findPrevious(query, options);
     else view.search.findNext(query, options);
   } catch (error) {
-    terminalSearchStatus.textContent = '查找失败：' + error.message;
+    ui(terminalSearchStatus, '查找失败：' + error.message);
   }
 }
 byId('terminal-find').addEventListener('click', () => setTerminalSearch(terminalSearch.hidden));

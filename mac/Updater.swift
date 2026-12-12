@@ -184,6 +184,7 @@ enum UpdateCheck {
 
 @MainActor
 final class SuperAUpdater: NSObject {
+    var language = AppLanguage.chinese
     private let enabledKey = "SuperAAutomaticUpdateChecks"
     private let checkedKey = "SuperALastUpdateCheck"
     private let day: TimeInterval = 86_400
@@ -233,8 +234,8 @@ final class SuperAUpdater: NSObject {
     private func check(background: Bool) {
         guard let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         else { return }
-        let title = "正在检查更新"
-        let note = "核对 GitHub 上的最新稳定版本。"
+        let title = language("正在检查更新", "Checking for Updates")
+        let note = language("核对 GitHub 上的最新稳定版本。", "Looking for the latest stable release on GitHub.")
         switch checkState.request(background: background) {
         case .ignore: return
         case .promote:
@@ -243,7 +244,7 @@ final class SuperAUpdater: NSObject {
         case .start: break
         }
         let preview = Bundle.main.object(forInfoDictionaryKey: "SuperAPreview") as? Bool == true
-        let label = preview ? "\(current) 预览版" : current
+        var label: String { preview ? language("\(current) 预览版", "\(current) Preview") : current }
         running = Task {
             defer { running = nil; checkState = .idle }
             do {
@@ -254,25 +255,34 @@ final class SuperAUpdater: NSObject {
                 if automaticChecks { UserDefaults.standard.set(Date(), forKey: checkedKey) }
                 guard let release else {
                     if checkState == .manual {
-                        prompt(preview ? "暂无适用的稳定版" : "已是最新版本", "当前版本为 SuperA \(label)。")
+                        prompt(preview ? language("暂无适用的稳定版", "No Compatible Stable Release")
+                                       : language("已是最新版本", "SuperA Is Up to Date"),
+                               language("当前版本为 SuperA \(label)。", "You’re running SuperA \(label)."))
                     }
                     return
                 }
                 if checkState == .automatic && (!automaticChecks || !NSApp.isActive || NSApp.keyWindow == nil) { return }
                 checkState = .manual
-                let amount = ByteCountFormatter.string(fromByteCount: Int64(release.size), countStyle: .file)
-                if prompt("发现稳定版 SuperA \(release.version)", "当前版本为 \(label)。从 GitHub 下载 \(release.name)（\(amount)）并校验 SHA-256。", action: "下载") {
+                let amount = language.fileSize(release.size)
+                let note = language("当前版本为 \(label)。从 GitHub 下载 \(release.name)（\(amount)）并校验 SHA-256。",
+                    "You’re running SuperA \(label). Download \(release.name) (\(amount)) from GitHub and verify its SHA-256 checksum?")
+                if prompt(language("发现稳定版 SuperA \(release.version)", "SuperA \(release.version) Is Available"),
+                          note, action: language("下载", "Download")) {
                     await install(release)
                 }
             } catch UpdateFailure.noPublicRelease {
                 guard checkState == .manual, !Task.isCancelled else { return }
-                let note = "当前版本为 SuperA \(label)。仓库可能是私有的，或目前只提供预览版。请在浏览器中登录有访问权限的 GitHub 账号查看发布页。"
-                if prompt("暂无公开可查的稳定版", note, action: "查看发布页") {
+                let note = language("当前版本为 SuperA \(label)。仓库可能是私有的，或目前只提供预览版。请在浏览器中登录有访问权限的 GitHub 账号查看发布页。",
+                    "You’re running SuperA \(label). The repository may be private or only offer previews. To view releases, sign in to GitHub with an account that has access.")
+                if prompt(language("暂无公开可查的稳定版", "No Public Stable Release Found"),
+                          note, action: language("查看发布页", "View Releases")) {
                     NSWorkspace.shared.open(URL(string: SuperARelease.repository)!)
                 }
             } catch {
                 if checkState == .manual && !Task.isCancelled {
-                    prompt("暂时无法检查更新", "请检查网络，或稍后重试。仅接受 SuperA 官方仓库中带校验值的稳定版本。")
+                    prompt(language("暂时无法检查更新", "Couldn’t Check for Updates"),
+                           language("请检查网络，或稍后重试。仅接受 SuperA 官方仓库中带校验值的稳定版本。",
+                                    "Check your connection and try again. Only stable releases with a checksum from the official SuperA repository are accepted."))
                 }
             }
         }
@@ -297,7 +307,7 @@ final class SuperAUpdater: NSObject {
         bar.isIndeterminate = true
         bar.startAnimation(nil)
         alert.accessoryView = bar
-        alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: language("取消", "Cancel")).keyEquivalent = "\u{1b}"
         let task = running
         alert.beginSheetModal(for: parent) { result in
             if result == .alertFirstButtonReturn { task?.cancel() }
@@ -313,8 +323,8 @@ final class SuperAUpdater: NSObject {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = note
-        alert.addButton(withTitle: action ?? "好")
-        if action != nil { alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}" }
+        alert.addButton(withTitle: action ?? language("好", "OK"))
+        if action != nil { alert.addButton(withTitle: language("取消", "Cancel")).keyEquivalent = "\u{1b}" }
         return alert.runModal() == .alertFirstButtonReturn
     }
 
@@ -325,18 +335,27 @@ final class SuperAUpdater: NSObject {
         defer { if !keep { try? fm.removeItem(at: directory) } }
         do {
             try fm.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-            let disk = try await withProgress("正在下载 SuperA \(release.version)", note: "下载后会校验文件，再由你决定是否打开。") {
+            let disk = try await withProgress(language("正在下载 SuperA \(release.version)", "Downloading SuperA \(release.version)"),
+                                              note: language("下载后会校验文件，再由你决定是否打开。",
+                                                             "SuperA will verify the file before asking you to open it.")) {
                 try await UpdateRequest(asset: release).download(to: directory)
             }
             try Task.checkCancellation()
-            guard prompt("SuperA \(release.version) 校验通过", "打开磁盘映像后，将 SuperA 拖入「应用程序」完成安装。不会自动替换或重启当前应用。", action: "打开磁盘映像")
+            guard prompt(language("SuperA \(release.version) 校验通过", "SuperA \(release.version) Verified"),
+                         language("打开磁盘映像后，将 SuperA 拖入「应用程序」完成安装。不会自动替换或重启当前应用。",
+                                  "Open the disk image and drag SuperA into Applications. The current app won’t be replaced or restarted automatically."),
+                         action: language("打开磁盘映像", "Open Disk Image"))
             else { return }
             try await release.verifyForOpening(disk)
             try Task.checkCancellation()
             guard NSWorkspace.shared.open(disk) else { throw UpdateFailure.invalidDownload }
             keep = true
         } catch {
-            if !Task.isCancelled { prompt("未打开更新", "下载或校验未完成，请稍后重试。当前版本未更改。") }
+            if !Task.isCancelled {
+                prompt(language("未打开更新", "Couldn’t Open Update"),
+                       language("下载或校验未完成，请稍后重试。当前版本未更改。",
+                                "The download or verification didn’t finish. Try again later. Your current version is unchanged."))
+            }
         }
     }
 }

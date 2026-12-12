@@ -1,3 +1,4 @@
+import { ui } from '../i18n.mjs';
 import { popoverOpen, preparePopover } from '../controls.mjs';
 
 export function activate({ signal }) {
@@ -6,9 +7,9 @@ export function activate({ signal }) {
   panel.popover = 'auto';
   preparePopover(panel, null, signal);
   panel.setAttribute('role', 'group');
-  panel.setAttribute('aria-label', '工作目录');
+  ui(panel, '工作目录', 'aria-label');
   const label = document.createElement('span');
-  label.textContent = '工作目录';
+  ui(label, '工作目录');
   const copy = document.createElement('button');
   copy.type = 'button';
   copy.className = 'button subtle';
@@ -38,8 +39,8 @@ export function activate({ signal }) {
     const target = event.target.closest('.task-directory');
     if (!target) return;
     anchor = target;
-    copy.textContent = '复制路径';
-    status.textContent = '';
+    ui(copy, '复制路径');
+    ui(status, '');
     path.textContent = target.dataset.path;
   }, { signal, capture: true });
   panel.addEventListener('beforetoggle', event => {
@@ -58,11 +59,11 @@ export function activate({ signal }) {
     const source = anchor;
     try {
       await navigator.clipboard.writeText(path.textContent);
-      if (source === anchor) copy.textContent = '已复制';
+      if (source === anchor) ui(copy, '已复制');
     } catch {
       if (source !== anchor) return;
       window.getSelection().selectAllChildren(path);
-      status.textContent = '路径已选中，请手动复制。';
+      ui(status, '路径已选中，请手动复制。');
     }
   });
   signal.addEventListener('abort', () => {

@@ -16,11 +16,22 @@
   <sub>Sample session · Codex investigates checkout latency → Claude Code adjusts dark mode → “Cache those shipping rates” returns to Codex</sub>
 </div>
 
+## Install with npm
+
+On macOS or Linux, install Node.js 22+, [hc](https://herdr.dev/core/) and your agent CLI. From a project folder run
+
+```sh
+npm install -g github:younfor/supera
+supera
+```
+
+Open <http://127.0.0.1:4317>. For English, choose **设置 → 外观与偏好 → 界面语言 → English**. [Pinned packages and upgrades](docs/guide.md#quick-start)
+
 ## Start on a Mac
 
 Pick `SuperA-arm64.dmg` for Apple silicon or `SuperA-x86_64.dmg` for Intel from [Releases](https://github.com/younfor/supera/releases). Bring macOS 14+ and a signed-in agent CLI. The app bundles Node.js and [herdr-core](https://herdr.dev/core/).
 
-Previews use ad hoc signing without Apple notarization. Verify the DMG against the same release’s `SHA256SUMS`. If macOS cannot verify the developer, follow [Apple’s guidance](https://support.apple.com/102445) only if you trust the download, or [build locally](docs/mac.md). Sign in to GitHub to download private previews manually.
+Previews use ad hoc signing without Apple notarization. Verify the DMG against the same release’s `SHA256SUMS`. If macOS cannot verify the developer, follow [Apple’s guidance](https://support.apple.com/102445) only if you trust the download, or [build locally](docs/mac.md).
 
 ```sh
 git clone https://github.com/younfor/supera.git
@@ -47,9 +58,8 @@ Pick a detected router under **设置 → 智能路由** and try the sample. To 
 
 | Platform | Getting started |
 | --- | --- |
-| [Browser and npm](docs/guide.md#requirements) | Install Node.js 22+ and `hc` on macOS or Linux. Download the release tarball, run `npm install -g ./younfor-supera-0.2.0.tgz`, then run `supera`. |
 | [Windows and Linux](desktop/README.md) | Desktop launchers for amd64 and arm64. Windows needs Node.js, `hc` and your agent CLIs inside WSL2. |
-| [Mobile web](devices/README.md) · [Android](android/README.md) · [iOS](ios/README.md) | Press **⇧⌘M** on Mac to pair over Wi-Fi. Select **下载安卓端** for a download-only QR code. Android checks for a matching update when you connect. The iOS build targets the simulator. |
+| [Mobile web](devices/README.md) · [Android](android/README.md) · [iOS](ios/README.md) | Press **⇧⌘M** on Mac to pair over Wi-Fi. Select **下载安卓端** for a download-only QR code. Android checks for updates when connecting and offers optional GitHub checks. The iOS build targets the simulator. |
 
 Paired devices can control the terminal. Use a trusted network because pairing uses plain HTTP. [Stop sharing](docs/mac.md#phone-access)
 

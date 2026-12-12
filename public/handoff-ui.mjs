@@ -1,3 +1,4 @@
+import { ui } from './i18n.mjs';
 const names = { codex: 'Codex', claude: 'Claude Code' };
 
 export function handoffDivider(info, preview = false) {
@@ -7,7 +8,7 @@ export function handoffDivider(info, preview = false) {
   const label = document.createElement('span');
   label.textContent = names[info.from] + ' → ' + names[info.to];
   const note = document.createElement('span');
-  note.textContent = (preview ? '将带入 ' : '已接续 ') + info.count + ' 轮' + (info.partial ? '节选' : '');
+  ui(note, (preview ? '将带入 ' : '已接续 ') + info.count + ' 轮' + (info.partial ? '节选' : ''));
   title.append(label, note);
   const content = document.createElement('pre');
   content.textContent = info.excerpt;
@@ -41,7 +42,7 @@ export function createHandoffUI({ request, selected, busy, change, feedback, sta
     const to = target();
     action.hidden = !to;
     native.hidden = to !== 'codex';
-    if (to) action.querySelector('span').textContent = '用 ' + names[to] + ' 接续';
+    if (to) ui(action.querySelector('span'), '用 ' + names[to] + ' 接续');
     cancel.disabled = Boolean(pending?.sending);
     preview.hidden = !pending;
   }
@@ -75,9 +76,9 @@ export function createHandoffUI({ request, selected, busy, change, feedback, sta
     enabled = data.handoffEnabled;
     toggle.disabled = false;
     toggle.checked = enabled;
-    note.textContent = !enabled ? '已接续的会话仍可查看，当前工具保持不变。'
+    ui(note, !enabled ? '已接续的会话仍可查看，当前工具保持不变。'
       : available ? '预览要交给 Codex 或 Claude Code 的上下文。'
-        : '需要本机同时支持 Codex 对话和 Claude Code 会话记录。';
+        : '需要本机同时支持 Codex 对话和 Claude Code 会话记录。');
     if (!target() && pending && !pending.sending) dismiss();
     render();
   }
@@ -90,7 +91,7 @@ export function createHandoffUI({ request, selected, busy, change, feedback, sta
       change();
     } catch (error) {
       toggle.checked = enabled;
-      note.textContent = error.message;
+      ui(note, error.message);
     } finally { saving = toggle.disabled = false; }
   });
 

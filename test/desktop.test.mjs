@@ -2,7 +2,24 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { once } from 'node:events';
-import { lanChoices, runDesktop } from '../mac/desktop.mjs';
+import { mkdtemp, rm, symlink, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { initialWorkspace, lanChoices, runDesktop } from '../mac/desktop.mjs';
+
+test('the Mac default is a dedicated folder, never the entire home or an implicit symlink', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'supera-workspace-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const dir = join(home, 'SuperA Workspace');
+  assert.equal(await initialWorkspace(home, '/chosen/repo'), '/chosen/repo');
+  await assert.rejects(stat(dir), { code: 'ENOENT' });
+  assert.equal(await initialWorkspace(home), dir);
+  assert.equal((await stat(dir)).mode & 0o777, 0o700);
+  assert.equal(await initialWorkspace(home), dir);
+  await rm(dir, { recursive: true });
+  await symlink(home, dir);
+  await assert.rejects(initialWorkspace(home), /Unsafe/);
+});
 
 const local = { address: '192.168.44.9', family: 'IPv4', internal: false };
 const interfaces = () => ({

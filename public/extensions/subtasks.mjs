@@ -1,3 +1,4 @@
+import { ui, original, translateLabel } from '../i18n.mjs';
 import { bindPopover, icon, popoverOpen } from '../controls.mjs';
 import { mountChildTerminal } from './child-terminal.mjs';
 
@@ -42,7 +43,7 @@ function el(tag, cls, text) {
 }
 
 function button(label, cls, click) {
-  const node = el('button', cls, label);
+  const node = ui(el('button', cls), label);
   node.addEventListener('click', click);
   return node;
 }
@@ -85,8 +86,8 @@ export function activate({ host, invoke, signal, register }) {
   pane.hidden = true;
   const back = button('', 'child-back', () => host.close());
   back.append(icon('down'));
-  back.title = '返回父会话';
-  back.setAttribute('aria-label', back.title);
+  ui(back, '返回父会话', 'title');
+  ui(back, original(back, 'title'), 'aria-label');
   const chat = button('对话', 'child-chat', () => { if (mode !== 'chat') display('chat'); });
   const terminal = button('终端', 'child-terminal', () => { if (mode !== 'terminal') display('terminal'); });
   for (const node of [back, chat, terminal]) {
@@ -147,8 +148,8 @@ export function activate({ host, invoke, signal, register }) {
     }
   }
   function heading() {
-    back.title = '返回「' + owner.title + '」';
-    state.textContent = selected.archived ? '已归档' : stateLabels[selected.state];
+    ui(back, '返回「' + owner.title + '」', 'title');
+    ui(state, selected.archived ? '已归档' : stateLabels[selected.state]);
     state.dataset.state = selected.state;
     picker.title = owner.title + ' › ' + selected.title;
     picker.replaceChildren(icon(selected.tool || 'shell'), el('span', '', selected.title), icon('down'));
@@ -156,7 +157,7 @@ export function activate({ host, invoke, signal, register }) {
 
   menu.popover = 'auto';
   menu.setAttribute('role', 'menu');
-  menu.setAttribute('aria-label', '同一会话的子任务');
+  ui(menu, '同一会话的子任务', 'aria-label');
   picker.popoverTargetElement = menu;
   picker.setAttribute('aria-haspopup', 'menu');
   bindPopover(picker, menu, 'target', () => {
@@ -175,14 +176,14 @@ export function activate({ host, invoke, signal, register }) {
   }, signal);
 
   function retry(label) {
-    status.replaceChildren(el('span', '', label), button('重试', 'button subtle', () => display(mode)));
+    status.replaceChildren(ui(el('span', ''), label), button('重试', 'button subtle', () => display(mode)));
     status.hidden = false;
   }
 
   function showScreen() {
     if (dispose || signal.aborted || !selected || screen.hidden) return;
     if (selected.finished && !data?.text) {
-      screen.replaceChildren(el('p', 'child-empty', '进程已退出，没有可回看的终端输出。'));
+      screen.replaceChildren(ui(el('p', 'child-empty'), '进程已退出，没有可回看的终端输出。'));
       return;
     }
     try {
@@ -207,7 +208,7 @@ export function activate({ host, invoke, signal, register }) {
   }
 
   function paint() {
-    chat.textContent = data.result ? '结果' : '对话';
+    ui(chat, data.result ? '结果' : '对话');
     if (mode === 'terminal') return showScreen();
     const signature = JSON.stringify([data.timeline, data.result, data.finished]);
     if (stamp === signature) return;
@@ -222,7 +223,7 @@ export function activate({ host, invoke, signal, register }) {
     if (!content.length) {
       if (!data.finished && !data.tool) return display('terminal');
       const hint = data.finished ? '任务已结束，未找到对应的对话记录。' : '暂时没有可读取的对话。';
-      content.push(el('p', 'child-empty', hint));
+      content.push(ui(el('p', 'child-empty'), hint));
       if (!data.finished || data.text) content.push(button('查看终端', 'button subtle child-link', () => display('terminal')));
     }
     thread.replaceChildren(...content);
@@ -264,7 +265,7 @@ export function activate({ host, invoke, signal, register }) {
     owner = session;
     selected = task;
     data = stamp = null;
-    chat.textContent = task.tool === 'dsh' ? '结果' : '对话';
+    ui(chat, task.tool === 'dsh' ? '结果' : '对话');
     chat.hidden = !['claude', 'codex', 'dsh'].includes(task.tool);
     pane.hidden = back.hidden = terminal.hidden = false;
     side.dataset.childOpen = 'true';
@@ -284,27 +285,26 @@ export function activate({ host, invoke, signal, register }) {
     show.dataset.state = task.state;
     show.setAttribute('aria-current', String(Boolean(selected) && key(task) === key(selected)));
     show.disabled = Boolean(task.archived && !task.finished);
-    show.title = task.title + ' · ' + (show.disabled ? '恢复后可查看运行中的子任务' : stateLabels[task.state]);
-    show.append(el('span', 'row-title', task.title), el('span', 'row-age',
-      task.finished ? host.sessionAge(task.ended || task.created) : stateLabels[task.state]));
+    ui(show, task.title + ' · ' + (show.disabled ? '恢复后可查看运行中的子任务' : stateLabels[task.state]), 'title', task.title + ' · ' + translateLabel(show.disabled ? '恢复后可查看运行中的子任务' : stateLabels[task.state]));
+    show.append(el('span', 'row-title', task.title), ui(el('span', 'row-age'), task.finished ? host.sessionAge(task.ended || task.created) : stateLabels[task.state]));
     const change = async fields => {
       await invoke(session, { ...target(session, task), ...fields }, signal);
       host.refresh();
     };
     const rename = button('', 'session-rename', () => host.rename(task, title => change({ action: 'rename', title })));
-    rename.title = '重命名子任务';
+    ui(rename, '重命名子任务', 'title');
     rename.append(byId('active-rename').firstElementChild.cloneNode(true));
     const archive = button('', 'session-archive', async () => {
       archive.disabled = true;
       try { await change({ action: 'archive', archived: !task.archived }); }
       catch {
-        if (!entry.querySelector('.rail-error')) entry.append(el('span', 'rail-error', '更新失败，请重试'));
+        if (!entry.querySelector('.rail-error')) entry.append(ui(el('span', 'rail-error'), '更新失败，请重试'));
         archive.disabled = false;
       }
     });
-    archive.title = task.archived ? '恢复子任务' : '归档子任务，保留原生进程';
+    ui(archive, task.archived ? '恢复子任务' : '归档子任务，保留原生进程', 'title');
     archive.append(byId(task.archived ? 'restore-icon' : 'archive-icon').content.cloneNode(true));
-    for (const action of [rename, archive]) action.setAttribute('aria-label', action.title + ' ' + task.title);
+    for (const action of [rename, archive]) ui(action, original(action, 'title') + ' ' + task.title, 'aria-label');
     entry.append(show, rename, archive);
     return entry;
   }
@@ -320,16 +320,16 @@ export function activate({ host, invoke, signal, register }) {
     const fold = el('div', 'child-group');
     const toggle = el('button', 'child-disclosure');
     toggle.append(icon('down'));
-    toggle.title = active.length ? active.length + ' 个子任务运行中' : '查看子任务历史';
-    if (waiting) toggle.title = '子任务等待输入';
-    toggle.setAttribute('aria-label', toggle.title + '，共 ' + tasks.length + ' 个');
+    ui(toggle, active.length ? active.length + ' 个子任务运行中' : '查看子任务历史', 'title');
+    if (waiting) ui(toggle, '子任务等待输入', 'title');
+    ui(toggle, original(toggle, 'title') + '，共 ' + tasks.length + ' 个', 'aria-label');
     toggle.dataset.tone = waiting ? 'blocked' : active.length ? 'running' : 'history';
     entry.classList.add('has-children');
     entry.append(toggle);
     function section(label, items) {
       const section = el('details', 'child-archive');
       const name = id + '/' + label;
-      section.append(el('summary', '', label + ' · ' + items.length));
+      section.append(ui(el('summary', ''), label + ' · ' + items.length));
       function fill() {
         if (section.open && section.children.length === 1) section.append(...items.map(t => row(session, t)));
       }
@@ -405,8 +405,8 @@ export function activate({ host, invoke, signal, register }) {
       open(latest.session, latest.task);
     });
     jump.dataset.key = key(source.task);
-    jump.title = '查看子任务 · ' + source.task.title;
-    jump.setAttribute('aria-label', jump.title);
+    ui(jump, '查看子任务 · ' + source.task.title, 'title');
+    ui(jump, original(jump, 'title'), 'aria-label');
     jump.append(icon('open'));
     card.querySelector('.relay-source')?.append(jump);
   }

@@ -10,7 +10,7 @@ Open `dist/SuperA.app` or copy it to Applications. The ZIP next to it is a local
 
 The app starts its own local service on 127.0.0.1 port 43180, with a system-assigned port if busy. It only opens the listener it started. Browser preferences are scoped to the app and port. By default the terminal workspace is shared with a web instance using the same `SUPERA_HOME`. Close unused windows to avoid concurrent edits. Quitting closes the local service and any phone connection. Running terminal sessions remain under herdr-core.
 
-The bundled runtime looks for agent CLIs in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and the inherited PATH. The app starts in your home directory. Click the folder in a new conversation to change it. The desktop host also accepts `SUPERA_WORKDIR`, `SUPERA_HOME` and `SUPERA_ROUTE_PROVIDER` via environment variables or macOS preferences under `dev.younfor.SuperA`. [Model configuration](guide.md#configuration)
+The bundled runtime looks for agent CLIs in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and the inherited PATH. New conversations start in `~/SuperA Workspace` by default. Click the folder in a new conversation to choose a project. Verify the path before trusting a folder in an agent’s terminal. Existing sessions keep their original directory. The desktop host also accepts `SUPERA_WORKDIR`, `SUPERA_HOME` and `SUPERA_ROUTE_PROVIDER` via environment variables or macOS preferences under `dev.younfor.SuperA`. [Model configuration](guide.md#configuration)
 
 | Shortcut | Action |
 | --- | --- |
@@ -27,7 +27,7 @@ The bundled runtime looks for agent CLIs in `~/.local/bin`, `/opt/homebrew/bin`,
 
 Run `bash mac/dmg.sh --no-build` after building to package the local app. Preview downloads are ad hoc signed. For stable releases see [signing and notarization](signing.md).
 
-Use **SuperA → 检查更新…** to check GitHub for a compatible stable release. Automatic checks start disabled. The updater verifies the download before opening the disk image for manual installation. It cannot access private releases anonymously. When the stable release is unavailable, click **查看发布页** to open GitHub in a browser and sign in with an authorized account. Preview-to-preview updates are manual. Mac preview builds marked with `SUPERA_PREVIEW=1` can also detect a stable release with the same version number.
+Use **SuperA → 检查更新…** to check GitHub for a compatible stable release. Automatic checks start disabled. The updater verifies the download before opening the disk image for manual installation. If no stable build is available, choose **查看发布页** to open the [public releases](https://github.com/younfor/supera/releases). Preview-to-preview updates are manual. Mac preview builds marked with `SUPERA_PREVIEW=1` can also detect a stable release with the same version number.
 
 For a downloaded preview, compare `shasum -a 256 SuperA-arm64.dmg` (Intel uses `SuperA-x86_64.dmg`) with the matching entry in the release’s `SHA256SUMS`. Drag SuperA into Applications and launch it. If the developer cannot be verified and you trust the source, see [Apple’s instructions](https://support.apple.com/102445). Stop if the checksum differs or macOS reports malware or damage.
 

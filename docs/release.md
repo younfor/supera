@@ -1,5 +1,12 @@
 One composer for multiple native agent sessions. Follow a conversation across topics, watch tasks in a second pane, or switch to the live terminal. [Getting started](https://github.com/younfor/supera#readme) · [简体中文](https://github.com/younfor/supera/blob/main/README.zh-CN.md)
 
+**Install the CLI from this release** on macOS or Linux with Node.js 22+ and [hc](https://herdr.dev/core/) on your PATH. Run `supera` in your project folder.
+
+```sh
+npm install -g https://github.com/younfor/supera/releases/download/@TAG@/younfor-supera-@VERSION@.tgz
+supera
+```
+
 | Download | Requirements |
 | --- | --- |
 | SuperA-arm64.dmg | Apple silicon, macOS 14+ |
@@ -10,4 +17,4 @@ One composer for multiple native agent sessions. Follow a conversation across to
 | SuperA-iOS-simulator.zip | Xcode iOS Simulator only |
 | younfor-supera-*.tgz | npm CLI, Node.js 22+ and hc |
 
-Mac preview builds use an ad hoc signature without notarization. Stable Mac releases require a Developer ID signature and Apple notarization. If macOS blocks a download, build from source. Android 0.2.0+ checks the confirmed Mac for same-signature updates. Android prompts before installing. Migrating from older CI builds with a different signature may require uninstalling the old companion. Phone pairing uses plain HTTP and grants terminal access. Use a trusted network only. Compare downloads with SHA256SUMS.
+Mac preview builds use an ad hoc signature without notarization. Stable Mac releases require a Developer ID signature and Apple notarization. If macOS blocks a download, build from source. Android 0.2.0+ checks the confirmed Mac for same-signature updates. From Android 0.2.1 you can also enable public GitHub update checks without a Mac. Android prompts before installing. Migrating from older CI builds with a different signature may require uninstalling the old companion. Phone pairing uses plain HTTP and grants terminal access. Use a trusted network only. Compare downloads with SHA256SUMS.

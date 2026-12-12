@@ -187,3 +187,5 @@
 .feature-move:hover { background: var(--hover); }
 #extensions-settings .feature-head:not(:has(input:enabled:checked)) .feature-move { display: none; }
 #extensions-settings [role=group]:not(:has(.setting-block:not([hidden]))) { display: none; }
+
+html:lang(en) #builtin-list [data-scope=workspace] .feature-impact::before { content: 'Shared · '; }

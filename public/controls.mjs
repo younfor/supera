@@ -1,3 +1,4 @@
+import { ui, translateLabel } from './i18n.mjs';
 const byId = id => document.getElementById(id);
 const shapes = {
   '': 'M3 7 12 2l9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5',
@@ -89,7 +90,7 @@ export function taskDirectory(path) {
   button.className = 'task-directory';
   button.title = path;
   button.dataset.path = path;
-  button.setAttribute('aria-label', '工作目录 ' + path);
+  ui(button, '工作目录 ' + path, 'aria-label');
   button.setAttribute('popovertarget', 'session-path');
   const name = document.createElement('span');
   name.textContent = path.split('/').filter(Boolean).at(-1) || '/';
@@ -113,24 +114,38 @@ export function choiceControl(select, kind) {
   menu.setAttribute('role', 'menu');
   const label = kind === 'target' ? '发送方式' : kind === 'view' ? '对话显示方式'
     : kind === 'harness' ? '执行工具' : kind === 'category' ? '自动分类模型' : '自动路由模型';
-  menu.setAttribute('aria-label', label);
+  ui(menu, label, 'aria-label');
   trigger.setAttribute('aria-controls', menu.id);
   trigger.popoverTargetElement = menu;
   group.append(trigger, menu);
   select.hidden = true;
 
+  function englishOption(option) {
+    const text = option?.textContent ?? '选择模型';
+    if (kind === 'category' && !option?.value && text.startsWith('跟随路由 · ')) {
+      return translateLabel('跟随路由') + text.slice('跟随路由'.length);
+    }
+    const model = option?.value && ['router', 'category', 'settings'].includes(kind) && !option.disabled;
+    return model ? text : translateLabel(text);
+  }
   function sync() {
-    const text = select.selectedOptions[0]?.textContent ?? '选择模型';
-    trigger.setAttribute('aria-label', label + '，' + text);
+    const option = select.selectedOptions[0];
+    const text = option?.textContent ?? '选择模型';
+    const english = englishOption(option);
+    ui(trigger, label + '，' + text, 'aria-label', translateLabel(label) + ', ' + english);
     trigger.disabled = select.disabled;
     const newTool = kind === 'target' && select.value && select.value !== 'current';
-    name.textContent = kind === 'view' ? text.slice(0, 2) : newTool ? '新建 · ' + text : kind === 'router' ? '路由 · ' + text : text;
+    if (kind === 'view') ui(name, text.slice(0, 2));
+    else {
+      const prefix = newTool ? '新建' : kind === 'router' ? '路由' : '';
+      ui(name, prefix ? prefix + ' · ' + text : text, '', prefix ? translateLabel(prefix) + ' · ' + english : english);
+    }
     trigger.replaceChildren(...(kind === 'settings' || kind === 'category' || kind === 'view' ? [] : [icon(select.value.split(':')[0])]), name, icon('down'));
   }
   function heading(text) {
     const row = document.createElement('div');
     row.className = 'choice-heading';
-    row.textContent = text;
+    ui(row, text);
     menu.append(row);
   }
   function build() {
@@ -156,10 +171,10 @@ export function choiceControl(select, kind) {
       row.setAttribute('role', 'menuitemradio');
       row.setAttribute('aria-checked', String(option.selected));
       const text = document.createElement('span');
-      text.textContent = option.textContent;
+      ui(text, option.textContent, '', englishOption(option));
       if (kind === 'view' || option.dataset.detail) {
         const detail = document.createElement('small');
-        detail.textContent = option.dataset.detail || (option.value === 'follow' ? '自动切到实际执行的会话' : '汇总消息，自动展开任务详情');
+        ui(detail, option.dataset.detail || (option.value === 'follow' ? '自动切到实际执行的会话' : '汇总消息，自动展开任务详情'));
         text.append(detail);
       }
       row.append(icon(option.value.split(':')[0]), text);
@@ -324,11 +339,11 @@ export function resizablePanels(workspace) {
     const handle = document.createElement('div');
     handle.className = 'pane-split ' + edge;
     handle.setAttribute('role', 'separator');
-    handle.setAttribute('aria-label', stacked ? '调整任务面板高度' : left ? '调整侧栏宽度' : '调整任务面板宽度');
+    ui(handle, stacked ? '调整任务面板高度' : left ? '调整侧栏宽度' : '调整任务面板宽度', 'aria-label');
     handle.setAttribute('aria-controls', panel.id);
     handle.setAttribute('aria-orientation', stacked ? 'horizontal' : 'vertical');
     handle.tabIndex = 0;
-    handle.title = stacked ? '上下拖动调整高度，双击恢复默认' : '拖动调整宽度，双击恢复默认';
+    ui(handle, stacked ? '上下拖动调整高度，双击恢复默认' : '拖动调整宽度，双击恢复默认', 'title');
     container.append(handle);
 
     const coordinate = event => stacked ? event.clientY : event.clientX;

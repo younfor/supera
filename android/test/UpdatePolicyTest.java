@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.HashMap;
 
 public final class UpdatePolicyTest {
     private static final byte[] APK = {1, 2, 3};
@@ -20,8 +21,67 @@ public final class UpdatePolicyTest {
         throw new AssertionError();
     }
 
+    private static void rejectUrl(UpdatePolicy.Source source, HashMap<String, Object> fields) {
+        try { source.packageUrl(fields); }
+        catch (IllegalArgumentException expected) { return; }
+        throw new AssertionError();
+    }
+
+    private static void sources(PairLink link) {
+        UpdatePolicy.Source github = UpdatePolicy.Source.GITHUB;
+        UpdatePolicy.Source mac = UpdatePolicy.Source.mac(link);
+        check(github.manifest.equals("https://raw.githubusercontent.com/younfor/supera/main/android/preview.json"));
+        check(mac.manifest.equals(UpdatePolicy.base(link) + "manifest.json"));
+        HashMap<String, Object> fields = new HashMap<>();
+        fields.put("versionName", "0.2.1");
+        fields.put("versionCode", 3);
+        fields.put("size", 3);
+        fields.put("sha256", HASH);
+        fields.put("signer", SIGNER);
+        check(mac.packageUrl(fields).equals(UpdatePolicy.base(link) + "SuperA.apk"));
+        rejectUrl(github, fields);
+        String tag = "v0.2.0-preview.123";
+        fields.put("blob", HASH.substring(0, 40));
+        fields.put("release", tag);
+        String asset = github.packageUrl(fields);
+        check(asset.equals("https://github.com/younfor/supera/releases/download/" + tag + "/SuperA-debug.apk"));
+        rejectUrl(mac, fields);
+        fields.put("url", "https://example.org");
+        rejectUrl(github, fields);
+        fields.remove("url");
+        for (Object bad : new Object[]{null, 7, "latest", "v1.2.3", "v0.1.2-preview.01", tag + "/x",
+                tag + "?q=1", tag + "\n", tag + "#frag", tag + "%2f", "../" + tag, "https://evil.example/"}) {
+            fields.put("release", bad);
+            rejectUrl(github, fields);
+        }
+        fields.put("release", tag);
+        fields.put("blob", HASH);
+        rejectUrl(github, fields);
+        String host = "release-assets.githubusercontent.com";
+        String cdn = "https://" + host + "/github-production-release-asset/123/ab-cd?sig=test";
+        check(github.allowsRedirect(asset, 302, cdn));
+        check(github.allowsRedirect(asset, 307, cdn.replace(host, "objects.githubusercontent.com")));
+        check(!mac.allowsRedirect(asset, 302, cdn));
+        check(!github.allowsRedirect(github.manifest, 302, cdn));
+        check(!github.allowsRedirect(cdn, 302, cdn));
+        check(!github.allowsRedirect(asset.replace(tag, "other"), 302, cdn));
+        check(!github.allowsRedirect(asset, 404, cdn));
+        for (String bad : new String[]{null, asset, "http://192.168.0.2:8080/", cdn.replace("https", "http"),
+                cdn + "#hash", cdn.replace(host, host + ".example.org"), cdn.replace(host, "user@" + host),
+                cdn.replace(host, host + "@evil.example"), cdn.replace(host, host + ":443"),
+                cdn.replace(host, host + "\\"), cdn.replace("123", ".."), cdn.replace("123", "%2e%2e"),
+                cdn.replace("asset/", "other/")}) {
+            check(!github.allowsRedirect(asset, 302, bad));
+        }
+        check(!UpdatePolicy.githubDue(false, 0, 100));
+        check(UpdatePolicy.githubDue(true, 0, 100));
+        check(!UpdatePolicy.githubDue(true, 100, 100 + 21599999L));
+        check(UpdatePolicy.githubDue(true, 100, 100 + 21600000L));
+    }
+
     public static void main(String[] args) throws IOException {
         PairLink link = PairLink.parse("http://192.168.0.7:4318/#pair=0123456789abcdefghijklmnopqrstuvwxyzABCDE_-");
+        sources(link);
         check(UpdatePolicy.base(link).equals("http://192.168.0.7:4318/_android/" +
                 "b53e496a88b973d985103ddca35921b3fc177933b8f256cfd05ed9eda2affee4/"));
         String name = "0.2.0";

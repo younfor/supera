@@ -19,6 +19,12 @@ final class Pairing: NSObject, NSWindowDelegate {
     private var downloadAddress: String?
     private var downloadURL: String?
     private var downloadExpiry: TimeInterval = 0
+    private var sharingExpiry: TimeInterval = 0
+    private var copySucceeded: Bool?
+    private var errorMessage: String?
+    var language: AppLanguage {
+        didSet { refreshLabels() }
+    }
 
     private struct APK: Equatable {
         let version: String
@@ -38,14 +44,14 @@ final class Pairing: NSObject, NSWindowDelegate {
     }
     private var apk: APK?
 
-    init(send: @escaping ([String: String]) -> Void) {
+    init(language: AppLanguage, send: @escaping ([String: String]) -> Void) {
+        self.language = language
         self.send = send
         super.init()
         panel.isReleasedWhenClosed = false
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.delegate = self
-        panel.title = "连接手机"
         let box = panel.contentView!
         icon.imageScaling = .scaleProportionallyDown
         icon.frame = NSRect(x: 70, y: 194, width: 220, height: 220)
@@ -130,7 +136,8 @@ final class Pairing: NSObject, NSWindowDelegate {
             guard downloadExpiry > Date().timeIntervalSince1970 else { return stop() }
             let board = NSPasteboard.general
             board.clearContents()
-            android.title = board.setString(value, forType: .string) ? "已复制链接" : "重试复制链接"
+            copySucceeded = board.setString(value, forType: .string)
+            refreshLabels()
         }
     }
 
@@ -148,7 +155,7 @@ final class Pairing: NSObject, NSWindowDelegate {
         toggle.frame = twoButtons ? NSRect(x: download ? 23 : 183, y: 17, width: 154, height: 38)
                                   : NSRect(x: 87, y: 17, width: 186, height: 38)
         android.frame = download ? NSRect(x: 183, y: 17, width: 154, height: 38)
-                                 : NSRect(x: 51, y: 17, width: 98, height: 38)
+                                 : NSRect(x: 23, y: 17, width: 154, height: 38)
     }
 
     private func showDownload(_ event: [String: Any], initial: Bool) {
@@ -162,20 +169,16 @@ final class Pairing: NSObject, NSWindowDelegate {
         else { return stop() }
         downloadURL = link
         downloadExpiry = end / 1000
-        let size = ByteCountFormatter.string(fromByteCount: Int64(apk.size), countStyle: .file)
-        status.stringValue = "v\(apk.version)  ·  \(size)  ·  " + String(format: "%01d:%02d 后失效", left / 60, left % 60)
-        guard initial else { return }
+        guard initial else { return refreshCountdown() }
         guard let image = Self.qr(link) else { return stop() }
         layout(download: true, twoButtons: true)
         network.isHidden = true
         status.isHidden = false
         icon.contentTintColor = nil
         icon.image = image
-        title.stringValue = "扫码下载安卓端"
-        caption.stringValue = "仅下载 APK，不共享工作区。关窗后链接失效。\n请在同一可信网络使用，安装前核对 SHA-256。"
         digest.stringValue = apk.sha256.prefix(32) + "\n" + apk.sha256.suffix(32)
-        toggle.title = "停止并返回"
-        android.title = "复制下载链接"
+        copySucceeded = nil
+        refreshLabels()
         toggle.isEnabled = true
         android.isEnabled = true
     }
@@ -192,13 +195,9 @@ final class Pairing: NSObject, NSWindowDelegate {
         pending = false
         if downloading { return showDownload(event, initial: initial) }
         let sharing = type == "qr" || type == "paired"
-        if sharing {
-            let end = (event["expiresAt"] as? Double ?? 0) / 1000
-            let left = max(0, Int(ceil(end - Date().timeIntervalSince1970)))
-            let format = type == "qr" ? "%01d:%02d 后失效" : "%02d:%02d 后自动断开"
-            status.stringValue = String(format: format, left / 60, left % 60)
-        } else { status.stringValue = "" }
-        if !initial && sharing { return }
+        sharingExpiry = (event["expiresAt"] as? Double ?? 0) / 1000
+        if !initial && sharing { return refreshCountdown() }
+        errorMessage = type == "error" ? event["message"] as? String : nil
         downloadAddress = nil
         downloadURL = nil
         downloadExpiry = 0
@@ -209,7 +208,6 @@ final class Pairing: NSObject, NSWindowDelegate {
         network.isHidden = true
         status.isHidden = false
         toggle.isEnabled = true
-        toggle.title = sharing ? "停止共享" : "重新检测"
         if type != "qr" {
             let mark = type == "paired" ? "checkmark.circle.fill" : "qrcode.viewfinder"
             let image = NSImage(systemSymbolName: mark, accessibilityDescription: nil)
@@ -218,7 +216,6 @@ final class Pairing: NSObject, NSWindowDelegate {
         }
         switch type {
         case "choices":
-            title.stringValue = "连接手机"
             let items = event["items"] as? [[String: String]] ?? []
             network.removeAllItems()
             for item in items {
@@ -227,32 +224,78 @@ final class Pairing: NSObject, NSWindowDelegate {
                     network.lastItem?.representedObject = address
                 }
             }
-            android.title = "下载安卓端"
             android.isEnabled = network.numberOfItems > 0
             network.isHidden = network.numberOfItems == 0
             status.isHidden = !network.isHidden
-            if network.isHidden {
-                caption.stringValue = "请将 Mac 和手机连接到同一个可信 Wi-Fi，再重新检测网络。"
-            } else {
-                caption.stringValue = apk == nil
-                    ? "仅在可信的同一局域网使用。连接为明文 HTTP，扫码的设备可查看会话、操作终端。"
-                    : "请在同一可信网络使用，连接为明文 HTTP。\n配对后，手机可查看会话、操作终端。"
-                toggle.title = "开启扫码"
-            }
         case "qr":
             guard let value = event["url"] as? String, let image = Self.qr(value) else {
                 return stop()
             }
             icon.contentTintColor = nil
             icon.image = image
-            title.stringValue = "用手机相机扫码"
-            caption.stringValue = "手机和 Mac 需连接同一网络。二维码仅限一台设备使用，请勿转发。关闭此窗口将取消扫码。"
+        default: break
+        }
+        refreshLabels()
+    }
+
+    private func refreshCountdown() {
+        guard ["download", "qr", "paired"].contains(state) else { status.stringValue = ""; return }
+        let end = state == "download" ? downloadExpiry : sharingExpiry
+        let left = max(0, Int(exactly: ceil(end - Date().timeIntervalSince1970)) ?? 0)
+        let time = String(format: "%02d:%02d", left / 60, left % 60)
+        if state == "paired" {
+            status.stringValue = language("\(time) 后自动断开", "Disconnects in \(time)")
+        } else {
+            let prefix = state == "download" ? apk.map { "v\($0.version)  ·  \(language.fileSize($0.size))  ·  " } ?? "" : ""
+            status.stringValue = prefix + language("\(time) 后失效", "Expires in \(time)")
+        }
+    }
+
+    // Relabel without replaying a connection event or retaining the pairing URL.
+    // In particular, a pending start/stop must not enable either action again.
+    private func refreshLabels() {
+        panel.title = language.phoneLabel("off")
+        refreshCountdown()
+        toggle.title = language("重新检测", "Check Again")
+        switch state {
+        case "choices":
+            title.stringValue = panel.title
+            android.title = language("下载安卓端", "Get Android App")
+            if network.isHidden {
+                caption.stringValue = language("请将 Mac 和手机连接到同一个可信 Wi-Fi，再重新检测网络。",
+                    "Connect your Mac and phone to the same trusted Wi-Fi network, then check again.")
+            } else {
+                caption.stringValue = language("请在同一可信网络使用，连接为明文 HTTP。\n配对后，手机可查看会话、操作终端。",
+                    "Use a trusted network. HTTP is unencrypted. A paired phone can read chats and control terminals.")
+                toggle.title = language("开启扫码", "Show QR Code")
+            }
+        case "download":
+            title.stringValue = language("扫码下载安卓端", "Get SuperA for Android")
+            caption.stringValue = language("仅下载 APK，不共享工作区。关窗后链接失效。\n请在同一可信网络使用，安装前核对 SHA-256。",
+                "Use a trusted network and verify SHA-256.\nAPK only. Close this window to disable the link.")
+            toggle.title = language("停止并返回", "Stop and Return")
+            switch copySucceeded {
+            case true?: android.title = language("已复制链接", "Link Copied")
+            case false?: android.title = language("重试复制链接", "Try Copying Again")
+            case nil: android.title = language("复制下载链接", "Copy Link")
+            }
+        case "qr":
+            title.stringValue = language("用手机相机扫码", "Scan with Your Phone")
+            caption.stringValue = language("手机和 Mac 需连接同一网络。二维码仅限一台设备使用，请勿转发。关闭此窗口将取消扫码。",
+                "Keep both devices on the same network. This code is for one device only. Don’t share it. Close this window to cancel.")
+            toggle.title = language("停止共享", "Stop Sharing")
         case "paired":
-            title.stringValue = "已授权一台手机"
-            caption.stringValue = "可关闭此面板继续工作。再次点击标题栏的手机图标可停止共享。关闭主窗口也会断开连接。"
+            title.stringValue = language("已授权一台手机", "Phone Connected")
+            caption.stringValue = language("可关闭此面板继续工作。再次点击标题栏的手机图标可停止共享。关闭主窗口也会断开连接。",
+                "You can close this panel. To stop sharing, click the phone icon again or close the main window.")
+            toggle.title = language("停止共享", "Stop Sharing")
+        case "error":
+            title.stringValue = language("暂时无法连接", "Couldn’t Connect")
+            caption.stringValue = language.pairingError(errorMessage)
         default:
-            title.stringValue = type == "error" ? "暂时无法连接" : "未共享工作区"
-            caption.stringValue = event["message"] as? String ?? "二维码和之前的连接均已失效。重新检测网络后可再次配对。"
+            title.stringValue = language("未共享工作区", "Sharing Is Off")
+            caption.stringValue = language("二维码和之前的连接均已失效。重新检测网络后可再次配对。",
+                "The previous code and connection have expired. Check your network to pair again.")
         }
     }
 

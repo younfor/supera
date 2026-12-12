@@ -1,3 +1,4 @@
+import { ui } from '../i18n.mjs';
 import { icon } from '../controls.mjs';
 
 function el(tag, text, name) {
@@ -7,7 +8,7 @@ function el(tag, text, name) {
   return node;
 }
 function button(label, run, style = 'subtle') {
-  const node = el('button', label, 'button ' + style);
+  const node = ui(el('button', '', 'button ' + style), label);
   node.type = 'button';
   node.addEventListener('click', run);
   return node;
@@ -22,7 +23,7 @@ export function activate({ register, invoke, signal }) {
     const id = session.id;
     const revision = session.revision || '';
     const link = button('查看终端 ↗', terminal);
-    const status = el('span', '正在读取确认请求…');
+    const status = ui(el('span'), '正在读取确认请求…');
     status.setAttribute('role', 'status');
     const fallback = el('div', '', 'approval-fallback');
     let displayed = fallback;
@@ -34,7 +35,7 @@ export function activate({ register, invoke, signal }) {
       return render(slot, session, terminal, refresh);
     });
     function unavailable(message) {
-      status.textContent = message;
+      ui(status, message);
       reread.disabled = false;
       displayed = fallback;
       fallback.replaceChildren(status, reread, link);
@@ -55,9 +56,9 @@ export function activate({ register, invoke, signal }) {
 
     const { token, reason, command, cwd, decisions } = approval;
     const card = el('section', '', 'command-card');
-    card.setAttribute('aria-label', '确认本机命令');
+    ui(card, '确认本机命令', 'aria-label');
     const head = el('div', '', 'command-head');
-    head.append(icon('shield'), el('strong', '允许执行这条命令？'), link);
+    head.append(icon('shield'), ui(el('strong'), '允许执行这条命令？'), link);
     card.append(head);
     if (reason) card.append(el('p', reason));
     const path = el('div', '', 'command-path');
@@ -66,7 +67,7 @@ export function activate({ register, invoke, signal }) {
     code.dir = 'ltr';
     code.tabIndex = 0;
     const actions = el('div', '', 'command-choices');
-    status.textContent = '';
+    ui(status, '');
     actions.append(status, reread);
     for (const [choice, label] of [['cancel', '取消本轮'], ['decline', '拒绝'], ['accept', '仅允许这次']]) {
       if (decisions.includes(choice)) actions.append(button(label, () => decide(choice), choice === 'accept' ? 'primary' : 'subtle'));
@@ -83,12 +84,12 @@ export function activate({ register, invoke, signal }) {
       attempted.add(token);
       if (attempted.size > 128) attempted.delete(attempted.values().next().value);
       for (const control of actions.querySelectorAll('button')) control.disabled = true;
-      status.textContent = '正在提交…';
+      ui(status, '正在提交…');
       try {
         const result = await invoke(session, { action: 'decide', decision, token, revision }, signal);
         if (!current()) return;
         if (!result.resolved) throw new Error();
-        status.textContent = '请求已处理';
+        ui(status, '请求已处理');
         actions.replaceChildren(status);
         // A second command can immediately follow the first without any
         // intervening busy snapshot. Always obtain its own fresh token.

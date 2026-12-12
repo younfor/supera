@@ -35,6 +35,7 @@ public final class MainActivity extends Activity implements Scanner.Listener, An
     private AndroidUpdate update;
     private String updateVersion;
     private boolean systemDialog;
+    private TextView githubStatus;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -84,7 +85,7 @@ public final class MainActivity extends Activity implements Scanner.Listener, An
         return drawable;
     }
 
-    private void text(String label, int size, int color, boolean bold, int top) {
+    private TextView text(String label, int size, int color, boolean bold, int top) {
         TextView view = new TextView(this);
         view.setText(label);
         view.setTextSize(size);
@@ -93,6 +94,7 @@ public final class MainActivity extends Activity implements Scanner.Listener, An
         view.setGravity(Gravity.CENTER);
         view.setLineSpacing(dp(4), 1);
         add(view, width(), -2, top);
+        return view;
     }
 
     private void button(String label, boolean primary, View.OnClickListener action) {
@@ -115,6 +117,7 @@ public final class MainActivity extends Activity implements Scanner.Listener, An
         if (camera != null) camera.stop();
         camera = null;
         pending = null;
+        githubStatus = null;
         body.removeAllViews();
     }
 
@@ -132,31 +135,63 @@ public final class MainActivity extends Activity implements Scanner.Listener, An
         glyph.setImageResource(R.drawable.scan);
         glyph.setBackground(shape(0xff26272b, 30));
         glyph.setPadding(dp(22), dp(22), dp(22), dp(22));
-        add(glyph, dp(118), dp(118), 50);
-        text("连接到 Mac", 25, INK, true, 26);
-        text("让手机和 Mac 连上同一个可信 Wi-Fi。\n在 Mac 的 SuperA 按 ⇧⌘M，开启扫码。", 15, MUTED, false, 12);
+        add(glyph, dp(104), dp(104), 28);
+        text(getString(R.string.home_title), 25, INK, true, 26);
+        text(getString(R.string.home_help), 15, MUTED, false, 12);
         if (message != null) text(message, 14, GOLD, false, 20);
-        button("扫码连接", true, v -> requestCamera());
-        button("粘贴配对链接", false, v -> paste());
-        updateSwitch();
-        text("扫码在本机完成，确认后用浏览器打开。", 13, MUTED, false, 8);
+        button(getString(R.string.scan), true, v -> requestCamera());
+        button(getString(R.string.paste), false, v -> paste());
+        updateSwitch(false);
+        updateSwitch(true);
+        githubStatus = text(getString(R.string.online_ready), 13, MUTED, false, 0);
+        githubStatus.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        githubStatus.setPadding(dp(8), 0, dp(8), 0);
+        githubStatus.setMinHeight(dp(44));
+        githubStatus.setVisibility(githubEnabled() ? View.VISIBLE : View.GONE);
+        githubStatus.setOnClickListener(v -> {
+            if (updateVersion != null) offerUpdate(null);
+            else if (update == null) checkGitHub(true);
+        });
     }
 
-    private void updateSwitch() {
+    private void updateSwitch(boolean online) {
+        String key = online ? "github" : "updates";
         Switch toggle = new Switch(this);
-        toggle.setText("连接时检查更新");
+        toggle.setText(online ? R.string.online_switch : R.string.mac_switch);
         toggle.setTextColor(MUTED);
         toggle.setTextSize(14);
         toggle.setSwitchPadding(dp(12));
-        toggle.setChecked(getPreferences(MODE_PRIVATE).getBoolean("updates", true));
+        toggle.setPadding(dp(8), 0, dp(8), 0);
+        toggle.setChecked(getPreferences(MODE_PRIVATE).getBoolean(key, !online));
         int[][] states = {{android.R.attr.state_checked}, {}};
         toggle.setThumbTintList(new ColorStateList(states, new int[]{GOLD, INK}));
         toggle.setTrackTintList(new ColorStateList(states, new int[]{0x88ffcc61, 0xff55575e}));
         toggle.setOnCheckedChangeListener((v, enabled) -> {
-            getPreferences(MODE_PRIVATE).edit().putBoolean("updates", enabled).apply();
-            if (!enabled && update != null) skip();
+            getPreferences(MODE_PRIVATE).edit().putBoolean(key, enabled).apply();
+            if (online) {
+                githubStatus.setVisibility(enabled ? View.VISIBLE : View.GONE);
+                if (enabled) checkGitHub(true);
+                else if (update != null && update.online) cancelUpdate();
+            } else if (!enabled && update != null && !update.online) skip();
         });
-        add(toggle, -2, dp(48), 12);
+        add(toggle, width(), dp(48), online ? 0 : 12);
+    }
+
+    private boolean githubEnabled() {
+        return getPreferences(MODE_PRIVATE).getBoolean("github", false);
+    }
+
+    private void checkGitHub(boolean manual) {
+        // No online check in a scan, share, pairing or installation flow.
+        if (githubStatus == null || update != null || pending != null || preview != null) return;
+        long now = System.currentTimeMillis();
+        long last = manual ? 0 : getPreferences(MODE_PRIVATE).getLong("github.last", 0);
+        if (!UpdatePolicy.githubDue(githubEnabled(), last, now)) return;
+        getPreferences(MODE_PRIVATE).edit().putLong("github.last", now).apply();
+        githubStatus.setTextColor(MUTED);
+        githubStatus.setText(R.string.online_checking);
+        update = new AndroidUpdate(this, this, UpdatePolicy.Source.GITHUB);
+        update.check();
     }
 
     private void paste() {
@@ -165,25 +200,25 @@ public final class MainActivity extends Activity implements Scanner.Listener, An
             ClipData clip = getSystemService(ClipboardManager.class).getPrimaryClip();
             if (clip != null && clip.getItemCount() == 1) text = clip.getItemAt(0).getText();
         } catch (RuntimeException ignored) { /* No clipboard access. */ }
-        if (text == null) home("剪贴板里没有配对链接。");
+        if (text == null) home(getString(R.string.no_link));
         else accept(text);
     }
 
     private void accept(CharSequence text) {
         PairLink link = PairLink.parse(text);
         if (link == null) {
-            home("无法识别，请使用 SuperA 显示的配对二维码。");
+            home(getString(R.string.invalid_link));
             return;
         }
         reset();
         pending = link;
         brand();
-        text("核对 Mac 地址", 24, INK, true, 50);
+        text(getString(R.string.confirm_mac), 24, INK, true, 50);
         text(link.address, 21, GOLD, true, 15);
-        text("确认这是你的 Mac。连接使用局域网明文 HTTP，配对后可以查看会话、操作终端。", 15, MUTED, false, 16);
-        button("在浏览器中连接", true, v -> connect());
-        button("取消", false, v -> home(null));
-        updateSwitch();
+        text(getString(R.string.warning), 15, MUTED, false, 16);
+        button(getString(R.string.connect), true, v -> connect());
+        button(getString(R.string.cancel), false, v -> home(null));
+        updateSwitch(false);
     }
 
     private void connect() {
@@ -192,21 +227,26 @@ public final class MainActivity extends Activity implements Scanner.Listener, An
             skip();
             return;
         }
-        AndroidUpdate job = new AndroidUpdate(this, this);
+        AndroidUpdate job = new AndroidUpdate(this, this, UpdatePolicy.Source.mac(pending));
         update = job;
         // The common no-update path should look like a normal handoff to the browser.
         body.postDelayed(() -> {
-            if (update == job && updateVersion == null) progress("正在检查更新…");
+            if (update == job && updateVersion == null) progress(getString(R.string.checking));
         }, 220);
-        job.check(pending);
+        job.check();
     }
 
     private void progress(String message) {
         body.removeAllViews();
         brand();
         text(message, 18, INK, true, 36);
-        text(pending.address, 15, MUTED, false, 12);
-        button("先连接", false, v -> skip());
+        if (pending != null) text(pending.address, 15, MUTED, false, 12);
+        dismissButton();
+    }
+
+    private void dismissButton() {
+        if (pending == null) button(getString(R.string.not_now), false, v -> home(null));
+        else button(getString(R.string.connect_first), false, v -> skip());
     }
 
     private void cancelUpdate() {
@@ -218,29 +258,39 @@ public final class MainActivity extends Activity implements Scanner.Listener, An
 
     @Override public void available(String version) {
         updateVersion = version;
-        offerUpdate(null);
+        if (update.online) {
+            githubStatus.setTextColor(GOLD);
+            githubStatus.setText(getString(R.string.online_available, version));
+        } else offerUpdate(null);
+    }
+
+    @Override public void current() {
+        if (!update.online) { skip(); return; }
+        cancelUpdate();
+        githubStatus.setText(R.string.online_current);
     }
 
     private void offerUpdate(String message) {
+        githubStatus = null;
         body.removeAllViews();
         brand();
-        text("更新至 SuperA " + updateVersion, 22, INK, true, 36);
+        text(getString(R.string.update_title, updateVersion), 22, INK, true, 36);
         String note = getPackageManager().canRequestPackageInstalls()
-                ? "安装需系统确认，完成后请重新扫码。"
-                : "首次安装更新需前往系统设置允许此来源。返回后再次点安装，完成后请重新扫码。";
-        text("已从你的 Mac 下载并核对签名。\n" + note, 15, MUTED, false, 12);
+                ? getString(R.string.confirm_install) : getString(R.string.allow_install);
+        text(getString(update.online ? R.string.source_online : R.string.source_mac) + "\n" + note,
+                15, MUTED, false, 12);
         if (message != null) text(message, 14, GOLD, false, 16);
-        button("安装更新", true, v -> {
+        button(getString(R.string.install), true, v -> {
             if (update == null || systemDialog) return;
             if (!getPackageManager().canRequestPackageInstalls()) {
                 showSystem(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.fromParts("package", getPackageName(), null)));
                 return;
             }
-            progress("正在准备安装…");
+            progress(getString(R.string.preparing));
             update.install();
         });
-        button("先连接", false, v -> skip());
+        dismissButton();
     }
 
     private void showSystem(Intent intent) {
@@ -255,10 +305,15 @@ public final class MainActivity extends Activity implements Scanner.Listener, An
     @Override public void confirmInstall(Intent intent) { showSystem(intent); }
 
     @Override public void installFailed() {
-        offerUpdate("未能打开系统安装界面，可以重试或先连接。");
+        offerUpdate(getString(R.string.install_error));
     }
 
     @Override public void skip() {
+        if (update != null && update.online) {
+            cancelUpdate();
+            if (githubStatus != null) githubStatus.setText(R.string.online_failed);
+            return;
+        }
         cancelUpdate();
         if (pending == null || isFinishing() || isDestroyed()) return;
         try {
@@ -275,10 +330,11 @@ public final class MainActivity extends Activity implements Scanner.Listener, An
                 return;
             }
         } catch (RuntimeException ignored) { /* Never log or display a pairing URL. */ }
-        home("请先设置默认浏览器，再重新连接。");
+        home(getString(R.string.no_browser));
     }
 
     private void requestCamera() {
+        cancelUpdate();
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) scan();
         else requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA);
     }
@@ -287,31 +343,31 @@ public final class MainActivity extends Activity implements Scanner.Listener, An
         super.onRequestPermissionsResult(code, permissions, results);
         if (code != CAMERA) return;
         if (results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED) scanOnResume = true;
-        else home("相机权限未开启，也可以粘贴配对链接。");
+        else home(getString(R.string.camera_denied));
     }
 
     @Override protected void onResume() {
         super.onResume();
         if (systemDialog && update != null) {
             systemDialog = false;
-            offerUpdate(getPackageManager().canRequestPackageInstalls() ? null : "尚未允许 SuperA 安装更新，可以先连接。");
+            offerUpdate(getPackageManager().canRequestPackageInstalls() ? null : getString(R.string.install_denied));
         }
         if (scanOnResume) {
             scanOnResume = false;
             scan();
-        }
+        } else checkGitHub(false);
     }
 
     private void scan() {
         reset();
-        text("扫描配对二维码", 23, INK, true, 0);
-        text("将 Mac 上的二维码放入取景框", 15, MUTED, false, 12);
+        text(getString(R.string.scan_title), 23, INK, true, 0);
+        text(getString(R.string.scan_hint), 15, MUTED, false, 12);
         preview = new FrameLayout(this);
         preview.setBackground(shape(0xff26272b, 24));
         preview.setClipToOutline(true);
         int edge = Math.min(width(), dp(320));
         add(preview, edge, edge, 24);
-        button("取消扫码", false, v -> home(null));
+        button(getString(R.string.stop_scan), false, v -> home(null));
         FrameLayout target = preview;
         target.post(() -> {
             if (preview != target || !target.isAttachedToWindow()) return;
@@ -321,7 +377,7 @@ public final class MainActivity extends Activity implements Scanner.Listener, An
     }
 
     @Override protected void onPause() {
-        if (preview != null || (pending != null && !systemDialog)) home(null);
+        if (preview != null || ((pending != null || update != null) && !systemDialog)) home(null);
         super.onPause();
     }
 
@@ -331,5 +387,5 @@ public final class MainActivity extends Activity implements Scanner.Listener, An
     }
 
     @Override public void decoded(String text) { accept(text); }
-    @Override public void unavailable() { home("相机暂不可用，请稍后重试或粘贴配对链接。"); }
+    @Override public void unavailable() { home(getString(R.string.camera_error)); }
 }

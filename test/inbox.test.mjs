@@ -210,7 +210,7 @@ test('one composer launches once, switches topics, resumes the first task and fa
   const inputs = [];
   const router = { async decide(data) {
     inputs.push(data);
-    if (inputs.length === 3) return { mode: 'model', action: 'continue', sessionId: 't1', category: '旅行' };
+    if (inputs.length === 2) return { mode: 'model', action: 'continue', sessionId: 't1', category: '旅行' };
     return { mode: 'model', action: 'create', title: data.text, harness: 'codex', category: sessions.length ? '咖啡' : '旅行' };
   } };
   const api = createRouteControl({
@@ -241,7 +241,7 @@ test('one composer launches once, switches topics, resumes the first task and fa
   assert.deepEqual(sent, [['t1', '拍西湖日落', true], ['t2', '冰拿铁配比', true], ['t1', '西湖几点日落', false], ['t1', '继续', false]]);
   assert.equal(sessions.length, 2);
   assert.equal(sessions[0].category, '旅行');
-  assert.deepEqual(inputs.map(data => data.currentSessionId), [undefined, 't1', 't2']);
+  assert.deepEqual(inputs.map(data => data.currentSessionId), ['t1', 't2']);
   assert.ok(inputs.every(data => data.inbox));
 });
 

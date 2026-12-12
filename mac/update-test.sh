@@ -124,5 +124,5 @@ rejected { try release.verify(disk) }
 print("Update checks passed · availability, preview promotion, version, release, architecture, redirects, hash and quarantine")
 SWIFT
 
-xcrun swiftc -target "$(uname -m)-apple-macosx14.0" Updater.swift "$tmp/main.swift" -o "$tmp/check-updates"
+xcrun swiftc -target "$(uname -m)-apple-macosx14.0" Updater.swift Language.swift "$tmp/main.swift" -o "$tmp/check-updates"
 "$tmp/check-updates" "$tmp"
