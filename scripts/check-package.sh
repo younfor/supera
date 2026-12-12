@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Test the actual public tarball with an isolated global prefix and no postinstall.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+out="${1:-$root/dist/npm}"
+mkdir -p "$out"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/supera-pack.XXXXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+name="$(npm pack --silent --ignore-scripts --pack-destination "$scratch")"
+tar -tzf "$scratch/$name" > "$scratch/contents"
+if grep -Eq '^package/(\.env|node_modules/|dist/|test/|\.git|.*\.(p12|keystore|key|log)$)' "$scratch/contents"; then
+  echo 'Unexpected private or build files in package.' >&2; exit 1
+fi
+npm install -g --prefix "$scratch/my prefix" --ignore-scripts --no-audit --no-fund "$scratch/$name"
+bin="$scratch/my prefix/bin/supera"
+test "$("$bin" --version)" = "$(node -p 'require("./package.json").version')"
+"$bin" --help
+"$bin" share --help
+node -e "import(require('node:url').pathToFileURL(process.argv[1]).href)" "$scratch/my prefix/lib/node_modules/@younfor/supera/server.mjs"
+mv "$scratch/$name" "$out/$name"

@@ -1,0 +1,39 @@
+name: Static analysis
+on:
+  push:
+    branches: [main]
+    paths: ['**.mjs', '**.js', '**.go', '.github/workflows/**']
+  pull_request:
+    paths: ['**.mjs', '**.js', '**.go', '.github/workflows/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+jobs:
+  codeql:
+    name: CodeQL · ${{ matrix.language }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, actions, go]
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.language == 'go'
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+      - if: matrix.language == 'go'
+        run: go build ./...
+        working-directory: desktop
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}
