@@ -1,3 +1,4 @@
+import { isClaudeProcess } from './native-submit.mjs';
 import { claudeActivity } from './activity.mjs';
 import { randomUUID } from 'node:crypto';
 import { rename, rm, writeFile } from 'node:fs/promises';
@@ -69,13 +70,18 @@ function conversation(entries) {
   return turns;
 }
 
+export async function claudeMarker(file) {
+  const marker = await readBounded(file, 512).then(JSON.parse).catch(() => null);
+  return events.includes(marker?.event) && uuid.test(marker.id) ? marker : null;
+}
+
 export async function readClaudeChat(terminal, file, { inbox, detail, claudeHome } = {}) {
   const waiting = { status: 'starting', message: '请在终端确认 Claude Code 已就绪。', messages: [] };
   const foreground = terminal.foreground;
-  if (!file || terminal.state !== 'live' || !['claude', 'claude.exe'].includes(foreground?.name) ||
+  if (!file || terminal.state !== 'live' || !isClaudeProcess(terminal) ||
       foreground.pid !== terminal.pid) return waiting;
-  const marker = await readBounded(file, 512).then(JSON.parse).catch(() => null);
-  if (!marker || !events.includes(marker.event) || !uuid.test(marker.id)) return waiting;
+  const marker = await claudeMarker(file);
+  if (!marker) return waiting;
   // Resolve the transcript independently via the native foreground PID and
   // workspace directory. Ignore stale hooks after /clear or a process change.
   const session = await readClaudeSession(terminal.pid, terminal.cwd, { claudeHome });
