@@ -1,6 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitFolder, matchFolders } from '../public/extensions/folders.mjs';
+import { splitFolder, matchFolders, folderPath } from '../public/extensions/folders.mjs';
+
+test('accepting the typed folder resolves the same path as Enter and autocomplete', () => {
+  for (const [input, base, expected] of [
+    ['web', '/Projects/store', '/Projects/store/web'],
+    ['web/部署 文件', '/demo/', '/demo/web/部署 文件'],
+    ['../web', '/demo', '/demo/../web'],
+    ['folder', '/', '/folder'],
+    ['~', '/demo', '~'],
+    ['~/web', '/demo', '~/web'],
+    ['/tmp/project', '/demo', '/tmp/project'],
+    ['', '/demo', ''],
+  ]) {
+    assert.equal(folderPath(input, base), expected);
+    if (input) assert.equal(splitFolder(input + '/', base).parent, expected);
+  }
+});
 
 test('workspace path completion keeps a stable parent while typing', () => {
   for (const [path, parent, query] of [['/Users/a/nfff','/Users/a','nfff'],['~/Foo/', '~/Foo',''],['/', '/', ''],['doc', '/home/a','doc'], ['proj/中文','/home/a/proj','中文']]) {

@@ -20,7 +20,7 @@
 
 在[发布页](https://github.com/younfor/supera/releases)选择 `SuperA-arm64.dmg`（Apple 芯片）或 `SuperA-x86_64.dmg`（Intel）。需要 macOS 14+ 和已登录的编程助手 CLI。应用内含 Node.js 和 [herdr-core](https://herdr.dev/core/)。
 
-预览版只有本地签名，未经 Apple 公证。若系统拦截，装好 Node.js 22+ 和 Xcode 命令行工具后可[从源码构建](docs/mac.md)。
+预览版仅有本地签名，未经 Apple 公证。请先核对同一发布页的 `SHA256SUMS.txt`。若系统无法验证开发者，确认来源可信后可按 [Apple 指引](https://support.apple.com/zh-cn/102445) 打开，或[从源码构建](docs/mac.md)。私有预览版需登录 GitHub 手动下载。
 
 ```sh
 git clone https://github.com/younfor/supera.git

@@ -29,7 +29,7 @@ export function activate({ signal }) {
     if (input.disabled || input.readOnly || !input.getClientRects().length) return hide();
     const rect = range.getBoundingClientRect();
     if (!rect.height) return hide();
-    source = { input, body, text: selection.toString() };
+    source = { input, body, text: selection.toString(), range, top: rect.top };
     button.textContent = '引用到输入框';
     button.hidden = false;
     const left = Math.min(window.innerWidth - button.offsetWidth - 8, Math.max(8, rect.left + (rect.width - button.offsetWidth) / 2));
@@ -41,7 +41,14 @@ export function activate({ signal }) {
     if (!frame) frame = requestAnimationFrame(update);
   }
   document.addEventListener('selectionchange', queue, { signal });
-  document.addEventListener('scroll', hide, { signal, capture: true, passive: true });
+  document.addEventListener('scroll', event => {
+    if (!source) return;
+    // A rolling native transcript may change scrollTop under a stationary
+    // selection. Only keep the control if its original range stayed put.
+    if (event.target.id === 'chat-scroll' && source.body.isConnected &&
+        Math.abs(source.range.getBoundingClientRect().top - source.top) < 1) return;
+    hide();
+  }, { signal, capture: true, passive: true });
   window.addEventListener('resize', hide, { signal });
   document.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); }, { signal });
   button.addEventListener('pointerdown', event => event.preventDefault());

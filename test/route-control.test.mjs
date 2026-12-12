@@ -507,3 +507,15 @@ test('a missing selected category provider also suppresses fallback classificati
   assert.equal(state.launches[0].options.separateCategory, true);
   assert.equal(state.launches[0].input.category, undefined);
 });
+
+test('automatic dispatch rechecks the target identity even when no folder was pinned', async () => {
+  for (const change of [{ cwd: '/other' }, { createdAt: 22 }, { harness: 'pi' }]) {
+    const state = fixture({ mode: 'model', action: 'continue', sessionId: claude.id });
+    state.entries[1] = { ...claude, createdAt: 10 };
+    const { routeId } = await state.api.plan({ inbox: true, text: '晚饭的菜单做好了吗？', currentSessionId: pi.id });
+    Object.assign(state.entries[1], change);
+    await assert.rejects(state.api.dispatch({ routeId }), { status: 409 });
+    assert.equal(state.deliveries.length, 0);
+    assert.equal(state.remembered.length, 0);
+  }
+});

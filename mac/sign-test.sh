@@ -10,6 +10,7 @@ if [[ ${1:-} == --fixture ]]; then
   cd "$3"
   export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted RUNNER_OS=macOS RUNNER_TEMP="$PWD"
   export GITHUB_REPOSITORY=younfor/supera GITHUB_REF=refs/tags/v0.2.0
+  unset SUPERA_PREVIEW
   export SUPERA_MAC_P12_BASE64=fake SUPERA_MAC_P12_PASSWORD=fake SUPERA_APPLE_TEAM_ID=ABCD123456
   export SUPERA_NOTARY_KEY_BASE64=fake SUPERA_NOTARY_KEY_ID=123456ABCD
   export SUPERA_NOTARY_ISSUER_ID=01234567-0123-0123-0123-0123456789ab
@@ -17,6 +18,7 @@ if [[ ${1:-} == --fixture ]]; then
     SUPERA_*) unset "$mode" ;;
     fork) GITHUB_REPOSITORY=other/supera ;;
     preview) GITHUB_REF=refs/tags/v0.2.0-preview ;;
+    preview-flag) SUPERA_PREVIEW=1 ;;
     local) RUNNER_ENVIRONMENT=self-hosted ;;
     bad-team) SUPERA_APPLE_TEAM_ID=invalid ;;
   esac
@@ -88,7 +90,7 @@ if echo " 1) $id \"Developer ID Installer: Example (ABCD123456)\"" | identity_fo
 
 bash ./sign-test.sh --fixture valid "$tmp/valid" > /dev/null
 for mode in SUPERA_MAC_P12_BASE64 SUPERA_MAC_P12_PASSWORD SUPERA_APPLE_TEAM_ID SUPERA_NOTARY_KEY_BASE64 \
-            SUPERA_NOTARY_KEY_ID SUPERA_NOTARY_ISSUER_ID fork preview local bad-team helper rejected \
+            SUPERA_NOTARY_KEY_ID SUPERA_NOTARY_ISSUER_ID fork preview preview-flag local bad-team helper rejected \
             rejected-dmg invalid-ticket gatekeeper timeout; do
   if bash ./sign-test.sh --fixture "$mode" "$tmp/$mode" >"$tmp/$mode.log" 2>&1; then
     echo "Unexpected success: $mode" >&2; exit 1

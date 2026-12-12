@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { createRecentIndex, retrieveRecent } from '../recent-routes.mjs';
 import { createRouteControl } from '../route-control.mjs';
 
-const t1 = {id:'t1',title:'旅行摄影',category:'旅行',summary:'西湖日落靠北山街效果不错',harness:'codex',cwd:'/travel'};
-const t2 = {id:'t2',title:'冰拿铁',category:'饮品',summary:'晨雾咖啡豆',harness:'codex',cwd:'/drink'};
+const t1 = {updatedAt:Date.now() - 60_000,id:'t1',title:'旅行摄影',category:'旅行',summary:'西湖日落靠北山街效果不错',harness:'codex',cwd:'/travel'};
+const t2 = {updatedAt:Date.now() - 10_000,id:'t2',title:'冰拿铁',category:'饮品',summary:'晨雾咖啡豆',harness:'codex',cwd:'/drink'};
 const message = '西湖日落几点拍更好？';
 function fixture(entries, options = {}) {
   const calls = [];
@@ -98,4 +98,53 @@ test('auto, local and model diagnostics are separate with no terminal reads or s
   assert.equal((await api.probe({mode:'model'})).matched,true);
   assert.equal(calls,1);
   await assert.rejects(api.probe({mode:'junk'}),{status:400});
+});
+
+test('a generic question is not a topic even if repeated verbatim in one previous task', async () => {
+  for (const question of ['多长时间？', '要准备什么？', '如何操作？', '这个东西能不能用？',
+    '接下来做什么？', '能否给出具体步骤？', 'How long does it take?', 'Can you explain?',
+    'Is the CLI ready?', 'What SDK?', 'Git?', 'Why?', 'App 怎么样了？', 'HTTP?', 'API 现在怎么样？']) {
+    const { ask } = fixture([{ ...t1, title: question, summary: '问题 ' + question }, t2], { score: assert.fail });
+    assert.equal((await ask(question)).action, 'clarify', question);
+  }
+});
+
+test('mentioning a completed topic or mixing a known topic with a second one needs the router', async () => {
+  const { ask } = fixture([t1, t2], { score: assert.fail });
+  for (const question of [
+    '西湖日落先搁置，明天几点起床？', '西湖日落说到这里。再查查地铁？',
+    '除了西湖日落，帮忙找苏州的餐厅？', '西湖日落和高铁票价呢？', '西湖日落无需再查，今天吃什么？',
+    '西湖日落已经解决。如何清理缓存？', '西湖日落就到这里，高铁多少钱？',
+  ]) assert.equal((await ask(question)).action, 'clarify', question);
+});
+
+test('a short project qualifier outweighs repeated feature n-grams in a different session', async () => {
+  const entries = [
+    { ...t1, title: '青空支付平台回调异常' },
+    { ...t2, summary: '远山后台登录' },
+    { ...t2, id: 't3', summary: '系统异常' },
+  ];
+  const { ask } = fixture(entries);
+  for (const text of ['远山支付平台回调异常怎么处理？', '远山的支付平台回调怎么做？']) {
+    assert.equal((await ask(text)).action, 'clarify');
+  }
+});
+
+test('two distinct clues or a short explicit topic can match, but one overlapping pair cannot', async () => {
+  const tea = { ...t2, summary: '龙井茶冲泡方法' };
+  const { ask } = fixture([t1, tea]);
+  assert.equal((await ask('西湖拍日落几点？')).sessionId, t1.id);
+  assert.equal((await ask('之前的龙井茶怎么泡？')).sessionId, t2.id);
+  assert.equal((await ask('龙井茶？')).action, 'clarify');
+  assert.equal((await ask('西湖拍照呢？')).action, 'clarify');
+  const unnamed = fixture([{ ...t1, category: undefined, title: '青州古城' }, tea]);
+  assert.equal((await unnamed.ask('上次说的青州古城几点关门？')).sessionId, t1.id);
+  assert.equal((await unnamed.ask('青州古城几点关门？')).action, 'clarify');
+});
+
+test('missing, invalid, future and stale timestamps do not qualify as recent evidence', async () => {
+  for (const updatedAt of [undefined, null, 0, NaN, Infinity, Date.now() + 86_400_000, Date.now() - 15 * 86_400_000]) {
+    const { ask } = fixture([{ ...t1, updatedAt }, t2], { score: assert.fail });
+    assert.equal((await ask(message)).action, 'clarify');
+  }
 });
