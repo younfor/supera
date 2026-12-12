@@ -36,7 +36,7 @@ test('one composer launches once, switches topics, resumes the first task and fa
   } };
   const api = createRouteControl({
     harnesses: [{ id: 'codex', executable: '/codex' }], router,
-    async inventory() { return [...sessions]; },
+    async inventory() { return { sessions: [...sessions] }; },
     async launch(data) {
       const session = { ...data, id: 't' + (sessions.length + 1), chat: true };
       sessions.push(session);
@@ -69,7 +69,7 @@ test('one composer launches once, switches topics, resumes the first task and fa
 test('only configured profiles are accepted, and a test never reads real tasks or produces a dispatchable plan', async () => {
   let inventoryReads = 0;
   const api = createRouteControl({
-    harnesses: [], async inventory() { inventoryReads++; return []; },
+    harnesses: [], async inventory() { inventoryReads++; return { sessions: [] }; },
     alternatives: new Map([['dsh', { async decide(data) {
       assert.equal(data.sessions.length, 2);
       assert.equal(data.currentSessionId, 't2');
@@ -88,7 +88,7 @@ test('one-shot replies require an active target and never fall through to a diff
   const session = { id: 't2', harness: 'codex', state: 'idle' };
   const api = createRouteControl({
     harnesses: [{ id: 'codex', executable: '/codex' }],
-    async inventory() { return [session]; },
+    async inventory() { return { sessions: [session] }; },
     async deliver() { return { delivery: 'draft' }; },
   });
   const input = { inbox: true, currentOnly: true, text: '那就试试' };

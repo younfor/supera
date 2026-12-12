@@ -53,7 +53,7 @@ test('a stopped scorer, opt-out and images fall back once, while cancellation st
       throw new Error('offline');
     }),
     router: { decide() { fallback++; return { action: 'create' }; } },
-    inventory: async () => sessions,
+    inventory: async () => ({ sessions }),
     harnesses: [{ id: 'codex', executable: '/codex' }],
   });
   const body = { text: '上次说的西湖呢', currentSessionId: drink.id, inbox: true };
