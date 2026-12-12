@@ -2,6 +2,11 @@
 // a script name or a URL supplied by the workspace, model or storage.
 const catalog = [
   {
+    id: 'suggestions', title: '会话建议', defaultOn: true,
+    note: '匹配不明确时，按标题和分类排列候选会话。选择后才会发送。',
+    load: () => import('./extensions/suggestions.mjs'),
+  },
+  {
     id: 'code', title: '代码块工具', defaultOn: true,
     note: '单独复制代码、切换换行，或收起较长的代码块。',
     load: () => import('./extensions/code.mjs'),
@@ -13,6 +18,7 @@ const catalog = [
   },
 ];
 
+export const suggestions = { render: null };
 const decorators = new Set();
 export function decorateMarkdown(body) {
   for (const decorate of decorators) decorate(body);
@@ -64,6 +70,19 @@ export function mountExtensions(container) {
     const set = lifecycle({
       load: entry.load,
       context: {
+        onSuggestions(render, signal) {
+          let cleanup;
+          suggestions.render = options => {
+            cleanup?.();
+            cleanup = render(options);
+            return () => { cleanup?.(); cleanup = null; };
+          };
+          signal.addEventListener('abort', () => {
+            cleanup?.();
+            cleanup = null;
+            suggestions.render = null;
+          }, { once: true });
+        },
         onMarkdown(decorate, signal) {
           decorators.add(decorate);
           signal.addEventListener('abort', () => decorators.delete(decorate), { once: true });

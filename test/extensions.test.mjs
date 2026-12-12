@@ -67,3 +67,16 @@ test('only a known idle chat backs off, activity takes precedence', () => {
     assert.equal(chatReadDelay({ ...idle, status }), 1500);
   }
 });
+
+test('conversation suggestions rank local labels, preserve ties and leave the input list alone', async () => {
+  const { rankChoices } = await import('../public/extensions/suggestions.mjs');
+  const one = { id: 't1', title: '登录故障', summary: '冰拿铁', cwd: '/coffee' };
+  const two = { id: 't2', title: '冲煮比例', category: '咖啡' };
+  const three = { id: 't3', title: '晨雾冰拿铁', category: '饮品' };
+  const four = { id: 't4', title: 'SuperA composer', category: '软件' };
+  const list = [one, two, three, four];
+  assert.deepEqual(rankChoices(list, '咖啡冰拿铁'), [three, two, one, four]);
+  assert.deepEqual(rankChoices(list, '聊聊 supera'), [four, one, two, three]);
+  assert.deepEqual(rankChoices(list, '再试试'), list);
+  assert.deepEqual(list, [one, two, three, four]);
+});

@@ -3,7 +3,7 @@ import {
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from './workspace.mjs';
 
-import { mountExtensions } from './extensions.mjs';
+import { mountExtensions, suggestions } from './extensions.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, resizablePanels } from './controls.mjs';
@@ -1256,6 +1256,7 @@ function showLatestTask(animate = true) {
 }
 
 function clearSessionSelection() {
+  if (!routeBusy) endWait();
   handoffUI.reset();
   if (composingNew) setNewView(false);
   ++viewRevision;
@@ -1276,6 +1277,7 @@ function clearSessionSelection() {
 
 function openSession(session, source, { animate = true } = {}) {
   if (sessionIsArchived(session)) return;
+  if (!routeBusy) endWait();
   handoffUI.reset();
   if (composingNew) setNewView(false);
   ++viewRevision;
@@ -2043,22 +2045,26 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
 const waitBox = byId('route-wait');
 const waitOptions = byId('wait-options');
 let waitTimer;
+let closeSuggestions;
 function endWait() {
+  closeSuggestions?.();
+  closeSuggestions = null;
   clearInterval(waitTimer);
   waitBox.hidden = true;
   waitOptions.replaceChildren();
 }
 
 // These are shortcuts to known tasks, never guesses displayed as confidence scores.
-function routeChoices(targets, choose, pending, text = '') {
-  byId('wait-preview').textContent = text.slice(0, 80);
+function routeChoices(targets, choose, pending, text = '', reason = '') {
+  byId('wait-preview').textContent = pending ? text.slice(0, 80) : '';
   endWait();
   const started = performance.now();
   const title = byId('wait-title');
   const elapsed = byId('wait-time');
   waitBox.dataset.pending = String(pending);
   elapsed.textContent = '';
-  const valid = targets.filter(s => s && !s.archived && s.state !== 'finished' && s.harness !== 'shell').slice(0, 2);
+  const candidates = targets.filter(s => s && !s.archived && s.state !== 'finished' && s.harness !== 'shell');
+  const valid = candidates.slice(0, 2);
   if (valid.length) waitOptions.append(element('span', '', '直接发给'));
   for (const target of valid) {
     const button = element('button', 'wait-target', target.title);
@@ -2076,6 +2082,19 @@ function routeChoices(targets, choose, pending, text = '') {
   }
   if (!pending) {
     title.textContent = '还没发送。选一个会话，或补充话题后重试。';
+    closeSuggestions = suggestions.render?.({
+      targets: candidates, text, reason, title, container: waitOptions, categoryColor, toolLabel,
+      choose(target) {
+        endWait();
+        const current = sessions.find(s => s.id === target.id);
+        if (!current || current.archived || current.state === 'finished' || current.revision !== target.revision) {
+          showRouteFeedback('会话已变化，请重新选择。草稿已保留。', 'notice');
+          return;
+        }
+        choose(target.id);
+      },
+      create() { endWait(); showCreate(); },
+    });
     waitBox.hidden = false;
     return;
   }
@@ -2090,6 +2109,8 @@ function routeChoices(targets, choose, pending, text = '') {
 }
 
 function startHandoff() {
+  if (routeBusy) return;
+  endWait();
   sessionMenu.open = false;
   closeModelPicker(false);
   void handoffUI.prepare();
@@ -2173,7 +2194,12 @@ async function planRoute(resume = false, chosenId) {
     showProgress('');
     routeBusy = false;
     renderRouteControls();
-    showRouteFeedback('请在设置中选择路由模型，原文已保留。', 'notice');
+    if (suggestions.render && sessions.some(s => !s.archived && s.state !== 'finished' && s.harness !== 'shell')) {
+      const latest = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
+      routeChoices(latest, id => {
+        if (editorRevision === routeEditorRevision && routeInput.value === text) void planRoute(false, id);
+      }, false, text, '路由未配置，选择会话直接发送');
+    } else showRouteFeedback('请在设置中选择路由模型，原文已保留。', 'notice');
     return;
   }
   const body = { ...profile, inbox: true, text: routeMessageText(text, images.length) };
@@ -2230,7 +2256,7 @@ async function planRoute(resume = false, chosenId) {
         if (choices.length && routeInput.value === text) {
           routeChoices(choices, id => {
             if (editorRevision === routeEditorRevision && routeInput.value === text) void planRoute(false, id);
-          }, false);
+          }, false, text);
           return;
         }
       }
@@ -3054,6 +3080,7 @@ function setNewView(open) {
 
 function showCreate(harness) {
   if (routeBusy || creating) return;
+  endWait();
   handoffUI.reset();
   if (!composingNew) {
     const context = selected || sessions.find(s => s.id === inbox.selectedId());
