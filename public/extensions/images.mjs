@@ -1,0 +1,141 @@
+import { icon } from '../controls.mjs';
+
+function button(label, className) {
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.title = label;
+  el.setAttribute('aria-label', label);
+  el.className = className;
+  return el;
+}
+
+function preview(thumb, list) {
+  const images = [...list.querySelectorAll('img')];
+  let index = images.indexOf(thumb);
+  const dialog = document.createElement('dialog');
+  dialog.className = 'image-viewer';
+  dialog.setAttribute('aria-label', '待发送图片预览');
+  dialog.autofocus = true;
+  const stage = document.createElement('div');
+  stage.tabIndex = -1;
+  const photo = document.createElement('img');
+  photo.draggable = false;
+  stage.append(photo);
+  const controls = document.createElement('footer');
+  const status = document.createElement('span');
+  status.setAttribute('role', 'status');
+  const close = button('关闭预览', 'button subtle icon-button');
+  close.textContent = '×';
+  close.onclick = () => dialog.close();
+  const zoom = button('查看原始大小', 'button subtle');
+  function setZoom(expanded, x = 0.5, y = 0.5) {
+    stage.classList.toggle('actual-size', expanded);
+    zoom.setAttribute('aria-pressed', String(expanded));
+    zoom.textContent = expanded ? '适应' : '1:1';
+    stage.scrollLeft = photo.offsetWidth * x - stage.clientWidth / 2;
+    stage.scrollTop = photo.offsetHeight * y - stage.clientHeight / 2;
+  }
+  zoom.onclick = () => setZoom(!stage.classList.contains('actual-size'));
+  photo.onclick = event => {
+    if (!zoom.hidden) setZoom(!stage.classList.contains('actual-size'),
+      event.offsetX / photo.offsetWidth, event.offsetY / photo.offsetHeight);
+  };
+  function show(offset) {
+    index = (index + offset + images.length) % images.length;
+    const image = images[index];
+    photo.alt = image.alt;
+    photo.src = image.src;
+    status.textContent = '图片 ' + (index + 1) + ' / ' + images.length;
+    setZoom(false);
+  }
+  function updateFit() {
+    zoom.hidden = photo.naturalWidth <= stage.clientWidth && photo.naturalHeight <= stage.clientHeight;
+    if (zoom.hidden) setZoom(false);
+    photo.classList.toggle('zoomable', !zoom.hidden);
+  }
+  const resize = new ResizeObserver(updateFit);
+  resize.observe(stage);
+  photo.onload = updateFit;
+  if (images.length > 1) {
+    for (const step of [-1, 1]) {
+      const arrow = button(step < 0 ? '上一张' : '下一张', 'button subtle icon-button');
+      arrow.append(icon('down'));
+      arrow.onclick = () => show(step);
+      controls.append(arrow);
+    }
+    dialog.onkeydown = event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+      event.preventDefault();
+      show(event.key === 'ArrowLeft' ? -1 : 1);
+    };
+  }
+  controls.append(status, zoom, close);
+  dialog.append(stage, controls);
+  dialog.onclick = event => {
+    if (event.target === dialog || event.target === stage) dialog.close();
+  };
+  dialog.onclose = () => {
+    resize.disconnect();
+    dialog.remove();
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  show(0);
+  return dialog;
+}
+
+export function activate({ signal, imageInput }) {
+  const form = document.getElementById('route-form');
+  const list = document.getElementById('route-images');
+  const style = document.createElement('link');
+  style.rel = 'stylesheet';
+  style.href = '/extensions/images.css';
+  document.head.append(style);
+
+  function clear() { form.classList.remove('image-drop'); }
+  function drag(event) {
+    const data = event.dataTransfer;
+    if (!data?.types.includes('Files')) return;
+    // Dropping a file elsewhere must not navigate away from the workspace.
+    event.preventDefault();
+    const here = form.contains(event.target) && imageInput.available() && form.getClientRects().length &&
+      !document.querySelector('dialog[open]');
+    if (event.type === 'drop') {
+      clear();
+      if (here && data.files.length) imageInput.add(Array.from(data.files));
+      return;
+    }
+    const accepts = here && [...data.items].some(item => item.kind === 'file' &&
+      (!item.type || item.type.startsWith('image/')));
+    form.classList.toggle('image-drop', Boolean(accepts));
+    data.dropEffect = accepts ? 'copy' : 'none';
+  }
+  for (const name of ['dragenter', 'dragover', 'drop']) document.addEventListener(name, drag, { signal });
+  form.addEventListener('dragleave', event => {
+    if (!form.contains(event.relatedTarget)) clear();
+  }, { signal });
+  window.addEventListener('blur', clear, { signal });
+  window.addEventListener('dragend', clear, { signal });
+
+  let dialog;
+  function decorate() {
+    dialog?.close();
+    dialog = null;
+    for (const img of list.querySelectorAll('img')) {
+      const trigger = button('预览' + img.alt, 'image-preview');
+      trigger.setAttribute('aria-haspopup', 'dialog');
+      trigger.onclick = () => { dialog = preview(img, list); };
+      img.after(trigger);
+    }
+  }
+  const changes = new MutationObserver(decorate);
+  changes.observe(list, { childList: true });
+  decorate();
+  signal.addEventListener('abort', () => {
+    changes.disconnect();
+    clear();
+    dialog?.close();
+    for (const trigger of list.querySelectorAll('.image-preview')) trigger.remove();
+    style.remove();
+  }, { once: true });
+}
