@@ -484,3 +484,53 @@ test('invalid, aborted or unavailable GPT routes never deliver or leak CLI outpu
   assert.equal((await router.decide({ ...context, signal: AbortSignal.abort() })).action, 'clarify');
   assert.equal(called, false);
 });
+
+test('the DeepSeek API profile pins its endpoint and excludes local recaps, project context and keys', async () => {
+  const environment = {
+    SUPERA_ROUTE_PROVIDER: 'deepseek', SUPERA_ROUTE_BASE_URL: 'https://untrusted.example',
+    SUPERA_ROUTE_API_KEY: 'wrong-key', DEEPSEEK_API_KEY: 'test-secret',
+  };
+  let call;
+  const router = createRouter({ environment, fetchImpl: async (url, options) => {
+    call = { url, options };
+    return completion({ action: 'continue', match: 'topic', evidence: '登录回归', sessionId: 't1', category: '开发' });
+  } });
+  const result = await router.decide({ ...context, inbox: true, text: '登录回归跑完了吗？',
+    project: { name: 'private-project' }, sessions: sessions.map(s => ({ ...s, recap: 'local-recap' })) });
+  assert.equal(result.sessionId, 't1');
+  assert.equal(result.category, '开发');
+  assert.equal(call.url, 'https://api.deepseek.com/chat/completions');
+  assert.equal(call.options.headers.Authorization, 'Bearer test-secret');
+  assert.equal(call.options.redirect, 'error');
+  assert.doesNotMatch(call.options.body, /private-project|local-recap|test-secret|wrong-key/);
+  assert.deepEqual(JSON.parse(call.options.body).thinking, { type: 'disabled' });
+  assert.equal(createRouter({ environment: { ...environment, DEEPSEEK_API_KEY: '' } }).configured, false);
+});
+
+test('inbox decisions cannot silently dispatch an ambiguous match or overwrite an established category', async () => {
+  let decision;
+  const router = createRouter({ environment: { SUPERA_ROUTE_PROVIDER: 'dsh' }, classify: async data => {
+    assert.ok(data.dsh);
+    return decision;
+  } });
+  for (decision of [
+    { action: 'continue', sessionId: 't1', match: 'topic', evidence: '虚构' },
+    { action: 'clarify', candidateIds: ['t2', 't1'] },
+  ]) assert.equal((await router.decide({ ...context, inbox: true })).mode, 'manual');
+  decision = { action: 'continue', sessionId: 't2', match: 'followup', category: '开发' };
+  const result = await router.decide({ ...context, inbox: true, sessions: sessions.map(s => ({ ...s, category: '美食' })) });
+  assert.equal(result.action, 'continue');
+  assert.ok(!Object.hasOwn(result, 'category'));
+});
+
+test('a compatible model such as Luna uses only the server configuration', async () => {
+  let actual;
+  const router = createRouter({ environment: { ...localEnvironment, SUPERA_ROUTE_MODEL: 'luna' },
+    fetchImpl: async (url, options) => {
+      actual = [url, JSON.parse(options.body).model];
+      return completion({ action: 'create', title: '日落拍摄', category: '旅行' });
+    } });
+  const result = await router.decide({ ...context, inbox: true, text: '想拍日落' });
+  assert.deepEqual(actual, ['http://127.0.0.1:8000/v1/chat/completions', 'luna']);
+  assert.equal(result.category, '旅行');
+});

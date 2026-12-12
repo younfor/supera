@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { inboxRows } from '../public/inbox.mjs';
+import { createRouteControl } from '../route-control.mjs';
+
+test('receipts merge by session and native turn ID, even with identical prompts and out-of-order replies', () => {
+  const [a, b, archived] = [{ id: 't1' }, { id: 't2' }, { id: 't3', archived: true }];
+  const user = { role: 'user', text: '继续' };
+  const answer = { role: 'assistant', text: '出发' };
+  const snapshots = new Map([
+    ['t2', { timeline: [{ id: 'id', startedAt: 30, messages: [user] }] }],
+    ['t1', { timeline: [{ id: 'id', startedAt: 40, messages: [answer] }] }],
+    ['t3', { timeline: [{ id: 'old', startedAt: 1, messages: [user] }] }],
+  ]);
+  const receipt = { session: a, messages: [user], startedAt: 10, reason: '承接旅行' };
+  const receipts = new Map(['id', 'other', 'expired'].map(id => {
+    const key = 't1/' + id;
+    return [key, { ...receipt, key, seen: id === 'expired' }];
+  }));
+  const rows = inboxRows([a, b, archived], snapshots, receipts, { key: 'pending' });
+  assert.deepEqual(rows.map(row => row.key), ['t1/id', 't1/other', 't2/id', 'pending']);
+  assert.deepEqual(rows[0].messages, [user, answer]);
+  assert.equal(rows[0].reason, receipt.reason);
+  assert.equal(inboxRows([b], snapshots, receipts).length, 1);
+});
+
+test('one composer launches once, switches topics, resumes the first task and fast-paths simple continuations', async () => {
+  const sessions = [];
+  const sent = [];
+  const inputs = [];
+  const router = { async decide(data) {
+    inputs.push(data);
+    if (inputs.length === 3) return { mode: 'model', action: 'continue', sessionId: 't1', category: '旅行' };
+    return { mode: 'model', action: 'create', title: data.text, harness: 'codex', category: sessions.length ? '咖啡' : '旅行' };
+  } };
+  const api = createRouteControl({
+    harnesses: [{ id: 'codex', executable: '/codex' }], router,
+    async inventory() { return [...sessions]; },
+    async launch(data) {
+      const session = { ...data, id: 't' + (sessions.length + 1), chat: true };
+      sessions.push(session);
+      return session;
+    },
+    async deliver({ id }, text, images, options) {
+      sent.push([id, text, Boolean(options?.created)]);
+      return { delivery: 'sent', turnId: 'turn' + sent.length };
+    },
+    async remember(id, summary, category) {
+      const session = sessions.find(s => s.id === id);
+      session.summary = summary;
+      if (category) return (session.category = category);
+    },
+  });
+  for (const text of ['拍西湖日落', '冰拿铁配比', '西湖几点日落', '继续']) {
+    if (sent.length === 2) delete sessions[0].category;
+    const plan = await api.plan({ text, currentSessionId: sent.at(-1)?.[0], inbox: true });
+    const [first, second] = await Promise.all([api.dispatch(plan), api.dispatch(plan)]);
+    assert.equal(first.turnId, second.turnId);
+    assert.ok(!('summary' in first.session));
+  }
+  assert.deepEqual(sent, [['t1', '拍西湖日落', true], ['t2', '冰拿铁配比', true], ['t1', '西湖几点日落', false], ['t1', '继续', false]]);
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[0].category, '旅行');
+  assert.deepEqual(inputs.map(data => data.currentSessionId), [undefined, 't1', 't2']);
+  assert.ok(inputs.every(data => data.inbox));
+});
+
+test('only configured profiles are accepted, and a test never reads real tasks or produces a dispatchable plan', async () => {
+  let inventoryReads = 0;
+  const api = createRouteControl({
+    harnesses: [], async inventory() { inventoryReads++; return []; },
+    alternatives: new Map([['dsh', { async decide(data) {
+      assert.equal(data.sessions.length, 2);
+      assert.equal(data.currentSessionId, 't2');
+      return { action: 'continue', sessionId: 't1' };
+    } }]]),
+  });
+  await assert.rejects(api.plan({ provider: 'untrusted' }), { status: 400 });
+  await assert.rejects(api.probe({ provider: 'untrusted' }), { status: 400 });
+  const result = await api.probe({ provider: 'dsh' });
+  assert.equal(result.matched, true);
+  assert.equal(inventoryReads, 0);
+  assert.ok(!('routeId' in result));
+});
+
+test('one-shot replies require an active target and never fall through to a different task', async () => {
+  const session = { id: 't2', harness: 'codex', state: 'idle' };
+  const api = createRouteControl({
+    harnesses: [{ id: 'codex', executable: '/codex' }],
+    async inventory() { return [session]; },
+    async deliver() { return { delivery: 'draft' }; },
+  });
+  const input = { inbox: true, currentOnly: true, text: '那就试试' };
+  await assert.rejects(api.plan({ ...input, currentSessionId: 't1' }), { status: 409 });
+  const plan = await api.plan({ ...input, currentSessionId: 't2' });
+  session.state = 'finished';
+  await assert.rejects(api.dispatch(plan), { status: 409 });
+});

@@ -1,4 +1,4 @@
-import { classifyWithCodex } from './codex-router.mjs';
+import { classifyWithHarness } from './harness-router.mjs';
 
 const DEFAULT_MODEL = 'qwen4-35b-a3b';
 const ROUTE_TIMEOUT_MS = 20_000;
@@ -55,7 +55,7 @@ const CATEGORY_PROMPT = [
 
 const COMMON_FIELDS = ['action', 'reason'];
 const ACTION_FIELDS = new Map([
-  ['continue', new Set([...COMMON_FIELDS, 'sessionId', 'match', 'evidence'])],
+  ['continue', new Set([...COMMON_FIELDS, 'sessionId', 'match', 'evidence', 'category'])],
   ['create', new Set([...COMMON_FIELDS, 'title', 'harness', 'category'])],
   ['clarify', new Set([...COMMON_FIELDS, 'candidateIds'])],
 ]);
@@ -129,7 +129,10 @@ function projectDetails(project) {
   };
 }
 
-function isolatedDraft({ text, defaultHarness }) {
+function isolatedDraft({ text, defaultHarness, inbox }) {
+  // A model which could not substantiate the match must not automatically
+  // launch an agent with the message.
+  if (inbox) throw Object.assign(new Error('Unverified inbox target'), { uncertain: true });
   if (!defaultHarness) throw new Error('No routing harness available');
   const compactText = text.replace(/[\p{C}\p{Z}]+/gu, ' ').trim();
   const title = Array.from(compactText).slice(0, MAX_GENERATED_TITLE).join('').trimEnd() || '新话题';
@@ -153,7 +156,10 @@ function validateDecision(decision, context) {
       [session.title, session.summary, session.recap].some(value => value?.includes(evidence));
     const followsActive = decision.match === 'followup' && session === context.active;
     if (!topicMatch && !followsActive) return isolatedDraft(context);
-    return { ...common, sessionId: decision.sessionId, candidates: [] };
+    const proposed = context.inbox && !session.category && categoryLabel(decision.category);
+    const category = proposed && (categoryIndex([...context.sessions.values()].map(item => item.category))
+      .get(categoryKey(proposed)) ?? proposed);
+    return { ...common, sessionId: decision.sessionId, ...(category && { category }), candidates: [] };
   }
   if (decision.action === 'create') {
     const harness = decision.harness === undefined ? context.defaultHarness : decision.harness;
@@ -170,7 +176,7 @@ function validateDecision(decision, context) {
   if (!Array.isArray(ids) || new Set(ids).size !== ids.length || ids.some(id => !context.sessions.has(id))) {
     throw new Error('Invalid routing candidates');
   }
-  if (context.active && ids.includes(context.active.id)) {
+  if (!context.inbox && context.active && ids.includes(context.active.id)) {
     return {
       mode: 'model', action: 'continue', sessionId: context.active.id,
       reason: '模型认为当前会话可能相关，继续在这里处理。', candidates: [],
@@ -203,19 +209,23 @@ async function readBoundedJson(response, signal) {
   }
 }
 
-export function createRouter({ environment = process.env, fetchImpl = fetch, classify = classifyWithCodex } = {}) {
+export function createRouter({ environment = process.env, fetchImpl = fetch, classify = classifyWithHarness } = {}) {
+  const dsh = environment.SUPERA_ROUTE_PROVIDER === 'dsh';
   const codex = environment.SUPERA_ROUTE_PROVIDER === 'codex';
-  const endpoint = !codex && completionEndpoint(environment.SUPERA_ROUTE_BASE_URL?.trim());
-  const model = environment.SUPERA_ROUTE_MODEL?.trim() || (codex ? 'gpt-6.2-astra' : DEFAULT_MODEL);
-  const apiKey = environment.SUPERA_ROUTE_API_KEY?.trim();
+  const deepseek = environment.SUPERA_ROUTE_PROVIDER === 'deepseek';
+  const apiKey = deepseek ? environment.DEEPSEEK_API_KEY?.trim() : environment.SUPERA_ROUTE_API_KEY?.trim();
+  const endpoint = deepseek
+    ? apiKey && completionEndpoint('https://api.deepseek.com')
+    : !codex && !dsh && completionEndpoint(environment.SUPERA_ROUTE_BASE_URL?.trim());
+  const model = deepseek || dsh ? 'deepseek-flash' : environment.SUPERA_ROUTE_MODEL?.trim() || (codex ? 'gpt-6.2-astra' : DEFAULT_MODEL);
   const canGenerateTitle = Boolean(endpoint?.loopback);
 
   async function complete(prompt, data, { signal, timeoutMs, maxTokens }) {
     const timeout = AbortSignal.timeout(timeoutMs);
     const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
     deadline.throwIfAborted();
-    if (codex) return classify({
-      executable: environment.SUPERA_CODEX || 'codex', model, prompt, data, signal: deadline,
+    if (codex || dsh) return classify({
+      dsh, executable: dsh ? environment.SUPERA_DSH || 'dsh' : environment.SUPERA_CODEX || 'codex', model, prompt, data, signal: deadline,
     });
     const response = await fetchImpl(endpoint.href, {
       method: 'POST',
@@ -224,7 +234,7 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
       headers: { 'Content-Type': 'application/json', ...(apiKey && { Authorization: `Bearer ${apiKey}` }) },
       body: JSON.stringify({
         model,
-        temperature: 0,
+        ...(deepseek ? { thinking: { type: 'disabled' } } : { temperature: 0 }),
         max_tokens: maxTokens,
         response_format: { type: 'json_object' },
         ...(/(?:^|\/)qwen4(?:[-_.]|$)/i.test(model) && { reasoning_effort: 'off' }),
@@ -233,6 +243,10 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
     });
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
+      if (deepseek) {
+        const reason = { 401: '请检查 API Key', 402: '余额不足', 429: '请求过于频繁' }[response.status];
+        throw Object.assign(new Error('DeepSeek request failed'), { notice: reason || '请求失败' });
+      }
       return undefined;
     }
     const payload = await readBoundedJson(response, deadline);
@@ -243,7 +257,7 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
   }
 
   return {
-    configured: codex || Boolean(endpoint),
+    configured: codex || dsh || Boolean(endpoint),
     canGenerateTitle,
     model,
     async generateTitle(context, { currentTitle, signal } = {}) {
@@ -290,7 +304,7 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
         return undefined;
       }
     },
-    async decide({ text, currentSessionId, defaultHarness, harnesses = [], sessions = [], project, signal } = {}) {
+    async decide({ text, currentSessionId, defaultHarness, harnesses = [], sessions = [], project, signal, inbox = false } = {}) {
       const available = new Set();
       for (const entry of harnesses) {
         const item = typeof entry === 'string' ? { id: entry } : entry;
@@ -308,7 +322,7 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
       const active = sessionMap.get(currentSessionId);
       const candidates = [active, ...eligible.filter(session => session !== active)].filter(Boolean).map(candidate);
       const manual = reason => ({ mode: 'manual', action: 'clarify', reason, candidates });
-      if (!codex && !endpoint) return manual('自动归线未配置。');
+      if (!codex && !dsh && !endpoint) return manual('自动归线未配置。');
       if (typeof text !== 'string' || !text.trim()) return manual('请输入消息。');
 
       try {
@@ -320,10 +334,19 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
           sessions: eligible,
           project: canGenerateTitle ? projectDetails(project) : undefined,
         };
-        const decision = await complete(ROUTING_PROMPT, data, { signal, timeoutMs: ROUTE_TIMEOUT_MS, maxTokens: 384 });
+        const prompt = inbox ? ROUTING_PROMPT + '\n' + [
+          '所有消息来自同一个输入框。currentSessionId 表示上次用户投递的任务。不能因为任务在后台就忽略它。',
+          '每次都同时进行主题分类。新任务一定填写 category，续接尚无分类的会话也要填写 category。',
+          '分类优先复用同一项目或同一领域的已有分类，例如产品设计、软件开发、旅行、学习。标题具体，分类概括。分类不要重复标题。',
+          '相同分类下可以有不同任务。跨任务续接必须有具体证据。不要把独立话题塞进最后一个任务。',
+        ].join('\n') : ROUTING_PROMPT;
+        const decision = await complete(prompt, data, { signal, timeoutMs: ROUTE_TIMEOUT_MS, maxTokens: 384 });
         if (decision === undefined) return manual('自动归线暂不可用。');
-        return validateDecision(decision, { text, sessions: sessionMap, active, harnesses: available, defaultHarness: preferred });
-      } catch {
+        return validateDecision(decision, { text, inbox, sessions: sessionMap, active, harnesses: available, defaultHarness: preferred });
+      } catch (error) {
+        if (error.uncertain) return manual('没有找到可靠的任务匹配，请补充具体话题。');
+        if (dsh) return manual('DeepSeek 归线失败，请检查 DSH 登录或切换路由模型。');
+        if (deepseek) return manual('DeepSeek 归线失败，' + (error.notice || '请检查网络或重试') + '。');
         return manual(codex ? 'GPT 归线失败，请检查 Codex 登录、网络和模型，也可以仅发当前会话。' : '自动归线未能确定会话。');
       }
     },

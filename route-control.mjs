@@ -50,7 +50,7 @@ function routeImages(value, count) {
   return { images, key: hash.digest('hex') };
 }
 
-export function createRouteControl({ router, harnesses, inventory, launch, deliver, prepareDraft, remember, readProject }) {
+export function createRouteControl({ router, alternatives = new Map(), harnesses, inventory, launch, deliver, prepareDraft, remember, readProject }) {
   const jobs = new Map();
   const allowedHarnesses = harnesses.filter(item => item.executable && item.id !== 'shell');
 
@@ -61,9 +61,35 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
     }
   }
 
-  async function plan({ text, currentSessionId, defaultHarness, imageCount = 0, currentOnly = false }, signal) {
+  function resolveRouter(provider) {
+    if (provider !== undefined && !alternatives.has(provider)) throw routeError(400, '当前路由服务不可用。');
+    return alternatives.get(provider) ?? router;
+  }
+
+  // Exercise the full decision validator with a synthetic topic switch.
+  // No inventory access, persisted plan, terminal launch or message delivery.
+  async function probe({ provider }, signal) {
     signal?.throwIfAborted();
-    if (typeof currentOnly !== 'boolean') throw routeError(400, '无效的会话选择。');
+    const classifier = resolveRouter(provider);
+    const start = Date.now();
+    const decision = await classifier.decide({
+      inbox: true, signal, harnesses: ['codex'], defaultHarness: 'codex',
+      currentSessionId: 't2', text: '刚才说的西湖日落，适合几点拍照？',
+      sessions: [
+        { id: 't1', title: '西湖日落摄影', harness: 'codex', category: '旅行' },
+        { id: 't2', title: '冰拿铁配比', harness: 'codex', category: '咖啡' },
+      ],
+    });
+    signal?.throwIfAborted();
+    const matched = decision.action === 'continue' && decision.sessionId === 't1';
+    return { matched, durationMs: Date.now() - start,
+      message: matched ? '已从咖啡话题接回西湖日落' : decision.mode === 'manual' ? decision.reason : '模型未匹配到西湖日落' };
+  }
+
+  async function plan({ text, currentSessionId, defaultHarness, imageCount = 0, currentOnly = false, inbox = false, provider }, signal) {
+    signal?.throwIfAborted();
+    const classifier = resolveRouter(provider);
+    if (typeof inbox !== 'boolean' || typeof currentOnly !== 'boolean') throw routeError(400, '无效的会话选择。');
     if (!Number.isInteger(imageCount) || imageCount < 0 || imageCount > MAX_ROUTE_IMAGES) {
       throw routeError(400, '每条消息最多可发送 4 张图片。');
     }
@@ -77,32 +103,34 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
     jobs.set(id, { inProgress: true });
     try {
       const typed = Boolean(text.trim());
-      const eligible = (await inventory({ currentSessionId, includeRecaps: typed && !currentOnly })).filter(session =>
+      const eligible = (await inventory({ currentSessionId, includeRecaps: typed && !currentOnly && classifier === router })).filter(session =>
         session.state !== 'finished' && allowedHarnesses.some(harness => harness.id === session.harness));
       const foreground = eligible.find(session => session.id === currentSessionId);
       const harnessIds = allowedHarnesses.map(harness => harness.id);
       const preferred = harnessIds.includes(defaultHarness) ? defaultHarness : (foreground?.harness || harnessIds[0]);
       let decision;
       if (currentOnly && !foreground) throw routeError(409, '当前会话不可用，原文已保留。');
-      if (currentOnly || (!typed && foreground)) {
+      const followup = inbox && typed && foreground?.category && /^(?:继续|接着说|接着讲|再详细一点|展开说说|go on|continue)[。.!！\s]*$/iu.test(text.trim());
+      if (currentOnly || followup || (!typed && foreground)) {
         decision = { mode: 'model', action: 'continue', match: 'followup', sessionId: foreground.id,
-          reason: currentOnly ? '按你的选择直接发到当前会话。' : '图片会发到当前会话。', candidates: [] };
+          reason: followup ? '承接上次发送的任务。' : currentOnly ? '按你的选择直接发到当前会话。' : '图片会发到当前会话。', candidates: [] };
       } else {
         const sessions = [foreground, ...eligible.slice().reverse().filter(session => session.id !== foreground?.id)]
           .filter(Boolean).slice(0, MAX_SESSIONS);
-        const project = await readProject?.(foreground?.cwd);
-        decision = await router.decide({
+        const project = classifier === router && await readProject?.(foreground?.cwd);
+        decision = await classifier.decide({
           text: typed ? text : '看看这张图片',
           currentSessionId: foreground?.id,
           defaultHarness: preferred,
           harnesses: harnessIds,
+          ...(inbox && { inbox }),
           ...(signal && { signal }),
           sessions,
           ...(project && { project }),
         });
       }
       signal?.throwIfAborted();
-      jobs.set(id, { text, imageCount, decision, preferred, cwd: foreground?.cwd, expiresAt: Date.now() + PLAN_LIFETIME_MS });
+      jobs.set(id, { text, imageCount, inbox, decision, preferred, cwd: foreground?.cwd, expiresAt: Date.now() + PLAN_LIFETIME_MS });
       return { routeId: id, ...decision };
     } catch (error) {
       jobs.delete(id);
@@ -149,7 +177,9 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
       if (!session) throw routeError(409, '目标会话已经结束，请重新归线。');
 
       let result;
-      if (target.create && !(images.length && session.harness === 'codex' && session.chat)) {
+      const managedStart = session.harness === 'codex' && session.chat &&
+        (images.length || (job.inbox && job.decision.action === 'create' && job.decision.mode === 'model'));
+      if (target.create && !managedStart) {
         // A newly started native harness may show an authorization or startup dialog.
         result = { delivery: 'draft', message: '会话已新建。原文已保留，终端就绪后可以继续。' };
         if (images.length && prepareDraft) {
@@ -160,7 +190,7 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
             result.message = '会话已新建。暂时无法准备图片，图片和原文已保留。';
           }
         }
-      } else if (images.length) {
+      } else if (images.length || target.create) {
         result = target.create
           ? await deliver(session, job.text, images, { created: true })
           : await deliver(session, job.text, images);
@@ -170,7 +200,9 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
       if (result.delivery === 'sent' && result.queued !== true) {
         const textSummary = routeSummary(job.text, 130) || (job.imageCount ? '图片消息' : '');
         const savedSummary = [session.summary?.slice(-110), textSummary].filter(Boolean).join(' · ');
-        await remember(session.id, savedSummary).catch(() => {});
+        const category = job.inbox && !session.category && job.decision.category;
+        const saved = await remember(session.id, savedSummary, category || undefined).catch(() => null);
+        if (saved) session.category = saved;
       }
       const { summary, recap, ...publicSession } = session;
       return { session: publicSession, ...result };
@@ -202,5 +234,5 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
     return job.prefill;
   }
 
-  return { plan, dispatch, prefill };
+  return { plan, dispatch, prefill, probe };
 }

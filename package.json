@@ -19,6 +19,8 @@
   },
   "scripts": {
     "start": "node server.mjs",
+    "start:dsh": "SUPERA_ROUTE_PROVIDER=dsh node server.mjs",
+    "start:deepseek": "SUPERA_ROUTE_PROVIDER=deepseek node server.mjs",
     "start:gpt": "SUPERA_ROUTE_PROVIDER=codex node server.mjs",
     "test": "node --test"
   },
