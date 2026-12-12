@@ -1,6 +1,20 @@
 #!/bin/bash
 # Run with npm run build:mac. Produce a self-contained app for the build Mac.
 set -euo pipefail
+
+write_bundle_info() {
+  local source=$1 output=$2
+  [[ ! -e "$output" && ! -L "$output" ]] || return 1
+  case "${SUPERA_PREVIEW:-0}" in
+    0) cp "$source" "$output" ;;
+    1) cp "$source" "$output"
+       plutil -insert SuperAPreview -bool YES "$output" ;;
+    *) echo 'SUPERA_PREVIEW must be 0 or 1.' >&2; return 1 ;;
+  esac
+}
+# Let the offline update tests exercise the exact plist generation in isolation.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
+
 cd "$(dirname "$0")/.."
 [[ "$(uname -s)" == Darwin ]] || { echo 'Build SuperA on macOS with the Xcode command line tools.' >&2; exit 1; }
 arch="$(uname -m)"
@@ -51,7 +65,7 @@ ln -s 'Herdr Core.app/Contents/MacOS/herdr-core' "$helpers/hc"
 cp "$work/$nodeDir/LICENSE" "$resources/LICENSE-node"
 cp "$work/core/LICENSE" "$resources/LICENSE-herdr-core"
 cp "$work/core/THIRD-PARTY-NOTICES" "$resources/NOTICES-herdr-core"
-cp mac/Info.plist "$contents/"
+write_bundle_info mac/Info.plist "$contents/Info.plist"
 cp mac/window.js "$resources/"
 cp ./*.mjs local-jev.py LICENSE THIRD_PARTY_NOTICES.md package.json package-lock.json "$app/"
 cp mac/desktop.mjs mac/lan.mjs mac/phone.mjs "$app/mac/"

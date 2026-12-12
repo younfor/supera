@@ -57,6 +57,32 @@ export function matchingModels(models, query, priority = []) {
   return [...pinned, ...catalog.values()];
 }
 
+// The native history window advances by dropping old turns. Remove those
+// rows first so inserting the tail never detaches the surviving selection.
+// Only a reader away from the bottom needs an anchor when the head changes.
+export function trimChatRows(previous, records, scroller) {
+  if (!previous.size) return;
+  const keep = new Set(records.map(record => record.id));
+  let anchor;
+  if (scroller && previous.keys().next().value !== records[0]?.id) {
+    const edge = scroller.getBoundingClientRect().top;
+    for (const [id, row] of previous) {
+      if (!keep.has(id)) continue;
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom <= edge) continue;
+      anchor = { row, top: rect.top };
+      break;
+    }
+  }
+  for (const [id, row] of previous) if (!keep.has(id)) row.remove();
+  if (!anchor) return;
+  return () => {
+    // Account for any native scroll anchoring already applied by the browser.
+    const delta = Math.round(anchor.row.getBoundingClientRect().top) - Math.round(anchor.top);
+    if (delta) scroller.scrollTop += delta;
+  };
+}
+
 export function taskDirectory(path) {
   const button = document.createElement('button');
   button.type = 'button';

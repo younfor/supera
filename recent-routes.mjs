@@ -1,6 +1,14 @@
 // A bounded local retrieval index. No additional disk reads or model calls.
-const omit = /最近|之前|刚才|上次|上面|前面|昨天|刚刚|继续|还是|那个|这个|现在|麻烦|需要|可以|能不能|是不是|还有|一下|看看|帮我|怎么样|怎么|什么|哪里|多少|有没有|为什么|任务|讨论|话题|问题|项目|工作区|工作|软件|模型|应用|界面|设计|优化|开发|测试|运行|功能|设置|分析|文件|代码|配置|安装|信息|内容|结果|方案|回答|总结|进度|解决|推荐|实现|处理|是否|相关|修改|的|了|吗|呢|吧|啊/gu;
-const common = new Set(('github codex claude gemini deepseek code terminal shell chat session project previous about what when then that have from into with review build update continue this these how will could would before earlier last time back please where more again test install setup change file tests readme workspace task help').split(' '));
+// Interrogatives, tool/platform names and boilerplate strings are common even
+// across unrelated tasks. Strip them from both sides before creating n-grams.
+const omit = /多长时间|几分钟|好不好|注意事项|注意哪些|有哪些|哪些|具体|步骤|操作|准备|接下来|最新|版本|连接|失败|出错|报错|方式|方法|细节|用途|用法|时间|注意|一般|流程|如何|能否|给出|多久|几点|在哪|有啥|接着|东西|这个|那个|那份|那段|那杯|那次|刚说|上面|前面|最近|之前|刚才|上次|昨天|刚刚|继续|还是|现在|麻烦|需要|可以|能不能|是不是|还有|一下|看看|帮我|怎么样|怎么|什么|哪里|多少|有没有|为什么|任务|讨论|话题|问题|项目|工作区|工作|软件|模型|应用|界面|设计|优化|开发|测试|运行|功能|设置|分析|文件|代码|配置|安装|信息|内容|结果|方案|回答|总结|进度|解决|推荐|实现|处理|是否|相关|修改|的|了|吗|呢|吧|啊/gu;
+const common = new Set((
+  'github codex claude gemini deepseek trae code terminal shell chat session project work workspace task help ' +
+  'previous about what when then that have from into with review build update continue this these how will could would ' +
+  'before earlier last time back please where more again test install setup change file tests readme ' +
+  'api cli sdk app bug web git sql http https key permission error version example config server client ' +
+  'can use why long best does should explain take the you your there ready which did still was for are and now '
+).trim().split(' '));
 
 // Chinese n-grams and whole identifiers. A long contiguous match carries
 // more information than a set of short fragments in different sentences.
@@ -74,6 +82,23 @@ export function createRecentIndex(now = Date.now) {
   return { observe, lookup, clear };
 }
 
+// Require two non-overlapping clues in the same short excerpt, in the
+// same order. A three-character substring produces two overlapping bigrams
+// and must never be counted twice. Only use submitted summaries for this.
+function pairedClues(text, row) {
+  const words = row.matches.filter(m => m.field === 1 && m.term.length === 2);
+  if (words.length < 2 || row.named) return false;
+  const query = text.normalize('NFKC');
+  const excerpts = row.session.summary.slice(-520).normalize('NFKC').split(' · ');
+  const near = (input, first, next) => {
+    const i = input.indexOf(first);
+    const j = input.indexOf(next, i + 2);
+    return i >= 0 && j > i && j - i <= 7;
+  };
+  return words.some(({term: a}, i) => words.slice(i + 1).some(({term: b}) =>
+    near(query, a, b) && excerpts.some(part => near(part, a, b))));
+}
+
 // Document frequencies are computed within the eligible workspace only.
 // Recency breaks ties, never deciding where to send an ambiguous follow-up.
 export function retrieveRecent(text, sessions, lookup = () => null, now = Date.now()) {
@@ -103,18 +128,30 @@ export function retrieveRecent(text, sessions, lookup = () => null, now = Date.n
       if (term.length >= 3) row.specific = true;
       // An answer may mention unrelated tasks. It may veto a shortcut or
       // promote candidates, but never justifies sending on its own.
-      if (count === 1 && field < 3 && term.length >= (field === 0 ? 3 : 4)) row.solid = true;
+      if (count === 1 && field < 3) {
+        if (term.length >= (field === 0 ? 3 : 4)) row.solid = true;
+        if (term.length >= 3) row.named = true;
+      }
     }
   }
   rows.sort((a, b) => b.score - a.score);
   const [top, second] = rows;
-  const conflict = Boolean(second?.specific || (second?.score > 0 && top.score < second.score * 2.5));
-  const fresh = top && (!top.session.updatedAt || now - top.session.updatedAt <= 14 * 86400_000);
+  // Adjacent n-grams are correlated. Many overlapping hits for a feature
+  // must not drown out another project's short name elsewhere in the query.
+  const conflict = Boolean(second?.score && (
+    top.score < second.score * 2.5 ||
+    rows.slice(1).some(row => row.specific || row.matches.length > 1 ||
+      row.matches.some(m => frequency.get(m.term) === 1))
+  ));
+  const age = now - top?.session.updatedAt;
+  const fresh = Number.isFinite(top?.session.updatedAt) && top.session.updatedAt > 0 &&
+    age >= 0 && age <= 14 * 86400_000;
   const winner = !conflict && fresh && top.score && top.matches.some(m => m.field < 3)
     ? top.session.id : undefined;
   return {
     ordered: rows.map(row => row.session), winner,
-    strong: Boolean(winner && top.solid), conflict,
+    strong: Boolean(winner && (top.solid || (!second?.score && text.length <= 160 && pairedClues(text, top)))),
+    named: Boolean(winner && top.named), conflict,
     candidates: rows.filter(row => row.score > 0).length,
   };
 }

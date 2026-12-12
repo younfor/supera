@@ -4,10 +4,31 @@ cd "$(dirname "$0")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
+source ./build.sh
+unset SUPERA_PREVIEW
+write_bundle_info Info.plist "$tmp/default.plist"
+cmp Info.plist "$tmp/default.plist"
+SUPERA_PREVIEW=1 write_bundle_info Info.plist "$tmp/preview.plist"
+[[ $(plutil -extract SuperAPreview raw -o - "$tmp/preview.plist") == true ]]
+SUPERA_PREVIEW=0 write_bundle_info Info.plist "$tmp/stable.plist"
+cmp Info.plist "$tmp/stable.plist"
+if SUPERA_PREVIEW=unexpected write_bundle_info Info.plist "$tmp/invalid.plist" 2>/dev/null; then exit 1; fi
+
 # Local fixtures only. Nothing is fetched or opened on the test machine.
 cat > "$tmp/main.swift" <<'SWIFT'
 import AppKit
 import CryptoKit
+
+// Repeated menu clicks during a scheduled request reuse its eventual result.
+var scheduled = UpdateCheck.idle
+precondition(scheduled.request(background: true) == .start)
+precondition(scheduled.request(background: true) == .ignore && scheduled == .automatic)
+precondition(scheduled.request(background: false) == .promote && scheduled == .manual)
+precondition(scheduled.request(background: false) == .ignore)
+precondition(scheduled.request(background: true) == .ignore && scheduled == .manual)
+scheduled = .idle
+precondition(scheduled.request(background: false) == .start && scheduled == .manual)
+precondition(scheduled.request(background: false) == .ignore)
 
 let payload = Data("test disk image".utf8)
 let hash = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
@@ -30,6 +51,31 @@ func rejected(_ fn: () throws -> Void) {
 }
 func invalid(_ data: Data) {
     rejected { _ = try SuperARelease.parse(data, current: "0.2.0", arch: "arm64") }
+}
+
+func metadata(_ code: Int, _ url: URL = SuperARelease.latest) throws {
+    try SuperARelease.validateMetadataResponse(HTTPURLResponse(url: url, statusCode: code,
+        httpVersion: nil, headerFields: nil)!)
+}
+try metadata(200)
+do {
+    try metadata(404)
+    fatalError("A private or preview-only repository must not report that the app is up to date")
+} catch UpdateFailure.noPublicRelease {}
+for code in [401, 403, 429, 500] {
+    do { try metadata(code); fatalError("Unexpected successful status") }
+    catch UpdateFailure.invalidRelease {}
+}
+do { try metadata(404, URL(string: "https://example.org/")!); fatalError("Unexpected origin") }
+catch UpdateFailure.invalidRelease {}
+
+let promoted = try SuperARelease.parse(fixture("v0.2.0"), current: "0.2.0", preview: true, arch: "arm64")
+precondition(promoted?.version == "0.2.0" && promoted?.digest == hash)
+let older = try SuperARelease.parse(fixture("v0.1.9"), current: "0.2.0", preview: true, arch: "arm64")
+precondition(older == nil)
+for bad in [fixture("v0.2.0", change: ["prerelease": true]), fixture("v0.2.0-preview.1"),
+            fixture("v0.2.0", asset: ["digest": NSNull()]), fixture("v0.2.0", arch: "x86_64")] {
+    rejected { _ = try SuperARelease.parse(bad, current: "0.2.0", preview: true, arch: "arm64") }
 }
 let release = try SuperARelease.parse(fixture(), current: "0.2.0", arch: "arm64")!
 precondition(release.version == "0.10.0" && release.digest == hash)
@@ -75,7 +121,7 @@ try Data(repeating: 0, count: payload.count).write(to: disk)
 rejected { try release.verify(disk) }
 try Data().write(to: disk)
 rejected { try release.verify(disk) }
-print("Update checks passed · version, release, architecture, redirects, hash and quarantine")
+print("Update checks passed · availability, preview promotion, version, release, architecture, redirects, hash and quarantine")
 SWIFT
 
 xcrun swiftc -target "$(uname -m)-apple-macosx14.0" Updater.swift "$tmp/main.swift" -o "$tmp/check-updates"

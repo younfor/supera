@@ -20,7 +20,7 @@
 
 Pick `SuperA-arm64.dmg` for Apple silicon or `SuperA-x86_64.dmg` for Intel from [Releases](https://github.com/younfor/supera/releases). Bring macOS 14+ and a signed-in agent CLI. The app bundles Node.js and [herdr-core](https://herdr.dev/core/).
 
-Preview builds are ad hoc signed and lack Apple notarization. If macOS blocks a download, [build locally](docs/mac.md) with Node.js 22+ and Xcode Command Line Tools.
+Previews use ad hoc signing without Apple notarization. Verify the DMG against the same release’s `SHA256SUMS.txt`. If macOS cannot verify the developer, follow [Apple’s guidance](https://support.apple.com/102445) only if you trust the download, or [build locally](docs/mac.md). Sign in to GitHub to download private previews manually.
 
 ```sh
 git clone https://github.com/younfor/supera.git
