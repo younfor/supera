@@ -20,6 +20,7 @@ bin="$scratch/my prefix/bin/supera"
 test "$("$bin" --version)" = "$(node -p 'require("./package.json").version')"
 "$bin" --help
 "$bin" share --help
+"$bin" ssh --help
 # Keep argv[1] empty. Passing the entry file as an argument to node -e
 # would also start its main service in an environment without hc.
 MODULE="$scratch/my prefix/lib/node_modules/@younfor/supera/server.mjs" node --input-type=module -e '
@@ -44,7 +45,8 @@ if [[ -n ${SUPERA_HC:-} ]]; then
     [[ $url =~ ^http://127\.0\.0\.1:[0-9]+$ ]]
     curl --noproxy '*' --max-time 5 -fsS "$url/" -o index.html
     grep -Fq SuperA index.html
-    for asset in app.mjs i18n.mjs english.mjs; do
+    for asset in app.mjs i18n.mjs english.mjs extensions/shared-context.mjs extensions/context-excerpt.mjs; do
+      mkdir -p "$(dirname "$asset")"
       curl --noproxy '*' --max-time 5 -fsS "$url/$asset" -o "$asset"
       node --check "$asset"
     done

@@ -48,6 +48,8 @@ supera
 - **自动分类**单独选模型。可以手动改分类名，也能先预览重新分类的建议，再勾选应用。
 - **原生终端**和对话共用同一会话。Codex 读取 App Server 事件，Claude Code 通过钩子识别本地记录。Pi、TRAE、Gemini 和 Shell 可在终端使用。
 - **跨工具接续**在切换助手前预览要带走的上下文，原会话仍可继续使用。
+- **跨会话引用**可把汇总里最近的一段问答带到同一目录的另一条 Codex 会话。确认内容和接收会话后再发送。[在设置中开启](docs/extensions.md#conversation-references)
+- **多设备**支持在浏览器通过 [SSH 别名](docs/ssh.md#使用步骤) 连接远端工作区，也可直接[局域网扫码配对](devices/README.md)。
 - **按需扩展**在设置里开关本机检索、命令确认卡片和子任务等功能。EdgeJev 仅在手动开启后下载。[扩展说明](docs/extensions.md)
 
 <a id="install"></a>

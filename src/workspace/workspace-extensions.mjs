@@ -5,6 +5,7 @@ import { join } from 'node:path';
 // and disabled tools cannot be invoked by a tab with stale preferences.
 const catalog = {
   'codex-http': null,
+  'shared-context': null,
   changes: async ({ cwd }, body, signal) => {
     const { readChanges } = await import('./workspace-changes.mjs');
     return readChanges(cwd, body.file, signal);

@@ -51,7 +51,7 @@ function routeImages(value, count) {
   return { images, key: hash.digest('hex') };
 }
 
-export function createRouteControl({ router, score, localReady, sampleRetrieval, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, prepareDraft, remember, saveCategory, readProject }) {
+export function createRouteControl({ router, score, localReady, sampleRetrieval, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, prepareDraft, remember, saveCategory, readProject, canReference, readReference }) {
   const jobs = new Map();
   const allowedHarnesses = harnesses.filter(item => item.executable && item.id !== 'shell');
 
@@ -223,7 +223,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       const targets = new Map(eligible.filter(s => ids.has(s.id)).map(s => [s.id, {
         cwd: s.cwd, harness: s.harness, createdAt: s.createdAt, revision: s.revision,
       }]));
-      jobs.set(id, { text, imageCount, inbox, decision, preferred, targets, scope: cwd, cwd: cwd || foreground?.cwd,
+      jobs.set(id, { text, imageCount, inbox, currentOnly, decision, preferred, targets, scope: cwd, cwd: cwd || foreground?.cwd,
         categorize, skipCategory, named: createOnly && Boolean(title?.trim()), expiresAt: Date.now() + PLAN_LIFETIME_MS });
       return { routeId: id, ...decision, ...(inbox && { durationMs: Date.now() - start }),
         ...(inbox && (followup || timing.modelMs !== undefined) && { timing }) };
@@ -252,26 +252,33 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
     const job = jobs.get(body.routeId);
     if (!job?.decision) throw routeError(404, '这条归线已过期，请用保留的原文重新归线。');
     const target = pick(job, body);
+    if (body.reference !== undefined && !(job.inbox && job.currentOnly && !target.create && canReference?.())) {
+      throw routeError(409, '仅能向选定的会话发送引用。');
+    }
+    const referenceKey = body.reference === undefined ? '' : createHash('sha256').update(JSON.stringify(body.reference)).digest('hex');
     const key = JSON.stringify(target);
     const { images, key: imageKey } = routeImages(body.images, job.imageCount);
     if (job.result) {
+      if (job.referenceKey !== referenceKey) throw routeError(409, '这条消息已使用其他引用投递。');
       if (job.target !== key) throw routeError(409, '这条消息已有投递目标。');
       if (job.imageKey !== imageKey) throw routeError(409, '这条消息已使用其他图片投递。请重新归线。');
       return job.result;
     }
     job.target = key;
+    job.referenceKey = referenceKey;
     job.imageKey = imageKey;
     job.inProgress = true;
     // Launch and destination checks never submit the turn. Once deliver is
     // called, only the adapter knows whether it reached the write boundary.
     let submitting = false;
     job.result = (async () => {
+      const current = target.create ? [] : (await inventory()).sessions;
       const session = target.create
         ? await launch(
           { harness: target.harness, title: target.title, cwd: job.cwd, category: target.category },
           { automaticTitle: !job.named, ...((job.categorize || job.skipCategory) && { separateCategory: true }) },
         )
-        : (await inventory()).sessions.find(item => item.id === target.sessionId && item.state !== 'finished');
+        : current.find(item => item.id === target.sessionId && item.state !== 'finished');
       if (!session) throw routeError(409, '目标会话已经结束，请重新归线。');
 
       if (!target.create) {
@@ -283,6 +290,21 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         if (session.cwd !== expected.cwd) throw routeError(409, '会话的工作目录已变化，请重新发送。');
       } else if (job.scope && session.cwd !== job.scope) {
         throw routeError(409, '会话的工作目录已变化，请重新发送。');
+      }
+      let reference;
+      if (referenceKey) {
+        // Never pass the excerpt through planning, classification, summaries or terminal input.
+        const { validateReference, matchesNativeReference } = await import('../../public/extensions/context-excerpt.mjs');
+        const source = current.find(item => item.id === body.reference?.source);
+        reference = validateReference(body.reference, source, session, job.text);
+        const stale = () => routeError(409, '引用已失效，原文未发送。');
+        if (!reference || !canReference() || !readReference) throw stale();
+        // Only a confirmed excerpt warrants a fresh read. Never trust a tab's
+        // timestamp, clipped text or cached ownership after a thread switch.
+        let snapshot;
+        try { snapshot = await readReference(source); }
+        catch { throw stale(); }
+        if (!canReference() || !matchesNativeReference(body.reference, source, snapshot)) throw stale();
       }
       let result;
       const managedStart = session.harness === 'codex' && session.chat &&
@@ -302,7 +324,8 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         }
       } else {
         submitting = true;
-        if (target.create) result = await deliver(session, job.text, images, { created: true });
+        if (reference) result = await deliver(session, job.text, images, { reference });
+        else if (target.create) result = await deliver(session, job.text, images, { created: true });
         else if (images.length) result = await deliver(session, job.text, images);
         else result = await deliver(session, job.text);
       }

@@ -175,7 +175,7 @@ export function sameTurnMessages(before, after, hideReply) {
     after = after.filter(m => m.role === 'user');
   }
   return before.length === after.length &&
-    before.every((m, i) => m.role === after[i].role && m.text === after[i].text);
+    before.every((m, i) => m.role === after[i].role && m.text === after[i].text && m.referenced === after[i].referenced);
 }
 
 export function turnPresentation(row, brief, approvalInSide) {
@@ -184,7 +184,7 @@ export function turnPresentation(row, brief, approvalInSide) {
   // Completed turns can hold hundreds of command details. Keep their
   // immutable snapshot references instead of serializing them each frame.
   const trace = !brief && !running ? { steps: row.steps, progress: row.progress, summary: row.summary } : null;
-  const signature = JSON.stringify([brief, Boolean(conversation.relay), row.status, row.syncing, row.handoff?.stamp, row.approval, approvalInSide, row.session?.revision,
+  const signature = JSON.stringify([brief, Boolean(conversation.relay), Boolean(conversation.shared), row.status, row.syncing, row.handoff?.stamp, row.approval, approvalInSide, row.session?.revision,
     row.approval && Boolean(conversation.approval), row.note, row.session?.harness, row.session?.category,
     row.session?.title, row.session?.cwd, !hideReply && row.durationMs, row.reason, row.startedAt]);
   return { running, hideReply, signature, trace };
@@ -397,6 +397,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     for (const message of messages.filter(item => item.role === 'user')) {
       const bubble = element('div', 'chat-message user');
       bubble.append(chatMessageBody(message.text, true, session));
+      if (message.referenced) bubble.append(ui(element('small', 'hub-reference-label'), '已附问答摘录'));
       node.append(bubble);
     }
     if (session && !inDetail) {
@@ -483,6 +484,15 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       });
       ui(ask, inDetail ? '在本栏继续对话' : '只将下一条消息发到「' + session.title + '」', 'title');
       actions.append(ask);
+      if (!inDetail && conversation.shared) {
+        // Only native timestamps qualify. A session refresh can make undated
+        // turns appear recent in the sorted feed.
+        const snapshot = snapshots.get(session.id);
+        const native = snapshot?.timeline?.find(turn => turn.id === row.id);
+        if (snapshot?.threadId && native?.startedAt) conversation.shared.attach({
+          ...native, session, key: row.key, sourceThreadId: snapshot.threadId,
+        }, actions);
+      }
       node.append(actions);
     }
     return node;
@@ -1336,6 +1346,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       active = home && combined;
       if (!active) {
         reply();
+        conversation.shared?.clear();
         queue.clear();
         syncing.clear();
         clearTimeout(timer);
@@ -1376,6 +1387,15 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       return inboxRows(sessions, snapshots, receipts).at(-1)?.session.id;
     },
     ready(id) { return snapshots.get(id)?.status === 'ready'; },
+    references() {
+      if (!active) return [];
+      return inboxRows(sessions, snapshots, receipts).filter(row => views.has(row.key))
+        .flatMap(({ session, id, key }) => {
+          const snapshot = snapshots.get(session.id);
+          const native = snapshot?.timeline?.find(turn => turn.id === id);
+          return native ? [{ ...native, key, session, snapshot }] : [];
+        });
+    },
     replyTarget() { return replyTo; },
     begin(text, imageCount, body) {
       if (active) {

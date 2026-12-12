@@ -48,6 +48,8 @@ Ask Codex why checkout is slow. Ask Claude Code to fix dark mode. Then say **“
 - **Automatic categories** use an independently selectable model. Rename groups or preview suggested moves before applying them.
 - **Native terminals** share a session with chat. Codex uses App Server events. Claude Code uses hooks and local transcripts. Pi, TRAE, Gemini and Shell are available in the terminal.
 - **Handoff** lets you review the context before switching agents. Keep the original session and continue in the new one.
+- **Conversation references** let you bring one recent exchange into another Codex chat in the same folder. Review the excerpt and destination before sending. [Enable in Settings](docs/extensions.md#conversation-references)
+- **Remote workspaces** open in your browser through an [SSH alias](docs/ssh.md) or a [local pairing link](devices/README.md).
 - **Optional extensions** add local retrieval, approval cards, subtask views and more. EdgeJev downloads only when enabled. [Extension guide](docs/extensions.md)
 
 <a id="install"></a>

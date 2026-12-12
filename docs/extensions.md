@@ -17,3 +17,13 @@ A setting that controls server-side behavior needs a server-side check too. Cros
 For optional workspace readers, add an explicit loader to [`src/workspace/workspace-extensions.mjs`](../src/workspace/workspace-extensions.mjs) and set `workspace: true` in the browser catalog. The server persists a private preference per extension. Entries supplied in the server's defaults start enabled. Other entries start disabled. The browser receives `activeSession()` and `invoke(session, body, signal)`. The server validates the origin, switch and live session, supplies the working directory and cancels pending calls on disable or disconnect. Resolve paths from the session and validate selections against the current data. Keep responses bounded and avoid background reads. See [`workspace-changes.mjs`](../src/workspace/workspace-changes.mjs) for an example.
 
 Test on and off states, reload, fast re-enabling during an import, and a narrow viewport. Verify that disabling an extension removes its controls without changing message text or existing drafts.
+
+## Conversation references
+
+Enable **Settings → Extensions → References in combined chat**. In Overview, choose **Reference** under a recent reply. You can also ask to refer to another conversation. Review the source, destination, excerpt, message and attachment count. Sending without the excerpt uses the original routing choice. Cancel to keep editing.
+
+The extension starts off. It considers one visible, completed exchange from the last 30 minutes. The receiving session must be an existing Codex chat in the same working directory. Questions are limited to 120 characters and replies to 320. Review the text yourself, since filtering cannot identify every sensitive detail. The source turn is checked again on confirmation. The excerpt goes to the receiving agent and can persist in its native history. No extra model call is required.
+
+在 **设置 → 扩展 → 汇总对话引用** 开启。进入汇总模式，在回复下点「引用」，或明确提到要参考另一个会话。发送前可核对来源、接收会话、摘录、消息和图片数量。选择「不附引用」会沿用原来的发送方式，取消可继续编辑。
+
+默认关闭。每次只引用最近 30 分钟内的一段可见、已完成的问答，接收方限同工作目录下已有的 Codex 会话。问题最多 120 字，回复最多 320 字。请自行核对敏感信息。确认时会重新核对来源，摘录会发给目标助手，并可能保留在目标会话的原生记录中。引用本身无需额外调用模型。

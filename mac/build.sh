@@ -90,14 +90,20 @@ for size in 16 32 128 256 512; do
   for scale in 1 2; do
     suffix=""
     if [[ $scale == 2 ]]; then suffix="@2x"; fi
-    sips -Z "$((size * scale))" public/icon-512.png --out "$work/SuperA.iconset/icon_${size}x${size}$suffix.png" >/dev/null
+    pixels=$((size * scale))
+    sourceIcon=public/icon-512.png
+    if (( pixels <= 32 )); then sourceIcon=public/supera-mark.png; fi
+    sips -Z "$pixels" "$sourceIcon" --out "$work/SuperA.iconset/icon_${size}x${size}$suffix.png" >/dev/null
   done
 done
-iconutil -c icns "$work/SuperA.iconset" -o "$resources/SuperAFox.icns"
+iconutil -c icns "$work/SuperA.iconset" -o "$resources/SuperARoute.icns"
 xcrun swiftc -O -target "$arch-apple-macosx14.0" mac/main.swift mac/Pairing.swift mac/Updater.swift mac/Language.swift -o "$contents/MacOS/SuperA"
 codesign --force --sign - "$work/SuperA.app"
 codesign --verify --deep --strict "$work/SuperA.app"
-ditto -c -k --keepParent --norsrc "$work/SuperA.app" "$work/SuperA-$arch.zip"
+# Keep symlinks and mode bits without adding account IDs to the preview.
+(cd "$work" && /usr/bin/zip -q -X -y -r "SuperA-$arch.zip" SuperA.app)
+ditto -x -k "$work/SuperA-$arch.zip" "$work/unpacked"
+codesign --verify --deep --strict "$work/unpacked/SuperA.app"
 if [[ -e dist/SuperA.app ]]; then mv dist/SuperA.app "$work/previous.app"; fi
 mv "$work/SuperA.app" "$work/SuperA-$arch.zip" dist/
 echo "Built dist/SuperA.app and dist/SuperA-$arch.zip"

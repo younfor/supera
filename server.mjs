@@ -56,6 +56,9 @@ const assets = new Map([
   ['/extensions/changes.css', ['public/extensions/changes.css', 'text/css; charset=utf-8']],
   ['/extensions/category-review.mjs', ['public/extensions/category-review.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/category-review.css', ['public/extensions/category-review.css', 'text/css; charset=utf-8']],
+  ['/extensions/shared-context.mjs', ['public/extensions/shared-context.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/shared-context.css', ['public/extensions/shared-context.css', 'text/css; charset=utf-8']],
+  ['/extensions/context-excerpt.mjs', ['public/extensions/context-excerpt.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/child-terminal.mjs', ['public/extensions/child-terminal.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/subtasks.mjs', ['public/extensions/subtasks.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/relay.mjs', ['public/extensions/relay.mjs', 'text/javascript; charset=utf-8']],
@@ -1039,6 +1042,24 @@ export async function createSuperA({
   const localModel = createLocalModel(resolve(home));
   const score = localScorer(localModel.infer);
   const routing = createRouteControl({
+    canReference: () => extensions.preferences()['shared-context'],
+    async readReference(source) {
+      const current = async () => {
+        const terminal = await ownedSession(source.id);
+        if (!owned(terminal) || terminal.state === 'finished' || terminal.link || handoff.busy(source.id) ||
+            !sameDestination(terminal, source) || archiveState(terminal) || archiving.has(source.id)) return;
+        return terminal;
+      };
+      const terminal = await current();
+      if (!terminal) return;
+      const options = { inbox: true, detail: true };
+      const hook = hookFile(env.XDG_RUNTIME_DIR, terminal.labels);
+      const snapshot = hook
+        ? await readClaudeChat(terminal, hook, options)
+        : await chat.read(chatSocket(env.XDG_RUNTIME_DIR, terminal.labels), options);
+      // Recheck the source after reading, before delivery checks the receiver.
+      if (await current()) return snapshot;
+    },
     localReady: () => localModel.status().state === 'ready',
     sampleRetrieval: (text, sessions) => extensions.preferences().retrieval ? retrieveRecent(text, sessions) : undefined,
     router, alternatives, score, primaryProvider: routes.current().provider,
@@ -1067,7 +1088,7 @@ export async function createSuperA({
     },
     launch,
     prepareDraft: prepareImageDraft,
-    async deliver(session, text, images = [], { created = false } = {}) {
+    async deliver(session, text, images = [], { created = false, reference } = {}) {
       const terminal = await ownedSession(session.id).catch(error => {
         if (error instanceof RequestError) throw notSent(error.status, error.message);
         throw notSent(503, '暂时无法读取目标会话，请稍后再试。');
@@ -1076,6 +1097,9 @@ export async function createSuperA({
       if (!owned(terminal) || terminal.state === 'finished') throw notSent(409, '目标会话已经结束，请重新归线。');
       if (archiveState(terminal) || archiving.has(session.id)) throw notSent(409, '目标会话已归档或正在归档，请重新归线。');
       const socket = session.harness === 'codex' && session.chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
+      if (reference && (!socket || !extensions.preferences()['shared-context'])) {
+        throw notSent(409, '引用已失效，原文未发送。');
+      }
       if (!socket) {
         if (!images.length) return deliverNative(terminal, text, query, nativeSubmitting);
         const draft = await prepareImageDraft(session, text, images).catch(error => {
@@ -1094,7 +1118,9 @@ export async function createSuperA({
       const startupDeadline = Date.now() + 9500;
       for (;;) {
         try {
-          const { turnId } = await chat.sendCurrent(socket, text, images, true);
+          const { turnId } = reference
+            ? await chat.sendReference(socket, text, images, reference)
+            : await chat.sendCurrent(socket, text, images, true);
           return { delivery: 'sent', ...(turnId && { turnId }) };
         } catch (error) {
           if (!error.turnRequestStarted && created && error.starting && Date.now() < startupDeadline) {
