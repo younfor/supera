@@ -2,6 +2,11 @@
 // a script name or a URL supplied by the workspace, model or storage.
 const catalog = [
   {
+    id: 'changes', title: '工作区改动', workspace: true,
+    note: '在会话右上角查看当前目录的 Git 差异。仅在打开时读取，本机所有窗口共用此开关。',
+    load: () => import('./extensions/changes.mjs'),
+  },
+  {
     id: 'suggestions', title: '会话建议', defaultOn: true,
     note: '匹配不明确时，按标题和分类排列候选会话。选择后才会发送。',
     load: () => import('./extensions/suggestions.mjs'),
@@ -44,7 +49,8 @@ export function lifecycle({ load, context, error }) {
   };
 }
 
-export function mountExtensions(container) {
+export function mountExtensions(container, { request, activeSession }) {
+  const shared = new Map();
   const controls = new Map();
   for (const entry of catalog) {
     const key = 'supera.extension.' + entry.id;
@@ -70,6 +76,14 @@ export function mountExtensions(container) {
     const set = lifecycle({
       load: entry.load,
       context: {
+        ...(entry.workspace && {
+          activeSession,
+          invoke(session, body, signal) {
+            return request('/api/sessions/' + encodeURIComponent(session.id) + '/extensions/' + entry.id, {
+              method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+            }, 16000);
+          },
+        }),
         onSuggestions(render, signal) {
           let cleanup;
           suggestions.render = options => {
@@ -99,6 +113,31 @@ export function mountExtensions(container) {
       note.textContent = entry.note;
       void set(toggle.checked);
     }
+    if (entry.workspace) {
+      toggle.disabled = true;
+      note.textContent = entry.note;
+      let saving = false;
+      const sync = data => {
+        if (saving || typeof data?.[entry.id] !== 'boolean') return;
+        toggle.disabled = false;
+        if (toggle.checked !== data[entry.id]) apply(data[entry.id] ? 'on' : 'off');
+      };
+      shared.set(entry.id, sync);
+      toggle.addEventListener('change', async () => {
+        const enabled = toggle.checked;
+        saving = toggle.disabled = true;
+        try {
+          const data = await request('/api/settings/extensions/' + entry.id, {
+            method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
+          });
+          apply(data[entry.id] ? 'on' : 'off');
+        } catch (error) {
+          toggle.checked = !enabled;
+          note.textContent = error.message;
+        } finally { saving = toggle.disabled = false; }
+      });
+      continue;
+    }
     toggle.addEventListener('change', () => {
       const value = toggle.checked ? 'on' : 'off';
       apply(value);
@@ -114,4 +153,5 @@ export function mountExtensions(container) {
     if (event.key === null) for (const apply of controls.values()) apply(null);
     else controls.get(event.key)?.(event.newValue);
   });
+  return data => { for (const sync of shared.values()) sync(data); };
 }

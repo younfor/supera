@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
+import { workspaceExtensions } from './workspace-extensions.mjs';
 import { createHandoff } from './handoff.mjs';
 import { nativeHandoff } from './handoff-native.mjs';
 import { HerdrClient } from './herdr.mjs';
@@ -43,6 +44,8 @@ const assets = new Map([
   ['/extensions.css', ['public/extensions.css', 'text/css; charset=utf-8']],
   ['/extensions.mjs', ['public/extensions.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/suggestions.mjs', ['public/extensions/suggestions.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/changes.mjs', ['public/extensions/changes.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/changes.css', ['public/extensions/changes.css', 'text/css; charset=utf-8']],
   ['/extensions/code.mjs', ['public/extensions/code.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/quote.mjs', ['public/extensions/quote.mjs', 'text/javascript; charset=utf-8']],
   ['/handoff-ui.mjs', ['public/handoff-ui.mjs', 'text/javascript; charset=utf-8']],
@@ -583,6 +586,7 @@ export async function createSuperA({
   if (!hc) throw new Error('找不到 herdr-core 的 hc。请安装 hc 或设置 SUPERA_HC。');
   const localCwd = await realpath(defaultCwd);
   const env = await coreEnvironment(home);
+  const extensions = await workspaceExtensions(home);
   const harnessEnv = {
     XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
     XDG_STATE_HOME: process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'),
@@ -1009,12 +1013,35 @@ export async function createSuperA({
       sendJson(response, 200, {
         sessions: terminals.map(sessionView),
         handoffEnabled: handoff.enabled, handoffAvailable,
+        extensions: extensions.preferences(),
         harnesses: harnesses.map(({ id, label, executable }) => ({ id, label, available: Boolean(executable) })),
         defaultCwd: localCwd,
         ...(['install', 'download', 'verify', 'loading', 'error'].includes(localModel.status().state) && { localTransfer: true }),
         router: routes.current(),
       });
       titles.observe(terminals.filter(t => !t.link), searchParams.get('active'));
+      return;
+    }
+    const preference = pathname.match(/^\/api\/settings\/extensions\/([a-z-]+)$/);
+    if (request.method === 'PATCH' && preference) {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      await extensions.configure(preference[1], (await readJson(request)).enabled);
+      sendJson(response, 200, extensions.preferences());
+      return;
+    }
+    const extension = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/extensions\/([a-z-]+)$/);
+    if (request.method === 'POST' && extension) {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const controller = new AbortController();
+      response.once('close', () => controller.abort());
+      const result = await extensions.invoke(extension[2], async () => {
+        const terminal = await ownedSession(extension[1]);
+        if (archiveState(terminal) || archiving.has(extension[1]) || terminal.state !== 'live') {
+          throw new RequestError(409, '会话已归档或退出。');
+        }
+        return terminal;
+      }, await readJson(request), controller.signal);
+      sendJson(response, 200, result);
       return;
     }
     if (request.method === 'PATCH' && pathname === '/api/settings/handoff') {
