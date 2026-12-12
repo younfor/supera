@@ -11,6 +11,22 @@ Both use the production interface with local fixtures for eight sessions and 80 
 
 `readyMs` measures navigation to the populated workspace after fonts and an animation frame. It excludes starting the desktop process and local services. `switchMs` and `inputMs` run from a synthetic event to the next animation frame callback. `frameMs` tracks intervals between callbacks. All values are milliseconds. Record the viewport, browser version, display refresh rate and power mode with comparisons. These measurements exclude hardware input latency, screen presentation and model inference.
 
+## Shell startup in Chrome
+
+Use an installed Google Chrome and optional `playwright-core` 1.48 or later. To run the smoke test from the repository root without changing project dependencies, install the driver in a temporary directory.
+
+```sh
+driver=$(mktemp -d)
+npm install --prefix "$driver" --no-save --ignore-scripts playwright-core@1
+NODE_PATH="$driver/node_modules" node bench/shell-smoke.mjs
+```
+
+The test uses a fresh Chrome context for each combination of desktop (1100 × 704) or touch (390 × 844) and Shell alone or Shell with an assistant. It checks the first-use guide and its saved switch, workspace selection, and returning to an unsent chat draft. It types `pwd` into xterm and verifies the outgoing bytes and simulated reply. The touch check watches for unwanted input focus before an explicit tap.
+
+With an assistant present, the test also simulates a rejected dispatch (503, `not_sent`) and a legacy failure with no delivery status (502). It checks that the composer distinguishes the outcomes, hides internal errors, retains the draft and makes no automatic retry after 15 seconds of virtual time and a session refresh.
+
+All sessions, folders, API responses and terminal sockets are simulated. The test never starts a shell process. A physical device is still needed to verify the system keyboard.
+
 ## Native terminal inventory
 
 Set `SUPERA_HC` to the absolute path of herdr-core. On a Mac after building, run

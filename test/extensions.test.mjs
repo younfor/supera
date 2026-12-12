@@ -198,3 +198,17 @@ test('third-pane drafts are isolated across workspace, task and native handoff c
   }
   assert.equal(sessionKey(null), undefined);
 });
+
+test('the first-use guide is scoped to shell-only workspaces without a live assistant', async () => {
+  const { needsSetup } = await import('../public/extensions.mjs');
+  const shell = { id: 'shell', available: true };
+  const codex = { id: 'codex', available: true };
+  const assistant = { harness: 'codex', state: 'ready' };
+  assert.equal(needsSetup([], []), false);
+  assert.equal(needsSetup([codex, shell], []), false);
+  assert.equal(needsSetup([shell], [assistant]), false);
+  assert.equal(needsSetup([shell], [{ ...assistant, state: 'finished' }]), true);
+  assert.equal(needsSetup([shell], [{ ...assistant, archived: true }]), true);
+  assert.equal(needsSetup([shell], [{ harness: 'shell', state: 'working' }]), true);
+  assert.equal(needsSetup([shell, { ...codex, available: false }], []), true);
+});
