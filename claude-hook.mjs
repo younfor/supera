@@ -44,7 +44,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   await record(process.argv[2]).catch(() => {});
 }
 
-function conversation(entries) {
+export function claudeConversation(entries) {
   const turns = [];
   const seen = new Set();
   for (const entry of entries) {
@@ -89,7 +89,7 @@ export async function readClaudeChat(terminal, file, { inbox, detail, claudeHome
   const state = terminal.status?.state;
   const status = ['blocked', 'waiting'].includes(state) ? 'approval' :
     state === 'working' || (!['idle', 'done'].includes(state) && marker.event === 'UserPromptSubmit') ? 'busy' : 'ready';
-  const timeline = conversation(session.entries).slice(inbox && !detail ? -12 : -24);
+  const timeline = claudeConversation(session.entries).slice(inbox && !detail ? -12 : -24);
   if (timeline.length && status !== 'ready') timeline.at(-1).status = 'inProgress';
   const view = { threadId: session.id, status, ...(status === 'approval' && { message: '请在 Claude Code 终端中处理。' }) };
   if (inbox) return { ...view, timeline };

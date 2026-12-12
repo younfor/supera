@@ -160,13 +160,13 @@ html[data-theme="dsh"] .rail { background: var(--rail); }
 #settings-dialog input[role="switch"]:checked::before { transform: translateX(14px); background: var(--accent-fg); }
 @media (prefers-reduced-motion: no-preference) { #settings-dialog input[role="switch"]::before { transition: transform .16s var(--ease-out); } }
 #hub-detail { min-height: 0; display: flex; flex-direction: column; flex: 1; }
-#hub-thread { overflow: auto; scrollbar-width: thin; padding: 18px; overscroll-behavior: contain; flex: 1; }
-#hub-thread .chat-message-body, #hub-thread .hub-stream { font-size: 13px; line-height: 1.7; gap: 8px; }
-#hub-thread .chat-message.user { margin-bottom: 14px; }
-#hub-thread .chat-message.user .chat-message-body { max-width: 92%; border-radius: 16px; padding: 8px 13px; }
-#hub-thread .hub-turn + .hub-turn { margin-top: 18px; }
-#hub-thread .turn-details, #hub-thread .steps { font-size: 12px; }
-#hub-thread .hub-turn .message-actions { opacity: .85; }
+:is(#hub-thread, .child-thread) { overflow: auto; scrollbar-width: thin; padding: 18px; overscroll-behavior: contain; flex: 1; }
+:is(#hub-thread, .child-thread) .chat-message-body, :is(#hub-thread, .child-thread) .hub-stream { font-size: 13px; line-height: 1.7; gap: 8px; }
+:is(#hub-thread, .child-thread) .chat-message.user { margin-bottom: 14px; }
+:is(#hub-thread, .child-thread) .chat-message.user .chat-message-body { max-width: 92%; border-radius: 16px; padding: 8px 13px; }
+:is(#hub-thread, .child-thread) .hub-turn + .hub-turn { margin-top: 18px; }
+:is(#hub-thread, .child-thread) .turn-details, :is(#hub-thread, .child-thread) .steps { font-size: 12px; }
+:is(#hub-thread, .child-thread) .hub-turn .message-actions { opacity: .85; }
 #hub-process { padding: 16px 18px; border-bottom: 1px solid var(--line); }
 #hub-process strong, .hub-expand { display: block; width: 100%; padding: 0; font-size: 14px; font-weight: 550; text-align: left; background: none; border: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink); }
 .hub-expand:hover { color: var(--accent-ink); }
@@ -204,7 +204,7 @@ html[data-theme="dsh"] .rail { background: var(--rail); }
 .workspace[data-inline="true"] #empty { display: grid; grid-template-rows: minmax(0, 1fr) var(--activity-height, 45.45%); }
 .workspace[data-inline="true"] #hub-side { min-height: 0; overflow: auto; padding-top: 6px; border-left: 0; border-top: 1px solid var(--line-strong); }
 .workspace[data-inline="true"] #hub-side header { min-height: 36px; }
-.workspace[data-inline="true"] #hub-thread { padding-block: 8px; }
+.workspace[data-inline="true"] :is(#hub-thread, .child-thread) { padding-block: 8px; }
 .workspace[data-inline="true"] #hub-process { display: flex; align-items: center; gap: 10px; padding-block: 7px; }
 .workspace[data-inline="true"] .hub-task-state { flex: none; margin: 0; }
 .workspace[data-inline="true"] .hub-task-state .hub-tag { display: none; }
