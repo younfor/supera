@@ -20,6 +20,37 @@ jobs:
       - run: npm ci
       - name: Unit tests
         run: npm test
+      # See docs/native-ci.md for the upstream manifest and update procedure.
+      - name: Download and verify herdr-core (Linux x86_64)
+        shell: bash
+        env:
+          HC_VERSION: '0.1.23'
+          HC_SHA256: c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/supera-hc.XXXXXXXX")"
+          cd "$dir"
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 --max-time 90 \
+            "https://releases.herdr.dev/core/$HC_VERSION/herdr-core-linux-x86_64.tar.gz" -o hc.tar.gz
+          printf '%s  hc.tar.gz\n' "$HC_SHA256" | sha256sum --check -
+          tar -xzf hc.tar.gz herdr-core LICENSE THIRD-PARTY-NOTICES
+          version="$(./herdr-core --version)"
+          echo "$version"
+          if [[ "$version" != "hc $HC_VERSION" ]]; then
+            echo "::error::Expected hc $HC_VERSION, got $version"
+            exit 1
+          fi
+          echo "SUPERA_HC=$dir/herdr-core" >> "$GITHUB_ENV"
       - name: Native PTY tests
-        run: SUPERA_TEST_NATIVE=1 npm test
-        continue-on-error: true
+        shell: bash
+        env:
+          SUPERA_TEST_NATIVE: '1'
+          SUPERA_ROUTE_ALTERNATES: ''
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/native.tap"
+          node --test --test-reporter=tap test/native.test.mjs | tee "$report"
+          if ! grep -Eq '^# pass [1-9][0-9]*$' "$report" || ! grep -Fxq '# skipped 0' "$report"; then
+            echo "::error::Expected at least one passing native PTY test and no skipped tests"
+            exit 1
+          fi
