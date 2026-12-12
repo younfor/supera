@@ -481,6 +481,7 @@ async function refreshSessions() {
     if (requestId !== listRequest) return;
     sessions = data.sessions;
     handoffUI.configure(data);
+    syncExtensions(data.extensions);
     const changed = JSON.stringify([...tools.values()]) !== JSON.stringify(data.harnesses) || defaultCwd !== data.defaultCwd;
     defaultCwd = data.defaultCwd ?? '';
     if (changed) renderToolOptions(data.harnesses);
@@ -3739,7 +3740,9 @@ compactQuery.addEventListener('change', syncVisualViewport);
 syncVisualViewport();
 if (compactQuery.matches) routeInput.rows = 1;
 
-mountExtensions(byId('extensions-settings'));
+const syncExtensions = mountExtensions(byId('extensions-settings'), {
+  request, activeSession: () => selected || sessions.find(item => item.id === inbox.selectedId()),
+});
 resizablePanels(workspace);
 const inbox = createInbox({
   request, element, chatMessageBody, messageActions, durationLabel, stepList, stepCountLabel, markdown, renderDraft: renderResumeAction, renderRouter,
