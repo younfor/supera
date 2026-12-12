@@ -235,8 +235,14 @@ html[data-theme="dsh"] .rail { background: var(--rail); }
 
 #hub-status[data-ready="false"]::before { background: var(--hub-accent); }
 #hub-alerts[hidden] + section { margin-top: 0; padding-top: 0; border: none; }
-#settings-dialog { width: min(514px, var(--overlay-width)); border-radius: 20px; }
-#settings-dialog form { padding: 20px clamp(16px, 4.8vw, 26px) 22px; }
+#settings-dialog {
+  width: min(540px, var(--overlay-width)); height: min(574px, var(--overlay-height));
+  border-radius: 20px; overflow: hidden;
+}
+#settings-dialog form {
+  height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr);
+  padding: 20px clamp(16px, 4.8vw, 26px) 0;
+}
 #settings-dialog .dialog-header { justify-content: space-between; margin-bottom: 10px; }
 #settings-dialog h2 { font-size: 19px; font-weight: 600; }
 #settings-close { margin-right: -6px; }
@@ -247,7 +253,24 @@ html[data-theme="dsh"] .rail { background: var(--rail); }
 }
 .settings-tabs button:hover { color: var(--ink); }
 .settings-tabs [aria-selected="true"] { color: var(--ink); border-color: var(--hub-accent); }
-#settings-dialog [role="tabpanel"] { min-height: 336px; }
+#settings-dialog [role="tabpanel"] {
+  min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  margin: 0 -10px; padding: 0 10px 20px;
+}
+#extensions-settings h3 { margin: 14px 0 1px; color: var(--muted); font-size: 12px; font-weight: 500; }
+#extensions-settings .setting-block { position: relative; padding: 10px 50px 10px 0; }
+#extensions-settings .setting-block:last-child { padding-bottom: 9px; }
+#extensions-settings label.settings-option { min-height: 0; font-weight: 500; line-height: 1.5; }
+#extensions-settings label::before { content: ''; position: absolute; right: -5px; top: calc(50% - 22px); width: 45px; height: 44px; }
+#extensions-settings input[role="switch"] { position: absolute; z-index: 1; right: 0; top: 50%; transform: translateY(-50%); }
+#settings-dialog #extensions-settings .archive-description { text-wrap: pretty; margin-top: 2px; font-size: 12px; line-height: 1.55; }
+@media (max-width: 540px) {
+  #settings-dialog { height: min(668px, var(--overlay-height)); }
+}
+@media (max-height: 440px) {
+  #settings-dialog form { padding-top: 9px; }
+  #settings-dialog .dialog-header { margin-bottom: 0; }
+}
 .setting-block { padding: 16px 0; }
 .setting-block + .setting-block, .theme-settings + .setting-block { border-top: 1px solid var(--line); }
 .setting-block:last-child { padding-bottom: 0; }
