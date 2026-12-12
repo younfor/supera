@@ -62,3 +62,22 @@ test('a stopped scorer, opt-out and images fall back once, while cancellation st
   await assert.rejects(api.plan(body, controller.signal), { name: 'AbortError' });
   assert.equal(fallback, 3);
 });
+
+test('explicit follow-ups do not depend on a background folder assignment', async () => {
+  const foreground = { ...drink, category: undefined };
+  for (const text of ['继续', '接着做', '继续吧！', '继续处理', '再详细点', '展开讲讲']) {
+    assert.deepEqual(await check(text, { foreground }), { id: drink.id, source: 'context' });
+  }
+  assert.equal(await check('继续', { foreground: null }), undefined);
+  assert.equal(await check('继续处理登录问题', { foreground }), undefined);
+  assert.equal(await check('接着做', { foreground, defaultHarness: 'claude' }), undefined);
+});
+
+test('tool names and repeated two-character terms alone cannot cause a topic switch', async () => {
+  for (const title of ['Claude Code', 'Codex · work', 'Gemini 任务', '咖啡 咖啡']) {
+    const candidate = { ...trip, title };
+    assert.equal(await check('之前的' + title + '呢', { sessions: [candidate] }), undefined);
+  }
+  const title = 'ＳｕｐｅｒＡ 主题';
+  assert.equal((await check('刚才的 SuperA 呢', { sessions: [{ ...trip, title }] })).id, trip.id);
+});

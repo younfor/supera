@@ -473,3 +473,27 @@ test('a stale browser tab cannot submit to a different tool before planning', as
   assert.equal(plan.sessionId, claude.id);
   assert.equal(state.deliveries.length, 0);
 });
+
+test('an explicit short continuation never spends a second model request trying to classify "continue"', async () => {
+  let calls = 0;
+  const state = fixture({}, 'sent', assert.fail, {}, {
+    alternatives: new Map([['other', { configured: true, classifyMessage() { calls++; } }]]),
+    saveCategory: assert.fail,
+  });
+  const plan = await state.api.plan({ inbox: true, text: '接着做', currentSessionId: pi.id, categoryProvider: 'other' });
+  assert.equal(plan.source, 'context');
+  assert.equal(state.seen, undefined);
+  assert.equal((await state.api.dispatch(plan)).session.id, pi.id);
+  assert.equal(state.deliveries.length, 1);
+  assert.equal(state.recapReads.length, 0);
+  assert.equal(calls, 0);
+});
+
+test('a missing selected category provider also suppresses fallback classification of a new task', async () => {
+  const state = fixture({ mode: 'model', action: 'create', title: '任务', harness: 'codex', category: '错误分类' });
+  const plan = await state.api.plan({ inbox: true, text: '新建页面', skipCategory: true });
+  assert.equal(plan.category, undefined);
+  await state.api.dispatch(plan);
+  assert.equal(state.launches[0].options.separateCategory, true);
+  assert.equal(state.launches[0].input.category, undefined);
+});
