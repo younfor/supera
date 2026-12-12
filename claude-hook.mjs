@@ -1,3 +1,4 @@
+import { claudeActivity } from './activity.mjs';
 import { randomUUID } from 'node:crypto';
 import { rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -61,7 +62,7 @@ function conversation(entries) {
     const turn = turns.at(-1);
     if (!turn) continue;
     if (type === 'assistant' && Array.isArray(parts)) {
-      for (const part of parts) if (part?.type === 'tool_use') turn.steps.push({ kind: 'tool', count: 1, status: null });
+      for (const part of parts) if (part?.type === 'tool_use') turn.steps.push({ ...claudeActivity(part), count: 1, status: null });
     }
     if (text.trim()) turn.messages.push({ id, role: type, text });
   }

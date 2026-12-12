@@ -56,3 +56,38 @@ test('local discovery reads only explicit private config and bounded loopback li
   assert.deepEqual(result.alternatives.map(p => p.provider), ['deepseek', 'http:custom', 'ollama:local-small', 'studio:local-small']);
   assert.doesNotMatch(JSON.stringify(result), /private|\.invalid/);
 });
+
+test('DeepSeek menu reads only the local catalog and falls back to the alias if the bundle changes', async t => {
+  const home = await fixture(t);
+  const resources = join(home, 'Client.app', 'Contents', 'Resources');
+  const cli = join(resources, 'runtime/cli/bin/dsh');
+  await mkdir(join(resources, 'runtime/cli/bin'), { recursive: true });
+  await writeFile(cli, '');
+  await mkdir(join(home, '.dsh'));
+  await writeFile(join(home, '.dsh/.credentials.yaml'), 'private');
+  const source = Buffer.from(`[{id: "deepseek-flash", name: "DeepSeek-V4.1-Flash"},
+    {id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro'}, {id:'private',name:'invalid'}]`);
+  const root = 'dsh/node_modules/@deepseek-ai/dsh-llm-deepseek/src/models.ts'.split('/')
+    .reduceRight((file, name) => ({ files: { [name]: file } }), { size: source.length, offset: '0' });
+  const json = Buffer.from(JSON.stringify(root));
+  const header = Buffer.alloc(16);
+  header.writeUInt32LE(4, 0);
+  header.writeUInt32LE(json.length + 8, 4);
+  header.writeUInt32LE(json.length + 4, 8);
+  header.writeUInt32LE(json.length, 12);
+  const archive = join(resources, 'app.asar');
+  await writeFile(archive, Buffer.concat([header, json, source]));
+  const routes = createRouteProfiles({ home,
+    environment: { SUPERA_ROUTE_PROVIDER: 'dsh', SUPERA_ROUTE_ALTERNATES: 'dsh' },
+    findExecutable: name => name === 'dsh' && cli, fetchImpl: assert.fail });
+  const profile = await routes.refresh();
+  assert.equal(profile.displayName, 'DeepSeek-V4.1-Flash');
+  assert.equal(profile.model, 'deepseek-flash');
+  assert.deepEqual(profile.alternatives, [{ provider: 'dsh:deepseek-v4-pro', model: 'deepseek-v4-pro', displayName: 'DeepSeek-V4-Pro' }]);
+  assert.doesNotMatch(JSON.stringify(profile), /private/);
+  await writeFile(archive, Buffer.alloc(16, 255));
+  const fallback = await routes.refresh();
+  assert.equal(fallback.model, 'deepseek-flash');
+  assert.equal(fallback.displayName, undefined);
+  assert.deepEqual(fallback.alternatives, []);
+});
