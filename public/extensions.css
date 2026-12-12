@@ -1,0 +1,30 @@
+.code-block {
+  min-width: 0; overflow: hidden; margin-block: 2px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--code-surface);
+}
+.chat-message-body .code-block > pre { border: 0; border-radius: 0; padding: 10px 14px 14px; }
+.chat-message-body .code-block > pre.wrap-code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-tools {
+  display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 14px; color: var(--muted);
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+  font: 12px/1.6 var(--sans, system-ui); user-select: none;
+}
+.code-tools > :first-child { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-tools button, .quote-selection {
+  background: transparent; padding: 3px 8px; color: inherit; border: 0; border-radius: 6px; font: inherit; cursor: pointer;
+}
+.code-tools button:hover, .code-tools button:focus-visible { color: var(--ink); background: var(--hover); }
+.code-tools button[aria-pressed="true"] { background: var(--accent-surface); color: var(--accent-ink); }
+.code-tools .code-fold { margin-left: -8px; }
+.code-fold::before {
+  content: ""; display: inline-block; width: 5px; height: 5px; border: solid currentColor;
+  border-width: 0 1px 1px 0; transform: rotate(-45deg); margin: 0 9px 2px 2px;
+}
+.code-fold[aria-expanded="true"]::before { transform: rotate(45deg); margin-bottom: 3px; }
+.quote-selection {
+  position: fixed; z-index: 80; color: var(--ink); background: var(--panel); font-size: 12px;
+  line-height: 20px; padding: 5px 11px; border: 1px solid var(--line-strong); border-radius: 9px;
+  box-shadow: 0 4px 16px #0002;
+}
+.quote-selection:hover { color: var(--accent-ink); }
+@media (pointer: coarse) { .code-tools button { min-height: 34px; } }

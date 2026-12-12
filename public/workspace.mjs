@@ -1,5 +1,15 @@
 export const compactWorkspaceQuery = '(max-width: 768px), (max-width: 1024px) and (max-height: 500px) and (pointer: coarse)';
 
+// Native status changes and new submissions wake the reader immediately.
+// A slower fallback catches changes made outside the workspace.
+export function chatReadDelay({ pending, status, unchanged, failed }) {
+  if (pending) return 0;
+  if (failed) return 2500;
+  if (status === 'busy') return 850;
+  if (status === 'ready' && unchanged >= 2) return 15000;
+  return 1500;
+}
+
 const appearanceThemes = new Set(['dsh', 'fjord', 'graphite', 'pine', 'dusk', 'herdr-yellow', 'mint']);
 
 export function appearanceTheme(value) {

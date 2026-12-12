@@ -1,3 +1,4 @@
+import { decorateMarkdown } from './extensions.mjs';
 import { marked } from './vendor/marked.mjs';
 
 // Consume GFM tokens directly. No raw HTML, model-provided attributes,
@@ -60,6 +61,8 @@ function render(parent, tokens) {
       case 'codespan': child = node('code', 'chat-code-inline'); child.textContent = t.text; break;
       case 'code': {
         child = node('pre', 'chat-code');
+        const language = t.lang?.split(/\s/)[0];
+        if (/^[a-zA-Z0-9_+.#-]{1,24}$/.test(language || '')) child.dataset.language = language;
         const code = node('code');
         code.textContent = t.text;
         child.append(code);
@@ -94,5 +97,6 @@ export function markdown(body, text) {
   body.replaceChildren(fragment);
   if (offsets.some(Boolean)) body.querySelectorAll('.markdown-table, pre').forEach((box, i) => { box.scrollLeft = offsets[i] || 0; });
   body.classList.add('markdown');
+  decorateMarkdown(body);
   sources.set(body, text);
 }
