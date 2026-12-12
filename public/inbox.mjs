@@ -1,6 +1,6 @@
 import { handoffDivider } from './handoff-ui.mjs';
 import { atChatEnd, compactWorkspaceQuery } from './workspace.mjs';
-import { choiceControl } from './controls.mjs';
+import { choiceControl, taskDirectory } from './controls.mjs';
 import { processLabel, stepCountLabel } from './activity-view.mjs';
 
 // Use native turn IDs, never a text comparison, to reconcile pending sends
@@ -236,6 +236,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         : element('span', 'hub-target', session.title);
       title.title = '查看对话详情 · ' + session.title;
       meta.append(stamp(session), title);
+      if (session.cwd) meta.append(taskDirectory(session.cwd));
       if (reason) {
         const tip = element('details', 'hub-why');
         const summary = element('summary', '', '归线依据');
@@ -346,7 +347,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       row.approval = row.status === 'inProgress' && snapshots.get(row.session?.id)?.status === 'approval';
       const running = row.status === 'inProgress' && !row.approval && !row.note;
       const signature = JSON.stringify([row.status, row.handoff?.stamp, row.approval, row.note, row.messages, row.session?.category,
-        row.session?.title, row.durationMs, row.reason, row.startedAt, !running && row.summary, !running && row.steps]);
+        row.session?.title, row.session?.cwd, row.durationMs, row.reason, row.startedAt, !running && row.summary, !running && row.steps]);
       let view = cache.get(row.key);
       let previousSteps;
       if (view?.signature !== signature) {
@@ -471,13 +472,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       !snapshot || snapshot.status === 'starting' ? '正在连接…' :
       statusNames[current?.status] || (current ? '已完成' : '等待消息'));
     const box = byId('hub-process');
-    const signature = JSON.stringify([task?.id, task?.title, task?.category, state, needsInput, busy, task?.chat]);
+    const signature = JSON.stringify([task?.id, task?.title, task?.cwd, task?.category, state, needsInput, busy, task?.chat]);
     if (signature !== box.dataset.view) {
       box.dataset.view = signature;
       const status = element('span', 'hub-stage', state);
       status.dataset.busy = String(busy && !needsInput);
       const line = element('div', 'hub-task-state');
       if (task?.category) line.append(stamp(task));
+      if (task?.cwd) line.append(taskDirectory(task.cwd));
       line.append(status);
       const title = task?.title || '智能路由';
       if (task?.id) {

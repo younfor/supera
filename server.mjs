@@ -46,6 +46,7 @@ const assets = new Map([
   ['/extensions/suggestions.mjs', ['public/extensions/suggestions.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.mjs', ['public/extensions/changes.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.css', ['public/extensions/changes.css', 'text/css; charset=utf-8']],
+  ['/extensions/directory.mjs', ['public/extensions/directory.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/notifications.mjs', ['public/extensions/notifications.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/drafts.mjs', ['public/extensions/drafts.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/images.mjs', ['public/extensions/images.mjs', 'text/javascript; charset=utf-8']],
