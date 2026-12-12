@@ -1,0 +1,63 @@
+// Rank only the choices a human will see. No score ever triggers a send.
+function terms(text) {
+  const matches = text.normalize('NFKC').toLowerCase().match(/[\p{Script=Han}]{2,}|[a-z0-9][a-z0-9._-]+/gu) || [];
+  const keys = new Set();
+  for (const part of matches) {
+    if (/^[a-z0-9]/.test(part)) keys.add(part.replace(/[._-]+$/, ''));
+    else for (let i = 1; i < part.length; i++) keys.add(part.slice(i - 1, i + 1));
+  }
+  return keys;
+}
+
+export function rankChoices(targets, text) {
+  const input = terms(text.slice(0, 800));
+  const overlap = value => {
+    let count = 0;
+    for (const key of terms(value || '')) if (input.has(key)) count++;
+    return count;
+  };
+  return targets.map(session => ({ session, weight: overlap(session.title) * 3 + overlap(session.category) }))
+    .sort((a, b) => b.weight - a.weight).map(item => item.session);
+}
+
+function render({ targets, text, choose, create, container, title, categoryColor, toolLabel, reason }) {
+  const original = [...container.childNodes];
+  const oldTitle = title.textContent;
+  const picker = document.createElement('div');
+  picker.className = 'suggested-targets';
+  picker.setAttribute('role', 'group');
+  picker.setAttribute('aria-label', '直接发送到已有会话');
+  for (const session of rankChoices(targets, text)) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'suggested-task';
+    const meta = document.createElement('span');
+    meta.textContent = (session.category ? session.category + ' · ' : '') + toolLabel(session.harness);
+    const name = document.createElement('span');
+    name.textContent = session.title;
+    button.title = '发送到「' + session.title + '」 · ' + session.cwd;
+    button.setAttribute('aria-label', '发送到「' + session.title + '」 · ' + meta.textContent);
+    button.style.setProperty('--task-hue', categoryColor(session.category));
+    button.append(name, meta);
+    button.addEventListener('click', () => choose(session));
+    picker.append(button);
+  }
+  const newButton = document.createElement('button');
+  newButton.type = 'button';
+  newButton.className = 'suggestion-new';
+  newButton.textContent = '另开会话';
+  newButton.title = '保留草稿，在新会话中编辑';
+  newButton.addEventListener('click', create);
+  title.textContent = reason || (targets.length ? '还没发送，选择要继续的会话' : '还没发送，可以另开会话');
+  title.after(newButton);
+  container.replaceChildren(picker);
+  return () => {
+    newButton.remove();
+    title.textContent = oldTitle;
+    container.replaceChildren(...original);
+  };
+}
+
+export function activate({ onSuggestions, signal }) {
+  onSuggestions(render, signal);
+}
