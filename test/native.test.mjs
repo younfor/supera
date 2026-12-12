@@ -83,7 +83,15 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
   let first;
   let second;
   try {
-    app = await createSuperA({ port: 0, home, defaultCwd: work });
+    const opened = [];
+    app = await createSuperA({ port: 0, home, defaultCwd: work, desktopWindow: { open: url => opened.push(url), close() {} } });
+    const openWindow = (origin, args) => fetch(app.url + '/api/desktop/open', {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(args),
+    });
+    assert.equal((await openWindow('https://example.invalid', {})).status, 403);
+    assert.equal((await openWindow(app.url, { url: 'http://localhost:1' })).status, 400);
+    assert.equal((await openWindow(app.url, {})).status, 200);
+    assert.deepEqual(opened, [app.url]);
     async function launch(title, cwd) {
       const response = await fetch(app.url + '/api/sessions', {
         method: 'POST',

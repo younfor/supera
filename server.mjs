@@ -45,6 +45,9 @@ const execute = promisify(execFile);
 const assets = new Map([
   ['/extensions.css', ['public/extensions.css', 'text/css; charset=utf-8']],
   ['/extensions.mjs', ['public/extensions.mjs', 'text/javascript; charset=utf-8']],
+  ['/herdr.png', ['public/herdr.png', 'image/png']],
+  ['/extensions/folders.mjs', ['public/extensions/folders.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/desktop.mjs', ['public/extensions/desktop.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/suggestions.mjs', ['public/extensions/suggestions.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.mjs', ['public/extensions/changes.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.css', ['public/extensions/changes.css', 'text/css; charset=utf-8']],
@@ -69,7 +72,7 @@ const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/supera-mark.png', ['public/supera-mark.png', 'image/png']],
   ['/markdown.mjs', ['public/markdown.mjs', 'text/javascript; charset=utf-8']],
-  ['/vendor/marked.mjs', ['node_modules/marked/lib/marked.esm.js', 'text/javascript; charset=utf-8']],
+  ['/vendor/marked.mjs', [fileURLToPath(import.meta.resolve('marked')), 'text/javascript; charset=utf-8']],
   ['/activity-view.mjs', ['public/activity-view.mjs', 'text/javascript; charset=utf-8']],
   ['/controls.mjs', ['public/controls.mjs', 'text/javascript; charset=utf-8']],
   ['/inbox.mjs', ['public/inbox.mjs', 'text/javascript; charset=utf-8']],
@@ -79,10 +82,10 @@ const assets = new Map([
   ['/manifest.webmanifest', ['public/manifest.webmanifest', 'application/manifest+json; charset=utf-8']],
   ...[180, 192, 512].map(size => ['/icon-' + size + '.png', ['public/icon-' + size + '.png', 'image/png']]),
   ['/styles.css', ['public/styles.css', 'text/css; charset=utf-8']],
-  ['/vendor/xterm.js', ['node_modules/@xterm/xterm/lib/xterm.js', 'text/javascript; charset=utf-8']],
-  ['/vendor/xterm.css', ['node_modules/@xterm/xterm/css/xterm.css', 'text/css; charset=utf-8']],
-  ['/vendor/addon-fit.js', ['node_modules/@xterm/addon-fit/lib/addon-fit.js', 'text/javascript; charset=utf-8']],
-  ['/vendor/addon-search.js', ['node_modules/@xterm/addon-search/lib/addon-search.js', 'text/javascript; charset=utf-8']],
+  ['/vendor/xterm.js', [fileURLToPath(import.meta.resolve('@xterm/xterm')), 'text/javascript; charset=utf-8']],
+  ['/vendor/xterm.css', [fileURLToPath(import.meta.resolve('@xterm/xterm/css/xterm.css')), 'text/css; charset=utf-8']],
+  ['/vendor/addon-fit.js', [fileURLToPath(import.meta.resolve('@xterm/addon-fit')), 'text/javascript; charset=utf-8']],
+  ['/vendor/addon-search.js', [fileURLToPath(import.meta.resolve('@xterm/addon-search')), 'text/javascript; charset=utf-8']],
 ]);
 
 class RequestError extends Error {
@@ -603,6 +606,8 @@ export async function deliverNative(terminal, text, query, nativeSubmitting) {
 
 export async function createSuperA({
   port = 4317,
+  desktopProof,
+  desktopWindow,
   defaultCwd = process.cwd(),
   home = process.env.SUPERA_HOME || join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'supera'),
 } = {}) {
@@ -1076,9 +1081,13 @@ export async function createSuperA({
     response.setHeader('Content-Security-Policy',
       "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; " +
       "connect-src 'self' " + origin.replace('http:', 'ws:') + "; frame-ancestors 'none'; base-uri 'none'");
+    if (request.method === 'GET' && pathname === '/_desktop/proof' &&
+        typeof desktopProof === 'string' && /^[a-f0-9]{64}$/.test(desktopProof)) {
+      return sendJson(response, 200, { proof: desktopProof });
+    }
     if (request.method === 'GET' && assets.has(pathname)) {
       const [path, type] = assets.get(pathname);
-      const content = await readFile(join(root, path));
+      const content = await readFile(isAbsolute(path) ? path : join(root, path));
       response.writeHead(200, { 'Content-Type': type });
       response.end(content);
       return;
@@ -1109,6 +1118,7 @@ export async function createSuperA({
       }
       sendJson(response, 200, {
         sessions,
+        ...(desktopWindow && { desktopWindow: true }),
         handoffEnabled: handoff.enabled, handoffAvailable,
         extensions: extensionSettings(),
         harnesses: harnesses.map(({ id, label, executable }) => ({ id, label, available: Boolean(executable) })),
@@ -1118,6 +1128,17 @@ export async function createSuperA({
       });
       titles.observe(terminals.filter(t => !t.link), searchParams.get('active'));
       return;
+    }
+    if (desktopWindow && request.method === 'POST' && pathname === '/api/desktop/open') {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请从本机工作区打开。');
+      const body = await readJson(request);
+      if (!body || Array.isArray(body) || typeof body !== 'object' || Object.keys(body).length) {
+        throw new RequestError(400, '仅能打开当前工作区。');
+      }
+      try {
+        await desktopWindow.open('http://' + loopback + ':' + server.address().port);
+      } catch { throw new RequestError(503, '无法打开客户端，请检查 SuperA 是否已安装。'); }
+      return sendJson(response, 200, { opened: true });
     }
     const preference = pathname.match(/^\/api\/settings\/extensions\/([a-z-]+)$/);
     if (request.method === 'PATCH' && preference) {
@@ -1400,6 +1421,7 @@ export async function createSuperA({
     url: 'http://' + loopback + ':' + server.address().port,
     warmup: lists.warmup,
     async close() {
+      desktopWindow?.close();
       lists.close();
       localModel.toggle(false);
       titles.close();
@@ -1411,9 +1433,10 @@ export async function createSuperA({
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+export async function startWorkspace() {
   try {
-    const app = await createSuperA({ port: Number(process.env.SUPERA_PORT || 4317) });
+    const desktopWindow = process.platform === 'darwin' ? await (await import('./mac/workspace.mjs')).findDesktop() : null;
+    const app = await createSuperA({ port: Number(process.env.SUPERA_PORT || 4317), desktopWindow });
     console.log('SuperA ' + app.url);
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { void app.close(); });
   } catch (error) {
@@ -1421,3 +1444,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     process.exitCode = 1;
   }
 }
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await startWorkspace();

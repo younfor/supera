@@ -1,0 +1,82 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# Local fixtures only. Nothing is fetched or opened on the test machine.
+cat > "$tmp/main.swift" <<'SWIFT'
+import AppKit
+import CryptoKit
+
+let payload = Data("test disk image".utf8)
+let hash = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+let digest = "sha256:" + hash
+
+func fixture(_ version: String = "v0.10.0", arch: String = "arm64",
+             change: [String: Any] = [:], asset: [String: Any] = [:], copies: Int = 1) -> Data {
+    let name = "SuperA-\(arch).dmg"
+    let item: [String: Any] = ["name": name, "state": "uploaded", "size": payload.count,
+        "browser_download_url": "\(SuperARelease.repository)/download/\(version)/\(name)", "digest": digest]
+    let release: [String: Any] = [
+        "tag_name": version, "html_url": "\(SuperARelease.repository)/tag/\(version)",
+        "draft": false, "prerelease": false,
+        "assets": Array(repeating: item.merging(asset) { _, v in v }, count: copies)]
+    return try! JSONSerialization.data(withJSONObject: release.merging(change) { _, v in v })
+}
+
+func rejected(_ fn: () throws -> Void) {
+    do { try fn(); fatalError("Accepted invalid update") } catch {}
+}
+func invalid(_ data: Data) {
+    rejected { _ = try SuperARelease.parse(data, current: "0.2.0", arch: "arm64") }
+}
+let release = try SuperARelease.parse(fixture(), current: "0.2.0", arch: "arm64")!
+precondition(release.version == "0.10.0" && release.digest == hash)
+let intel = try SuperARelease.parse(fixture(arch: "x86_64"), current: "0.2.0", arch: "x86_64")
+precondition(intel?.name == "SuperA-x86_64.dmg")
+for v in ["v0.2.0", "v0.1.99"] {
+    let result = try SuperARelease.parse(fixture(v), current: "0.2.0", arch: "arm64")
+    precondition(result == nil)
+}
+for v in ["1.0.0", "v0.10.00", "v1", "v1.2", "v1.2.3.4", "v1.2.-1", "v2.2.3-beta", "v1.2.3+4"] {
+    invalid(fixture(v))
+}
+invalid(fixture(change: ["prerelease": true]))
+invalid(fixture(change: ["draft": true]))
+invalid(fixture(change: ["html_url": "https://github.com/fork/supera/releases/tag/v0.10.0"]))
+invalid(fixture(arch: "x86_64"))
+invalid(fixture(copies: 2))
+invalid(fixture(copies: 0))
+for bad in ["", "sha1:" + hash, digest + "0", "sha256:" + String(repeating: "g", count: 64)] {
+    invalid(fixture(asset: ["digest": bad]))
+}
+invalid(fixture(asset: ["digest": NSNull()]))
+invalid(fixture(asset: ["size": 0]))
+invalid(fixture(asset: ["size": Int.max]))
+invalid(fixture(asset: ["state": "open"]))
+invalid(fixture(asset: ["browser_download_url": release.url.absoluteString + "?ref=other"]))
+invalid(fixture(asset: ["browser_download_url": "https://evil.example/file.dmg"]))
+let suffix = "/github-production-release-asset/1/abc?signature=value"
+precondition(SuperARelease.isAssetHost(URL(string: "https://release-assets.githubusercontent.com" + suffix)!))
+for base in ["http://objects.githubusercontent.com", "https://objects.githubusercontent.com.evil.test",
+             "https://objects.githubusercontent.com:999", "https://user@objects.githubusercontent.com",
+             "https://api.github.com", "https://objects.githubusercontent.com/untrusted"] {
+    precondition(!SuperARelease.isAssetHost(URL(string: base + suffix)!))
+}
+
+let disk = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent(release.name)
+try payload.write(to: disk)
+try release.verify(disk)
+try release.markDownload(disk)
+let marked = try disk.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties
+precondition(marked != nil)
+try Data(repeating: 0, count: payload.count).write(to: disk)
+rejected { try release.verify(disk) }
+try Data().write(to: disk)
+rejected { try release.verify(disk) }
+print("Update checks passed · version, release, architecture, redirects, hash and quarantine")
+SWIFT
+
+xcrun swiftc -target "$(uname -m)-apple-macosx14.0" Updater.swift "$tmp/main.swift" -o "$tmp/check-updates"
+"$tmp/check-updates" "$tmp"

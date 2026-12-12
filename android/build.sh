@@ -1,0 +1,48 @@
+#!/bin/bash
+# Self-contained debug build. No Gradle daemon, SDK installs or global signing keys.
+set -euo pipefail
+cd "$(dirname "$0")"
+SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+TOOLS="$SDK/build-tools/${BUILD_TOOLS:-35.0.0}"
+PLATFORM="$SDK/platforms/android-${COMPILE_SDK:-36}/android.jar"
+if [[ ! -f "$PLATFORM" || ! -x "$TOOLS/aapt2" ]]; then
+  echo "Set ANDROID_HOME, BUILD_TOOLS and COMPILE_SDK to an installed Android SDK." >&2
+  exit 1
+fi
+
+mkdir -p build
+JAR=build/zxing-core-3.5.3.jar
+if [[ ! -f "$JAR" ]]; then
+  curl -fsSL --proto '=https' --proto-redir '=https' \
+    https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar -o "$JAR.tmp"
+  mv "$JAR.tmp" "$JAR"
+fi
+echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $JAR" | shasum -a 256 -c -
+OUT=$(mktemp -d build/apk.XXXXXX)
+trap 'rm -rf "$OUT"' EXIT
+mkdir -p "$OUT"/{gen,classes,dex,test}
+javac -encoding UTF-8 --release 8 -cp "$JAR" -d "$OUT/test" \
+  src/com/supera/phone/{PairLink,QrDecoder}.java test/PairLinkTest.java
+java -cp "$JAR:$OUT/test" com.supera.phone.PairLinkTest
+
+cp -R res "$OUT/res"
+mkdir -p "$OUT/res/drawable-nodpi"
+cp ../public/icon-512.png "$OUT/res/drawable-nodpi/brand.png"
+"$TOOLS/aapt2" compile --dir "$OUT/res" -o "$OUT/resources.zip"
+"$TOOLS/aapt2" link -o "$OUT/raw.apk" -I "$PLATFORM" --manifest AndroidManifest.xml \
+  --java "$OUT/gen" -A assets "$OUT/resources.zip"
+javac -encoding UTF-8 --release 8 -cp "$PLATFORM:$JAR" -d "$OUT/classes" \
+  "$OUT"/gen/com/supera/phone/R.java src/com/supera/phone/*.java
+jar cf "$OUT/app.jar" -C "$OUT/classes" .
+"$TOOLS/d8" --release --min-api 26 --lib "$PLATFORM" --output "$OUT/dex" "$OUT/app.jar" "$JAR"
+(cd "$OUT/dex" && zip -q ../raw.apk classes.dex)
+"$TOOLS/zipalign" -f 4 "$OUT/raw.apk" "$OUT/aligned.apk"
+if [[ ! -f build/debug.p12 ]]; then
+  (umask 077; keytool -genkeypair -noprompt -keystore build/debug.p12 -storetype PKCS12 \
+    -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+    -alias local-debug -dname "CN=SuperA Local Debug")
+fi
+APK=build/SuperA-debug.apk
+"$TOOLS/apksigner" sign --ks build/debug.p12 --ks-pass pass:android --out "$APK" "$OUT/aligned.apk"
+"$TOOLS/apksigner" verify --verbose "$APK"
+shasum -a 256 "$APK"

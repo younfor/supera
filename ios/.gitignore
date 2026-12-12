@@ -1,0 +1,6 @@
+.DS_Store
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+SuperA/Assets.xcassets/AppIcon.appiconset/AppIcon.png

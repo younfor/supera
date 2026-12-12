@@ -8,7 +8,7 @@ import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, resizablePanels, taskDirectory } from './controls.mjs';
-import { createInbox, categoryColor, directRoute, readChatSnapshot, readReplyStream, recentChats, sameSession, sessionKey } from './inbox.mjs';
+import { createInbox, categoryColor, directRoute, explainRoute, readChatSnapshot, readReplyStream, recentChats, sameSession, sessionKey } from './inbox.mjs';
 
 const byId = id => document.getElementById(id);
 const toolMarks = { codex: '⌘', claude: '✳', pi: 'π', trae: 'T', gemini: '✦', shell: '›_' };
@@ -207,6 +207,13 @@ let savingTitle = false;
 const pendingArchives = new Set();
 let workingDirectory = '';
 let directoryView = null;
+let directoryBase = '';
+let lookupTimer, lookupRequest;
+function stopLookup() {
+  clearTimeout(lookupTimer);
+  lookupRequest?.abort();
+  lookupRequest = null;
+}
 let directoryRequest = null;
 let sessionSearch = '';
 let sessionFilter = '';
@@ -485,7 +492,7 @@ async function refreshSessions() {
     sessions = data.sessions;
     chatSnapshots.retain(sessions);
     handoffUI.configure(data);
-    syncExtensions(data.extensions);
+    syncExtensions(data.extensions, data.desktopWindow);
     const changed = JSON.stringify([...tools.values()]) !== JSON.stringify(data.harnesses) || defaultCwd !== data.defaultCwd;
     defaultCwd = data.defaultCwd ?? '';
     if (changed) renderToolOptions(data.harnesses);
@@ -2347,6 +2354,7 @@ async function planRoute(resume = false, chosen) {
       plan = await routeRequest('plan', { ...body, ...directRoute(target) }, classifier.signal);
     }
     if (!plan.routeId) throw new Error('服务未返回可用的路由计划。');
+    plan.reason = explainRoute(plan);
     if (plan.mode !== 'model' || !['continue', 'create'].includes(plan.action)) {
       if (!target && !direct && plan.candidates?.length && editorRevision === routeEditorRevision && !routeComposing) {
         if (unified) inbox.cancel();
@@ -2866,7 +2874,8 @@ function folderRow(entry) {
     else if (event.key === 'ArrowLeft') directoryUp.click();
     else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       const next = event.key === 'ArrowDown' ? item.nextElementSibling : item.previousElementSibling;
-      next?.firstElementChild.focus();
+      if (!next && event.key === 'ArrowUp') directoryLocation.focus();
+      else next?.firstElementChild.focus();
     } else return;
     event.preventDefault();
   });
@@ -2881,6 +2890,7 @@ function folderRow(entry) {
 }
 
 async function browseDirectory(path, { confirm = false, preserve = false } = {}) {
+  stopLookup();
   const focusList = directoryList.contains(document.activeElement);
   directoryRequest?.abort();
   const controller = directoryRequest = new AbortController();
@@ -2899,6 +2909,7 @@ async function browseDirectory(path, { confirm = false, preserve = false } = {})
       routeInput.focus({ preventScroll: true });
       return;
     }
+    directoryBase = view.path;
     directoryView = view;
     directoryLocation.value = directoryLocation.title = view.path;
     directoryLocation.parentElement.querySelector('bdi').title = view.path;
@@ -2921,6 +2932,8 @@ async function browseDirectory(path, { confirm = false, preserve = false } = {})
 
 chooseDirectory.addEventListener('click', () => {
   directoryView = null;
+  directoryBase = workingDirectory;
+  directoryLocation.placeholder = conversation.folders ? '路径或文件夹名称 · Tab 补全' : '粘贴路径，回车打开';
   chosenPath = '';
   directoryList.replaceChildren();
   directoryLocation.value = workingDirectory;
@@ -2928,29 +2941,87 @@ chooseDirectory.addEventListener('click', () => {
   directoryDialog.showModal();
   void browseDirectory(workingDirectory);
 });
-directoryLocation.addEventListener('input', () => {
+function searchFolders(refresh = false) {
+  stopLookup();
   chosenPath = '';
   directoryList.replaceChildren();
-  directoryLocation.title = directoryLocation.value;
-  directoryView = null;
+  const input = directoryLocation.value;
+  directoryLocation.title = input;
   showDirectoryStatus('');
   renderDirectoryControls();
+  const search = conversation.folders;
+  if (!search) {
+    directoryView = null;
+    renderDirectoryControls();
+    return;
+  }
+  const { parent, query } = search.splitFolder(input, directoryBase);
+  function render(view) {
+    directoryView = view;
+    const matches = search.matchFolders(view.entries, query);
+    directoryList.replaceChildren(...matches.map(folderRow));
+    if (!matches.length) directoryList.append(element('li', 'directory-empty', query ? '没有匹配的文件夹' : '没有可见的子文件夹'));
+    directoryList.scrollTop = 0;
+    renderDirectoryControls();
+  }
+  if (!refresh && parent === directoryView?.path) return render(directoryView);
+  directoryView = null;
+  renderDirectoryControls();
+  lookupTimer = setTimeout(async () => {
+    const controller = lookupRequest = new AbortController();
+    try {
+      const view = await request('/api/directories', {
+        method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: parent, showHidden: directoryHidden.checked }),
+      });
+      if (lookupRequest === controller && directoryDialog.open && conversation.folders === search) render(view);
+    } catch (error) {
+      if (lookupRequest === controller && directoryDialog.open) showDirectoryStatus(error.message, true);
+    } finally {
+      if (lookupRequest === controller) lookupRequest = null;
+    }
+  }, 130);
+}
+directoryLocation.addEventListener('input', event => {
+  if (!event.isComposing) searchFolders();
+  else stopLookup();
 });
+directoryLocation.addEventListener('compositionend', () => searchFolders());
 directoryLocation.addEventListener('keydown', event => {
-  if (event.key !== 'Enter' || event.isComposing || directoryRequest || !directoryLocation.value) return;
+  if (event.isComposing || directoryRequest || event.metaKey || event.altKey || event.ctrlKey) return;
+  const first = directoryList.querySelector('.directory-row');
+  if (conversation.folders && first) {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      first.focus();
+      return;
+    }
+    if (event.key === 'Tab' && !event.shiftKey && directoryLocation.value !== directoryView?.path &&
+        !directoryLocation.value.endsWith('/')) {
+      event.preventDefault();
+      directoryLocation.value = first.dataset.path + '/';
+      searchFolders();
+      return;
+    }
+  }
+  if (event.key !== 'Enter' || !directoryLocation.value) return;
   event.preventDefault();
-  void browseDirectory(directoryLocation.value);
+  const input = directoryLocation.value;
+  void browseDirectory(chosenPath || (conversation.folders && !input.startsWith('/') && !input.startsWith('~')
+    ? directoryBase + '/' + input : input));
 });
 directoryUp.addEventListener('click', () => void browseDirectory(directoryView.parent));
 directoryHome.addEventListener('click', () => void browseDirectory('~'));
 directoryHidden.addEventListener('change', () => {
-  if (directoryView) void browseDirectory(directoryView.path, { preserve: true });
+  if (conversation.folders && directoryLocation.value !== directoryView?.path) searchFolders(true);
+  else if (directoryView) void browseDirectory(directoryView.path, { preserve: true });
 });
 byId('directory-cancel').addEventListener('click', () => directoryDialog.close());
 directoryConfirm.addEventListener('click', () => {
   if (!directoryRequest) void browseDirectory(chosenPath || directoryLocation.value, { confirm: true });
 });
 directoryDialog.addEventListener('close', () => {
+  stopLookup();
   directoryRequest?.abort();
   directoryRequest = null;
 });

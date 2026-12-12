@@ -9,10 +9,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="SuperA">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="apple-touch-icon" href="/icon-180.png?v=swift">
+  <link rel="apple-touch-icon" href="/icon-180.png?v=fox">
   <meta name="description" content="SuperA 原生终端工作区">
   <title>SuperA · 智能对话</title>
-  <link rel="icon" type="image/png" href="/supera-mark.png?v=swift">
+  <link rel="icon" type="image/png" href="/supera-mark.png?v=fox">
   <link rel="stylesheet" href="/vendor/xterm.css">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/inbox.css">
@@ -28,13 +28,17 @@
     <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
     <aside id="session-rail" class="rail" aria-label="任务会话">
       <header class="sidebar-brand">
-        <div class="brand"><svg class="brand-mark" width="29" height="25" viewBox="0 0 29 25" aria-hidden="true">
-          <symbol id="swift" viewBox="130 215 1010 825" stroke="none">
-            <path fill="#bd7626" d="M147 591 530 577Q548 576 561 585L766 725Q808 769 795 776Q570 885 415 1023L496 900 325 969 574 775Z"/>
-            <path fill="#e8ad32" d="M182 230 807 413Q823 418 834 430L924 526 1014 493Q1027 488 1038 491L1128 508 1063 528Q1053 531 1046 539C966 629 852 748 795 776Q804 766 766 725C704 649 358 371 182 230Z"/>
+        <div class="brand"><svg class="brand-mark" width="29" height="27" viewBox="0 0 80 74" aria-hidden="true">
+          <symbol id="fox" viewBox="0 0 80 74" stroke="none">
+            <path fill="#ffb821" d="M3 39C1 29 4 1 12 1Q17 0 31 16Q40 14 49 16Q63 0 68 1C76 1 79 29 77 39Q88 69 40 73Q-8 69 3 39Z"/>
+            <path fill="#cf7106" d="M6 34Q5 12 13 8Q17 7 24 19Q14 23 6 34M74 34Q75 12 67 8Q63 7 56 19Q66 23 74 34"/>
+            <path fill="#fff5e9" d="M0 53Q4 38 26 46Q40 51 54 46Q76 38 80 53C77 80 3 80 0 53"/>
+            <g fill="#512707"><circle cx="24" cy="44" r="6.4"/><circle cx="56" cy="44" r="6.4"/><ellipse cx="40" cy="50" rx="3.6" ry="2.5"/></g>
+            <g fill="#fff"><circle cx="26" cy="41" r="1.5"/><circle cx="58" cy="41" r="1.5"/></g>
+            <g fill="#ffa676"><ellipse cx="17" cy="55" rx="5.8" ry="3.3"/><ellipse cx="63" cy="55" rx="5.8" ry="3.3"/></g>
+            <path d="M33 55Q35 60 40 55Q45 60 47 55" fill="none" stroke="#512707" stroke-width="2.3" stroke-linecap="round"/>
           </symbol>
-          <use href="#swift" width="29" height="25"/>
-        </svg><strong>SuperA</strong></div>
+          <use href="#fox" width="80" height="74"/></svg><strong>SuperA</strong></div>
         <button id="drawer-close" class="button subtle icon-button drawer-close" type="button" aria-label="收起侧栏" title="收起侧栏" aria-controls="session-rail"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5v17M4.5 3.5h15a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/></svg></button>
       </header>
       <div class="hub-navigation">
@@ -122,7 +126,7 @@
               <svg width="160" height="86" viewBox="0 0 160 86" fill="none">
                 <g stroke="currentColor" stroke-width="1.5"><path d="M12 43h136" opacity=".34"/><path d="M12 43C46 43 43 13 73 13h75M12 43c34 0 31 30 61 30h75" opacity=".45"/></g>
                 <circle cx="12" cy="43" r="5" fill="currentColor"/><circle cx="147" cy="13" r="4" fill="#ac9cf8"/><circle cx="147" cy="43" r="4" fill="#75afff"/><circle cx="147" cy="73" r="4" fill="#62dabc"/>
-                <rect x="58" y="21" width="44" height="44" rx="14" fill="var(--composer)" stroke="var(--line-strong)"/><use href="#swift" x="64" y="30" width="32" height="26"/>
+                <rect x="58" y="21" width="44" height="44" rx="14" fill="var(--composer)" stroke="var(--line-strong)"/><use href="#fox" x="64" y="30" width="32" height="26"/>
               </svg>
             </div>
             <h2>想到什么，直接说。</h2>
@@ -357,7 +361,7 @@
         <button type="button" id="extensions-tab" role="tab" aria-selected="false" aria-controls="extensions-settings" tabindex="-1">扩展</button>
       </div>
       <section id="extensions-settings" role="tabpanel" aria-labelledby="extensions-tab" hidden>
-        <p class="archive-description">更新后保留开关设置。遇到兼容问题时，仅暂停受影响的扩展。</p>
+        <p class="archive-description">标注表示功能参与聊天的环节。内置后随应用启动，可在「外观与偏好」管理。</p>
         <div id="workspace-extensions" role="group" aria-labelledby="workspace-extensions-heading">
           <h3 id="workspace-extensions-heading">工作区共享</h3>
           <div class="setting-block">
@@ -402,6 +406,10 @@
         </div>
       </section>
       <section id="general-settings" role="tabpanel" aria-labelledby="general-tab" hidden>
+        <details id="builtins" hidden>
+          <summary>已内置 <span id="builtin-count"></span></summary>
+          <div id="builtin-list"></div>
+        </details>
         <fieldset class="theme-settings">
           <legend>界面主题</legend>
           <div class="theme-options">
