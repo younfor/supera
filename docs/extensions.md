@@ -18,6 +18,12 @@ For optional workspace readers, add an explicit loader to [`src/workspace/worksp
 
 Test on and off states, reload, fast re-enabling during an import, and a narrow viewport. Verify that disabling an extension removes its controls without changing message text or existing drafts.
 
+## Jump to original exchange
+
+In the overview, click a task name or **Follow up** to see that question and answer in the detail pane. Select the down arrow in the task heading to jump to the newest message. **Settings → Extensions → Jump to original exchange** controls this behavior. The extension uses the loaded conversation. It doesn't fetch additional history or change the destination of a message.
+
+汇总模式下，点任务名或「追问」，右栏会定位到对应问答。点任务标题旁的向下箭头可回到最新消息。在「设置 → 扩展 → 定位原对话」可关闭。它只使用已读取的会话内容，不额外请求历史，也不改变消息的发送目标。
+
 ## Conversation references
 
 Enable **Settings → Extensions → References in combined chat**. In Overview, choose **Reference** under a recent reply. You can also ask to refer to another conversation. Review the source, destination, excerpt, message and attachment count. Sending without the excerpt uses the original routing choice. Cancel to keep editing.

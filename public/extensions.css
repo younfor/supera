@@ -124,6 +124,30 @@
 .command-choices span, .approval-fallback { color: var(--muted); font-size: 12px; }
 .command-choices span { margin-right: auto; }
 .command-choices span:empty { display: none; }
+/* Keep the button in the task heading, clear of the transcript and composer. */
+#hub-detail { position: relative; }
+#hub-detail-jump {
+  position: absolute; top: 10px; right: 12px; height: 30px; gap: 4px; padding: 0 7px;
+  color: var(--secondary); font-size: 12px; font-weight: 500;
+}
+#hub-detail-jump:hover { color: var(--ink); }
+#hub-detail-jump:has(+ #hub-thread[hidden]) { display: none; }
+.workspace:not([data-inline="true"]) #hub-process:has(+ #hub-detail-jump:not([hidden]) + #hub-thread:not([hidden])) > .hub-expand { width: calc(100% - 76px); }
+.workspace[data-inline="true"] #hub-detail-jump { top: 2px; right: 8px; }
+.workspace[data-inline="true"] #hub-detail-jump span { display: none; }
+.workspace[data-inline="true"] #hub-process:has(+ #hub-detail-jump:not([hidden]) + #hub-thread:not([hidden])) {
+  padding-right: 43px;
+}
+#hub-thread .turn-located::before {
+  content: ''; position: absolute; inset: 1px auto auto -10px;
+  width: 3px; height: min(100%, 38px); border-radius: 3px;
+  background: var(--hub-accent); pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #hub-thread .turn-located::before { animation: turn-locator 1.8s var(--ease-out) both; }
+  @keyframes turn-locator { 0% { transform: scaleY(.45); } 12%, 62% { transform: scaleY(1); opacity: 1; } 100% { opacity: 0; } }
+}
+
 #hub-thread .command-card { padding: 10px 11px; }
 
 .relay-open { display: inline-grid; place-items: center; margin-left: auto; padding: 3px; background: transparent; border: 0; border-radius: 5px; color: var(--muted); }

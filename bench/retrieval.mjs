@@ -44,11 +44,23 @@ await nativeFixture(async ({ request, cwd, shared }) => {
       assert.equal(result.timing.jevMs, undefined);
       hits++;
     });
+    // Exercise the final destination check separately. The fixture has no
+    // agent transport, so dispatch must stop at an unsubmitted draft.
+    assert.ok(start.sessions.every(s => !s.chat));
+    const planToDraftMs = await measure(async n => {
+      const index = n % topics.length;
+      const route = await plan(topics[index]);
+      assert.equal(route.sessionId, ids[index]);
+      assert.equal(route.source, 'retrieval');
+      const result = await request('route/dispatch', { routeId: route.routeId });
+      assert.equal(result.delivery, 'draft');
+      assert.equal(result.session.id, ids[index]);
+    });
     await seed(ids.length - 1, '另一个任务也在研究' + topics[0]);
     await expectNoShortcut(topics[0]);
     await seed(ids.length - 1, '整理本周会议纪要');
     await seed(0, '归纳本周预算');
     await expectNoShortcut(topics[0]);
-    console.log({ sessions: count, samples, hits, planMs });
+    console.log({ sessions: count, samples, hits, planMs, planToDraftMs });
   }
 }, { stubCodex: true });

@@ -2,35 +2,6 @@ import AppKit
 import WebKit
 import UniformTypeIdentifiers
 
-// AppKit owns the actual drag. WebKit only identifies non-interactive parts
-// of the top row so a click on a tab, disclosure button or text field is safe.
-final class WorkspaceWindow: NSWindow {
-    private var down: NSEvent?
-
-    override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown {
-            down = event.locationInWindow.y >= frame.height - 90 ? event : nil
-        } else if event.type == .leftMouseUp {
-            down = nil
-        }
-        super.sendEvent(event)
-    }
-
-    func dragTitle() {
-        guard let event = down, ProcessInfo.processInfo.systemUptime - event.timestamp < 0.5 else { return }
-        down = nil
-        if event.clickCount == 2 {
-            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
-            case "Minimize": miniaturize(nil)
-            case "None": break
-            default: performZoom(nil)
-            }
-        } else {
-            performDrag(with: event)
-        }
-    }
-}
-
 // Keep the normal path free of startup views. Only a slow launch or a
 // failed navigation needs a native surface before WebKit can show the app.
 private enum WorkspaceNotice {
@@ -148,12 +119,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         window.contentMinSize = NSSize(width: 640, height: 460)
         window.center()
         window.setFrameAutosaveName("SuperA")
-        let surface = window.contentView!
-        web.frame = surface.bounds
-        web.autoresizingMask = [.width, .height]
-        surface.addSubview(web)
-        window.backgroundColor = .windowBackgroundColor
-        web.underPageBackgroundColor = window.backgroundColor
+        window.installWorkspace(web)
         web.navigationDelegate = self
         web.uiDelegate = self
         waitForWorkspace()
@@ -355,7 +321,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         waiting = nil
         opening = nil
         showNotice(state)
-        web.isHidden = state != nil
+        window.showWorkspace(web, visible: state == nil)
     }
 
     @objc private func reconnect() {
