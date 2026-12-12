@@ -13,8 +13,13 @@ const shapes = {
   api: 'M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10',
   check: 'm5 12 4 4 10-10',
   down: 'm6 9 6 6 6-6',
+  search: 'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5',
+  open: 'M14 4h6v6M10 14 20 4M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
+  command: 'M4 5l7 7-7 7m9 0h7',
+  file: 'M14 3H6q-1 0-1 1v16q0 1 1 1h12q1 0 1-1V8zM14 3v5h5M9 12h6M9 16h4',
+  tool: 'm14 7 3 3 4-4a6 6 0 0 1-7 8l-7 7-4-4 7-7a6 6 0 0 1 8-7z',
 };
-function icon(type) {
+export function icon(type) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   const path = document.createElementNS(svg.namespaceURI, 'path');
   svg.setAttribute('viewBox', '0 0 24 24');
@@ -83,9 +88,9 @@ export function choiceControl(select, kind) {
       row.setAttribute('aria-checked', String(option.selected));
       const text = document.createElement('span');
       text.textContent = option.textContent;
-      if (kind === 'view') {
+      if (kind === 'view' || option.dataset.detail) {
         const detail = document.createElement('small');
-        detail.textContent = option.value === 'follow' ? '自动切到实际执行的会话' : '汇总消息，自动展开任务详情';
+        detail.textContent = option.dataset.detail || (option.value === 'follow' ? '自动切到实际执行的会话' : '汇总消息，自动展开任务详情');
         text.append(detail);
       }
       row.append(icon(option.value.split(':')[0]), text);
@@ -99,12 +104,20 @@ export function choiceControl(select, kind) {
       menu.append(row);
     }
   }
+  bindPopover(trigger, menu, kind, build);
+  select.addEventListener('change', sync);
+  sync();
+  return sync;
+}
+
+export function bindPopover(trigger, menu, kind, build = () => {}) {
+  const group = trigger.parentElement;
   const shown = () => menu.matches(':popover-open');
   function position() {
     if (!shown()) return;
     if (!trigger.getClientRects().length) return menu.hidePopover();
     const rect = trigger.getBoundingClientRect();
-    const left = kind === 'view' ? group.parentElement.getBoundingClientRect().left : kind === 'target' ? rect.left - 3 : rect.right - menu.offsetWidth;
+    const left = kind === 'rail' ? rect.left : kind === 'view' ? group.parentElement.getBoundingClientRect().left : kind === 'target' ? rect.left - 3 : rect.right - menu.offsetWidth;
     const frame = window.visualViewport;
     const top = (frame?.offsetTop || 0) + 8;
     const bottom = top + (frame?.height || innerHeight) - 16;
@@ -145,16 +158,13 @@ export function choiceControl(select, kind) {
     }
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    const rows = [...menu.querySelectorAll('button')];
+    const rows = [...menu.querySelectorAll('button:enabled')];
     const next = rows.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : -1);
     rows[event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : (next + rows.length) % rows.length]?.focus();
   });
   window.addEventListener('resize', position);
   window.visualViewport?.addEventListener('resize', position);
   group.closest('dialog')?.addEventListener('scroll', position);
-  select.addEventListener('change', sync);
-  sync();
-  return sync;
 }
 
 export function resizablePanels(workspace) {
@@ -225,4 +235,47 @@ export function resizablePanels(workspace) {
       persist();
     });
   }
+}
+
+// xterm 6 reduces small trackpad deltas to 30% and sends at most one mouse
+// report per event. Codex scrolls one row per report in its full-screen UI.
+// Normalize by actual CSS row height and let xterm encode each mouse report.
+export function codexWheel(terminal) {
+  const screen = terminal.element.querySelector('.xterm-screen');
+  let remainder = 0;
+  let lastTime = 0;
+  let forwarding = false;
+  terminal.attachCustomWheelEventHandler(event => {
+    if (forwarding) return true;
+    const mode = terminal.modes.mouseTrackingMode;
+    if (terminal.buffer.active.type !== 'alternate' || mode === 'none' || mode === 'x10' ||
+        event.ctrlKey || event.shiftKey || event.metaKey || event.altKey || !event.deltaY) {
+      remainder = 0;
+      return true;
+    }
+    const height = screen?.clientHeight / terminal.rows;
+    if (!height) return true;
+    if (event.timeStamp - lastTime > 180 || event.deltaY * remainder < 0) remainder = 0;
+    lastTime = event.timeStamp;
+    const unit = event.deltaMode === 0 ? 1 / height : event.deltaMode === 1 ? 1 : terminal.rows;
+    remainder += event.deltaY * unit;
+    const rows = Math.trunc(remainder);
+    remainder -= rows;
+    if (!rows) return false;
+
+    // Bound large momentum bursts. Never synthesize arrow keys or bypass
+    // xterm's native mouse protocol, column, row or input guards.
+    const line = new WheelEvent('wheel', {
+      clientX: event.clientX, clientY: event.clientY, deltaMode: WheelEvent.DOM_DELTA_LINE,
+      deltaY: Math.sign(rows), cancelable: true,
+    });
+    forwarding = true;
+    try {
+      const limit = event.deltaMode === 2 ? terminal.rows : Math.min(12, terminal.rows);
+      for (let i = 0; i < Math.min(limit, Math.abs(rows)); i++) terminal.element.dispatchEvent(line);
+    } finally {
+      forwarding = false;
+    }
+    return false;
+  });
 }

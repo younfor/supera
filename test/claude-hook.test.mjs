@@ -45,7 +45,9 @@ test('Claude reads only matching foreground transcript text and leaves approval 
   const msg = (type, uuid, content, extra) => ({ type, uuid, sessionId: id, message: { role: type, content }, ...extra });
   const objects = [
     msg('user', 'first', '你好'),
-    msg('assistant', 'tool', [{ type: 'thinking', thinking: 'private' }, { type: 'tool_use', input: 'private' }]),
+    msg('assistant', 'tool', [{ type: 'thinking', thinking: 'private' }, { type: 'tool_use', input: 'private' },
+      { type: 'tool_use', name: 'WebSearch', input: { query: '模型对比', private: 'private' } },
+      { type: 'tool_use', name: 'Bash', input: { command: 'npm run build --private' } }]),
     msg('user', 'reply', [{ type: 'tool_result', content: 'private' }]),
     msg('assistant', 'nested', 'private', { isSidechain: true }),
     msg('assistant', 'other', 'private', { sessionId: 'unrelated' }),
@@ -61,7 +63,8 @@ test('Claude reads only matching foreground transcript text and leaves approval 
   const view = await read(false);
   assert.equal(view.status, 'ready');
   assert.deepEqual(view.messages.map(m => m.text), ['你好', '你好呀']);
-  assert.deepEqual(view.trace[0].steps, [{ kind: 'tool', count: 1, status: null }]);
+  assert.deepEqual(view.trace[0].steps, [{ kind: 'tool', count: 1, status: null },
+    { kind: 'search', detail: '模型对比', count: 1, status: null }, { kind: 'command', detail: 'npm run build', count: 1, status: null }]);
   const feed = await read(true, { status: { state: 'blocked' } });
   assert.equal(feed.status, 'approval');
   assert.deepEqual(feed.timeline[0].messages, view.messages);

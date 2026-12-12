@@ -48,11 +48,14 @@ test('DSH uses its own account for a read-only, tool-free classification and cle
         !overlay.includes('deepseek-account') || !overlay.includes('tool-bash\\n  disabled: true') ||
         !overlay.includes('tool-fs\\n  disabled: true') || !overlay.includes('session-persistence-jsonl')) process.exit(2);
     console.log(String.fromCharCode(96).repeat(3) + 'json');
-    console.log(JSON.stringify({ cwd: process.cwd(), text: data.text }));
+    console.log(JSON.stringify({ cwd: process.cwd(), text: data.text, pro: overlay.includes('model: deepseek-v4-pro') }));
     console.log(String.fromCharCode(96).repeat(3));
   `);
   const data = { text: 'user message only on stdin' };
-  const result = await classifyWithHarness({ dsh: true, executable, data, prompt: 'classify', signal: AbortSignal.timeout(5000) });
+  const options = { dsh: true, executable, data, prompt: 'classify', signal: AbortSignal.timeout(5000) };
+  const result = await classifyWithHarness(options);
+  assert.equal(result.pro, false);
+  assert.equal((await classifyWithHarness({ ...options, model: 'deepseek-v4-pro' })).pro, true);
   assert.equal(result.text, data.text);
   await assert.rejects(stat(result.cwd), { code: 'ENOENT' });
 });

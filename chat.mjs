@@ -1,4 +1,5 @@
 import { isAbsolute, join } from 'node:path';
+import { codexActivity } from './activity.mjs';
 import { openCodex } from './codex-rpc.mjs';
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -60,7 +61,7 @@ function displayMessages(turn) {
   });
 }
 
-// Keep raw reasoning, tool inputs and outputs out of both chat views.
+// Display only summaries published by the model.
 function publishedSummary(turn) {
   const summary = (turn.items || []).flatMap(item =>
     item.type === 'reasoning' && Array.isArray(item.summary)
@@ -68,22 +69,17 @@ function publishedSummary(turn) {
   ).join('\n\n').trim().slice(0, 8192);
   return summary ? { summary } : {};
 }
-const activityKinds = new Map([
-  ['commandExecution', 'command'], ['fileChange', 'edit'], ['webSearch', 'search'],
-  ['mcpToolCall', 'tool'], ['dynamicToolCall', 'tool'], ['collabAgentToolCall', 'agent'],
-  ['imageView', 'image'], ['imageGeneration', 'generate'],
-]);
 const publicStates = new Set(['completed', 'inProgress', 'failed', 'interrupted', 'declined']);
 
 function activitySteps(turn) {
   const steps = [];
   for (const item of turn.items || []) {
-    const kind = activityKinds.get(item.type);
-    if (!kind) continue;
+    const activity = codexActivity(item);
+    if (!activity) continue;
     const status = publicStates.has(item.status) ? item.status : null;
     const previous = steps.at(-1);
-    if (previous?.kind === kind && previous.status === status) previous.count++;
-    else steps.push({ kind, status, count: 1 });
+    if (previous?.kind === activity.kind && previous.status === status && previous.detail === activity.detail) previous.count++;
+    else steps.push({ ...activity, status, count: 1 });
   }
   return steps;
 }
