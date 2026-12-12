@@ -6,6 +6,7 @@ import {
 import { mountExtensions, suggestions } from './extensions.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
+import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, resizablePanels } from './controls.mjs';
 import { createInbox, categoryColor, readChatSnapshot, readReplyStream, recentChats } from './inbox.mjs';
 
@@ -2348,7 +2349,8 @@ function stopChat() {
   showApproval(false);
   byId('chat-live').hidden = true;
   byId('chat-live').open = false;
-  byId('chat-live').querySelector('.live-content').replaceChildren();
+  activityView.reset(byId('chat-live'));
+  byId('live-count').textContent = '';
   const view = activeChat;
   activeChat = null;
   chatCount.textContent = '';
@@ -2478,76 +2480,11 @@ function chatMessageBody(text, user) {
   return body;
 }
 
-const activityNames = {
-  command: '执行命令', edit: '修改文件', tool: '调用工具', agent: '协作任务',
-  search: '搜索网页', image: '查看图片', generate: '生成图片', open: '打开网页', find: '页内查找',
-  grep: '搜索文件', read: '读取文件', list: '查看目录',
-};
-const activityStates = {
-  completed: '已完成', inProgress: '进行中', interrupted: '已中断', failed: '失败', declined: '已拒绝',
-};
+const activityView = createActivityView({ element, markdown });
+const rowTraces = new WeakMap();
 const chatTime = new Intl.DateTimeFormat('zh-CN', {
   month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
-
-const stepNames = {
-  command: '运行', read: '读取', edit: '修改', search: '搜索', open: '打开', find: '查找',
-  grep: '检索', list: '目录', tool: '调用', agent: '协作', image: '查看',
-};
-const stepIcons = { search: 'search', grep: 'search', find: 'search', open: 'open', command: 'command',
-  read: 'file', edit: 'file', image: 'file', list: 'file' };
-
-function stepCountLabel(steps) {
-  return steps?.length ? ' · ' + steps.reduce((n, step) => n + step.count, 0) + ' 步' : '';
-}
-
-// Keep the active work in view on long runs. Expansion follows the turn
-// across polling updates, and only identical consecutive actions share a row.
-function stepList(steps, previous) {
-  const list = element('ul', 'steps');
-  const earlier = steps.length - 6;
-  if (earlier > 0) {
-    const more = element('li', 'step-more');
-    const toggle = element('button', '');
-    toggle.type = 'button';
-    const count = steps.slice(0, earlier).reduce((n, step) => n + step.count, 0);
-    function expand(show) {
-      list.classList.toggle('all-steps', show);
-      toggle.setAttribute('aria-expanded', String(show));
-      toggle.textContent = show ? '收起较早的步骤' : '显示前 ' + count + ' 步';
-    }
-    expand(previous?.classList.contains('all-steps') || false);
-    toggle.addEventListener('click', () => expand(!list.classList.contains('all-steps')));
-    more.append(toggle);
-    list.append(more);
-  }
-  const expanded = new Set(Array.from(previous?.querySelectorAll('.step-detail[aria-expanded=true]') || [], b => b.dataset.index));
-  steps.forEach((step, index) => {
-    const item = element('li', 'step');
-    item.dataset.kind = step.kind;
-    if (step.status) item.dataset.state = step.status;
-    const label = (step.detail && stepNames[step.kind]) || activityNames[step.kind];
-    item.append(icon(stepIcons[step.kind] || 'tool'), element('span', 'step-name', label));
-    if (step.detail) {
-      const text = element('button', 'step-detail', step.detail);
-      text.type = 'button';
-      text.dataset.index = String(index);
-      text.title = step.detail;
-      text.setAttribute('aria-expanded', String(expanded.has(String(index))));
-      text.addEventListener('click', () => text.setAttribute('aria-expanded', String(text.getAttribute('aria-expanded') !== 'true')));
-      item.append(text);
-    }
-    if (step.count > 1) item.append(element('span', 'step-count', '×' + step.count));
-    if (step.status && step.status !== 'completed') item.append(element('span', 'step-status', activityStates[step.status]));
-    list.append(item);
-  });
-  return list;
-}
-
-function turnSummary(turn) {
-  const time = durationLabel(turn.durationMs);
-  return [activityStates[turn.status], time && '用时 ' + time].filter(Boolean).join('，') + stepCountLabel(turn.steps);
-}
 
 function messageActions(body, startedAt) {
   const actions = element('div', 'message-actions');
@@ -2594,13 +2531,6 @@ function renderTurnNav(view, prompts) {
   }));
 }
 
-function thinkingSummary(text, expanded = false) {
-  const details = element('details', 'thinking-summary');
-  details.open = expanded;
-  details.append(element('summary', '', '思考摘要'), chatMessageBody(text, false));
-  return details;
-}
-
 function renderChat(view) {
   const source = view.snapshot?.messages ?? [];
   const records = !source.some(m => m.handoff) ? source : source.flatMap(m => m.handoff
@@ -2643,31 +2573,29 @@ function renderChat(view) {
       if (user) body.replaceChildren(...chatMessageBody(message.text, true).childNodes);
       else markdown(body, message.text);
     }
-    const signature = JSON.stringify(turn ?? null);
-    if (row.dataset.trace !== signature) {
-      const expanded = row.querySelector('.turn-details')?.open;
-      const summaryOpen = row.querySelector('.thinking-summary')?.open;
-      row.dataset.trace = signature;
-      row.replaceChildren(body, messageActions(body, user && trace?.startedAt));
-      if (turn?.summary && (!user || !turn.answerId)) {
-        const summary = thinkingSummary(turn.summary, summaryOpen);
+    // A prompt with an answer only owns its timestamp. Keep trace data
+    // out of DOM attributes and render a turn's details once, on demand.
+    const displayed = user && turn?.answerId ? null : turn;
+    const stamp = user && trace?.startedAt;
+    const before = rowTraces.get(row);
+    if (!before || before.stamp !== stamp || !sameTrace(before.turn, displayed)) {
+      const finishing = displayed?.promptId && displayed.promptId === view.processPrompt && byId('chat-live').open;
+      const previous = finishing ? byId('chat-live') : row.querySelector('.turn-details');
+      const summaryOpen = finishing || row.querySelector('.thinking-summary')?.open;
+      rowTraces.set(row, { turn: displayed, stamp });
+      row.replaceChildren(body, messageActions(body, stamp));
+      if (displayed?.summary) {
+        const summary = activityView.summary(displayed.summary, summaryOpen);
         if (user) row.append(summary);
         else row.prepend(summary);
       }
-      if (user && turn?.steps.length && !turn.answerId) {
-        const details = element('details', 'turn-details');
-        details.open = Boolean(expanded);
-        details.append(element('summary', '', turnSummary(turn)), stepList(turn.steps));
-        row.append(details);
-      }
-      if (!user && turn && (turnSummary(turn) || turn.steps.length)) {
-        const summary = turnSummary(turn) || '执行记录';
-        if (turn.steps.length) {
-          const details = element('details', 'turn-details');
-          details.open = Boolean(expanded);
-          details.append(element('summary', '', summary), stepList(turn.steps));
-          row.prepend(details);
-        } else row.prepend(element('div', 'turn-details', summary));
+      if (displayed?.steps.length) {
+        const details = activityView.history(displayed.steps, turnSummary(displayed), previous?.open, previous?.querySelector('.steps'));
+        if (user) row.append(details);
+        else row.prepend(details);
+      } else if (!user && displayed) {
+        const title = turnSummary(displayed);
+        if (title) row.prepend(element('div', 'turn-details', title));
       }
     }
     if (chatHistory.children[index] !== row) chatHistory.insertBefore(row, chatHistory.children[index] || null);
@@ -2704,26 +2632,21 @@ function updateProcess(view) {
   const live = byId('chat-live');
   const latest = view.snapshot?.trace?.at(-1);
   const turn = latest?.status === 'inProgress' ? latest : null;
-  const step = turn?.steps?.at(-1);
-  const label = step?.status === 'inProgress' ? '正在' + activityNames[step.kind]
-    : view.partial && !view.partial.hidden ? '正在回复' : '正在处理';
+  view.processPrompt = turn?.promptId;
+  const label = processLabel(turn?.steps, view.partial && !view.partial.hidden);
   const caption = byId('chat-live-label');
   if (caption.textContent !== label) caption.textContent = label;
-  const summary = turn?.summary || view.summary || '';
-  const signature = JSON.stringify([summary, turn?.steps]);
-  if (signature === view.processSignature) return;
-  view.processSignature = signature;
-  byId('live-count').textContent = stepCountLabel(turn?.steps);
-  const content = live.querySelector('.live-content');
-  const previous = content.querySelector('.steps');
-  content.replaceChildren();
-  if (summary) content.append(chatMessageBody(summary, false));
-  if (turn?.steps?.length) content.append(stepList(turn.steps, previous));
-  if (!content.childElementCount) content.textContent = '任务已开始，等待下一条进展。';
+  if (view.processSteps !== turn?.steps) {
+    byId('live-count').textContent = stepCountLabel(turn?.steps);
+    view.processSteps = turn?.steps;
+  }
+  activityView.progress(live, turn?.steps, turn?.summary || view.summary || '');
 }
 
 byId('chat-live').addEventListener('toggle', event => {
-  if (event.target.open && activeChat?.follow) chatScroll.scrollTop = chatScroll.scrollHeight;
+  if (!event.target.open || !activeChat) return;
+  updateProcess(activeChat);
+  if (activeChat.follow) chatScroll.scrollTop = chatScroll.scrollHeight;
 });
 
 function renderChatStatus(view) {
@@ -2752,9 +2675,10 @@ function renderChatStatus(view) {
     view.clock = view.since = null;
     if (phase === 'ready') {
       live.open = false;
-      live.querySelector('.live-content').replaceChildren();
+      activityView.reset(live);
+      byId('live-count').textContent = '';
       view.summary = '';
-      view.processSignature = null;
+      view.processSteps = view.processPrompt = null;
     }
   }
   showApproval(phase === 'approval');
@@ -3738,8 +3662,8 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
 });
 resizablePanels(workspace);
 const inbox = createInbox({
-  request, element, chatMessageBody, messageActions, durationLabel, stepList, stepCountLabel, markdown, renderDraft: renderResumeAction, renderRouter,
-  renderSelection: renderSessions, thinkingSummary, showDetailTerminal, routeRequest,
+  request, element, chatMessageBody, messageActions, durationLabel, activityView, markdown, renderDraft: renderResumeAction, renderRouter,
+  renderSelection: renderSessions, showDetailTerminal, routeRequest,
   home() {
     setDrawer(false);
     if (followsTask()) showLatestTask();
