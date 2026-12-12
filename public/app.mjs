@@ -4,7 +4,7 @@ import {
 } from './workspace.mjs';
 
 import { markdown } from './markdown.mjs';
-import { choiceControl, resizablePanels } from './controls.mjs';
+import { bindPopover, choiceControl, codexWheel, icon, resizablePanels } from './controls.mjs';
 import { createInbox, categoryColor, readReplyStream } from './inbox.mjs';
 
 const byId = id => document.getElementById(id);
@@ -60,10 +60,7 @@ const renameTitle = byId('rename-title');
 const renameError = byId('rename-error');
 const renameCancel = byId('rename-cancel');
 const renameSave = byId('rename-save');
-const archiveDialog = byId('archive-dialog');
-const archiveError = byId('archive-error');
-const archiveCancel = byId('archive-cancel');
-const archiveConfirm = byId('archive-confirm');
+const archiveNotices = byId('archive-notices');
 const settingsDialog = byId('settings-dialog');
 const appearanceThemeChoices = settingsDialog.querySelectorAll('input[type="radio"][name="appearance-theme"]');
 const archiveToggle = byId('toggle-archives');
@@ -206,8 +203,7 @@ let revealedSession = '';
 let creating = false;
 let renameTarget = null;
 let savingTitle = false;
-let archiveTarget = null;
-let savingArchive = false;
+const pendingArchives = new Set();
 let workingDirectory = '';
 let directoryView = null;
 let directoryRequest = null;
@@ -329,7 +325,8 @@ function sessionRow(session) {
   archive.title = session.archived ? '取消归档' : '归档会话';
   archive.setAttribute('aria-label', (session.archived ? '恢复：' : '归档：') + session.title);
   archive.append(byId(session.archived ? 'restore-icon' : 'archive-icon').content.cloneNode(true));
-  archive.addEventListener('click', () => showArchive(session));
+  archive.disabled = pendingArchives.has(session.id);
+  archive.addEventListener('click', () => toggleArchive(session));
   entry.append(archive);
   return entry;
 }
@@ -1317,6 +1314,7 @@ function attachTerminal(session) {
     byId('terminal-search-status').textContent = resultCount > 0 ? (resultIndex + 1) + ' / ' + resultCount : '无匹配';
   });
   terminal.open(surface);
+  if (session.harness === 'codex') codexWheel(terminal);
   fitGrid(terminal, fit);
   const cols = terminal.cols;
   const rows = terminal.rows;
@@ -1909,7 +1907,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     ? sessions.find(session => session.id === plan.sessionId && !session.archived && session.state !== 'finished')
     : null;
   try {
-    if (!unified && plannedSession && plannedSession.id !== selected?.id && revision === viewRevision && !dialog.open && !archiveDialog.open && !settingsDialog.open) {
+    if (!unified && plannedSession && plannedSession.id !== selected?.id && revision === viewRevision && !dialog.open && !settingsDialog.open) {
       openRouteTarget(plannedSession, { animate: true });
       revision = viewRevision;
     }
@@ -1936,7 +1934,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     }
     const alreadyActive = selected?.id === session.id;
     if (unified) inbox.complete({ ...result, session }, sessions);
-    const canNavigate = !unified && !session.archived && revision === viewRevision && !dialog.open && !archiveDialog.open && !settingsDialog.open;
+    const canNavigate = !unified && !session.archived && revision === viewRevision && !dialog.open && !settingsDialog.open;
     const target = !session.archived && !alreadyActive && !canNavigate ? { plan, result, text, imageCount: images.length } : null;
     if (delivery === 'draft' || (target && !unified) || (unified && selected) || result.queued) {
       showRouteResult(result, text, plan, target, images.length);
@@ -2294,7 +2292,8 @@ function chatMessageBody(text, user) {
 
 const activityNames = {
   command: '执行命令', edit: '修改文件', tool: '调用工具', agent: '协作任务',
-  search: '搜索网页', image: '查看图片', generate: '生成图片',
+  search: '搜索网页', image: '查看图片', generate: '生成图片', open: '打开网页', find: '页内查找',
+  grep: '搜索文件', read: '读取文件', list: '查看目录',
 };
 const activityStates = {
   completed: '已完成', inProgress: '进行中', interrupted: '已中断', failed: '失败', declined: '已拒绝',
@@ -2303,21 +2302,63 @@ const chatTime = new Intl.DateTimeFormat('zh-CN', {
   month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 
-function stepList(steps) {
+const stepNames = {
+  command: '运行', read: '读取', edit: '修改', search: '搜索', open: '打开', find: '查找',
+  grep: '检索', list: '目录', tool: '调用', agent: '协作', image: '查看',
+};
+const stepIcons = { search: 'search', grep: 'search', find: 'search', open: 'open', command: 'command',
+  read: 'file', edit: 'file', image: 'file', list: 'file' };
+
+function stepCountLabel(steps) {
+  return steps?.length ? ' · ' + steps.reduce((n, step) => n + step.count, 0) + ' 步' : '';
+}
+
+// Keep the active work in view on long runs. Expansion follows the turn
+// across polling updates, and only identical consecutive actions share a row.
+function stepList(steps, previous) {
   const list = element('ul', 'steps');
-  for (const step of steps) {
-    const item = element('li', 'step');
-    item.append(byId('step-icon').content.cloneNode(true), activityNames[step.kind]);
-    if (step.count > 1) item.append(' × ' + step.count);
-    if (step.status) item.append(element('span', '', activityStates[step.status]));
-    list.append(item);
+  const earlier = steps.length - 6;
+  if (earlier > 0) {
+    const more = element('li', 'step-more');
+    const toggle = element('button', '');
+    toggle.type = 'button';
+    const count = steps.slice(0, earlier).reduce((n, step) => n + step.count, 0);
+    function expand(show) {
+      list.classList.toggle('all-steps', show);
+      toggle.setAttribute('aria-expanded', String(show));
+      toggle.textContent = show ? '收起较早的步骤' : '显示前 ' + count + ' 步';
+    }
+    expand(previous?.classList.contains('all-steps') || false);
+    toggle.addEventListener('click', () => expand(!list.classList.contains('all-steps')));
+    more.append(toggle);
+    list.append(more);
   }
+  const expanded = new Set(Array.from(previous?.querySelectorAll('.step-detail[aria-expanded=true]') || [], b => b.dataset.index));
+  steps.forEach((step, index) => {
+    const item = element('li', 'step');
+    item.dataset.kind = step.kind;
+    if (step.status) item.dataset.state = step.status;
+    const label = (step.detail && stepNames[step.kind]) || activityNames[step.kind];
+    item.append(icon(stepIcons[step.kind] || 'tool'), element('span', 'step-name', label));
+    if (step.detail) {
+      const text = element('button', 'step-detail', step.detail);
+      text.type = 'button';
+      text.dataset.index = String(index);
+      text.title = step.detail;
+      text.setAttribute('aria-expanded', String(expanded.has(String(index))));
+      text.addEventListener('click', () => text.setAttribute('aria-expanded', String(text.getAttribute('aria-expanded') !== 'true')));
+      item.append(text);
+    }
+    if (step.count > 1) item.append(element('span', 'step-count', '×' + step.count));
+    if (step.status && step.status !== 'completed') item.append(element('span', 'step-status', activityStates[step.status]));
+    list.append(item);
+  });
   return list;
 }
 
 function turnSummary(turn) {
   const time = durationLabel(turn.durationMs);
-  return [activityStates[turn.status], time && '用时 ' + time].filter(Boolean).join('，');
+  return [activityStates[turn.status], time && '用时 ' + time].filter(Boolean).join('，') + stepCountLabel(turn.steps);
 }
 
 function messageActions(body, startedAt) {
@@ -2418,11 +2459,10 @@ function renderChat(view) {
         else row.prepend(summary);
       }
       if (user && turn?.steps.length && !turn.answerId) {
-        const event = element('div', 'turn-event');
-        const first = turn.steps[0];
-        const label = first.kind === 'command' && first.status === 'completed' ? '执行了命令' : activityNames[first.kind];
-        event.append(byId('step-icon').content.cloneNode(true), label);
-        row.append(event);
+        const details = element('details', 'turn-details');
+        details.open = Boolean(expanded);
+        details.append(element('summary', '', turnSummary(turn)), stepList(turn.steps));
+        row.append(details);
       }
       if (!user && turn && (turnSummary(turn) || turn.steps.length)) {
         const summary = turnSummary(turn) || '执行记录';
@@ -2477,10 +2517,12 @@ function updateProcess(view) {
   const signature = JSON.stringify([summary, turn?.steps]);
   if (signature === view.processSignature) return;
   view.processSignature = signature;
+  byId('live-count').textContent = stepCountLabel(turn?.steps);
   const content = live.querySelector('.live-content');
+  const previous = content.querySelector('.steps');
   content.replaceChildren();
   if (summary) content.append(chatMessageBody(summary, false));
-  if (turn?.steps?.length) content.append(stepList(turn.steps));
+  if (turn?.steps?.length) content.append(stepList(turn.steps, previous));
   if (!content.childElementCount) content.textContent = '任务已开始，等待下一条进展。';
 }
 
@@ -2514,6 +2556,7 @@ function renderChatStatus(view) {
     view.clock = view.since = null;
     if (phase === 'ready') {
       live.open = false;
+      live.querySelector('.live-content').replaceChildren();
       view.summary = '';
       view.processSignature = null;
     }
@@ -2650,7 +2693,7 @@ activeRename.addEventListener('click', () => {
 });
 byId('active-archive').addEventListener('click', () => {
   sessionMenu.open = false;
-  if (selected) showArchive(selected);
+  if (selected) toggleArchive(selected);
 });
 document.addEventListener('pointerdown', event => {
   if (!sessionMenu.contains(event.target)) sessionMenu.open = false;
@@ -2753,48 +2796,21 @@ byId('rename-form').addEventListener('submit', async event => {
   }
 });
 
-function showArchive(session) {
-  if (archiveTarget) return;
-  const archived = !session.archived;
-  archiveTarget = { id: session.id, archived };
-  byId('archive-heading').textContent = archived ? '归档会话' : '取消归档';
-  byId('archive-session-title').textContent = session.title;
-  let description = '归档后可在「已归档」中恢复。';
-  if (archived && session.harness === 'codex' && session.chat) {
-    description = '会尝试同步 Codex 原生归档。请等当前任务结束后操作，以免中断。';
-  } else if (!archived) {
-    description = session.archiveScope === 'pending' ? '核对 Codex 原生归档状态并恢复会话。'
-      : session.archiveScope === 'codex' ? '恢复 Codex 的原生归档，并移回会话列表。' : '将会话移回原分组。';
-  }
-  byId('archive-description').textContent = description;
-  archiveError.textContent = '';
-  archiveError.hidden = true;
-  archiveConfirm.textContent = archived ? '归档' : '恢复会话';
+async function toggleArchive(target, undo = false) {
+  const { id, title } = target;
+  const archived = !target.archived;
+  if (pendingArchives.has(id)) return;
+  pendingArchives.add(id);
   ++viewRevision;
-  archiveDialog.showModal();
-}
-
-archiveCancel.addEventListener('click', () => archiveDialog.close());
-archiveDialog.addEventListener('cancel', event => {
-  if (savingArchive) event.preventDefault();
-});
-archiveDialog.addEventListener('close', () => {
-  const row = archiveTarget && findSessionRow(archiveTarget.id);
-  archiveTarget = null;
-  const folder = row?.closest('details');
-  const trigger = folder?.open ? row.parentElement.querySelector('.session-archive') : folder?.querySelector('summary');
-  (trigger ?? routeInput).focus({ preventScroll: true });
-});
-byId('archive-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  if (savingArchive || !archiveTarget) return;
-  const { id, archived } = archiveTarget;
-  savingArchive = true;
-  archiveConfirm.disabled = true;
-  archiveCancel.disabled = true;
-  archiveConfirm.textContent = archived ? '归档中…' : '恢复中…';
-  archiveError.hidden = true;
-  archiveError.textContent = '';
+  const notice = element('div', 'archive-notice');
+  const label = element('span', '', archived ? '正在归档…' : '正在恢复…');
+  notice.append(label);
+  archiveNotices.querySelector('[data-session-id="' + id + '"]')?.remove();
+  notice.dataset.sessionId = id;
+  archiveNotices.append(notice);
+  let timeout = 6000;
+  const trigger = findSessionRow(id)?.parentElement.querySelector('.session-archive');
+  if (trigger) trigger.disabled = true;
   try {
     const { session } = await request('/api/sessions/' + encodeURIComponent(id) + '/archive', {
       method: 'PATCH',
@@ -2808,20 +2824,25 @@ byId('archive-form').addEventListener('submit', async event => {
     else inbox.update(sessions);
     renderRouteTarget();
     renderDraftActions();
-    renderSessions();
-    archiveDialog.close();
+    label.textContent = (archived ? '已归档' : '已恢复') + ' · ' + title;
+    label.title = label.textContent;
+    if (!undo) {
+      const action = element('button', '', '撤销');
+      action.type = 'button';
+      action.addEventListener('click', () => toggleArchive(session, true));
+      notice.append(action);
+    }
   } catch (error) {
-    archiveError.textContent = error.message;
-    archiveError.hidden = false;
+    notice.classList.add('failed');
+    label.textContent = error.message;
+    timeout = 10000;
     void refreshSessions();
   } finally {
-    savingArchive = false;
-    archiveCancel.disabled = false;
-    archiveConfirm.disabled = false;
-    archiveConfirm.textContent = archived ? '归档' : '恢复会话';
-    if (archiveDialog.open) archiveConfirm.focus();
+    pendingArchives.delete(id);
+    renderSessions(true);
+    setTimeout(() => notice.remove(), timeout);
   }
-});
+}
 
 function showCreate(harness) {
   if (dialog.open) return;
@@ -3202,16 +3223,28 @@ document.addEventListener('keydown', event => {
   }
 });
 
+const railView = byId('rail-view');
+const railChoices = byId('rail-choices');
+bindPopover(railView, railChoices, 'rail');
 function setSessionFilter(value) {
   sessionFilter = value;
-  for (const filter of ['archive', 'running']) {
-    byId(filter + '-filter').setAttribute('aria-pressed', String(filter === value));
+  for (const option of railChoices.querySelectorAll('[data-filter]')) {
+    const active = option.dataset.filter === value;
+    option.setAttribute('aria-checked', String(active));
+    if (active) railView.querySelector('span').textContent = option.textContent;
   }
+  if (value === 'archive') folderStates.set('archived', true);
   renderSessions();
 }
-for (const filter of ['archive', 'running']) {
-  byId(filter + '-filter').addEventListener('click', () => setSessionFilter(filter === sessionFilter ? '' : filter));
-}
+railChoices.addEventListener('click', event => {
+  const option = event.target.closest('button');
+  if (!option) return;
+  railChoices.hidePopover();
+  if (option.hasAttribute('data-filter')) {
+    setSessionFilter(option.dataset.filter);
+    railView.focus({ preventScroll: true });
+  }
+});
 const drawerSearch = byId('drawer-search');
 byId('list-search').addEventListener('click', () => {
   drawerSearch.hidden = !drawerSearch.hidden;
@@ -3521,7 +3554,7 @@ if (compactQuery.matches) routeInput.rows = 1;
 
 resizablePanels(workspace);
 const inbox = createInbox({
-  request, element, chatMessageBody, messageActions, durationLabel, stepList, markdown, renderDraft: renderResumeAction, renderRouter,
+  request, element, chatMessageBody, messageActions, durationLabel, stepList, stepCountLabel, markdown, renderDraft: renderResumeAction, renderRouter,
   renderSelection: renderSessions, thinkingSummary,
   home() {
     setDrawer(false);

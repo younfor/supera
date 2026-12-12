@@ -611,7 +611,7 @@ test('inbox history contains visible turns and safe patch filenames only', async
   assert.deepEqual(snapshot.timeline, [{
     id: 'turn', startedAt: 123000, durationMs: 456, status: 'completed',
     files: [{ kind: 'update', name: 'doc.md' }],
-    steps: [{ kind: 'command', status: null, count: 1 }, { kind: 'edit', status: 'completed', count: 1 },
+    steps: [{ kind: 'command', status: null, count: 1 }, { kind: 'edit', detail: 'doc.md', status: 'completed', count: 1 },
       { kind: 'edit', status: 'failed', count: 1 }],
     messages: [{ id: 'u', role: 'user', text: '写说明' }, { id: 'a', role: 'assistant', text: '已写好' }],
   }]);
@@ -695,4 +695,33 @@ test('an active turn does not resume or modify native preferences', async () => 
   await chat.listModels('/managed.sock', { includePreferences: true });
   await assert.rejects(chat.changePreference('/managed.sock', { approval: 'untrusted' }), { status: 409 });
   assert.equal(calls.some(c => ['thread/resume', 'thread/settings/update'].includes(c.method)), false);
+});
+
+test('chat and inbox retain distinct searches, safe URLs and command names without raw payloads', async () => {
+  const { chat } = fixture({ turns: [{ id: 'run', status: 'inProgress', items: [
+    { type: 'userMessage', id: 'u', content: [{ type: 'text', text: '查一下' }] },
+    { type: 'webSearch', action: { type: 'search', query: 'Node.js releases' }, results: ['sensitive'] },
+    { type: 'webSearch', action: { type: 'search', queries: ['node docs', 'release notes'] } },
+    ...Array(2).fill({ type: 'webSearch', action: { type: 'openPage', url: 'https://u:sensitive@www.nodejs.org/en/?key=sensitive#sensitive' } }),
+    { type: 'webSearch', action: { type: 'findInPage', url: 'https://example.org', pattern: 'LTS' } },
+    { type: 'commandExecution', command: "/bin/zsh -c 'node --version'", status: 'completed' },
+    { type: 'commandExecution', commandActions: [{ type: 'unknown', command: 'git status --short && echo sensitive' }], status: 'completed' },
+    { type: 'commandExecution', command: 'curl -H "authorization: sensitive" https://example.org' },
+    { type: 'commandExecution', command: 'python3 -c "print(sensitive)"', status: 'failed' },
+    { type: 'commandExecution', commandActions: [{ type: 'read', path: '/sensitive/package.json' }] },
+    { type: 'commandExecution', commandActions: [{ type: 'search', query: 'createRouter', path: '/sensitive' }] },
+    { type: 'mcpToolCall', tool: 'list_files', arguments: { token: 'sensitive' }, result: 'sensitive' },
+    { type: 'webSearch', query: 'Authorization: Bearer sensitive' },
+    { type: 'webSearch', query: '词'.repeat(240) },
+  ] }] });
+  const { trace } = await chat.read('/managed.sock');
+  const { timeline } = await chat.read('/managed.sock', { inbox: true });
+  assert.deepEqual(trace[0].steps, timeline[0].steps);
+  const steps = trace[0].steps;
+  assert.deepEqual(steps.map(s => s.detail), ['Node.js releases', 'node docs · release notes', 'nodejs.org/en',
+    'LTS · example.org', 'node --version', 'git status --short', 'curl', 'python3', 'package.json',
+    'createRouter', 'list_files', undefined, '词'.repeat(159) + '…']);
+  assert.deepEqual(steps[2], { kind: 'open', status: null, count: 2, detail: 'nodejs.org/en' });
+  assert.equal(steps[7].status, 'failed');
+  assert.doesNotMatch(JSON.stringify([trace, timeline]), /sensitive/);
 });

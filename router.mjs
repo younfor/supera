@@ -217,7 +217,8 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
   const endpoint = deepseek
     ? apiKey && completionEndpoint('https://api.deepseek.com')
     : !codex && !dsh && completionEndpoint(environment.SUPERA_ROUTE_BASE_URL?.trim());
-  const model = deepseek || dsh ? 'deepseek-flash' : environment.SUPERA_ROUTE_MODEL?.trim() || (codex ? 'gpt-6.2-astra' : DEFAULT_MODEL);
+  const model = dsh && environment.SUPERA_ROUTE_MODEL === 'deepseek-v4-pro' ? 'deepseek-v4-pro'
+    : deepseek || dsh ? 'deepseek-flash' : environment.SUPERA_ROUTE_MODEL?.trim() || (codex ? 'gpt-6.2-astra' : DEFAULT_MODEL);
   const canGenerateTitle = Boolean(endpoint?.loopback);
 
   async function complete(prompt, data, { signal, timeoutMs, maxTokens }) {

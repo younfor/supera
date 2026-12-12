@@ -38,18 +38,22 @@
         </div>
         <button id="new-session" type="button" class="button icon-button" title="新建独立会话" aria-label="新建会话" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
-      <nav class="rail-tools" aria-label="会话工具">
-        <button id="session-command" type="button" class="button" aria-haspopup="dialog" aria-controls="command-dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5"/></svg>搜索会话 <kbd id="command-key">Ctrl K</kbd></button>
-        <button id="running-filter" type="button" class="button" aria-pressed="false" aria-controls="session-list"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 0 1 19 0ZM12 6v6l4 2"/></svg>运行中</button>
-        <button id="archive-filter" type="button" class="button" aria-pressed="false" aria-controls="session-list"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v4H3zM4.5 8v10.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5V8M10 12h4"/></svg>已归档</button>
-      </nav>
       <div class="rail-heading">
-        <h2>自动分类</h2>
+        <h2><button id="rail-view" class="choice-trigger" type="button" popovertarget="rail-choices" aria-haspopup="menu" aria-expanded="false" title="切换会话列表">
+          <span>自动分类</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button></h2>
+        <div id="rail-choices" class="choice-menu" popover role="menu" aria-label="会话列表">
+          <button type="button" class="choice-row" role="menuitemradio" data-filter="" aria-checked="true"><svg viewBox="0 0 24 24"><path d="M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v5H3zM14 15h7v5h-7z"/></svg><span>自动分类</span></button>
+          <button type="button" class="choice-row" role="menuitemradio" data-filter="running" aria-checked="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 0 1 19 0ZM12 6v6l4 2"/></svg><span>运行中</span></button>
+          <button type="button" class="choice-row" role="menuitemradio" data-filter="archive" aria-checked="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v4H3zM4.5 8v10.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5V8M10 12h4"/></svg><span>已归档</span></button>
+          <hr>
+          <button id="session-command" class="choice-row" type="button" role="menuitem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5"/></svg><span>全局搜索</span><kbd id="command-key">Ctrl K</kbd></button>
+          <button id="new-project" class="choice-row" type="button" role="menuitem" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6 9 3.5H3.5a1.5 1.5 0 0 0-1.5 1.5v14a1.5 1.5 0 0 0 1.5 1.5h17A1.5 1.5 0 0 0 22 19v-5M18.5 3v8M14.5 7h8"/></svg><span>在文件夹中新建</span></button>
+          <button id="refresh" class="choice-row" type="button" role="menuitem" title="刷新会话列表与运行状态"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.65M20 4v7h-7"/></svg><span>刷新会话列表</span></button>
+        </div>
         <span id="session-count" class="sr-only" hidden></span>
         <span id="session-alerts" role="status" hidden></span>
         <button id="list-search" class="button subtle icon-button" type="button" aria-label="筛选会话" title="筛选会话" aria-controls="drawer-search" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5"/></svg></button>
-        <button id="refresh" class="button subtle icon-button" type="button" aria-label="刷新会话列表" title="刷新会话列表与运行状态"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.65M20 4v7h-7"/></svg></button>
-        <button id="new-project" class="button subtle icon-button" type="button" aria-label="在其他文件夹新建会话" title="在其他文件夹新建会话" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6 9 3.5H3.5a1.5 1.5 0 0 0-1.5 1.5v14a1.5 1.5 0 0 0 1.5 1.5h17A1.5 1.5 0 0 0 22 19v-5M18.5 3v8M14.5 7h8"/></svg></button>
       </div>
       <input id="drawer-search" class="drawer-search" type="search" autocomplete="off" maxlength="120" aria-label="筛选会话" placeholder="筛选标题、项目或已读内容" hidden>
       <nav id="session-list" class="session-list" aria-label="会话列表"><p class="rail-message">读取会话中…</p></nav>
@@ -153,7 +157,7 @@
             <p id="chat-empty" class="chat-empty" hidden>还没有聊天消息。</p>
             <div id="chat-history" class="chat-history" role="log" aria-label="聊天记录" aria-relevant="additions"></div>
             <details id="chat-live" class="live-process" hidden>
-              <summary><span class="live-wave" aria-hidden="true"><i></i><i></i><i></i></span><span id="chat-live-label"></span><time></time></summary>
+              <summary><span class="live-wave" aria-hidden="true"><i></i><i></i><i></i></span><span id="chat-live-label"></span><time></time><span id="live-count"></span></summary>
               <div class="live-content"></div>
             </details>
           </div>
@@ -258,7 +262,6 @@
   </div>
   <template id="folder-open-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18V5a2 2 0 0 1 2-2h5l3 3h7a2 2 0 0 1 2 2v3M2 20l2.4-8a1.5 1.5 0 0 1 1.5-1.1H22l-2.4 8a1.5 1.5 0 0 1-1.5 1.1Z"/></svg></template>
   <template id="copy-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2m-2-10v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2Z"/></svg></template>
-  <template id="step-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5l7 7-7 7m9 0h7"/></svg></template>
   <template id="archive-icon">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v11h16V9M3 4h18v5H3zM10 13h4"/></svg>
   </template>
@@ -404,18 +407,7 @@
     <p id="command-empty" class="command-hint" role="status" hidden>没有匹配项。</p>
     <p class="command-hint">↑↓ 选择 · Enter 打开 · Esc 关闭</p>
   </dialog>
-  <dialog id="archive-dialog" class="session-dialog" aria-labelledby="archive-heading" aria-describedby="archive-session-title archive-description">
-    <form id="archive-form">
-      <div class="dialog-header"><h2 id="archive-heading">归档会话</h2></div>
-      <p id="archive-session-title" class="archive-session-title"></p>
-      <p id="archive-description" class="archive-description"></p>
-      <p id="archive-error" class="create-error" role="alert" hidden></p>
-      <div class="dialog-actions">
-        <button id="archive-cancel" type="button" class="button subtle" autofocus>取消</button>
-        <button id="archive-confirm" type="submit" class="button primary">归档</button>
-      </div>
-    </form>
-  </dialog>
+  <div id="archive-notices" role="status" aria-live="polite" aria-atomic="false"></div>
   <dialog id="rename-dialog" class="session-dialog" aria-labelledby="rename-heading">
     <form id="rename-form">
       <div class="dialog-header"><h2 id="rename-heading">重命名会话</h2></div>
