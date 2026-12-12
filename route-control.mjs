@@ -77,8 +77,8 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
     const elapsed = () => Math.round(performance.now() - start);
     const text = '刚才说的西湖日落，适合几点拍照？';
     const sessions = [
-      { id: 't1', title: '西湖日落摄影', harness: 'codex', category: '旅行' },
-      { id: 't2', title: '冰拿铁配比', harness: 'codex', category: '咖啡' },
+      { id: 't1', updatedAt: Date.now(), title: '西湖日落摄影', harness: 'codex', category: '旅行' },
+      { id: 't2', updatedAt: Date.now(), title: '冰拿铁配比', harness: 'codex', category: '咖啡' },
     ];
     if (mode === 'jev') {
       // A model-only diagnostic cannot trigger first-time installation.
@@ -211,7 +211,13 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         const excerpt = routeSummary(text, 360);
         categorize = () => categoryModel.classifyMessage(excerpt, categories);
       }
-      jobs.set(id, { text, imageCount, inbox, decision, preferred, revisions: new Map(eligible.filter(s => s.revision).map(s => [s.id, s.revision])), scope: cwd, cwd: cwd || foreground?.cwd,
+      // Snapshot the destination, not the conversation text. A route can stay
+      // pending while the user restarts a terminal or changes directories.
+      const ids = new Set([decision.sessionId, ...(decision.candidates ?? []).map(s => s.id)]);
+      const targets = new Map(eligible.filter(s => ids.has(s.id)).map(s => [s.id, {
+        cwd: s.cwd, harness: s.harness, createdAt: s.createdAt, revision: s.revision,
+      }]));
+      jobs.set(id, { text, imageCount, inbox, decision, preferred, targets, scope: cwd, cwd: cwd || foreground?.cwd,
         categorize, skipCategory, named: createOnly && Boolean(title?.trim()), expiresAt: Date.now() + PLAN_LIFETIME_MS });
       return { routeId: id, ...decision, ...(inbox && { durationMs: Date.now() - start }),
         ...(inbox && (followup || timing.modelMs !== undefined) && { timing }) };
@@ -259,11 +265,16 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         : (await inventory()).sessions.find(item => item.id === target.sessionId && item.state !== 'finished');
       if (!session) throw routeError(409, '目标会话已经结束，请重新归线。');
 
-      if (!target.create && session.revision !== job.revisions.get(session.id)) {
-        throw routeError(409, '目标会话已切换工具，请重新发送。');
+      if (!target.create) {
+        const expected = job.targets.get(session.id);
+        if (!expected || session.createdAt !== expected.createdAt) throw routeError(409, '目标会话已变化，请重新发送。');
+        if (session.revision !== expected.revision || session.harness !== expected.harness) {
+          throw routeError(409, '目标会话已切换工具，请重新发送。');
+        }
+        if (session.cwd !== expected.cwd) throw routeError(409, '会话的工作目录已变化，请重新发送。');
+      } else if (job.scope && session.cwd !== job.scope) {
+        throw routeError(409, '会话的工作目录已变化，请重新发送。');
       }
-      // A shell can change folders while the classifier is working.
-      if (job.scope && session.cwd !== job.scope) throw routeError(409, '会话的工作目录已变化，请重新发送。');
       let result;
       const managedStart = session.harness === 'codex' && session.chat &&
         (images.length || (job.inbox && job.decision.action === 'create' && job.decision.mode === 'model'));

@@ -3,7 +3,7 @@ import CoreServices
 import CryptoKit
 
 enum UpdateFailure: Error {
-    case invalidRelease, invalidDownload
+    case noPublicRelease, invalidRelease, invalidDownload
 }
 
 // Validate the exact stable release and its architecture-specific asset before
@@ -45,13 +45,22 @@ struct SuperARelease: Sendable {
         }
     }
 
-    static func parse(_ data: Data, current: String, arch: String = architecture) throws -> SuperARelease? {
+    static func validateMetadataResponse(_ response: URLResponse) throws {
+        guard let http = response as? HTTPURLResponse, http.url == latest else { throw UpdateFailure.invalidRelease }
+        // GitHub intentionally uses the same response for inaccessible private
+        // releases and a repository without a published stable release.
+        if http.statusCode == 404 { throw UpdateFailure.noPublicRelease }
+        guard http.statusCode == 200 else { throw UpdateFailure.invalidRelease }
+    }
+
+    static func parse(_ data: Data, current: String, preview: Bool = false, arch: String = architecture) throws -> SuperARelease? {
         guard data.count <= 2_000_000, ["arm64", "x86_64"].contains(arch),
               let release = try? JSONDecoder().decode(Release.self, from: data),
               !release.draft, !release.prerelease, release.tag_name.first == "v",
               release.html_url == "\(repository)/tag/\(release.tag_name)" else { throw UpdateFailure.invalidRelease }
         let version = String(release.tag_name.dropFirst())
-        guard try components(current).lexicographicallyPrecedes(components(version)) else { return nil }
+        let newer = try components(current).lexicographicallyPrecedes(components(version))
+        guard newer || (preview && current == version) else { return nil }
         let name = "SuperA-\(arch).dmg"
         let link = "\(repository)/download/\(release.tag_name)/\(name)"
         let matches = release.assets.filter { $0.name == name }
@@ -127,15 +136,14 @@ private final class UpdateRequest: NSObject, URLSessionTaskDelegate {
         return URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }
 
-    func latest(current: String) async throws -> SuperARelease? {
+    func latest(current: String, preview: Bool) async throws -> SuperARelease? {
         let client = session()
         defer { client.invalidateAndCancel() }
         var request = URLRequest(url: SuperARelease.latest)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let (data, response) = try await client.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.url == SuperARelease.latest
-        else { throw UpdateFailure.invalidRelease }
-        return try SuperARelease.parse(data, current: current)
+        try SuperARelease.validateMetadataResponse(response)
+        return try SuperARelease.parse(data, current: current, preview: preview)
     }
 
     func download(to directory: URL) async throws -> URL {
@@ -154,6 +162,26 @@ private final class UpdateRequest: NSObject, URLSessionTaskDelegate {
     }
 }
 
+// A manual check can take over a scheduled request, including its errors
+// and "up to date" result. Only the first request starts network work.
+enum UpdateCheck {
+    enum Action { case start, promote, ignore }
+    case idle, automatic, manual
+
+    mutating func request(background: Bool) -> Action {
+        switch (self, background) {
+        case (.idle, _):
+            self = background ? .automatic : .manual
+            return .start
+        case (.automatic, false):
+            self = .manual
+            return .promote
+        default:
+            return .ignore
+        }
+    }
+}
+
 @MainActor
 final class SuperAUpdater: NSObject {
     private let enabledKey = "SuperAAutomaticUpdateChecks"
@@ -161,7 +189,8 @@ final class SuperAUpdater: NSObject {
     private let day: TimeInterval = 86_400
     private var timer: Timer?
     private var running: Task<Void, Never>?
-    private var checkingInBackground = false
+    private var checkState = UpdateCheck.idle
+    private var dismissProgress: (() -> Void)?
     var automaticChecks: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
 
     func start() {
@@ -182,7 +211,7 @@ final class SuperAUpdater: NSObject {
     @objc func toggleAutomaticChecks(_ sender: NSMenuItem) {
         UserDefaults.standard.set(!automaticChecks, forKey: enabledKey)
         sender.state = automaticChecks ? .on : .off
-        if !automaticChecks && checkingInBackground { running?.cancel() }
+        if !automaticChecks && checkState == .automatic { running?.cancel() }
         start()
     }
 
@@ -202,30 +231,47 @@ final class SuperAUpdater: NSObject {
     }
 
     private func check(background: Bool) {
-        guard running == nil else { return }
         guard let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         else { return }
-        checkingInBackground = background
+        let title = "正在检查更新"
+        let note = "核对 GitHub 上的最新稳定版本。"
+        switch checkState.request(background: background) {
+        case .ignore: return
+        case .promote:
+            showProgress(title, note: note)
+            return
+        case .start: break
+        }
+        let preview = Bundle.main.object(forInfoDictionaryKey: "SuperAPreview") as? Bool == true
+        let label = preview ? "\(current) 预览版" : current
         running = Task {
-            defer { running = nil; checkingInBackground = false }
+            defer { running = nil; checkState = .idle }
             do {
-                let release = try await withProgress(background ? nil : "正在检查更新", note: "核对 GitHub 上的最新稳定版本。") {
-                    try await UpdateRequest().latest(current: current)
+                let release = try await withProgress(background ? nil : title, note: note) {
+                    try await UpdateRequest().latest(current: current, preview: preview)
                 }
                 try Task.checkCancellation()
                 if automaticChecks { UserDefaults.standard.set(Date(), forKey: checkedKey) }
                 guard let release else {
-                    if !background { prompt("已是最新版本", "当前版本为 SuperA \(current)。") }
+                    if checkState == .manual {
+                        prompt(preview ? "暂无适用的稳定版" : "已是最新版本", "当前版本为 SuperA \(label)。")
+                    }
                     return
                 }
-                if background && (!automaticChecks || !NSApp.isActive || NSApp.keyWindow == nil) { return }
-                checkingInBackground = false
+                if checkState == .automatic && (!automaticChecks || !NSApp.isActive || NSApp.keyWindow == nil) { return }
+                checkState = .manual
                 let amount = ByteCountFormatter.string(fromByteCount: Int64(release.size), countStyle: .file)
-                if prompt("发现 SuperA \(release.version)", "当前版本 \(current)。从 GitHub 下载 \(release.name)（\(amount)）并校验 SHA-256。", action: "下载") {
+                if prompt("发现稳定版 SuperA \(release.version)", "当前版本为 \(label)。从 GitHub 下载 \(release.name)（\(amount)）并校验 SHA-256。", action: "下载") {
                     await install(release)
                 }
+            } catch UpdateFailure.noPublicRelease {
+                guard checkState == .manual, !Task.isCancelled else { return }
+                let note = "当前版本为 SuperA \(label)。仓库可能是私有的，或目前只提供预览版。请在浏览器中登录有访问权限的 GitHub 账号查看发布页。"
+                if prompt("暂无公开可查的稳定版", note, action: "查看发布页") {
+                    NSWorkspace.shared.open(URL(string: SuperARelease.repository)!)
+                }
             } catch {
-                if !background && !Task.isCancelled {
+                if checkState == .manual && !Task.isCancelled {
                     prompt("暂时无法检查更新", "请检查网络，或稍后重试。仅接受 SuperA 官方仓库中带校验值的稳定版本。")
                 }
             }
@@ -233,7 +279,16 @@ final class SuperAUpdater: NSObject {
     }
 
     private func withProgress<T>(_ title: String?, note: String, perform: () async throws -> T) async throws -> T {
-        guard let title, let parent = NSApp.keyWindow, parent.attachedSheet == nil else { return try await perform() }
+        if let title { showProgress(title, note: note) }
+        defer {
+            dismissProgress?()
+            dismissProgress = nil
+        }
+        return try await perform()
+    }
+
+    private func showProgress(_ title: String, note: String) {
+        guard dismissProgress == nil, let parent = NSApp.keyWindow, parent.attachedSheet == nil else { return }
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = note
@@ -247,11 +302,10 @@ final class SuperAUpdater: NSObject {
         alert.beginSheetModal(for: parent) { result in
             if result == .alertFirstButtonReturn { task?.cancel() }
         }
-        defer {
+        dismissProgress = {
             bar.stopAnimation(nil)
             if alert.window.sheetParent != nil { parent.endSheet(alert.window, returnCode: .abort) }
         }
-        return try await perform()
     }
 
     @discardableResult

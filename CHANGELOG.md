@@ -15,6 +15,10 @@ All notable changes to SuperA are documented here. The format follows [Keep a Ch
 
 ### Changed
 
+- Reading history keeps the visible paragraph and text selection when older turns leave the live chat window. Workspace selection resolves typed paths on click as well as Return.
+- Local routing now defers ambiguous and stale matches, and checks the destination again before delivery.
+- Mac previews can discover a same-version stable build. Checking a private repository offers a browser link to Releases.
+
 - Short follow-ups can use summaries and recent messages before calling a routing model. Diagnostics now distinguish automatic matching, EdgeJev and model-only tests.
 - The sidebar keeps a local filter and the running and archive views. Archiving offers undo.
 - Public progress updates and tool activity are separated from final Markdown replies.

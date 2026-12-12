@@ -137,6 +137,8 @@ jobs:
       - run: bash mac/update-test.sh
       - run: bash mac/sign-test.sh
       - if: github.ref_type != 'tag'
+        env:
+          SUPERA_PREVIEW: '1'
         run: npm run build:dmg
       - if: github.ref_type == 'tag'
         name: Sign and notarize both the Mac app and disk image
