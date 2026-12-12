@@ -27,3 +27,4 @@
 #cancel-handoff { height: 26px; min-height: 26px; font-size: 18px; }
 #route-form:has(#handoff-preview:not([hidden])) :is(.route-harness, #route-direct, #route-image-pick, #active-model-control, #hub-route, #route-resume) { display: none; }
 #route-form:has(#handoff-preview:not([hidden])) #route-send { margin-inline-start: auto; }
+#route-panel:has(#handoff-preview:not([hidden])) .router-info { display: none; }

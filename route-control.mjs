@@ -87,7 +87,7 @@ export function createRouteControl({ router, score, alternatives = new Map(), pr
       message: matched ? '已从咖啡话题接回西湖日落' : decision.mode === 'manual' ? decision.reason : '模型未匹配到西湖日落' };
   }
 
-  async function plan({ text, currentSessionId, cwd, defaultHarness, createOnly = false, title, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, local = true }, signal) {
+  async function plan({ text, currentSessionId, currentRevision, cwd, defaultHarness, createOnly = false, title, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, local = true }, signal) {
     const start = Date.now();
     signal?.throwIfAborted();
     const classifier = resolveRouter(provider);
@@ -118,6 +118,9 @@ export function createRouteControl({ router, score, alternatives = new Map(), pr
       const eligible = source.sessions.filter(session =>
         (!cwd || session.cwd === cwd) && session.state !== 'finished' && allowedHarnesses.some(harness => harness.id === session.harness));
       const foreground = eligible.find(session => session.id === currentSessionId);
+      if (foreground && currentRevision !== undefined && currentRevision !== (foreground.revision || '')) {
+        throw routeError(409, '当前会话已切换工具，请检查后重新发送。');
+      }
       const harnessIds = allowedHarnesses.map(harness => harness.id);
       const preferred = harnessIds.includes(defaultHarness) ? defaultHarness : (foreground?.harness || harnessIds[0]);
       let decision;

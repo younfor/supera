@@ -399,7 +399,7 @@ export function relayTerminal(ws, client, terminal, size, prefill, resolveTarget
   ws.on('close', cleanup);
   ws.on('error', cleanup);
   ws.on('message', (payload, binary) => {
-    if (!stream || closed) return;
+    if (!stream || closed || ws.readyState !== WebSocket.OPEN) return;
     try {
       if (binary) {
         inputRevision++;
@@ -979,6 +979,7 @@ export async function createSuperA({
     },
   });
 
+  const attachedSessions = new WeakMap();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024, perMessageDeflate: false });
   function expectedOrigin(request) {
     const activePort = server.address()?.port;
@@ -1029,6 +1030,9 @@ export async function createSuperA({
       const id = transfer[1];
       const result = await handoff.run(id, body);
       if (result.sent) {
+        // Old tabs must detach before their next keystroke can reach the
+        // previous tool. The native processes themselves remain alive.
+        for (const ws of sockets.clients) if (attachedSessions.get(ws) === id) ws.close(4001, 'Tool changed');
         const label = Array.from(body.text.replace(/\s+/g, ' ').trim()).slice(0, 130).join('');
         await query('terminal.label', { terminal: id, labels: { 'supera.lastDelivered': label } }).catch(() => {});
         const fresh = (await ownedTerminals().catch(() => [])).find(t => t.address === id);
@@ -1199,7 +1203,9 @@ export async function createSuperA({
       const size = grid(Number(url.searchParams.get('cols')), Number(url.searchParams.get('rows')));
       sockets.handleUpgrade(request, socket, head, ws => {
         const id = terminal.toLowerCase();
+        attachedSessions.set(ws, id);
         const setup = url.searchParams.get('setup');
+        const revision = url.searchParams.get('revision');
         let attached;
         relayTerminal(ws, newClient(), id, size, (route, ready, write) =>
           routing.prefill(route, (session, text) => withCore(async check => {
@@ -1209,8 +1215,12 @@ export async function createSuperA({
             }
             return prefillNativeClaude(attached, text, check, ready, write, nativeSubmitting, () => archiving.has(id));
           })), async check => {
-            const live = setup ? await handoff.setup(await physicalSession(id, check), setup, next => physicalSession(next, check))
-              : await ownedSession(id, check);
+            const root = await physicalSession(id, check);
+            const get = next => physicalSession(next, check);
+            const live = setup ? await handoff.setup(root, setup, get) : await handoff.resolve(root, get);
+            if (revision !== null && revision !== (handoff.linkOf(root)?.info.stamp || '')) {
+              throw new RequestError(409, '工具已切换，正在更新会话。');
+            }
             attached = live.address;
             return live;
           });
