@@ -6,15 +6,15 @@
   <p><strong>一个输入框，自动接回每个任务的原生会话。</strong><br>
   在 Codex 和 Claude Code 之间随时换话题，SuperA 帮你找到该接着聊的那一页。</p>
   <p>
-    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-arm64.dmg"><img alt="Mac · Apple Silicon" src="docs/brand/mac.svg" width="156"></a>
-    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-x86_64.dmg"><img alt="Mac · Intel" src="docs/brand/intel.svg" width="106"></a>
-    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-windows-amd64.zip"><img alt="Windows · WSL2" src="docs/brand/win.svg" width="146"></a>
-    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-linux-amd64.tar.gz"><img alt="Linux" src="docs/brand/linux.svg" width="80"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.59/SuperA-arm64.dmg"><img alt="Mac · Apple Silicon" src="docs/brand/mac.svg" width="156"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.59/SuperA-x86_64.dmg"><img alt="Mac · Intel" src="docs/brand/intel.svg" width="106"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.59/SuperA-windows-amd64.zip"><img alt="Windows · WSL2" src="docs/brand/win.svg" width="146"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.59/SuperA-linux-amd64.tar.gz"><img alt="Linux" src="docs/brand/linux.svg" width="80"></a>
     <a href="#npm"><img alt="Web · npm" src="docs/brand/web.svg" width="105"></a>
-    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-debug.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
-    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-iOS-simulator.zip"><img alt="iOS Simulator" src="docs/brand/ios.svg" width="101"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.59/SuperA-debug.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.59/SuperA-iOS-simulator.zip"><img alt="iOS Simulator" src="docs/brand/ios.svg" width="101"></a>
   </p>
-  <sub><a href="README.md">English</a> · 简体中文 &nbsp; · &nbsp; <a href="#install">安装说明与 ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.56">预览版 56 · 全部下载</a> &nbsp; · &nbsp; <a href="#features">功能</a></sub>
+  <sub><a href="README.md">English</a> · 简体中文 &nbsp; · &nbsp; <a href="#install">安装说明与 ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.59">预览版 59 · 全部下载</a> &nbsp; · &nbsp; <a href="#features">功能</a></sub>
 </div>
 
 <a id="npm"></a>
@@ -56,15 +56,15 @@ supera
 
 | 平台 | 安装方式 |
 | --- | --- |
-| **macOS 14+** | [Apple 芯片](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-arm64.dmg) · [Intel](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-x86_64.dmg)。内含 Node.js 和 hc，先登录编程助手 CLI。[Mac 指南](docs/mac.md) |
+| **macOS 14+** | [Apple 芯片](https://github.com/younfor/supera/releases/download/v0.2.0-preview.59/SuperA-arm64.dmg) · [Intel](https://github.com/younfor/supera/releases/download/v0.2.0-preview.59/SuperA-x86_64.dmg)。内含 Node.js 和 hc，先登录编程助手 CLI。[Mac 指南](docs/mac.md) |
 | **网页版** | 在 macOS 或 Linux 上[用 npm 安装](#npm)，打开 <http://127.0.0.1:4317>。[固定版本和升级](docs/guide.zh-CN.md#启动) |
-| **Windows** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-windows-amd64.zip) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-windows-arm64.zip)。在 WSL2 内安装 Node.js 22+、hc 和助手，解压后打开 `SuperA.exe`。 |
-| **Linux** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-linux-amd64.tar.gz) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-linux-arm64.tar.gz)。准备 Node.js 22+、hc 和助手，解压后运行 `./SuperA.sh`。[启动器指南](desktop/README.md#中文版) |
-| **Android 8+** | [下载 APK](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-debug.apk) · [配对与更新](android/README.md)。扫码后在浏览器里连接 Mac，可选从 GitHub 检查更新。 |
-| **iPhone 和 iPad** | [用 Safari 扫码连接](devices/README.md)。[iOS 安装包](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-iOS-simulator.zip)仅适用于 [Xcode 模拟器](ios/README.md)。 |
+| **Windows** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.59/SuperA-windows-amd64.zip) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.59/SuperA-windows-arm64.zip)。在 WSL2 内安装 Node.js 22+、hc 和助手，解压后打开 `SuperA.exe`。 |
+| **Linux** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.59/SuperA-linux-amd64.tar.gz) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.59/SuperA-linux-arm64.tar.gz)。准备 Node.js 22+、hc 和助手，解压后运行 `./SuperA.sh`。[启动器指南](desktop/README.md#中文版) |
+| **Android 8+** | [下载 APK](https://github.com/younfor/supera/releases/download/v0.2.0-preview.59/SuperA-debug.apk) · [配对与更新](android/README.md)。扫码后在浏览器里连接 Mac，可选从 GitHub 检查更新。 |
+| **iPhone 和 iPad** | [用 Safari 扫码连接](devices/README.md)。[iOS 安装包](https://github.com/younfor/supera/releases/download/v0.2.0-preview.59/SuperA-iOS-simulator.zip)仅适用于 [Xcode 模拟器](ios/README.md)。 |
 
 **第一次打开**，在「设置 → 智能路由」选路由模型。「外观与偏好 → 界面语言」可切换中文和 English。按 **⌘N** 打开新对话，发送前可选项目目录。
 
-**预览版**请核对 [SHA256SUMS](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SHA256SUMS)。Mac 版为本地签名，未经 Apple 公证。系统提示无法验证时可查看 [Apple 指引](https://support.apple.com/zh-cn/102445)或[从源码构建](docs/mac.md)。在 Mac 按 **⇧⌘M** 可开启手机配对。配对后可以操作终端，连接为明文 HTTP，请只在可信局域网使用。
+**预览版**请核对 [SHA256SUMS](https://github.com/younfor/supera/releases/download/v0.2.0-preview.59/SHA256SUMS)。Mac 版为本地签名，未经 Apple 公证。系统提示无法验证时可查看 [Apple 指引](https://support.apple.com/zh-cn/102445)或[从源码构建](docs/mac.md)。在 Mac 按 **⇧⌘M** 可开启手机配对。配对后可以操作终端，连接为明文 HTTP，请只在可信局域网使用。
 
 [使用指南](docs/guide.zh-CN.md) · [性能测试](bench/README.md) · [更新记录](CHANGELOG.md) · [参与开发](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [MIT](LICENSE)
