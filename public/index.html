@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="/vendor/xterm.css">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/inbox.css">
+  <link rel="stylesheet" href="/handoff.css">
   <script src="/vendor/xterm.js" defer></script>
   <script src="/vendor/addon-fit.js" defer></script>
   <script src="/vendor/addon-search.js" defer></script>
@@ -92,6 +93,7 @@
               <summary title="会话选项" aria-label="会话选项"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h.05M12 12h.05M20 12h.05"/></svg></summary>
               <div class="session-options">
                 <code id="active-cwd"></code>
+                <button id="active-handoff" type="button" class="session-rename" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18l-4-4m4 14H3l4 4"/></svg><span></span></button>
                 <button id="active-rename" class="session-rename" type="button" aria-label="重命名当前会话" title="重命名会话">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15z"/></svg>
                   重命名会话
@@ -201,6 +203,9 @@
           </div>
           <div class="route-entry">
             <div id="route-editor" class="route-editor">
+              <div id="handoff-preview" hidden>
+                <button id="cancel-handoff" type="button" class="button subtle icon-button" aria-label="取消接续" title="取消接续（Esc）">×</button>
+              </div>
               <div id="hub-reply" hidden>
                 <span></span>
                 <button class="button subtle icon-button" type="button" aria-label="取消指定追问" title="取消指定追问（Esc）">×</button>
@@ -327,6 +332,7 @@
     </section>
     <div id="model-picker-native" class="model-picker-native" hidden>
       <button id="model-picker-native-open" class="button primary" type="button">打开原生选择器</button>
+      <button id="native-handoff" type="button" class="button subtle" hidden>用 Codex 接续</button>
       <p id="model-picker-native-note" class="model-picker-native-note"></p>
     </div>
   </dialog>
@@ -341,7 +347,14 @@
       <div class="settings-tabs" role="tablist" aria-label="偏好设置">
         <button type="button" id="routing-tab" role="tab" aria-selected="true" aria-controls="routing-settings">智能路由</button>
         <button type="button" id="general-tab" role="tab" aria-selected="false" aria-controls="general-settings" tabindex="-1">外观与偏好</button>
+        <button type="button" id="extensions-tab" role="tab" aria-selected="false" aria-controls="extensions-settings" tabindex="-1">扩展</button>
       </div>
+      <section id="extensions-settings" role="tabpanel" aria-labelledby="extensions-tab" hidden>
+        <div class="setting-block">
+          <label class="settings-option"><span>跨工具接续</span><input type="checkbox" role="switch" id="toggle-handoff" aria-describedby="handoff-note" disabled></label>
+          <p id="handoff-note" class="archive-description" role="status"></p>
+        </div>
+      </section>
       <section id="routing-settings" class="route-settings" role="tabpanel" aria-labelledby="routing-tab">
         <div class="setting-block">
           <div class="settings-option"><span>自动路由</span><select id="settings-provider" aria-label="自动路由模型" aria-describedby="settings-routing-note"></select></div>

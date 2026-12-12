@@ -1,0 +1,29 @@
+.handoff-divider { min-width: 0; font-size: 12px; color: var(--muted); }
+.handoff-divider summary {
+  cursor: pointer; list-style: none; display: flex; align-items: center;
+  gap: 9px; line-height: 26px; font-variant-numeric: tabular-nums;
+}
+.handoff-divider summary::-webkit-details-marker { display: none; }
+.handoff-divider summary::before, .handoff-divider summary::after {
+  content: ""; height: 1px; background: var(--line); flex: 1;
+}
+.handoff-divider summary:hover, .handoff-divider[open] summary { color: var(--ink); }
+.handoff-divider summary span:last-child::after {
+  content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 3px 3px 8px;
+  border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg);
+}
+.handoff-divider[open] summary span:last-child::after { transform: rotate(225deg); margin-bottom: 0; }
+.handoff-divider pre {
+  font: inherit; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto;
+  max-height: min(200px, 25vh); margin: 6px 0 12px; padding: 4px 12px;
+  border-inline-start: 2px solid var(--line); scrollbar-width: thin; overscroll-behavior: contain;
+}
+#handoff-preview { display: flex; min-width: 0; align-items: flex-start; gap: 6px; padding-inline: 8px 4px; }
+#handoff-preview details { flex: 1; }
+#handoff-preview summary { flex-wrap: wrap; column-gap: 10px; row-gap: 0; }
+#handoff-preview summary::before, #handoff-preview summary::after { display: none; }
+#handoff-preview summary span:first-child { color: var(--hub-accent); font-weight: 500; }
+#handoff-preview pre { max-height: min(128px, 15vh); }
+#cancel-handoff { height: 26px; min-height: 26px; font-size: 18px; }
+#route-form:has(#handoff-preview:not([hidden])) :is(.route-harness, #route-direct, #route-image-pick, #active-model-control, #hub-route, #route-resume) { display: none; }
+#route-form:has(#handoff-preview:not([hidden])) #route-send { margin-inline-start: auto; }

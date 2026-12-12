@@ -1,3 +1,4 @@
+import { handoffDivider } from './handoff-ui.mjs';
 import { atChatEnd, compactWorkspaceQuery } from './workspace.mjs';
 import { choiceControl } from './controls.mjs';
 
@@ -214,6 +215,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const { session, messages, status, reason } = row;
     const node = element('article', 'hub-turn');
     node.dataset.key = row.key;
+    if (row.handoff) node.append(handoffDivider(row.handoff));
     for (const message of messages.filter(item => item.role === 'user')) {
       const bubble = element('div', 'chat-message user');
       bubble.append(chatMessageBody(message.text, true));
@@ -335,7 +337,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     for (const [key, view] of cache) if (!keys.has(key)) { view.node.remove(); cache.delete(key); }
     for (const [index, row] of rows.entries()) {
       row.approval = row.status === 'inProgress' && snapshots.get(row.session?.id)?.status === 'approval';
-      const signature = JSON.stringify([row.status, row.approval, row.note, row.messages, row.session?.category,
+      const signature = JSON.stringify([row.status, row.handoff?.stamp, row.approval, row.note, row.messages, row.session?.category,
         row.session?.title, row.durationMs, row.reason, row.startedAt, row.summary, row.steps]);
       let view = cache.get(row.key);
       if (view?.signature !== signature) {
@@ -631,6 +633,11 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     }
     for (const s of sessions.slice(0, 24)) {
       const before = prev.get(s.id);
+      if (before?.revision !== s.revision) {
+        inflight.get(s.id)?.abort();
+        snapshots.delete(s.id);
+        if (active && terminalMode && detailId === s.id) showDetailTerminal(s);
+      }
       if (s.chat && (snapshots.get(s.id)?.status !== 'ready' || before?.updatedAt !== s.updatedAt || before?.state !== s.state)) queue.add(s.id);
     }
     tick();
@@ -658,7 +665,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     tab.addEventListener('keydown', event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
-      const target = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1) : tabs.find(item => item !== tab);
+      const target = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1) : tabs[(tabs.indexOf(tab) + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
       selectTab(target);
       target.focus();
     });
