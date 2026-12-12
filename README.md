@@ -22,7 +22,7 @@ Running several coding agents at once means juggling several terminals, and ever
 
 - **Native terminals, not reimplementations.** Keyboard, paste, resize and interrupt bytes go straight to the harness through herdr-core's attach streams. Closing the page detaches; the process keeps running.
 - **Smart routing.** A global input box asks a local OpenAI-compatible model which session a message belongs to. Continuations are delivered in place, switches play a transition and deliver in the background, and standalone questions open a new session.
-- **Chat and terminal in one place.** Codex sessions can be viewed as chat or as the raw terminal — both share the same PTY and Codex thread. SuperA uses the native App Server; no hooks, no prompt rewriting.
+- **Conversation, activity and terminal.** Compatible Codex sessions open in chat. The activity tab summarizes the available turn statuses, durations and tool categories. Commands, arguments, tool output and reasoning are excluded from this summary. Terminal-only sessions go directly to xterm.js. SuperA uses the native App Server; no hooks, no prompt rewriting.
 - **Automatic naming and grouping.** Sessions get a background title from the router model, and are filed into collapsible task folders based on the project they touch. Manual names always win.
 - **Image input.** Paste PNG/JPEG/WebP into the global box. Codex receives native images, Claude Code gets file references, Pi gets paths typed into the terminal.
 - **Archive, resume, reattach.** Archive sessions out of the routing candidates, restore them later, and reattach to still-running terminals after restarting SuperA.
@@ -30,7 +30,9 @@ Running several coding agents at once means juggling several terminals, and ever
 
 ## Mobile
 
-SuperA has no separate mobile build. Open the same `http://<your-machine>:4317` from a phone on the same network and the layout adapts at 768px: the session list becomes a drawer, the input box pins to the bottom above the gesture bar, and the terminal refits when the keyboard opens or the phone rotates.
+SuperA has no separate mobile build. The web interface adapts at 768px: the session list becomes a drawer, the input box pins to the bottom above the gesture bar, and the terminal refits when the keyboard opens or the phone rotates.
+
+The screenshots below show the previous mobile layout.
 
 | | |
 | --- | --- |
@@ -45,7 +47,7 @@ SuperA has no separate mobile build. Open the same `http://<your-machine>:4317` 
 - **Keyboard and safe areas.** `visualViewport` drives `--visual-height`, so the terminal and input box shrink instead of sliding under the keyboard; `env(safe-area-inset-*)` keeps controls clear of the notch and home indicator.
 - **Input.** `↵` sends, `⇧↵` breaks the line, `↑` recalls your last message in that session, and the image button opens the photo library.
 - **Find.** The terminal has its own search bar (xterm.js search addon) with next/previous.
-- **Themes.** Settings remembers Fjord Blue (the default), Graphite, Pine Green or Dusk Purple in this browser. The classic Herdr Yellow and Mint choices are still available; an existing Codex (`black`) preference appears as the low-color Graphite palette without overwriting the stored value. The same palette drives the workspace, browser `theme-color` and terminal colors; status colors keep their meaning. On installed iOS web apps, the status-bar treatment is still controlled by iOS.
+- **Themes.** The default [DSH dark theme](THIRD_PARTY_NOTICES.md) follows the DeepSeek Harness layout. Settings preserves earlier choices including Fjord Blue, Graphite, Pine Green and Dusk Purple. The classic Herdr Yellow and Mint choices are still available; an existing Codex (`black`) preference appears as the low-color Graphite palette without overwriting the stored value. The same palette drives the workspace, browser `theme-color` and terminal colors; status colors keep their meaning. On installed iOS web apps, the status-bar treatment is still controlled by iOS.
 - **Motion.** SuperA follows the system’s Reduce Motion setting for tab, drawer and attachment transitions and terminal cursor blinking.
 
 To install it: open the page in Safari or Chrome, then **Share → Add to Home Screen**. The manifest, icons and `apple-mobile-web-app-*` tags are served by SuperA itself; no service worker is needed.

@@ -1,6 +1,6 @@
 import {
   compactWorkspaceQuery, visualFrame, drawerAction, atChatEnd, sessionTransitions,
-  matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
+  filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from './workspace.mjs';
 
 const byId = id => document.getElementById(id);
@@ -96,13 +96,16 @@ const routeOpenTerminal = byId('route-takeover');
 const routeFill = byId('route-fill');
 const terminalTab = byId('terminal-tab');
 const chatTab = byId('chat-tab');
-const chatNotice = byId('chat-unavailable');
+const traceTab = byId('trace-tab');
+const tracePanel = byId('trace-panel');
+const sessionMenu = byId('session-menu');
+const chatCount = byId('chat-count');
 const chatPanel = byId('chat-panel');
 const chatHistory = byId('chat-history');
 const chatScroll = byId('chat-scroll');
 const engineIndicator = document.querySelector('.engine');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const modes = new Map([['terminal', terminalTab], ['chat', chatTab]]);
+const modes = new Map([['chat', chatTab], ['trace', traceTab], ['terminal', terminalTab]]);
 const chatSnapshots = new Map();
 const chatLabels = {
   ready: '会话就绪',
@@ -192,6 +195,7 @@ let workingDirectory = '';
 let directoryView = null;
 let directoryRequest = null;
 let sessionSearch = '';
+let sessionFilter = '';
 let recentSessionIds = [];
 const sessionStates = new Map();
 const routeInputHistory = new Map();
@@ -247,10 +251,11 @@ function renderToolOptions(harnesses) {
   harnessPicker.value = tools.get(previous)?.available ? previous : first?.id ?? '';
   const chosenHarness = routeHarness.value;
   const routeTools = harnesses.filter(item => item.available && ['codex', 'claude', 'pi'].includes(item.id));
-  routeHarness.replaceChildren(new Option('自动', ''), ...routeTools.map(item => new Option(item.label, item.id)));
+  routeHarness.replaceChildren(new Option('自动选择', ''), ...routeTools.map(item => new Option(item.label, item.id)));
   routeHarness.value = routeTools.some(item => item.id === chosenHarness) ? chosenHarness : '';
+  byId('new-project').disabled = !first;
   byId('new-session').disabled = !first;
-  byId('empty-message').textContent = first ? '我会自动把消息归到对的会话。' : '当前没有可用工具。';
+  byId('empty-message').textContent = first ? '直接输入任务，或选择工具新建会话。' : '当前没有可用工具。';
   const presets = harnesses.map(item => {
     const button = element('button', 'preset');
     button.type = 'button';
@@ -271,16 +276,14 @@ function sessionRow(session) {
   const harness = toolLabel(session.harness);
   const entry = element('div', 'session-entry');
   const row = element(session.archived ? 'div' : 'button', 'session-row');
-  row.title = session.title;
   row.dataset.sessionId = session.id;
-  const copy = element('span', 'row-copy');
-  const metadata = element('span', 'row-metadata');
-  if (!session.title.startsWith(harness + ' · ')) metadata.append(element('span', 'row-harness', harness));
-  const archiveLabel = { codex: '原生归档', workspace: 'SuperA 归档', pending: '原生归档待确认' }[session.archiveScope] || '已归档';
-  metadata.append(element('span', 'row-state', session.archived ? archiveLabel : state));
-  if (!session.archived && session.chat) metadata.append(element('span', 'row-chat-badge', '可聊天'));
-  copy.append(element('span', 'row-title', session.title), metadata);
-  row.append(toolSymbol(session.harness), copy);
+  const scope = { codex: '原生归档', workspace: 'SuperA 归档', pending: '原生归档待确认' };
+  const detail = session.archived ? scope[session.archiveScope] || '已归档' : state;
+  const label = [session.title, harness, detail, session.chat && '可对话'].filter(Boolean).join(' · ');
+  row.title = label;
+  row.setAttribute('aria-label', label);
+  const age = sessionAge(session.updatedAt);
+  row.append(element('span', 'row-title', session.title), element('span', 'row-age', age || harness));
   entry.append(row);
   if (!session.archived) {
     row.type = 'button';
@@ -291,7 +294,7 @@ function sessionRow(session) {
     row.append(status);
     row.addEventListener('click', () => {
       if (selected?.id !== session.id) openSession(session, row);
-      else routeInput.focus({ preventScroll: true });
+      else { setDrawer(false); routeInput.focus({ preventScroll: true }); }
     });
     const rename = element('button', 'session-rename');
     rename.type = 'button';
@@ -335,6 +338,7 @@ function renderSessionFolder(key, label, items, reveal) {
   summary.title = label;
   const icon = element('span', 'folder-icon');
   icon.setAttribute('aria-hidden', 'true');
+  icon.append(byId('folder-open-icon').content.cloneNode(true));
   summary.append(icon, element('span', 'folder-name', label), element('span', 'session-count', items.length));
   const rows = element('div', 'folder-sessions');
   rows.append(...items.map(sessionRow));
@@ -350,7 +354,7 @@ function sessionSearchText(session) {
 }
 
 function visibleSessions() {
-  const listed = showArchives ? sessions : sessions.filter(session => !session.archived);
+  const listed = filterSessions(sessions, sessionFilter, showArchives);
   if (!sessionSearch) return listed;
   return matchingSessions(listed, sessionSearch, recentSessionIds, sessionSearchText);
 }
@@ -359,7 +363,7 @@ function renderSessions(force = false) {
   const unarchived = sessions.filter(session => !session.archived);
   const hasArchives = unarchived.length < sessions.length;
   const visible = visibleSessions();
-  const fingerprint = JSON.stringify([selected?.id, showArchives, sessionSearch, sessions, [...tools.values()].map(item => [item.id, item.label])]);
+  const fingerprint = JSON.stringify([selected?.id, showArchives, sessionSearch, sessionFilter, Math.floor(Date.now() / 60000), sessions, [...tools.values()].map(item => [item.id, item.label])]);
   if (!force && fingerprint === listFingerprint) return;
   listFingerprint = fingerprint;
   byId('session-count').textContent = visible.length;
@@ -368,7 +372,7 @@ function renderSessions(force = false) {
   const sessionFolders = new Map();
   for (const session of visible) {
     const key = sessionFolderKey(session);
-    const label = key === 'archived' ? '已归档' : key === 'finished' ? '已退出' : session.category || '未归类';
+    const label = key === 'archived' ? '已归档' : key === 'finished' ? '已退出' : session.category || '默认工作区';
     const folder = sessionFolders.get(key) ?? { label, items: [] };
     folder.items.push(session);
     sessionFolders.set(key, folder);
@@ -387,7 +391,10 @@ function renderSessions(force = false) {
   const focused = document.activeElement;
   const focusedId = list.contains(focused) ? focused.dataset.sessionId || focused.dataset.renameSessionId || focused.dataset.archiveSessionId : null;
   const focusedFolder = list.contains(focused) && focused.matches('summary') ? focused.parentElement.dataset.folder : null;
-  const empty = sessionSearch ? '没有匹配的会话' : hasArchives ? '没有未归档会话' : '还没有会话';
+  const empty = sessionSearch ? '没有匹配的会话'
+    : sessionFilter === 'running' ? '没有运行中的会话'
+    : sessionFilter === 'archive' ? '没有已归档的会话'
+    : hasArchives ? '没有未归档会话' : '还没有会话';
   list.replaceChildren(...(folders.length ? folders : [element('p', 'rail-message', empty)]));
   if (focusedId) {
     const row = findSessionRow(focusedId);
@@ -430,7 +437,7 @@ async function refreshSessions({ interactive = false } = {}) {
       else {
         renderSessionHeader();
         void refreshActiveModel();
-        if (mode === 'chat' && !selected.chat) switchMode('terminal');
+        if (mode !== 'terminal' && !selected.chat) switchMode('terminal');
       }
     }
     renderDraftActions();
@@ -863,12 +870,7 @@ function renderSessionHeader() {
   byId('active-cwd').textContent = selected.cwd;
   byId('active-cwd').title = selected.cwd;
   if (selected.state === 'finished') byId('reconnect').hidden = true;
-  if (selected.chat) {
-    chatTab.removeAttribute('aria-describedby');
-    chatNotice.hidden = true;
-  } else {
-    chatTab.setAttribute('aria-describedby', chatNotice.id);
-  }
+  chatTab.hidden = traceTab.hidden = !selected.chat;
   renderTerminalInput();
   renderDraftActions();
   renderDirectRouteInput();
@@ -920,7 +922,7 @@ function stopTerminal() {
 }
 
 function fitTerminal(view) {
-  if (mode === 'chat' || attachment !== view) return;
+  if (mode !== 'terminal' || attachment !== view) return;
   fitGrid(view.terminal, view.fit);
   const { cols, rows } = view.terminal;
   if (view.attached && (view.cols !== cols || view.rows !== rows)) {
@@ -941,7 +943,7 @@ function cancelSwitchMotion() {
 }
 
 function playSwitchMotion() {
-  const frame = mode === 'chat' ? chatPanel : surface;
+  const frame = mode === 'chat' ? chatPanel : mode === 'trace' ? tracePanel : surface;
   if (reducedMotion.matches || typeof frame.animate !== 'function') return;
   const animation = frame.animate([{ opacity: .88 }, { opacity: 1 }], { duration: 140, easing: 'ease-out' });
   switchMotion = animation;
@@ -959,7 +961,7 @@ function clearSessionSelection() {
   void refreshActiveModel();
   byId('active-workspace').hidden = true;
   byId('empty').hidden = false;
-  chatNotice.hidden = true;
+  sessionMenu.open = false;
   renderDirectRouteInput();
 }
 
@@ -969,8 +971,9 @@ function openSession(session, source, { animate = false } = {}) {
   closeModelPicker(false);
   stopChat();
   stopTerminal();
-  chatNotice.hidden = true;
-  if (mode === 'chat' && !session.chat) mode = 'terminal';
+  sessionMenu.open = false;
+  mode = session.chat ? 'chat' : 'terminal';
+  if (sessionFilter && !filterSessions([session], sessionFilter, showArchives).length) setSessionFilter('');
   source?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   selected = session;
   recentSessionIds = [session.id, ...recentSessionIds.filter(id => id !== session.id)].slice(0, 20);
@@ -981,7 +984,7 @@ function openSession(session, source, { animate = false } = {}) {
   renderMode();
   byId('empty').hidden = true;
   byId('active-workspace').hidden = false;
-  if (mode === 'chat') startChat();
+  if (mode !== 'terminal') startChat();
   else attachTerminal(session);
   if (animate) playSwitchMotion();
   routeInput.focus({ preventScroll: true });
@@ -1135,27 +1138,22 @@ function attachTerminal(session) {
 }
 
 function renderMode() {
-  const chatting = mode === 'chat';
-  const terminalPanel = byId('terminal-panel');
-  terminalPanel.inert = chatting;
-  terminalPanel.hidden = chatting;
-  byId('terminal-find').hidden = chatting;
-  byId('mode-tabs').dataset.mode = mode;
-  chatPanel.inert = !chatting;
-  chatPanel.hidden = !chatting;
+  for (const [name, tab] of modes) {
+    const active = mode === name;
+    const panel = byId(tab.getAttribute('aria-controls'));
+    panel.hidden = panel.inert = !active;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+  }
+  byId('terminal-find').hidden = mode !== 'terminal';
+  document.querySelector('.chat-footer').hidden = mode === 'terminal';
+  chatCount.hidden = mode === 'terminal' || !chatCount.textContent;
   renderTerminalInput();
   renderDraftActions();
-  for (const [name, tab] of modes) {
-    tab.setAttribute('aria-selected', String(mode === name));
-    tab.tabIndex = mode === name ? 0 : -1;
-  }
 }
 
 function switchMode(next, moveFocus = true) {
-  if (!selected) return;
-  const unavailable = next === 'chat' && !selected.chat;
-  chatNotice.hidden = !unavailable;
-  if (unavailable) return;
+  if (!selected || (next !== 'terminal' && !selected.chat)) return;
   if (next === mode) {
     if (moveFocus) routeInput.focus({ preventScroll: true });
     return;
@@ -1164,8 +1162,10 @@ function switchMode(next, moveFocus = true) {
   mode = next;
   cancelSwitchMotion();
   renderMode();
-  if (mode === 'chat') {
-    startChat();
+  if (mode !== 'terminal') {
+    if (!terminalSearch.hidden) setTerminalSearch(false);
+    if (!activeChat) startChat();
+    else if (mode === 'chat') syncChatJump();
   } else {
     stopChat();
     if (attachment) fitTerminal(attachment);
@@ -1177,7 +1177,7 @@ function switchMode(next, moveFocus = true) {
 function renderRouter(router) {
   const configured = router?.configured === true;
   routeModel.dataset.configured = String(configured);
-  routeModel.textContent = configured ? (router.model || '路由已就绪') : '路由模型未配置';
+  routeModel.textContent = configured ? (router.model ? '路由 · ' + router.model : '路由已就绪') : '路由模型未配置';
   routeModel.title = configured ? '智能归线 · ' + routeModel.textContent : '';
   renderDirectRouteInput();
 }
@@ -1695,6 +1695,8 @@ function startChat() {
   };
   activeChat = view;
   chatHistory.replaceChildren();
+  byId('trace-list').replaceChildren();
+  tracePanel.scrollTop = 0;
   renderChat(view);
   void readChat(view);
 }
@@ -1702,6 +1704,8 @@ function startChat() {
 function stopChat() {
   const view = activeChat;
   activeChat = null;
+  chatCount.textContent = '';
+  chatCount.hidden = true;
   if (!view) return;
   clearTimeout(view.timer);
   view.read?.abort();
@@ -1743,7 +1747,7 @@ function chatInlineNode(token) {
   return document.createTextNode(token.text);
 }
 
-function chatMessageBody(text) {
+function chatMessageBody(text, user) {
   const body = element('div', 'chat-message-body');
   for (const block of chatBlocks(text)) {
     if (block.kind === 'code') {
@@ -1752,35 +1756,165 @@ function chatMessageBody(text) {
       body.append(pre);
       continue;
     }
-    const paragraph = element('p', 'chat-line');
-    for (const token of chatInlines(block.text)) paragraph.append(chatInlineNode(token));
-    body.append(paragraph);
+    for (const line of block.text.split(/\n{2,}/u)) {
+      if (!line.trim()) continue;
+      const heading = !user && /^#{1,6}\s+(.+)$/u.exec(line);
+      const paragraph = element(heading ? 'h3' : 'p', 'chat-line');
+      for (const token of chatInlines(heading ? heading[1] : line)) {
+        if (user || token.kind !== 'text') paragraph.append(chatInlineNode(token));
+        else for (const [index, part] of token.text.split(/\*\*([^*\n]+)\*\*/gu).entries()) {
+          paragraph.append(index % 2 ? element('strong', '', part) : document.createTextNode(part));
+        }
+      }
+      body.append(paragraph);
+    }
   }
   return body;
 }
 
+const activityNames = {
+  command: '执行命令', edit: '修改文件', tool: '调用工具', agent: '协作任务',
+  search: '搜索网页', image: '查看图片', generate: '生成图片',
+};
+const activityStates = {
+  completed: '已完成', inProgress: '进行中', interrupted: '已中断', failed: '失败', declined: '已拒绝',
+};
+const chatTime = new Intl.DateTimeFormat('zh-CN', {
+  month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+function stepList(steps) {
+  const list = element('ul', 'steps');
+  for (const step of steps) {
+    const item = element('li', 'step');
+    item.append(byId('step-icon').content.cloneNode(true), activityNames[step.kind]);
+    if (step.count > 1) item.append(' × ' + step.count);
+    if (step.status) item.append(element('span', '', activityStates[step.status]));
+    list.append(item);
+  }
+  return list;
+}
+
+function turnSummary(turn) {
+  const time = durationLabel(turn.durationMs);
+  return [activityStates[turn.status], time && '用时 ' + time].filter(Boolean).join('，');
+}
+
+function renderTrace(view, turns, prompts) {
+  const signature = JSON.stringify([turns, [...prompts], view.verified, view.readError]);
+  if (signature === view.traceSignature) return;
+  view.traceSignature = signature;
+  const entries = turns.map(turn => {
+    const row = element('section', 'trace-row');
+    const title = prompts.get(turn.promptId) || '会话活动';
+    row.append(element('h3', '', title));
+    const meta = [turn.startedAt && chatTime.format(turn.startedAt), turnSummary(turn)].filter(Boolean);
+    if (meta.length) row.append(element('p', '', meta.join('  ·  ')));
+    if (turn.steps.length) row.append(stepList(turn.steps));
+    return row;
+  });
+  if (!entries.length) entries.push(element('p', 'chat-empty', view.readError ? '无法读取执行记录。' : view.verified ? '当前会话暂无执行记录。' : '正在读取轨迹…'));
+  byId('trace-list').replaceChildren(...entries);
+}
+
+function messageActions(body, startedAt) {
+  const actions = element('div', 'message-actions');
+  if (startedAt) actions.append(element('time', '', chatTime.format(startedAt)));
+  const copy = element('button', 'button subtle icon-button');
+  copy.type = 'button';
+  copy.title = '复制消息';
+  copy.setAttribute('aria-label', copy.title);
+  copy.append(byId('copy-icon').content.cloneNode(true));
+  const note = element('span', 'copy-note');
+  note.setAttribute('role', 'status');
+  let timer;
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(body.dataset.source);
+      note.textContent = '已复制';
+    } catch {
+      note.textContent = '请选中文字复制';
+    }
+    clearTimeout(timer);
+    timer = setTimeout(() => { note.textContent = ''; }, 1800);
+  });
+  actions.append(copy, note);
+  return actions;
+}
+
+function renderTurnNav(view, prompts) {
+  const signature = JSON.stringify([...prompts]);
+  if (signature === view.navSignature) return;
+  view.navSignature = signature;
+  const nav = byId('turn-nav');
+  nav.hidden = prompts.size < 2;
+  nav.replaceChildren(...[...prompts].map(([id, title]) => {
+    const button = element('button');
+    button.type = 'button';
+    button.title = title.slice(0, 120);
+    button.setAttribute('aria-label', '跳到提问 ' + button.title);
+    button.addEventListener('click', () => {
+      view.messages.get(id)?.scrollIntoView({ block: 'start', behavior: reducedMotion.matches ? 'instant' : 'smooth' });
+    });
+    return button;
+  }));
+}
+
 function renderChat(view) {
   const records = view.snapshot?.messages ?? [];
+  const turns = view.snapshot?.trace ?? [];
+  const turnsByMessage = new Map();
+  for (const turn of turns) {
+    if (turn.promptId) turnsByMessage.set(turn.promptId, turn);
+    if (turn.answerId) turnsByMessage.set(turn.answerId, turn);
+  }
   const pinned = atChatEnd(chatScroll, 45);
   const current = new Map();
+  const prompts = new Map();
   for (const [index, message] of records.entries()) {
+    const user = message.role === 'user';
+    const turn = turnsByMessage.get(message.id);
+    if (user) prompts.set(message.id, message.text);
     let row = view.messages.get(message.id);
     if (!row) {
       row = element('article', 'chat-message ' + message.role);
-      const author = element('span', 'chat-message-author');
-      if (message.role !== 'user') {
-        const mark = element('span', 'chat-author-mark', '›_');
-        mark.setAttribute('aria-hidden', 'true');
-        author.append(mark);
-      }
-      author.append(message.role === 'user' ? '你' : view.author);
-      row.append(author);
+      row.setAttribute('aria-label', user ? '你' : view.author);
       row.append(element('div', 'chat-message-body'));
     }
-    const body = row.lastElementChild;
+    const body = row.querySelector('.chat-message-body');
     if (body.dataset.source !== message.text) {
       body.dataset.source = message.text;
-      body.replaceChildren(...chatMessageBody(message.text).childNodes);
+      body.replaceChildren(...chatMessageBody(message.text, user).childNodes);
+    }
+    const signature = JSON.stringify(turn ?? null);
+    if (row.dataset.trace !== signature) {
+      const expanded = row.querySelector('details')?.open;
+      row.dataset.trace = signature;
+      row.replaceChildren(body, messageActions(body, user && turn?.startedAt));
+      if (user && turn?.steps.length && !turn.answerId) {
+        const event = element('button', 'turn-event');
+        event.type = 'button';
+        event.title = '查看执行轨迹';
+        const first = turn.steps[0];
+        const label = first.kind === 'command' && first.status === 'completed' ? '执行了命令' : activityNames[first.kind];
+        event.append(byId('step-icon').content.cloneNode(true), label);
+        event.addEventListener('click', () => {
+          switchMode('trace', false);
+          const index = view.snapshot.trace.findIndex(item => item.promptId === message.id);
+          byId('trace-list').children[index]?.scrollIntoView({ block: 'start' });
+          traceTab.focus();
+        });
+        row.append(event);
+      }
+      if (!user && turn && (turnSummary(turn) || turn.steps.length)) {
+        const summary = turnSummary(turn) || '执行记录';
+        if (turn.steps.length) {
+          const details = element('details', 'turn-details');
+          details.open = Boolean(expanded);
+          details.append(element('summary', '', summary), stepList(turn.steps));
+          row.prepend(details);
+        } else row.prepend(element('div', 'turn-details', summary));
+      }
     }
     if (chatHistory.children[index] !== row) chatHistory.insertBefore(row, chatHistory.children[index] || null);
     current.set(message.id, row);
@@ -1789,11 +1923,17 @@ function renderChat(view) {
     if (!current.has(id)) row.remove();
   }
   view.messages = current;
+  renderTrace(view, turns, prompts);
+  renderTurnNav(view, prompts);
+  const steps = turns.flatMap(turn => turn.steps).reduce((total, step) => total + step.count, 0);
+  chatCount.textContent = turns.length ? turns.length + ' 轮' + (steps ? ' ' + steps + ' 步' : '') : '';
+  chatCount.hidden = !chatCount.textContent;
   byId('chat-empty').hidden = records.length > 0 || !view.verified;
-  if (pinned) chatScroll.scrollTop = chatScroll.scrollHeight;
   renderChatStatus(view);
+  if (pinned && mode === 'chat') chatScroll.scrollTop = chatScroll.scrollHeight;
   syncChatJump();
 }
+
 
 function renderChatStatus(view) {
   const status = byId('chat-state');
@@ -1802,6 +1942,7 @@ function renderChatStatus(view) {
   const label = !view.verified && !view.readError ? '读取聊天状态' : chatLabels[phase] || chatLabels.unavailable;
   const detail = snapshot?.message;
   const text = detail && detail !== label ? label + ' · ' + detail : label;
+  status.hidden = phase === 'ready' && !detail;
   status.dataset.state = phase;
   if (status.textContent !== text) status.textContent = text;
   const error = byId('chat-error');
@@ -1916,7 +2057,21 @@ function showRename(session, fromHeader) {
 }
 
 activeRename.addEventListener('click', () => {
+  sessionMenu.open = false;
   if (selected) showRename(selected, true);
+});
+byId('active-archive').addEventListener('click', () => {
+  sessionMenu.open = false;
+  if (selected) showArchive(selected);
+});
+document.addEventListener('pointerdown', event => {
+  if (!sessionMenu.contains(event.target)) sessionMenu.open = false;
+});
+sessionMenu.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    sessionMenu.open = false;
+    sessionMenu.querySelector('summary').focus();
+  }
 });
 renameTitle.addEventListener('input', () => {
   renameTitle.removeAttribute('aria-invalid');
@@ -1934,7 +2089,7 @@ renameDialog.addEventListener('close', () => {
   const row = findSessionRow(target.id);
   const folder = row?.closest('details');
   const trigger = target.fromHeader
-    ? activeRename
+    ? sessionMenu.querySelector('summary')
     : folder?.open ? row.parentElement.querySelector('.session-rename') : folder?.querySelector('summary');
   (trigger ?? routeInput).focus({ preventScroll: true });
 });
@@ -2109,7 +2264,7 @@ dialog.addEventListener('cancel', event => {
 for (const [name, tab] of modes) tab.addEventListener('click', () => switchMode(name));
 byId('mode-tabs').addEventListener('keydown', event => {
   if (!selected || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-  const order = [...modes.keys()];
+  const order = [...modes.keys()].filter(name => !modes.get(name).hidden);
   const current = order.findIndex(name => modes.get(name) === event.target);
   if (current < 0) return;
   event.preventDefault();
@@ -2337,17 +2492,21 @@ archiveToggle.addEventListener('change', () => {
   showArchives = archiveToggle.checked;
   if (showArchives) folderStates.set('archived', true);
   try { localStorage.setItem(archiveVisibilityKey, String(showArchives)); } catch { /* Keep the in-memory preference. */ }
-  renderSessions();
+  setSessionFilter('');
 });
 byId('new-session').addEventListener('click', () => showCreate());
+byId('new-project').addEventListener('click', () => {
+  showCreate();
+  chooseDirectory.click();
+});
 window.addEventListener('pagehide', () => {
   stopChat();
   stopTerminal();
 });
 window.addEventListener('pageshow', event => {
-  if (!event.persisted || !selected || attachment) return;
-  setConnection('closed');
-  if (mode === 'chat') startChat();
+  if (!event.persisted || !selected) return;
+  if (mode !== 'terminal') startChat();
+  else if (!attachment) setConnection('closed');
 });
 // ---- 移动端工作区：抽屉、搜索、提醒、终端查找、输入历史 ----
 
@@ -2366,30 +2525,33 @@ const notificationKey = 'supera.notify-done';
 let commandIndex = 0;
 let commandMatches = [];
 
+let railCollapsed = false;
 function setDrawer(open) {
-  const next = Boolean(open) && compactQuery.matches;
-  drawerOpen = next;
-  workspace.dataset.drawerOpen = String(next);
-  drawerToggle.setAttribute('aria-expanded', String(next));
-  rail.toggleAttribute('inert', compactQuery.matches && !next);
-  if (next) {
-    const target = sessionSearch ? byId('drawer-search') : rail.querySelector('.session-row');
-    target?.focus({ preventScroll: true });
+  drawerOpen = Boolean(open) && compactQuery.matches;
+  workspace.dataset.drawerOpen = String(drawerOpen);
+  const expanded = compactQuery.matches ? drawerOpen : !railCollapsed;
+  workspace.dataset.collapsed = String(!compactQuery.matches && railCollapsed);
+  drawerToggle.setAttribute('aria-expanded', String(expanded));
+  rail.inert = !expanded;
+  if (drawerOpen) {
+    const target = sessionSearch ? byId('drawer-search') : rail.querySelector('details[open] button.session-row') || drawerClose;
+    target.focus({ preventScroll: true });
   }
 }
 
 function syncDrawerMode() {
-  if (compactQuery.matches) setDrawer(false);
-  else {
-    drawerOpen = false;
-    workspace.dataset.drawerOpen = 'false';
-    rail.removeAttribute('inert');
-    drawerToggle.setAttribute('aria-expanded', 'false');
-  }
+  setDrawer(false);
 }
 
-drawerToggle.addEventListener('click', () => setDrawer(!drawerOpen));
-drawerClose.addEventListener('click', () => setDrawer(false));
+function toggleRail(open) {
+  if (!compactQuery.matches) railCollapsed = !open;
+  setDrawer(open);
+  if (!open) drawerToggle.focus({ preventScroll: true });
+  else if (!compactQuery.matches) drawerClose.focus({ preventScroll: true });
+}
+
+drawerToggle.addEventListener('click', () => toggleRail(true));
+drawerClose.addEventListener('click', () => toggleRail(false));
 byId('drawer-backdrop').addEventListener('click', () => setDrawer(false));
 compactQuery.addEventListener('change', syncDrawerMode);
 syncDrawerMode();
@@ -2414,6 +2576,26 @@ document.addEventListener('keydown', event => {
   }
 });
 
+function setSessionFilter(value) {
+  sessionFilter = value;
+  for (const filter of ['archive', 'running']) {
+    byId(filter + '-filter').setAttribute('aria-pressed', String(filter === value));
+  }
+  renderSessions();
+}
+for (const filter of ['archive', 'running']) {
+  byId(filter + '-filter').addEventListener('click', () => setSessionFilter(filter === sessionFilter ? '' : filter));
+}
+const drawerSearch = byId('drawer-search');
+byId('list-search').addEventListener('click', () => {
+  drawerSearch.hidden = !drawerSearch.hidden;
+  byId('list-search').setAttribute('aria-expanded', String(!drawerSearch.hidden));
+  if (!drawerSearch.hidden) drawerSearch.focus();
+  else {
+    sessionSearch = drawerSearch.value = '';
+    renderSessions();
+  }
+});
 byId('drawer-search').addEventListener('input', event => {
   sessionSearch = event.target.value.trim();
   renderSessions(true);
@@ -2432,7 +2614,7 @@ function openCommand() {
 }
 
 function renderCommandResults() {
-  commandMatches = matchingSessions(visibleSessions(), commandInput.value, recentSessionIds, sessionSearchText).slice(0, 40);
+  commandMatches = matchingSessions(sessions.filter(item => !item.archived), commandInput.value, recentSessionIds, sessionSearchText).slice(0, 40);
   commandIndex = Math.min(commandIndex, Math.max(0, commandMatches.length - 1));
   commandResults.replaceChildren(...commandMatches.map((session, index) => {
     const option = element('button', 'command-option');
@@ -2453,6 +2635,11 @@ function renderCommandResults() {
 
 function chooseCommand(session) {
   commandDialog.close();
+  setDrawer(false);
+  if (sessionSearch && !visibleSessions().some(item => item.id === session.id)) {
+    sessionSearch = drawerSearch.value = '';
+    renderSessions();
+  }
   if (selected?.id !== session.id) openSession(session, findSessionRow(session.id));
   else routeInput.focus({ preventScroll: true });
 }
@@ -2554,7 +2741,7 @@ function setTerminalSearch(open) {
   } else if (attachment) {
     terminalQuery.value = '';
     terminalSearchStatus.textContent = '';
-    attachment.terminal.focus();
+    if (mode === 'terminal') attachment.terminal.focus();
   }
 }
 
@@ -2587,12 +2774,21 @@ terminalQuery.addEventListener('keydown', event => {
     setTerminalSearch(false);
   }
 });
-for (const tab of [terminalTab, chatTab]) tab.addEventListener('click', () => setTerminalSearch(false));
 
 // 聊天回到底部
 function syncChatJump() {
-  byId('chat-jump').hidden = atChatEnd(chatScroll, 60);
+  if (mode !== 'chat' || !activeChat) return;
+  const end = atChatEnd(chatScroll, 60);
+  byId('chat-jump').hidden = end;
+  const marks = byId('turn-nav').children;
+  if (marks.length < 2) return;
+  const prompts = chatHistory.querySelectorAll('.user');
+  const edge = chatScroll.getBoundingClientRect().top + 48;
+  let index = prompts.length - 1;
+  while (!end && index > 0 && prompts[index].getBoundingClientRect().top > edge) index--;
+  for (let i = 0; i < marks.length; i++) marks[i].setAttribute('aria-current', String(i === index));
 }
+new ResizeObserver(syncChatJump).observe(chatScroll);
 chatScroll.addEventListener('scroll', syncChatJump, { passive: true });
 byId('chat-jump').addEventListener('click', () => {
   chatScroll.scrollTo({ top: chatScroll.scrollHeight, behavior: reducedMotion.matches ? 'auto' : 'smooth' });

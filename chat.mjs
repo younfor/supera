@@ -44,8 +44,8 @@ async function identifyThread(rpc) {
   return { thread, hasActiveSubagent, view: { status: 'ready', messages: [] } };
 }
 
-function displayMessages(turns) {
-  return turns.flatMap(turn => (turn.items || []).flatMap(item => {
+function displayMessages(turn) {
+  return (turn.items || []).flatMap(item => {
     if (!item.id) return [];
     if (item.type === 'agentMessage' && typeof item.text === 'string' && item.text) {
       return [{ id: item.id, role: 'assistant', text: item.text }];
@@ -57,26 +57,62 @@ function displayMessages(turns) {
       return imageCount ? [{ id: item.id, role: 'user', text: `[图片 ×${imageCount}]` }] : [];
     }
     return [];
-  }));
+  });
+}
+
+// Only forward public activity categories. Commands, arguments, output and
+// reasoning stay in the native terminal. Older servers may omit timing data.
+const activityKinds = new Map([
+  ['commandExecution', 'command'], ['fileChange', 'edit'], ['webSearch', 'search'],
+  ['mcpToolCall', 'tool'], ['dynamicToolCall', 'tool'], ['collabAgentToolCall', 'agent'],
+  ['imageView', 'image'], ['imageGeneration', 'generate'],
+]);
+const publicStates = new Set(['completed', 'inProgress', 'failed', 'interrupted', 'declined']);
+
+function displayHistory(turns) {
+  const messages = [];
+  const trace = [];
+  for (const turn of turns) {
+    const visible = displayMessages(turn);
+    messages.push(...visible);
+    const steps = [];
+    for (const item of turn.items || []) {
+      const kind = activityKinds.get(item.type);
+      if (!kind) continue;
+      const status = publicStates.has(item.status) ? item.status : null;
+      const previous = steps.at(-1);
+      if (previous?.kind === kind && previous.status === status) previous.count++;
+      else steps.push({ kind, status, count: 1 });
+    }
+    const status = publicStates.has(turn.status) ? turn.status : null;
+    const durationMs = Number.isSafeInteger(turn.durationMs) && turn.durationMs >= 0 ? turn.durationMs : null;
+    const startedAt = Number.isFinite(turn.startedAt) && turn.startedAt > 0 && turn.startedAt < 1e11
+      ? Math.floor(turn.startedAt * 1000) : null;
+    if (!steps.length && !status && !startedAt && durationMs === null) continue;
+    const prompt = visible.find(message => message.role === 'user');
+    const answer = visible.findLast(message => message.role === 'assistant');
+    trace.push({ promptId: prompt?.id, answerId: answer?.id, status, startedAt, durationMs, steps });
+  }
+  return trace.length ? { messages, trace } : { messages };
 }
 
 async function recentHistory(rpc, threadId, limit) {
   const result = await rpc.request('thread/turns/list', { threadId, limit, itemsView: 'full', sortDirection: 'desc' });
-  return displayMessages((result.data || []).slice().reverse());
+  return displayHistory((result.data || []).slice().reverse());
 }
 
 async function history(rpc, thread) {
   try {
     return await recentHistory(rpc, thread.id, 24);
   } catch (error) {
-    if (error.reason === 'unmaterialized') return [];
+    if (error.reason === 'unmaterialized') return { messages: [] };
     if (error.code !== -32601 && error.code !== -32602) throw error;
     try {
       const result = await rpc.request('thread/read', { threadId: thread.id, includeTurns: true });
-      return displayMessages((result.thread.turns || []).slice(-24));
+      return displayHistory((result.thread.turns || []).slice(-24));
     } catch (legacyError) {
       // Codex may not have stored anything on a new thread until its first turn.
-      if (legacyError.reason === 'unmaterialized') return [];
+      if (legacyError.reason === 'unmaterialized') return { messages: [] };
       throw legacyError;
     }
   }
@@ -480,7 +516,7 @@ export function createChat({ open = openCodex } = {}) {
         if (limitedHistories.get(socket) !== thread.id) {
           limitedHistories.delete(socket);
           try {
-            return { ...snapshot, messages: await history(rpc, thread) };
+            return { ...snapshot, ...await history(rpc, thread) };
           } catch (error) {
             if (error.code !== 'CODEX_RPC_OVERSIZE') throw error;
           }
@@ -493,15 +529,15 @@ export function createChat({ open = openCodex } = {}) {
           rpc = undefined;
           rpc = await open(socket);
         }
-        let messages = [];
+        let latest = { messages: [] };
         let hint = '聊天中仅显示最近一轮，可在终端查看完整记录。';
         try {
-          messages = await recentHistory(rpc, thread.id, 1);
+          latest = await recentHistory(rpc, thread.id, 1);
         } catch (error) {
           if (error.reason !== 'unmaterialized' && !['CODEX_RPC_OVERSIZE', -32601, -32602].includes(error.code)) throw error;
           hint = '请在终端查看聊天记录。';
         }
-        return { ...snapshot, messages, message: [view.message, hint].filter(Boolean).join(' ') };
+        return { ...snapshot, ...latest, message: [view.message, hint].filter(Boolean).join(' ') };
       } finally {
         rpc?.close();
       }
