@@ -6,15 +6,15 @@
   <p><strong>One composer. Every task keeps its own native session.</strong><br>
   Switch topics between Codex and Claude Code. SuperA brings the right conversation back.</p>
   <p>
-    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.61/SuperA-arm64.dmg"><img alt="Mac · Apple Silicon" src="docs/brand/mac.svg" width="156"></a>
-    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.61/SuperA-x86_64.dmg"><img alt="Mac · Intel" src="docs/brand/intel.svg" width="106"></a>
-    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.61/SuperA-windows-amd64.zip"><img alt="Windows · WSL2" src="docs/brand/win.svg" width="146"></a>
-    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.61/SuperA-linux-amd64.tar.gz"><img alt="Linux" src="docs/brand/linux.svg" width="80"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.64/SuperA-arm64.dmg"><img alt="Mac · Apple Silicon" src="docs/brand/mac.svg" width="156"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.64/SuperA-x86_64.dmg"><img alt="Mac · Intel" src="docs/brand/intel.svg" width="106"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.64/SuperA-windows-amd64.zip"><img alt="Windows · WSL2" src="docs/brand/win.svg" width="146"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.64/SuperA-linux-amd64.tar.gz"><img alt="Linux" src="docs/brand/linux.svg" width="80"></a>
     <a href="#npm"><img alt="Web · npm" src="docs/brand/web.svg" width="105"></a>
-    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.61/SuperA-debug.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
-    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.61/SuperA-iOS-simulator.zip"><img alt="iOS Simulator" src="docs/brand/ios.svg" width="101"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.64/SuperA-debug.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.64/SuperA-iOS-simulator.zip"><img alt="iOS Simulator" src="docs/brand/ios.svg" width="101"></a>
   </p>
-  <sub>English · <a href="README.zh-CN.md">简体中文</a> &nbsp; · &nbsp; <a href="#install">Setup & ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.61">Preview 61 · All downloads</a> &nbsp; · &nbsp; <a href="#features">Features</a></sub>
+  <sub>English · <a href="README.zh-CN.md">简体中文</a> &nbsp; · &nbsp; <a href="#install">Setup & ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.64">Preview 64 · All downloads</a> &nbsp; · &nbsp; <a href="#features">Features</a></sub>
 </div>
 
 <a id="npm"></a>
@@ -42,7 +42,7 @@ Ask Codex why checkout is slow. Ask Claude Code to fix dark mode. Then say **“
 
 | Follow | Overview |
 | --- | --- |
-| The active task fills the workspace. Keep typing in the same place as the conversation changes. | See questions, status and final answers together. The side pane opens the task automatically. Reply there or switch to its terminal. |
+| The active task fills the workspace. Keep typing in the same place as the conversation changes. | See status and answers together. The side pane opens automatically. [Jump to an earlier exchange](docs/extensions.md#jump-to-original-exchange), reply or switch to the terminal. |
 
 - **Auto-routing** looks at titles, summaries and recent turns. Clear matches stay local. For an ambiguous message, the selected router can receive the text and limited candidate context. [Routing & privacy](docs/guide.md#configuration)
 - **Automatic categories** use an independently selectable model. Rename groups or preview suggested moves before applying them.
@@ -58,15 +58,15 @@ Ask Codex why checkout is slow. Ask Claude Code to fix dark mode. Then say **“
 
 | Platform | Install and run |
 | --- | --- |
-| **macOS 14+** | [Apple silicon](https://github.com/younfor/supera/releases/download/v0.2.0-preview.61/SuperA-arm64.dmg) · [Intel](https://github.com/younfor/supera/releases/download/v0.2.0-preview.61/SuperA-x86_64.dmg). Includes Node.js and hc. Sign in to your agent CLI first. [Mac guide](docs/mac.md) |
+| **macOS 14+** | [Apple silicon](https://github.com/younfor/supera/releases/download/v0.2.0-preview.64/SuperA-arm64.dmg) · [Intel](https://github.com/younfor/supera/releases/download/v0.2.0-preview.64/SuperA-x86_64.dmg). Includes Node.js and hc. Sign in to your agent CLI first. [Mac guide](docs/mac.md) |
 | **Web** | [Install with npm](#npm) on macOS or Linux and open <http://127.0.0.1:4317>. [Pinned version and upgrades](docs/guide.md#quick-start) |
-| **Windows** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.61/SuperA-windows-amd64.zip) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.61/SuperA-windows-arm64.zip). Install Node.js 22+, hc and agents inside WSL2. Extract and open `SuperA.exe`. |
-| **Linux** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.61/SuperA-linux-amd64.tar.gz) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.61/SuperA-linux-arm64.tar.gz). Install Node.js 22+, hc and agents. Extract and run `./SuperA.sh`. [Launcher guide](desktop/README.md) |
-| **Android 8+** | [APK](https://github.com/younfor/supera/releases/download/v0.2.0-preview.61/SuperA-debug.apk) · [Pairing & updates](android/README.md). Connect to the Mac in your browser. GitHub update checks are optional. |
-| **iPhone & iPad** | [Pair in Safari](devices/README.md). The [iOS build](https://github.com/younfor/supera/releases/download/v0.2.0-preview.61/SuperA-iOS-simulator.zip) is for [Xcode Simulator](ios/README.md) only. |
+| **Windows** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.64/SuperA-windows-amd64.zip) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.64/SuperA-windows-arm64.zip). Install Node.js 22+, hc and agents inside WSL2. Extract and open `SuperA.exe`. |
+| **Linux** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.64/SuperA-linux-amd64.tar.gz) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.64/SuperA-linux-arm64.tar.gz). Install Node.js 22+, hc and agents. Extract and run `./SuperA.sh`. [Launcher guide](desktop/README.md) |
+| **Android 8+** | [APK](https://github.com/younfor/supera/releases/download/v0.2.0-preview.64/SuperA-debug.apk) · [Pairing & updates](android/README.md). Connect to the Mac in your browser. GitHub update checks are optional. |
+| **iPhone & iPad** | [Pair in Safari](devices/README.md). The [iOS build](https://github.com/younfor/supera/releases/download/v0.2.0-preview.64/SuperA-iOS-simulator.zip) is for [Xcode Simulator](ios/README.md) only. |
 
 **First launch.** For English, choose **设置 → 外观与偏好 → 界面语言 → English**. Pick a routing model under Settings → Routing. Press **⌘N** to choose a project and start a separate task.
 
-**Preview builds.** Compare the download with [SHA256SUMS](https://github.com/younfor/supera/releases/download/v0.2.0-preview.61/SHA256SUMS). Mac previews use an ad hoc signature without notarization. See [Apple’s instructions](https://support.apple.com/102445) or [build from source](docs/mac.md). For mobile access, press **⇧⌘M** on Mac. Pairing grants terminal access over plain HTTP, so use a trusted network.
+**Preview builds.** Compare the download with [SHA256SUMS](https://github.com/younfor/supera/releases/download/v0.2.0-preview.64/SHA256SUMS). Mac previews use an ad hoc signature without notarization. See [Apple’s instructions](https://support.apple.com/102445) or [build from source](docs/mac.md). For mobile access, press **⇧⌘M** on Mac. Pairing grants terminal access over plain HTTP, so use a trusted network.
 
 [Guide](docs/guide.md) · [Benchmarks](bench/README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT](LICENSE)
