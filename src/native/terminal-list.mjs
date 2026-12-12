@@ -1,37 +1,59 @@
-// Multiplex only terminal.list. Attach, writes and multi-request operations
-// retain their own clients. Never share a result between callers.
+// Reuse the connection, never a result. Attach, writes and multi-request
+// operations retain their own clients.
 export function terminalListReader(newClient, idleMs = 30_000) {
   let active;
   let closed = false;
+  const borrowed = new Set();
 
   function release(slot) {
-    if (!slot || active !== slot) return;
-    active = undefined;
+    if (!slot) return;
+    if (active === slot) active = undefined;
+    else if (!borrowed.delete(slot)) return;
     clearTimeout(slot.timer);
     slot.client.close();
   }
 
-  async function use(read, params, timeoutMs, retry = true) {
+  const fresh = () => ({ client: newClient(), pending: 0 });
+
+  function acquire(method) {
+    if (method !== 'terminal.get') return active ??= fresh();
+    // A get can have a shorter deadline than a list. Since a timed-out RPC
+    // closes its entire transport, lend only an idle connection exclusively.
+    const slot = active && !active.pending ? active : fresh();
+    if (active === slot) active = undefined;
+    borrowed.add(slot);
+    return slot;
+  }
+
+  async function use(method, params, timeoutMs, retry = true) {
     if (closed) throw new Error('Terminal list reader is closed');
     if (active && !active.pending && !active.client.connected) release(active);
-    const slot = active ??= { client: newClient(), pending: 0 };
+    const slot = acquire(method);
     const reused = slot.client.connected;
     clearTimeout(slot.timer);
     slot.pending++;
     try {
       await (slot.ready ??= slot.client.connect());
-      if (read) return await slot.client.request('terminal.list', params, timeoutMs);
+      if (closed) throw new Error('Terminal list reader is closed');
+      if (method) return await slot.client.request(method, params, timeoutMs);
     } catch (error) {
       if (!slot.client.connected) {
         release(slot);
         // A previously healthy connection may disappear during a poll.
         // Reconnect once, without doubling the deadline on a timed-out RPC.
         if (retry && reused && !closed && !error.kind && !/^Timed out/.test(error.message)) {
-          return use(read, params, timeoutMs, false);
+          return use(method, params, timeoutMs, false);
         }
       }
       throw error;
     } finally {
+      if (borrowed.has(slot)) {
+        if (active || closed || !slot.client.connected) release(slot);
+        else {
+          borrowed.delete(slot);
+          active = slot;
+        }
+      }
       if (--slot.pending === 0 && slot === active) {
         slot.timer = setTimeout(() => release(slot), idleMs);
         slot.timer.unref();
@@ -40,11 +62,13 @@ export function terminalListReader(newClient, idleMs = 30_000) {
   }
 
   return {
-    list: (params, timeoutMs) => use(true, params, timeoutMs),
-    warmup: () => use(false).catch(() => {}),
+    list: (params, timeoutMs) => use('terminal.list', params, timeoutMs),
+    get: (params, timeoutMs) => use('terminal.get', params, timeoutMs),
+    warmup: () => use(null).catch(() => {}),
     close() {
       closed = true;
       release(active);
+      for (const slot of borrowed) release(slot);
     },
   };
 }

@@ -49,6 +49,7 @@ const assets = new Map([
   ['/herdr.png', ['public/herdr.png', 'image/png']],
   ['/extensions/first-use.mjs', ['public/extensions/first-use.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/folders.mjs', ['public/extensions/folders.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/turn-links.mjs', ['public/extensions/turn-links.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/route-flight.mjs', ['public/extensions/route-flight.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/desktop.mjs', ['public/extensions/desktop.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/suggestions.mjs', ['public/extensions/suggestions.mjs', 'text/javascript; charset=utf-8']],
@@ -726,7 +727,7 @@ export async function createSuperA({
   const stageImages = createNativeImageFiles(env.XDG_RUNTIME_DIR);
 
   const newClient = () => new HerdrClient({ executable: hc, env, cwd: localCwd });
-  const lists = terminalListReader(newClient);
+  const terminalReads = terminalListReader(newClient);
   async function withCore(run) {
     const client = newClient();
     try {
@@ -737,7 +738,8 @@ export async function createSuperA({
     }
   }
   function query(method, params, timeoutMs) {
-    if (method === 'terminal.list') return lists.list(params, timeoutMs);
+    if (method === 'terminal.list') return terminalReads.list(params, timeoutMs);
+    if (method === 'terminal.get') return terminalReads.get(params, timeoutMs);
     return withCore(request => request(method, params, timeoutMs));
   }
   // A macOS bundle replacement can strand a prewarmed daemon without a
@@ -1542,11 +1544,11 @@ export async function createSuperA({
   });
   return {
     url: 'http://' + loopback + ':' + server.address().port,
-    warmup: lists.warmup,
+    warmup: terminalReads.warmup,
     async close() {
       desktopWindow?.close();
       recentIndex.clear();
-      lists.close();
+      terminalReads.close();
       localModel.toggle(false);
       titles.close();
       subtaskEvents?.close();
