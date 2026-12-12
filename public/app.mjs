@@ -27,8 +27,7 @@ const states = new Map([
 ]);
 const encoder = new TextEncoder();
 const list = byId('session-list');
-const dialog = byId('session-dialog');
-const form = byId('session-form');
+let composingNew = false;
 const activeRename = byId('active-rename');
 const activeModel = byId('active-model');
 const activeModelControl = byId('active-model-control');
@@ -65,6 +64,7 @@ const settingsDialog = byId('settings-dialog');
 const appearanceThemeChoices = settingsDialog.querySelectorAll('input[type="radio"][name="appearance-theme"]');
 const archiveToggle = byId('toggle-archives');
 const harnessPicker = byId('harness');
+const syncCreateTool = choiceControl(harnessPicker, 'harness');
 const chooseDirectory = byId('choose-directory');
 const directoryDialog = byId('directory-dialog');
 const directoryList = byId('directory-list');
@@ -176,6 +176,7 @@ let activeModelState = null;
 let modelPickerView = null;
 let modelAction = null;
 let attachment = null;
+let detailTerminal = null;
 let mode = 'terminal';
 let viewRevision = 0;
 let routeBusy = false;
@@ -264,8 +265,8 @@ function renderToolOptions(harnesses) {
   harnessPicker.value = tools.get(previous)?.available ? previous : first?.id ?? '';
   const routeTools = harnesses.filter(item => item.available && item.id !== 'shell');
   routeHarness.replaceChildren(new Option('自动路由', ''), new Option('仅当前会话', 'current'), ...routeTools.map(item => new Option(item.label, item.id)));
-  byId('new-project').disabled = !first;
-  byId('new-session').disabled = !first;
+  syncCreateTool();
+  renderRouteControls();
   byId('empty-message').textContent = first ? '直接输入任务，或选择工具新建会话。' : '当前没有可用工具。';
   const presets = harnesses.map(item => {
     const button = element('button', 'preset');
@@ -304,7 +305,7 @@ function sessionRow(session) {
     status.setAttribute('aria-hidden', 'true');
     row.append(status);
     row.addEventListener('click', () => {
-      if (!selected && !followsTask() && session.state !== 'finished' && session.harness !== 'shell') {
+      if (!composingNew && !selected && !followsTask() && session.state !== 'finished' && session.harness !== 'shell') {
         setDrawer(false);
         inbox.inspect(session.id);
       } else if (selected?.id !== session.id) openSession(session, row);
@@ -458,10 +459,9 @@ function sessionIsArchived(session) {
   return sessions.find(item => item.id === session.id)?.archived ?? session.archived;
 }
 
-async function refreshSessions({ interactive = false } = {}) {
+async function refreshSessions() {
   const requestId = ++listRequest;
   ++pendingReads;
-  if (interactive) byId('refresh').disabled = true;
   try {
     const active = selected ? '?active=' + encodeURIComponent(selected.id) : '';
     const data = await request('/api/sessions' + active);
@@ -505,7 +505,6 @@ async function refreshSessions({ interactive = false } = {}) {
     if (!listFingerprint) list.replaceChildren(element('p', 'rail-message', '暂时无法读取会话'));
   } finally {
     --pendingReads;
-    if (interactive) byId('refresh').disabled = false;
   }
 }
 
@@ -841,6 +840,7 @@ function renderQuickModels(view, busy) {
     const models = view.page === 'model';
     const back = row('back', models ? '模型' : '推理等级', () => quickModelPage(view, 'home', view.page));
     back.prepend(element('span', 'quick-chevron'));
+    if (models && view.provider) rows.push(element('div', 'quick-heading', 'Codex · ' + view.provider));
     const options = models ? view.models : current.efforts.map(id => ({ id, label: effortLabels.get(id) || id }));
     for (const [index, option] of options.entries()) {
       const active = option.id === (models ? view.model : view.effort);
@@ -1096,7 +1096,7 @@ function setConnection(state, error = '') {
   label.closest('.terminal-footer').hidden = state === 'attached';
   label.dataset.state = state;
   label.textContent = labels[state];
-  byId('reconnect').hidden = selected?.state === 'finished' || (state !== 'closed' && state !== 'error');
+  byId('reconnect').hidden = (detailTerminal || selected)?.state === 'finished' || (state !== 'closed' && state !== 'error');
   const panel = byId('connection-error');
   panel.hidden = !error;
   panel.textContent = error;
@@ -1128,8 +1128,9 @@ function showApproval(open) {
 }
 
 function canUseTerminal(view) {
-  return Boolean(view?.attached && !view.error && attachment === view && (mode === 'terminal' || inlineApproval) &&
-    selected?.id === view.sessionId && selected.state !== 'finished' && view.ws.readyState === WebSocket.OPEN);
+  const owner = detailTerminal || selected;
+  return Boolean(view?.attached && !view.error && attachment === view && (detailTerminal || mode === 'terminal' || inlineApproval) &&
+    owner?.id === view.sessionId && owner.state !== 'finished' && view.ws.readyState === WebSocket.OPEN);
 }
 
 function input(view, data, binary = false) {
@@ -1142,8 +1143,35 @@ function input(view, data, binary = false) {
   }
 }
 
+// The full task and the summary panel are mutually exclusive hosts for one
+// xterm instance. Detaching only closes the socket, never the native process.
+function showDetailTerminal(session, focus = false) {
+  if (session?.id !== detailTerminal?.id) {
+    if (detailTerminal) stopTerminal();
+    if (session && !selected) {
+      detailTerminal = session;
+      const panel = byId('terminal-panel');
+      byId('hub-terminal').append(panel);
+      panel.setAttribute('aria-labelledby', 'hub-terminal-tab');
+      panel.hidden = panel.inert = false;
+      attachTerminal(session);
+    }
+  }
+  if (focus && detailTerminal) {
+    if (canUseTerminal(attachment)) attachment.terminal.focus();
+    else surface.focus({ preventScroll: true });
+  }
+}
+
 function stopTerminal() {
   cancelSwitchMotion();
+  if (detailTerminal) {
+    detailTerminal = null;
+    const panel = byId('terminal-panel');
+    byId('active-workspace').prepend(panel);
+    panel.setAttribute('aria-labelledby', 'terminal-tab');
+    if (!terminalSearch.hidden) setTerminalSearch(false);
+  }
   const old = attachment;
   if (old) stopRoutePrefill(old);
   attachment = null;
@@ -1156,7 +1184,7 @@ function stopTerminal() {
 }
 
 function fitTerminal(view) {
-  if ((mode !== 'terminal' && !inlineApproval) || attachment !== view) return;
+  if ((!detailTerminal && mode !== 'terminal' && !inlineApproval) || attachment !== view) return;
   fitGrid(view.terminal, view.fit);
   const { cols, rows } = view.terminal;
   if (view.attached && (view.cols !== cols || view.rows !== rows)) {
@@ -1203,6 +1231,7 @@ function showLatestTask(animate = true) {
 }
 
 function clearSessionSelection() {
+  if (composingNew) setNewView(false);
   ++viewRevision;
   closeModelPicker(false);
   stopChat();
@@ -1221,6 +1250,7 @@ function clearSessionSelection() {
 
 function openSession(session, source, { animate = true } = {}) {
   if (sessionIsArchived(session)) return;
+  if (composingNew) setNewView(false);
   ++viewRevision;
   closeModelPicker(false);
   stopChat();
@@ -1466,7 +1496,7 @@ function renderDirectRouteInput() {
   syncHarness();
   routeHarness.parentElement.dataset.direct = String(Boolean(direct));
   routeHarness.parentElement.title = direct ? '跳过归线，直接发送到 ' + selected.title : managed ? '自动匹配任务或仅发给当前会话' : '发送方式与新会话工具';
-  routeInput.placeholder = direct ? '发送到当前会话' : '说说你想做的事，或直接追问…';
+  routeInput.placeholder = composingNew ? (harnessPicker.value === 'shell' ? '打开终端后输入命令' : '描述你想做的事…') : direct ? '发送到当前会话' : '说说你想做的事，或直接追问…';
   byId('route-direct').hidden = routeModel.dataset.configured !== 'false' || !selected || selected.state === 'finished';
 }
 
@@ -1550,9 +1580,19 @@ function endRouteResize(event) {
 }
 
 function renderRouteControls() {
+  const shell = composingNew && harnessPicker.value === 'shell';
+  const busy = routeBusy || creating;
+  chooseDirectory.disabled = byId('harness-button').disabled = byId('session-title').disabled = busy;
+  byId('new-session').disabled = busy || !harnessPicker.value;
+  byId('launch').hidden = !composingNew;
+  routeInput.readOnly = shell;
+  byId('launch').disabled = busy;
+  byId('launch').querySelector('span').textContent = creating ? '正在打开…' : '打开终端';
+  byId('launch').classList.toggle('standalone', shell || creating);
+  byId('route-image-pick').hidden = shell;
   routeCancel.hidden = !planning;
-  routeSend.hidden = Boolean(planning);
-  routeSend.disabled = routeBusy || routeComposing || Boolean(routePrefill?.sent) || routeImages.some(image => !image.url) ||
+  routeSend.hidden = Boolean(planning || shell || creating);
+  routeSend.disabled = busy || shell || routeComposing || Boolean(routePrefill?.sent) || routeImages.some(image => !image.url) ||
     (!routeInput.value.trim() && routeImages.length === 0);
   routeOriginal.hidden = routeInput.value === routeOriginal.textContent;
   renderResumeAction();
@@ -1907,7 +1947,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     ? sessions.find(session => session.id === plan.sessionId && !session.archived && session.state !== 'finished')
     : null;
   try {
-    if (!unified && plannedSession && plannedSession.id !== selected?.id && revision === viewRevision && !dialog.open && !settingsDialog.open) {
+    if (!unified && plannedSession && plannedSession.id !== selected?.id && revision === viewRevision && !settingsDialog.open) {
       openRouteTarget(plannedSession, { animate: true });
       revision = viewRevision;
     }
@@ -1934,7 +1974,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     }
     const alreadyActive = selected?.id === session.id;
     if (unified) inbox.complete({ ...result, session }, sessions);
-    const canNavigate = !unified && !session.archived && revision === viewRevision && !dialog.open && !settingsDialog.open;
+    const canNavigate = !unified && !session.archived && revision === viewRevision && !settingsDialog.open;
     const target = !session.archived && !alreadyActive && !canNavigate ? { plan, result, text, imageCount: images.length } : null;
     if (delivery === 'draft' || (target && !unified) || (unified && selected) || result.queued) {
       showRouteResult(result, text, plan, target, images.length);
@@ -2039,9 +2079,10 @@ async function planRoute(resume = false, chosenId) {
   routeBusy = true;
   renderRouteControls();
   routeInput.focus({ preventScroll: true });
-  const unified = !selected && !followsTask();
+  const fresh = composingNew;
+  const unified = !fresh && !selected && !followsTask();
   const replyTarget = unified && !resume && inbox.replyTarget();
-  const direct = Boolean(chosenId) || resume || Boolean(replyTarget) || routeHarness.value === 'current';
+  const direct = fresh || Boolean(chosenId) || resume || Boolean(replyTarget) || routeHarness.value === 'current';
   showRouteFeedback('');
   if (!unified) showProgress(direct ? '正在投递…' : '正在匹配 · ' + (text.trim().slice(0, 80) || '图片'));
   const profile = inbox.routeProfile();
@@ -2054,7 +2095,14 @@ async function planRoute(resume = false, chosenId) {
   }
   const body = { ...profile, inbox: true, text: routeMessageText(text, images.length) };
   if (images.length) body.imageCount = images.length;
-  if (direct) body.currentOnly = true;
+  if (fresh) {
+    body.createOnly = true;
+    body.cwd = workingDirectory;
+    body.defaultHarness = harnessPicker.value;
+    const title = byId('session-title').value.trim();
+    if (title) body.title = title;
+    if (!profile) Object.assign(body, inbox.categoryProfile());
+  } else if (direct) body.currentOnly = true;
   else if (newSessionHarness) body.defaultHarness = newSessionHarness;
   if (unified) {
     body.currentSessionId = chosenId || (resume ? routeDraftSession.id : replyTarget || inbox.context());
@@ -2112,7 +2160,7 @@ async function planRoute(resume = false, chosenId) {
     restorePendingText(text, editorRevision);
     if (routeInput.value !== text) saveRouteOriginal(text, '本次归线的原文', null, images);
     if (classifier.signal.aborted) showRouteFeedback('已取消归线，消息未发送。', 'notice');
-    else showRouteFeedback(direct ? '当前会话无法接收消息，原文已保留。' : '自动归线暂不可用，原文已保留。', 'error', null, error.message);
+    else showRouteFeedback(fresh ? (error.message || '创建失败，原文已保留。') : direct ? '当前会话无法接收消息，原文已保留。' : '自动归线暂不可用，原文已保留。', 'error', null, error.message);
   } finally {
     planning = null;
     showProgress('');
@@ -2574,11 +2622,15 @@ function renderChatStatus(view) {
   error.hidden = !view.readError;
 }
 
+const directoryLocation = byId('directory-location');
+let chosenPath = '';
+const folderName = path => path?.split('/').filter(Boolean).at(-1) || '/';
+
 function setWorkingDirectory(path) {
   workingDirectory = path;
-  const display = byId('cwd-display');
-  display.textContent = path || '当前工作目录';
-  display.title = path;
+  byId('cwd-display').textContent = folderName(path);
+  chooseDirectory.title = path;
+  chooseDirectory.setAttribute('aria-label', '工作区 ' + path + '，点击更换');
 }
 
 function showDirectoryStatus(text, error = false) {
@@ -2590,80 +2642,126 @@ function showDirectoryStatus(text, error = false) {
 
 function renderDirectoryControls() {
   const loading = Boolean(directoryRequest);
+  const path = chosenPath || directoryLocation.value;
+  directoryLocation.parentElement.querySelector('bdi').textContent = directoryLocation.value;
   directoryList.inert = loading;
   directoryList.setAttribute('aria-busy', String(loading));
+  directoryLocation.readOnly = loading;
   directoryUp.disabled = loading || !directoryView?.parent;
-  directoryHome.disabled = loading || !directoryView?.home || directoryView.home === directoryView.path;
+  directoryHome.disabled = loading;
   directoryHidden.disabled = loading;
-  directoryConfirm.disabled = loading || !directoryView;
+  directoryConfirm.disabled = loading || !path;
+  directoryConfirm.title = '选择 ' + path;
+  const label = byId('directory-selection');
+  label.textContent = path ? folderName(path) : '';
+  label.title = path;
+  for (const row of directoryList.querySelectorAll('.directory-row')) {
+    row.setAttribute('aria-pressed', String(row.dataset.path === chosenPath));
+  }
 }
 
-async function browseDirectory(path) {
+function folderRow(entry) {
+  const item = element('li');
+  const button = element('button', 'directory-row');
+  button.type = 'button';
+  button.dataset.path = entry.path;
+  button.title = entry.path;
+  button.append(icon('folder'), element('span', 'directory-name', entry.name), icon('check'));
+  const enter = () => void browseDirectory(entry.path);
+  button.addEventListener('click', () => {
+    chosenPath = entry.path;
+    showDirectoryStatus('');
+    renderDirectoryControls();
+  });
+  button.addEventListener('dblclick', enter);
+  button.addEventListener('keydown', event => {
+    if (event.key === 'ArrowRight') enter();
+    else if (event.key === 'ArrowLeft') directoryUp.click();
+    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const next = event.key === 'ArrowDown' ? item.nextElementSibling : item.previousElementSibling;
+      next?.firstElementChild.focus();
+    } else return;
+    event.preventDefault();
+  });
+  const arrow = element('button', 'directory-enter');
+  arrow.type = 'button';
+  arrow.title = '进入 ' + entry.name;
+  arrow.setAttribute('aria-label', arrow.title);
+  arrow.append(icon('down'));
+  arrow.addEventListener('click', enter);
+  item.append(button, arrow);
+  return item;
+}
+
+async function browseDirectory(path, { confirm = false, preserve = false } = {}) {
   const focusList = directoryList.contains(document.activeElement);
   directoryRequest?.abort();
-  const controller = new AbortController();
-  directoryRequest = controller;
+  const controller = directoryRequest = new AbortController();
   renderDirectoryControls();
-  showDirectoryStatus('正在读取文件夹…');
+  showDirectoryStatus('');
   try {
     const view = await request('/api/directories', {
-      method: 'POST',
-      signal: controller.signal,
+      method: 'POST', signal: controller.signal,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...(path && { path }), showHidden: directoryHidden.checked }),
+      body: JSON.stringify({ path, showHidden: directoryHidden.checked }),
     });
     if (directoryRequest !== controller || !directoryDialog.open) return;
+    if (confirm) {
+      setWorkingDirectory(view.path);
+      directoryDialog.close();
+      routeInput.focus({ preventScroll: true });
+      return;
+    }
     directoryView = view;
-    const location = byId('directory-location');
-    location.textContent = view.path;
-    location.title = view.path;
-    const rows = view.entries.map(entry => {
-      const row = element('li');
-      const button = element('button', 'directory-row');
-      const icon = element('span', 'directory-icon');
-      icon.setAttribute('aria-hidden', 'true');
-      button.type = 'button';
-      button.title = entry.name;
-      button.append(icon, element('span', 'directory-name', entry.name));
-      button.addEventListener('click', () => void browseDirectory(entry.path));
-      row.append(button);
-      return row;
-    });
-    directoryList.replaceChildren(...rows);
-    directoryList.scrollTop = 0;
-    showDirectoryStatus('');
-    if (!rows.length) directoryList.append(element('li', 'directory-empty', '没有可见的子文件夹'));
-    directoryConfirm.title = '选择 ' + view.path;
+    directoryLocation.value = directoryLocation.title = view.path;
+    directoryLocation.parentElement.querySelector('bdi').title = view.path;
+    directoryLocation.setSelectionRange(view.path.length, view.path.length);
+    directoryLocation.scrollLeft = directoryLocation.scrollWidth;
+    if (!preserve || !view.entries.some(item => item.path === chosenPath)) chosenPath = '';
+    directoryList.replaceChildren(...view.entries.map(folderRow));
+    if (!preserve) directoryList.scrollTop = 0;
+    if (!view.entries.length) directoryList.append(element('li', 'directory-empty', '没有可见的子文件夹'));
   } catch (error) {
     if (directoryRequest === controller && directoryDialog.open) showDirectoryStatus(error.message, true);
   } finally {
     if (directoryRequest === controller) {
       directoryRequest = null;
       renderDirectoryControls();
-      if (focusList && directoryDialog.open) {
-        (directoryList.querySelector('button') || directoryConfirm).focus();
-      }
+      if (focusList && directoryDialog.open) (directoryList.querySelector('button') || directoryConfirm).focus();
     }
   }
 }
 
 chooseDirectory.addEventListener('click', () => {
   directoryView = null;
+  chosenPath = '';
   directoryList.replaceChildren();
-  const location = byId('directory-location');
-  location.textContent = workingDirectory;
-  location.title = workingDirectory;
+  directoryLocation.value = workingDirectory;
+  directoryLocation.title = workingDirectory;
   directoryDialog.showModal();
   void browseDirectory(workingDirectory);
 });
-directoryUp.addEventListener('click', () => void browseDirectory(directoryView?.parent));
-directoryHome.addEventListener('click', () => void browseDirectory(directoryView?.home));
-directoryHidden.addEventListener('change', () => void browseDirectory(directoryView?.path || workingDirectory));
+directoryLocation.addEventListener('input', () => {
+  chosenPath = '';
+  directoryList.replaceChildren();
+  directoryLocation.title = directoryLocation.value;
+  directoryView = null;
+  showDirectoryStatus('');
+  renderDirectoryControls();
+});
+directoryLocation.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.isComposing || directoryRequest || !directoryLocation.value) return;
+  event.preventDefault();
+  void browseDirectory(directoryLocation.value);
+});
+directoryUp.addEventListener('click', () => void browseDirectory(directoryView.parent));
+directoryHome.addEventListener('click', () => void browseDirectory('~'));
+directoryHidden.addEventListener('change', () => {
+  if (directoryView) void browseDirectory(directoryView.path, { preserve: true });
+});
 byId('directory-cancel').addEventListener('click', () => directoryDialog.close());
 directoryConfirm.addEventListener('click', () => {
-  if (!directoryView || directoryRequest) return;
-  setWorkingDirectory(directoryView.path);
-  directoryDialog.close();
+  if (!directoryRequest) void browseDirectory(chosenPath || directoryLocation.value, { confirm: true });
 });
 directoryDialog.addEventListener('close', () => {
   directoryRequest?.abort();
@@ -2844,59 +2942,80 @@ async function toggleArchive(target, undo = false) {
   }
 }
 
-function showCreate(harness) {
-  if (dialog.open) return;
-  form.reset();
-  const option = tools.get(harness) ?? [...tools.values()].find(item => item.available);
-  if (option?.available) harnessPicker.value = option.id;
-  setWorkingDirectory(selected?.cwd || defaultCwd);
-  byId('create-error').hidden = true;
-  dialog.showModal();
-  ++viewRevision;
-  harnessPicker.focus();
+function setNewView(open) {
+  composingNew = open;
+  workspace.toggleAttribute('data-new', open);
+  for (const id of ['new-heading', 'choose-directory', 'new-tool', 'new-intro']) byId(id).hidden = !open;
+  routeHarness.parentElement.hidden = open;
+  if (open) {
+    byId('hub-heading').hidden = byId('hub-route').hidden = true;
+    byId('hub-home').setAttribute('aria-current', 'false');
+    byId('empty').hidden = true;
+    endWait();
+    showRouteFeedback('');
+  }
+  renderDirectRouteInput();
+  renderRouteControls();
 }
 
-form.addEventListener('submit', async event => {
-  event.preventDefault();
-  if (creating || directoryDialog.open) return;
+function showCreate(harness) {
+  if (routeBusy || creating) return;
+  if (!composingNew) {
+    const context = selected || sessions.find(s => s.id === inbox.selectedId());
+    const preferred = [harness, newSessionHarness, context?.harness, 'codex']
+      .map(id => tools.get(id)).find(tool => tool?.available) || [...tools.values()].find(tool => tool.available);
+    setWorkingDirectory(context?.cwd || defaultCwd);
+    harnessPicker.value = preferred?.id || '';
+    syncCreateTool();
+    byId('session-title').value = '';
+    ++viewRevision;
+    closeModelPicker(false);
+    stopChat();
+    stopTerminal();
+    selected = null;
+    void refreshActiveModel();
+    byId('active-workspace').hidden = true;
+    inbox.setActive(false, false);
+    setNewView(true);
+    renderSessions(true);
+  }
+  setDrawer(false);
+  routeInput.focus({ preventScroll: true });
+}
+
+harnessPicker.addEventListener('change', () => {
+  renderDirectRouteInput();
+  renderRouteControls();
+});
+byId('session-title').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing) routeInput.focus();
+});
+byId('launch').addEventListener('click', async () => {
+  if (!composingNew || creating || routeBusy || directoryDialog.open) return;
+  const revision = viewRevision;
+  const title = byId('session-title').value.trim();
+  const body = { harness: harnessPicker.value, cwd: workingDirectory, ...(title && { title }) };
   creating = true;
-  byId('launch').disabled = true;
-  byId('launch').textContent = '启动中…';
-  byId('cancel').disabled = true;
-  chooseDirectory.disabled = true;
-  byId('create-error').hidden = true;
-  const fields = new FormData(form);
-  const body = { harness: fields.get('harness') };
-  const title = String(fields.get('title')).trim();
-  if (title) body.title = title;
-  if (workingDirectory) body.cwd = workingDirectory;
+  renderRouteControls();
   try {
     const { session } = await request('/api/sessions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
     ++listRequest;
     sessions = [session, ...sessions.filter(item => item.id !== session.id)];
-    dialog.close();
-    openSession(session);
-    if (session.harness === 'claude') switchMode('terminal', false);
+    if (revision === viewRevision) {
+      openSession(session);
+      if (mode !== 'terminal') switchMode('terminal', false);
+    }
     void refreshSessions();
   } catch (error) {
-    byId('create-error').textContent = error.message;
-    byId('create-error').hidden = false;
+    if (revision === viewRevision) showRouteFeedback(error.message, 'error');
   } finally {
     creating = false;
-    byId('launch').disabled = false;
-    byId('launch').textContent = '启动终端';
-    byId('cancel').disabled = false;
-    chooseDirectory.disabled = false;
+    renderRouteControls();
   }
 });
 
-dialog.addEventListener('cancel', event => {
-  if (creating) event.preventDefault();
-});
 byId('chat-check-terminal').addEventListener('click', () => {
   if (selected) focusNativeTerminal(selected);
 });
@@ -3055,11 +3174,13 @@ routeFill.addEventListener('click', () => {
   view.terminal.paste(routeDraftNativeInput || original);
   completeRouteFill(original, routeDraftImages, true);
 });
-byId('cancel').addEventListener('click', () => dialog.close());
 byId('reconnect').addEventListener('click', () => {
-  if (selected) openSession(selected);
+  if (detailTerminal) {
+    const session = detailTerminal;
+    stopTerminal();
+    showDetailTerminal(session, true);
+  } else if (selected) openSession(selected);
 });
-byId('refresh').addEventListener('click', () => void refreshSessions({ interactive: true }));
 activeModelToggle.addEventListener('click', () => {
   if (modelAction || modelPickerView) return;
   const kind = modelPickerKind();
@@ -3142,16 +3263,13 @@ archiveToggle.addEventListener('change', () => {
   setSessionFilter('');
 });
 byId('new-session').addEventListener('click', () => showCreate());
-byId('new-project').addEventListener('click', () => {
-  showCreate();
-  chooseDirectory.click();
-});
 window.addEventListener('pagehide', () => {
   stopChat();
   stopTerminal();
 });
 window.addEventListener('pageshow', event => {
-  if (!event.persisted || !selected) return;
+  if (!event.persisted) return;
+  if (!selected) return inbox.restorePanel();
   if (mode !== 'terminal') startChat();
   else if (!attachment) setConnection('closed');
 });
@@ -3162,15 +3280,9 @@ const compactQuery = matchMedia(compactWorkspaceQuery);
 const drawerToggle = byId('drawer-open');
 const drawerClose = byId('drawer-close');
 const rail = byId('session-rail');
-const commandDialog = byId('command-dialog');
-const commandInput = byId('command-input');
-const commandResults = byId('command-results');
-const commandEmpty = byId('command-empty');
 const notificationButton = byId('enable-notifications');
 const notificationNote = byId('notification-setting');
 const notificationKey = 'supera.notify-done';
-let commandIndex = 0;
-let commandMatches = [];
 
 let railCollapsed = false;
 function setDrawer(open) {
@@ -3259,77 +3371,6 @@ byId('drawer-search').addEventListener('input', event => {
   sessionSearch = event.target.value.trim();
   renderSessions(true);
 });
-byId('session-command').addEventListener('click', () => openCommand());
-byId('command-close').addEventListener('click', () => commandDialog.close());
-byId('command-key').textContent = navigator.platform.includes('Mac') ? '⌘K' : 'Ctrl K';
-
-function openCommand() {
-  commandInput.value = sessionSearch;
-  commandIndex = 0;
-  renderCommandResults();
-  if (!commandDialog.open) commandDialog.showModal();
-  commandInput.focus();
-  commandInput.select();
-}
-
-function renderCommandResults() {
-  commandMatches = matchingSessions(sessions.filter(item => !item.archived), commandInput.value, recentSessionIds, sessionSearchText).slice(0, 40);
-  commandIndex = Math.min(commandIndex, Math.max(0, commandMatches.length - 1));
-  commandResults.replaceChildren(...commandMatches.map((session, index) => {
-    const option = element('button', 'command-option');
-    option.type = 'button';
-    option.setAttribute('role', 'option');
-    option.setAttribute('aria-selected', String(index === commandIndex));
-    option.dataset.sessionId = session.id;
-    const copy = element('span', 'row-copy');
-    copy.append(element('span', 'row-title', session.title));
-    copy.append(element('span', 'row-metadata', toolLabel(session.harness) + ' · ' + stateLabel(session)[0]));
-    option.append(toolSymbol(session.harness), copy);
-    option.addEventListener('click', () => chooseCommand(session));
-    return option;
-  }));
-  commandEmpty.hidden = commandMatches.length > 0;
-  commandInput.setAttribute('aria-expanded', String(commandMatches.length > 0));
-}
-
-function chooseCommand(session) {
-  commandDialog.close();
-  setDrawer(false);
-  if (sessionSearch && !visibleSessions().some(item => item.id === session.id)) {
-    sessionSearch = drawerSearch.value = '';
-    renderSessions();
-  }
-  if (!selected && !followsTask() && session.state !== 'finished' && session.harness !== 'shell') inbox.inspect(session.id);
-  else if (selected?.id !== session.id) openSession(session, findSessionRow(session.id));
-  else routeInput.focus({ preventScroll: true });
-}
-
-commandInput.addEventListener('input', () => {
-  commandIndex = 0;
-  renderCommandResults();
-});
-commandInput.addEventListener('keydown', event => {
-  if (!commandMatches.length) return;
-  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-    event.preventDefault();
-    const step = event.key === 'ArrowDown' ? 1 : -1;
-    commandIndex = (commandIndex + step + commandMatches.length) % commandMatches.length;
-    renderCommandResults();
-    commandResults.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
-  } else if (event.key === 'Enter') {
-    event.preventDefault();
-    chooseCommand(commandMatches[commandIndex]);
-  }
-});
-
-document.addEventListener('keydown', event => {
-  if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
-    event.preventDefault();
-    if (compactQuery.matches && !drawerOpen) setDrawer(true);
-    openCommand();
-  }
-});
-
 function noteSessionActivity() {
   const waiting = sessions.filter(session => !session.archived && ['blocked', 'waiting', 'failed'].includes(session.state));
   const badge = byId('session-alerts');
@@ -3555,11 +3596,11 @@ if (compactQuery.matches) routeInput.rows = 1;
 resizablePanels(workspace);
 const inbox = createInbox({
   request, element, chatMessageBody, messageActions, durationLabel, stepList, stepCountLabel, markdown, renderDraft: renderResumeAction, renderRouter,
-  renderSelection: renderSessions, thinkingSummary,
+  renderSelection: renderSessions, thinkingSummary, showDetailTerminal, routeRequest,
   home() {
     setDrawer(false);
     if (followsTask()) showLatestTask();
-    else if (selected) clearSessionSelection();
+    else if (selected || composingNew) clearSessionSelection();
     else inbox.inspect(inbox.context());
     setSessionFilter('');
     if (!compactQuery.matches) routeInput.focus({ preventScroll: true });

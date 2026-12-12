@@ -69,7 +69,7 @@ function conversation(entries) {
   return turns;
 }
 
-export async function readClaudeChat(terminal, file, { inbox, claudeHome } = {}) {
+export async function readClaudeChat(terminal, file, { inbox, detail, claudeHome } = {}) {
   const waiting = { status: 'starting', message: '请在终端确认 Claude Code 已就绪。', messages: [] };
   const foreground = terminal.foreground;
   if (!file || terminal.state !== 'live' || !['claude', 'claude.exe'].includes(foreground?.name) ||
@@ -83,7 +83,7 @@ export async function readClaudeChat(terminal, file, { inbox, claudeHome } = {})
   const state = terminal.status?.state;
   const status = ['blocked', 'waiting'].includes(state) ? 'approval' :
     state === 'working' || (!['idle', 'done'].includes(state) && marker.event === 'UserPromptSubmit') ? 'busy' : 'ready';
-  const timeline = conversation(session.entries).slice(inbox ? -12 : -24);
+  const timeline = conversation(session.entries).slice(inbox && !detail ? -12 : -24);
   if (timeline.length && status !== 'ready') timeline.at(-1).status = 'inProgress';
   const view = { threadId: session.id, status, ...(status === 'approval' && { message: '请在 Claude Code 终端中处理。' }) };
   if (inbox) return { ...view, timeline };

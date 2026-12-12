@@ -310,7 +310,19 @@ async function readJson(request, maxBytes = 8192) {
   }
 }
 
+async function resolveWorkingDirectory(path) {
+  if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0')) {
+    throw new RequestError(400, '请填写绝对工作目录。');
+  }
+  try {
+    const directory = await realpath(path);
+    if ((await stat(directory)).isDirectory()) return directory;
+  } catch { /* Never silently substitute a different workspace. */ }
+  throw new RequestError(400, '工作目录不存在或无法访问，请重新选择。');
+}
+
 async function listDirectories({ path, showHidden = false }) {
+  if (path === '~' || (typeof path === 'string' && path.startsWith('~/'))) path = join(homedir(), path.slice(2));
   if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0')) {
     throw new RequestError(400, '请选择有效的绝对目录。');
   }
@@ -607,18 +619,10 @@ export async function createSuperA({
   function query(method, params, timeoutMs) {
     return withCore(request => request(method, params, timeoutMs));
   }
-  async function launch({ harness, title, cwd, category }, { automaticTitle = false } = {}) {
+  async function launch({ harness, title, cwd, category }, { automaticTitle = false, separateCategory = false } = {}) {
     const choice = harnesses.find(item => item.id === harness);
     if (!choice?.executable) throw new RequestError(400, '所选 harness 尚未安装或不在 PATH 中。');
-    const enteredCwd = cwd || localCwd;
-    if (typeof enteredCwd !== 'string' || !isAbsolute(enteredCwd)) throw new RequestError(400, '请填写绝对工作目录。');
-    let directory;
-    try {
-      directory = await realpath(enteredCwd);
-      if (!(await stat(directory)).isDirectory()) throw new Error();
-    } catch {
-      throw new RequestError(400, '工作目录不存在。');
-    }
+    const directory = await resolveWorkingDirectory(cwd ?? localCwd);
     const suppliedName = title == null ? undefined : cleanSessionTitle(title);
     const name = suppliedName || defaultSessionTitle(choice.label, directory);
     if (Array.from(name).length > 80) throw new RequestError(400, '会话名称最多 80 个字符。');
@@ -628,6 +632,7 @@ export async function createSuperA({
       'supera.harness': choice.id,
       'supera.titleSource': suppliedName ? (automaticTitle ? 'generated' : 'provided') : 'default',
     };
+    if (separateCategory) labels['supera.categorySource'] = 'selected';
     const folder = categoryLabel(category);
     if (folder) labels['supera.category'] = folder;
     if (choice.id === 'codex' && codexChat) labels['supera.chat'] = randomUUID().replaceAll('-', '').slice(0, 20);
@@ -853,7 +858,7 @@ export async function createSuperA({
   const localModel = createLocalModel(resolve(home));
   const score = localScorer(localModel.infer);
   const routing = createRouteControl({
-    router, alternatives, score,
+    router, alternatives, score, primaryProvider: routes.current().provider,
     harnesses,
     readProject: readProject && (cwd => readProject(cwd || localCwd)),
     inventory({ currentSessionId, includeRecaps = false } = {}) {
@@ -907,6 +912,13 @@ export async function createSuperA({
           throw new RequestError(502, 'Codex 未确认投递结果。请检查目标会话，原文已保留。');
         }
       }
+    },
+    async saveCategory(terminal, suggestion) {
+      const category = categoryLabel(suggestion);
+      if (!category || renamingCategory || archiving.has(terminal)) return;
+      const current = await query('terminal.get', { terminal });
+      if (!owned(current) || archiveState(current) || sessionView(current).category) return;
+      await query('terminal.label', { terminal, labels: { 'supera.category': category } });
     },
     async remember(terminal, summary, suggestion) {
       const labels = { 'supera.lastDelivered': summary };
@@ -1029,6 +1041,9 @@ export async function createSuperA({
       response.once('close', () => {
         if (!response.writableFinished) controller.abort();
       });
+      if (pathname === '/api/route/plan' && body.cwd !== undefined) {
+        body.cwd = await resolveWorkingDirectory(body.cwd);
+      }
       const result = await (pathname === '/api/route/probe' ? routing.probe : routing.plan)(body, controller.signal);
       if (!response.destroyed) sendJson(response, 200, result);
       return;
@@ -1078,15 +1093,17 @@ export async function createSuperA({
       const terminal = await query('terminal.get', { terminal: chatRoute[1] });
       if (!owned(terminal)) throw new RequestError(404, '找不到会话。');
       if (archiveState(terminal) || archiving.has(terminal.address)) throw new RequestError(409, '请先恢复已归档的会话。');
+      const view = searchParams.get('view');
+      const historyOptions = { inbox: view === 'inbox' || view === 'detail', detail: view === 'detail' };
       const hook = hookFile(env.XDG_RUNTIME_DIR, terminal.labels);
       if (hook) {
         if (request.method !== 'GET') throw new RequestError(405, 'Claude Code 仅通过原生终端接收输入。');
-        sendJson(response, 200, await readClaudeChat(terminal, hook, { inbox: searchParams.get('view') === 'inbox' }));
+        sendJson(response, 200, await readClaudeChat(terminal, hook, historyOptions));
         return;
       }
       const socket = sessionView(terminal).chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
       if (request.method === 'GET') {
-        sendJson(response, 200, await chat.read(socket, { inbox: searchParams.get('view') === 'inbox' }));
+        sendJson(response, 200, await chat.read(socket, historyOptions));
       } else if (searchParams.get('view') === 'live') {
         const { turnId } = await readJson(request, 1024);
         const controller = new AbortController();

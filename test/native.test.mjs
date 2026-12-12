@@ -111,6 +111,15 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
     assert.equal((await directories({}, 'https://example.invalid')).status, 403);
     assert.equal((await directories({ path: 'relative' })).status, 400);
     assert.equal((await directories({ path: file })).status, 404);
+    assert.equal((await (await directories({ path: '~' })).json()).path, await realpath(homedir()));
+    for (const cwd of [file, 'relative', join(work, 'missing')]) {
+      const invalid = await fetch(app.url + '/api/route/plan', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Origin: app.url },
+        body: JSON.stringify({ text: '继续', cwd, createOnly: true, inbox: true, defaultHarness: 'codex' }),
+      });
+      assert.equal(invalid.status, 400);
+      assert.match((await invalid.json()).error, /工作目录/);
+    }
     const directory = await (await directories({})).json();
     assert.equal(directory.path, await realpath(work));
     assert.equal(directory.parent, await realpath(home));

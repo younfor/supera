@@ -229,7 +229,7 @@ export function createSessionTitles({ router, query, defaultTitle, owned, readTi
   function categoryContext(terminal) {
     if (!owned(terminal) || !AGENT_HARNESSES.has(terminal.labels?.['supera.harness'])) return '';
     const labels = terminal.labels;
-    if (labels[MANUAL_CATEGORY]) return '';
+    if (labels[MANUAL_CATEGORY] || labels['supera.categorySource'] === 'selected') return '';
     const evidence = labels[CATEGORY_EVIDENCE];
     const canRefine = readProject && evidence && !evidence.startsWith(PROJECT_EVIDENCE_PREFIX);
     if (labels['supera.category'] && !canRefine) return '';
