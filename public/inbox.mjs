@@ -18,12 +18,13 @@ function routeTime(ms) {
   if (ms < 1) return '<1 ms';
   return ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' 秒';
 }
-const shortcuts = { title: '本机匹配', context: '本机续聊', jev: 'EdgeJev' };
+const shortcuts = { retrieval: '近期检索', title: '本机匹配', context: '本机续聊', jev: 'EdgeJev' };
 
 export function explainRoute({ timing, source, reason, durationMs }) {
   if (!timing || !Number.isFinite(durationMs)) return reason;
   const { jevSkipped, jevMs, modelMs } = timing;
   const steps = [];
+  if (timing.retrieved > 0 && source !== 'context') steps.push('匹配到 ' + timing.retrieved + ' 个相关会话');
   if (Number.isFinite(modelMs)) {
     const prep = durationMs - modelMs - (jevMs || 0);
     if (prep >= 100) steps.push('准备候选 ' + routeTime(prep));
@@ -1028,6 +1029,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     };
     lastState = state;
     local.checked = working || state === 'ready' || state === 'idle';
+    byId('probe-jev').hidden = state !== 'ready';
     local.indeterminate = disconnected;
     local.disabled = disconnected;
     transfer.hidden = !working && !failed && !disconnected;
@@ -1078,6 +1080,10 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   const syncSettings = choiceControl(settings, 'settings');
   const syncCategory = choiceControl(categorySelect, 'category');
   const probe = byId('route-probe');
+  const probes = [probe, byId('probe-auto'), byId('probe-jev')];
+  const updateProbes = () => {
+    for (const button of probes) button.disabled = Boolean(testing) || (button === probe && !selector.value);
+  };
   const note = byId('route-probe-note');
   const hint = note.textContent;
   let testing;
@@ -1086,28 +1092,31 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     testing = null;
     note.textContent = hint;
     note.removeAttribute('data-matched');
-    probe.disabled = !selector.value;
+    updateProbes();
   }
   byId('settings-dialog').addEventListener('close', resetProbe);
-  probe.addEventListener('click', async () => {
+  for (const button of probes) button.addEventListener('click', async () => {
+    if (testing) return;
+    const mode = button.dataset.mode;
     const controller = testing = new AbortController();
-    probe.disabled = true;
+    updateProbes();
     note.removeAttribute('data-matched');
     note.textContent = '正在匹配示例话题…';
     try {
       const result = await request('/api/route/probe', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(routeProfile()), signal: controller.signal,
+        body: JSON.stringify({ ...routeProfile(), mode }), signal: controller.signal,
       }, 25000);
       if (testing !== controller) return;
       note.dataset.matched = String(result.matched);
-      note.textContent = result.message + ' · ' + (result.durationMs / 1000).toFixed(1) + ' 秒';
+      const name = shortcuts[result.source] || (mode === 'model' ? '路由模型' : '');
+      note.textContent = [name, result.message, routeTime(result.durationMs)].filter(Boolean).join(' · ');
     } catch {
       if (testing === controller) note.textContent = '测试失败，请检查连接。';
     } finally {
       if (testing === controller) {
         testing = null;
-        probe.disabled = false;
+        updateProbes();
       }
     }
   });
@@ -1147,7 +1156,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       ? (combined ? '新话题自动分类，追问接回原任务。所有回复都在这里。' : '直接提问，页面自动跟随任务。每个话题保留自己的上下文。')
       : '请先在设置中选择路由模型，或直接启动原生工具。';
     byId('settings-routing-note').textContent = configured
-      ? providerName(chosen.provider) + ' 根据消息、候选标题和摘要，决定续聊或新建。'
+      ? '明确的追问在本机接回。无法确定时，' + providerName(chosen.provider) + ' 根据消息、候选标题和摘要决定续聊或新建。'
       : '先选择一个模型。独立会话仍可直接发送。';
     const follow = categorySelect.querySelector('option[value=""]');
     if (follow) follow.textContent = configured ? '跟随路由 · ' + modelName(chosen) : '跟随路由';

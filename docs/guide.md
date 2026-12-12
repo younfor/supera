@@ -8,6 +8,8 @@
 - **Follow the task.** The composer stays put as the page follows the actual task selected by the router. Topics retain separate native histories. A new Codex task can receive the first message as soon as its thread is ready. Approval prompts keep the draft intact.
 - **Optional combined conversation.** Change the view next to 智能对话 to 汇总对话 for a shared feed of recent Codex and verified Claude Code turns. A one-shot reply targets a specific task. On wide screens the task panel automatically opens for new requests. The panel has its own draft for each task, a direct reply box and a terminal tab connected to the same process. The center composer still routes across tasks. Drag the divider vertically on narrow screens or horizontally on wide screens. The browser remembers the split ratio and desktop widths separately. Double-click a divider to reset it.
 - **Chat and terminal.** Compatible Codex sessions use native App Server text events with history polling as a fallback. Expand the progress line to see recent searches, page paths, filenames and short command labels. The last six rows appear first. Longer captions expand on click. Codex mouse reporting in full-screen mode uses the displayed row height to translate trackpad deltas. Claude Code uses per-process lifecycle hooks to identify the active local transcript. Native prompts remain interactive in the terminal. Pi, TRAE and Gemini use terminal drafts.
+- **Automatic switches.** In Follow mode, the submitted line moves to the destination in the sidebar and that task opens in the center. This only plays on a change of session. Toggle 跨会话动效 in Extensions or use the system Reduce Motion setting.
+- **Model picker.** Search by name or model ID. The current model, favorites and recent choices appear first. The management button stays above the scrolling list.
 - **Conversation controls.** Markdown tables, lists, quotes and code work in both views. Expand the live status for public reasoning summaries and tool activity. Compatible idle Codex threads offer effort, approval and Fast controls. Usage events supply context occupancy and estimated output tokens per second across a turn.
 - **Automatic naming and grouping.** Choose separate models for routing and grouping in Settings. By default a single routing decision also suggests a folder. When the models differ, ungrouped tasks can be classified after dispatch. Only a default loopback router can backfill older threads from local history. Use the pencil beside a category to rename the group. This name takes precedence over generated categories.
 - **Image input.** Paste PNG/JPEG/WebP into the global box. Enable 图片拖放与预览 under 设置 → 扩展 to drop image files onto the main composer and inspect them at full size before sending. Arrow keys switch images. Codex receives native images, Claude Code gets file references, Pi, Gemini and TRAE get paths in the draft.
@@ -23,7 +25,7 @@
 
 See [pairing a phone with your Mac](mac.md#phone-access) before enabling LAN access.
 
-SuperA has no separate mobile build. At 768px or below, the session list becomes a drawer, the input box pins to the bottom above the gesture bar, and the terminal refits when the keyboard opens or the phone rotates.
+Use the browser, [Android debug APK](../android/README.md) or [iOS Simulator app](../ios/README.md). The [LAN companion](../devices/README.md) connects to the host workspace. At 768px or below, the session list becomes a drawer, the input box pins to the bottom above the gesture bar, and the terminal refits when the keyboard opens or the phone rotates.
 
 The screenshots below show the previous mobile layout.
 
@@ -81,6 +83,10 @@ Open <http://127.0.0.1:4317>. Press **+** for a blank conversation with the curr
 
 The server checks native CLI availability, the visible Codex catalog and loopback model lists on ports 11434 and 1234. The routing settings reuse detection results for one minute. Click 重新检测 to rescan immediately after signing in. Discovery also reads DeepSeek API and compatible endpoint settings from `$XDG_CONFIG_HOME/supera/.env` (default `~/.config/supera/.env`). Detection does not send a prompt. Try a sample to verify account access.
 
+The **近期会话检索** extension checks titles, short summaries and keywords from the last three completed turns of recently viewed sessions. The keyword cache holds up to 64 sessions in memory for 30 minutes. Disabling it clears the cache. Answer text alone can promote a candidate but cannot trigger a direct send.
+
+In Settings, **试试自动匹配** exercises a synthetic follow-up using a summary when retrieval is enabled. **测试路由模型** calls the configured router directly and can incur charges. **测 EdgeJev** appears when the local worker is ready. All use sample data.
+
 Local follow-up scoring is optional and starts disabled. Enable it in 智能路由 to install EdgeJev with Python 3 and uv or pip. The [Laya model and tokenizer](https://huggingface.co/mizchi/laya-multilingual-onnx) use about 682 MB of the roughly 830 MB installation. Files are cached under `SUPERA_HOME/laya-v1` and verified before loading. The worker exits after five idle minutes. Disabling stops it immediately. Restarting the server resets the switch.
 
 Choose a router in Settings → 智能路由 and try the built-in sample. It uses synthetic topics without reading your sessions or dispatching a task. Both model choices persist in this browser independently of the execution model. Explicit new chats bypass routing. For separate classification and explicit new chats, the folder model can receive up to 360 characters of the message and up to 24 existing folder names. Direct replies from the task panel bypass both models. The server controls endpoints and credentials.
@@ -127,7 +133,7 @@ The native suite spins up an isolated herdr-core instance and two temporary shel
 
 ## Status
 
-Early. `0.1.x` — the API and the on-disk state format may still change.
+Preview. `0.2.x` — the API and the on-disk state format may still change.
 
 ## Contributing
 

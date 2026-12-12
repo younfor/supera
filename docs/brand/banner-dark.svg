@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="196" viewBox="0 0 860 196" role="img" aria-labelledby="title desc">
+  <title id="title">SuperA</title>
+  <desc id="desc">One composer routes messages to the right task.</desc>
+  <defs>
+    <linearGradient id="surface" x2="1" y2=".2">
+      <stop stop-color="#282520"/>
+      <stop offset=".46" stop-color="#1a1e25"/>
+      <stop offset="1" stop-color="#20232b"/>
+    </linearGradient>
+    <linearGradient id="glass">
+      <stop stop-color="#655037"/>
+      <stop offset=".55" stop-color="#343943"/>
+      <stop offset="1" stop-color="#4d4339"/>
+    </linearGradient>
+    <linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="33" x2="187">
+      <stop stop-color="#ffbf4d" stop-opacity="0"/>
+      <stop offset="1" stop-color="#ffbf4d" stop-opacity=".57"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-50%" width="140%" height="200%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#050607" flood-opacity=".35"/>
+    </filter>
+    <path id="terminal" d="M634 98H667C708 98 702 33 745 33H769"/>
+    <path id="code" d="M634 98H769"/>
+    <path id="write" d="M634 98H667C708 98 702 163 745 163H769"/>
+  </defs>
+  <style>
+    .terminal {color:#5fe2ca}
+    .code {color:#80afff}
+    .write {color:#c1a0ff}
+    .pulse {opacity:0}
+    @media (prefers-reduced-motion:no-preference) {
+      .pulse {animation: travel 7.2s linear infinite; stroke-dasharray: 11 224}
+      .code .pulse {animation-delay:2.4s}
+      .write .pulse {animation-delay:4.8s}
+      .caret {animation: typing 2.4s ease infinite}
+    }
+    @keyframes travel {
+      0% {opacity:0;stroke-dashoffset:18}
+      4% {opacity:1}
+      20% {opacity:1}
+      28%,100% {opacity:0;stroke-dashoffset:-205}
+    }
+    @keyframes typing {
+      0%,23%,53%,83%,100% {opacity:1}
+      38%,68% {opacity:.08}
+    }
+  </style>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <g stroke="url(#fade)" stroke-width="3">
+      <path d="M41 98H127m27 0h30"/>
+      <path d="M54 79H156M55 117H143"/>
+    </g>
+    <path fill="#ffbc27" d="M140 87Q141 97 151 98Q141 99 140 109Q139 99 129 98Q139 97 140 87Z"/>
+    <path fill="#ffd372" d="M173 69Q174 77 182 78Q174 79 173 87Q172 79 164 78Q172 77 173 69Z"/>
+    <circle fill="#ffba2f" cx="154" cy="117" r="3"/>
+    <g class="terminal" stroke="currentColor">
+      <use href="#terminal" opacity=".39" stroke-width="2.5"/>
+      <use href="#terminal" class="pulse" stroke-width="4.5"/>
+      <rect x="769" y="11" width="44" height="44" rx="14" fill="currentColor" fill-opacity=".09" stroke-opacity=".34" stroke-width="1.5"/>
+      <path d="m781 27 6 6-6 6m10 0h9" stroke-width="3"/>
+    </g>
+    <g class="code" stroke="currentColor">
+      <use href="#code" opacity=".39" stroke-width="2.5"/>
+      <use href="#code" class="pulse" stroke-width="4.5"/>
+      <rect x="769" y="76" width="44" height="44" rx="14" fill="currentColor" fill-opacity=".09" stroke-opacity=".34" stroke-width="1.5"/>
+      <path d="m784 93-6 5 6 5m14-10 6 5-6 5m-9 4 4-18" stroke-width="2.8"/>
+    </g>
+    <g class="write" stroke="currentColor">
+      <use href="#write" opacity=".39" stroke-width="2.5"/>
+      <use href="#write" class="pulse" stroke-width="4.5"/>
+      <rect x="769" y="141" width="44" height="44" rx="14" fill="currentColor" fill-opacity=".09" stroke-opacity=".34" stroke-width="1.5"/>
+      <path d="m783 166 12-12q2-2 4 0t0 4l-12 12-6 2 2-6zm9-9 4 4" stroke-width="2.7"/>
+    </g>
+  </g>
+  <rect x="202" y="35" width="456" height="126" rx="40" fill="url(#surface)" stroke="url(#glass)" stroke-width="1.5" filter="url(#shadow)"/>
+  <g transform="translate(226 60)">
+    <path fill="#ffb821" d="M3 39C1 29 4 1 12 1Q17 0 31 16Q40 14 49 16Q63 0 68 1C76 1 79 29 77 39Q88 69 40 73Q-8 69 3 39Z"/>
+    <path fill="#cf7106" d="M6 34Q5 12 13 8Q17 7 24 19Q14 23 6 34M74 34Q75 12 67 8Q63 7 56 19Q66 23 74 34"/>
+    <path fill="#fff5e9" d="M0 53Q4 38 26 46Q40 51 54 46Q76 38 80 53C77 80 3 80 0 53"/>
+    <g fill="#512707"><circle cx="24" cy="44" r="6.4"/><circle cx="56" cy="44" r="6.4"/><ellipse cx="40" cy="50" rx="3.6" ry="2.5"/></g>
+    <g fill="#fff"><circle cx="26" cy="41" r="1.5"/><circle cx="58" cy="41" r="1.5"/></g>
+    <g fill="#ffa676"><ellipse cx="17" cy="55" rx="5.8" ry="3.3"/><ellipse cx="63" cy="55" rx="5.8" ry="3.3"/></g>
+    <path d="M33 55Q35 60 40 55Q45 60 47 55" fill="none" stroke="#512707" stroke-width="2.3" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(327 69) scale(.75)" fill="#f6f8fa" fill-rule="evenodd">
+    <path d="M54 21H39c-.6-5.5-5.2-8.7-12.1-8.7-6.5 0-10.9 3-10.9 7.4 0 4.4 3.8 6.4 11.8 8.2l6.5 1.5C48 32.4 55 38.5 55 49.3 55 62.8 44.1 71 26.8 71 10 71-.3 62 0 48.8h14.6c.6 6.3 5.3 9.6 13 9.6 7.5 0 12-2.9 12-7.4 0-4-3.3-6.5-11.7-8.4l-7.3-1.7C7.8 38 1 31.8 1 21.6 1 8.6 11.9 0 27.4 0 43.5 0 53.7 8.3 54 21Z"/>
+    <path d="M62 18H76.5V48c0 6.5 3.6 10.5 9.2 10.5 6.4 0 10.3-4.3 10.3-11.6V18h14.5v52H96.6v-8.8h-.4C93.7 67.4 88 71 80.3 71 69 71 62 63.6 62 51Z"/>
+    <path d="M120 18h14v8.6h.3c2.8-6.2 8.4-9.6 15.9-9.6 13.2 0 21.5 10.4 21.5 27s-8.3 27-21.3 27c-7.5 0-13.2-3.5-15.9-9.2h-.3V89H120zm25.7 11.2c-7 0-11.5 5.8-11.5 14.8s4.5 14.8 11.5 14.8c7.1 0 11.3-5.5 11.3-14.8s-4.2-14.8-11.3-14.8Z"/>
+    <path d="M226.4 48H190c.2 7.6 4.6 12 11.8 12 5.1 0 8.7-2 10.2-5.7h13.8c-1.8 10-11.1 16.7-24.3 16.7-16 0-26-10.2-26-26.8S185.6 17 201 17c15.2 0 25.4 10.4 25.4 26.1zM190.1 39h22.3c-.5-6.7-4.7-11-11.2-11-6.1 0-10.4 4.4-11.1 11Z"/>
+    <path d="M233.2 18h14v9.5h.4c1.9-6.8 6.4-10.3 12.5-10.3 1.5 0 3.1.2 4.2.6v13.3c-1.2-.5-3.6-.9-5.8-.9-6.7 0-10.9 4.5-10.9 11.5V70h-14.4Z"/>
+    <path d="M262 70 286 1h19l24 69h-16l-4.7-14.8h-25.9L277.6 70zm24.1-27.1h18.4l-9-28.1h-.4Z"/>
+  </g>
+  <path class="caret" d="M584 70v54" stroke="#f2ae22" stroke-width="3.4" stroke-linecap="round"/>
+  <circle cx="621" cy="98" r="20" fill="#ffbe34"/>
+  <path d="M621 107V90m-8 8 8-8 8 8" stroke="#512707" fill="none" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
