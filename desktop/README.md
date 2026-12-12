@@ -22,7 +22,8 @@ The default is `127.0.0.1:43180`, with a system-assigned port if occupied. The l
 
 ```powershell
 $env:SUPERA_WSL_DISTRO = 'Ubuntu'
-$env:SUPERA_HOME = '/home/alex/.local/state/supera'
+$linuxHome = (wsl.exe -d $env:SUPERA_WSL_DISTRO --exec printenv HOME).Trim()
+$env:SUPERA_HOME = "$linuxHome/.local/state/supera"
 $env:WSLENV = (@($env:WSLENV, 'SUPERA_HOME/u') -ne '') -join ':'
 .\SuperA.exe
 ```
