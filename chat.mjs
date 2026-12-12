@@ -21,7 +21,7 @@ function blocked(status, message) {
   return { status, message, messages: [] };
 }
 
-async function identifyThread(rpc) {
+export async function identifyThread(rpc) {
   const { data: ids, nextCursor } = await rpc.request('thread/loaded/list', { limit: 16 });
   if (!Array.isArray(ids) || nextCursor) return { view: blocked('unavailable', '当前终端的 Codex 会话不唯一，请在终端模式继续。') };
   if (ids.length === 0) return { view: blocked('starting', 'Codex 正在启动。如果终端有启动确认，请先在那里处理。') };

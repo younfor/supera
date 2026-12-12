@@ -1,6 +1,28 @@
 // Only bundled modules may be activated. A preference is a boolean, never
 // a script name or a URL supplied by the workspace, model or storage.
+export const conversation = { compact: false, approval: null };
+
+function install(key, value, signal) {
+  const previous = conversation[key];
+  conversation[key] = value;
+  document.dispatchEvent(new Event('conversation-settings'));
+  signal.addEventListener('abort', () => {
+    conversation[key] = previous;
+    document.dispatchEvent(new Event('conversation-settings'));
+  }, { once: true });
+}
+
 const catalog = [
+  {
+    id: 'compact', title: '精简汇总', defaultOn: true,
+    note: '主栏只展示问题、任务状态和答复。点任务名在右栏查看完整过程。',
+    load: async () => ({ activate: ({ signal }) => install('compact', true, signal) }),
+  },
+  {
+    id: 'approvals', title: '命令确认卡片', workspace: true,
+    note: '在对话中处理 Codex 的单次本机命令请求。其他确认仍在终端完成。',
+    load: () => import('./extensions/approvals.mjs'),
+  },
   {
     id: 'changes', title: '工作区改动', workspace: true,
     note: '点会话右上角的 Git 图标查看文件差异。',
@@ -92,6 +114,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
     const set = lifecycle({
       load: entry.load,
       context: {
+        ...(entry.id === 'approvals' && { register: (render, signal) => install('approval', render, signal) }),
         ...(entry.id === 'images' && { imageInput }),
         ...(entry.id === 'drafts' && { draftState }),
         ...(entry.workspace && {

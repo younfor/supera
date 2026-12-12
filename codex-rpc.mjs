@@ -61,7 +61,7 @@ function serverError(error) {
   return rpcError(code, 'Codex app server rejected the request');
 }
 
-export async function openCodex(socketPath, { onNotification, onDisconnect } = {}) {
+export async function openCodex(socketPath, { onNotification, onDisconnect, onRequest } = {}) {
   await checkCodexSocketDirectory(socketPath);
   const address = await readPrivateCodexSocket(socketPath);
   if (!address) {
@@ -108,7 +108,8 @@ export async function openCodex(socketPath, { onNotification, onDisconnect } = {
       // A server request can use the same numeric ID. Only responses without a method settle our requests.
       if (!message) return;
       if (Object.hasOwn(message, 'method')) {
-        if (!Object.hasOwn(message, 'id')) onNotification?.(message.method, message.params);
+        if (Object.hasOwn(message, 'id')) onRequest?.(message.method, message.params, message.id);
+        else onNotification?.(message.method, message.params);
         return;
       }
       const finish = pending.get(message.id);
@@ -168,6 +169,12 @@ export async function openCodex(socketPath, { onNotification, onDisconnect } = {
 
   return {
     request,
+    respond(id, result) {
+      if (!onRequest || closed || socket.readyState !== WebSocket.OPEN) throw rpcError('CODEX_RPC_CLOSED', 'No active request channel');
+      socket.send(JSON.stringify({ id, result }), error => {
+        if (error) disconnect(rpcError('CODEX_RPC_CLOSED', 'Could not send response'));
+      });
+    },
     close: () => disconnect(rpcError('CODEX_RPC_CLOSED', 'Codex control connection closed')),
   };
 }
