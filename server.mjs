@@ -307,6 +307,21 @@ function sendJson(response, status, body) {
   response.end(JSON.stringify(body));
 }
 
+// The native read and access checks still run every time. A tab that already
+// holds this exact result can skip transferring and parsing the history again.
+function sendHistory(request, response, snapshot) {
+  const json = JSON.stringify(snapshot);
+  const tag = '"' + createHash('sha256').update(json).digest('base64url') + '"';
+  response.setHeader('ETag', tag);
+  if (request.headers['if-none-match'] === tag) {
+    response.writeHead(304);
+    response.end();
+    return;
+  }
+  response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+  response.end(json);
+}
+
 async function readJson(request, maxBytes = 8192) {
   if (request.headers['content-type']?.split(';', 1)[0] !== 'application/json') {
     throw new RequestError(415, '请求必须使用 JSON。');
@@ -1181,18 +1196,18 @@ export async function createSuperA({
       const view = searchParams.get('view');
       const historyOptions = { inbox: view === 'inbox' || view === 'detail', detail: view === 'detail' };
       if (terminal.link && request.method === 'GET') {
-        sendJson(response, 200, await handoff.history(terminal.link, await adapters.read(terminal), historyOptions.inbox));
+        sendHistory(request, response, await handoff.history(terminal.link, await adapters.read(terminal), historyOptions.inbox));
         return;
       }
       const hook = hookFile(env.XDG_RUNTIME_DIR, terminal.labels);
       if (hook) {
         if (request.method !== 'GET') throw new RequestError(405, 'Claude Code 仅通过原生终端接收输入。');
-        sendJson(response, 200, await readClaudeChat(terminal, hook, historyOptions));
+        sendHistory(request, response, await readClaudeChat(terminal, hook, historyOptions));
         return;
       }
       const socket = sessionView(terminal).chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
       if (request.method === 'GET') {
-        sendJson(response, 200, await chat.read(socket, historyOptions));
+        sendHistory(request, response, await chat.read(socket, historyOptions));
       } else if (searchParams.get('view') === 'live') {
         const { turnId } = await readJson(request, 1024);
         const controller = new AbortController();

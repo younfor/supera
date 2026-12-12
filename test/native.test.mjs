@@ -161,6 +161,20 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
     })).status, 403);
     assert.deepEqual(await (await fetch(app.url + '/api/route/local')).json(), { state: 'off' });
 
+    const path = app.url + '/api/sessions/' + alpha.id + '/chat';
+    const history = await fetch(path);
+    const etag = history.headers.get('etag');
+    assert.equal(history.status, 200);
+    assert.match(etag, /^"[a-zA-Z0-9_-]+"$/);
+    assert.equal(history.headers.get('cache-control'), 'no-store');
+    const same = await fetch(path, { headers: { 'If-None-Match': etag } });
+    assert.equal(same.status, 304);
+    assert.equal(same.headers.get('cache-control'), 'no-store');
+    assert.equal(await same.text(), '');
+    const fresh = await fetch(path, { headers: { 'If-None-Match': '"stale"' } });
+    assert.equal(fresh.status, 200);
+    assert.deepEqual(await fresh.json(), await history.json());
+
     first = await openTerminal(app.url, alpha.id);
     first.send('stty -echo; printf "SIZE:%s\\n" "$(stty size)"\r');
     await first.wait(/SIZE:27 93/);

@@ -614,7 +614,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       const controller = new AbortController();
       inflight.set(id, controller);
       const scope = panel && id === detailId ? 'detail' : 'inbox';
-      request('/api/sessions/' + encodeURIComponent(id) + '/chat?view=' + scope, { signal: controller.signal })
+      readChatSnapshot('/api/sessions/' + encodeURIComponent(id) + '/chat?view=' + scope, snapshots.get(id), controller.signal)
         .then(snapshot => {
           if (controller.signal.aborted) return;
           const old = snapshots.get(id);
@@ -631,7 +631,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
           }
           snapshots.set(id, snapshot);
           if (snapshot.status === 'busy' && active && !timer) timer = setTimeout(tick, 1050);
-          if (JSON.stringify(old) !== JSON.stringify(snapshot)) schedule();
+          if (old !== snapshot) schedule();
         })
         .catch(() => {
           if (!controller.signal.aborted) {
@@ -1081,6 +1081,25 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   };
 }
 
+
+// Keep validators only as long as their corresponding in-memory snapshots.
+const historyTags = new WeakMap();
+export async function readChatSnapshot(path, previous, signal) {
+  const saved = historyTags.get(previous);
+  const tag = saved?.path === path && saved.tag;
+  const response = await fetch(path, {
+    cache: 'no-store',
+    headers: { Accept: 'application/json', ...(tag && { 'If-None-Match': tag }) },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
+  });
+  if (response.status === 304 && tag) return previous;
+  const snapshot = await response.json();
+  if (!response.ok) throw new Error(snapshot.error || '读取对话失败');
+  const next = response.headers.get('ETag');
+  if (next) historyTags.set(snapshot, { path, tag: next });
+  else if (previous && JSON.stringify(snapshot) === JSON.stringify(previous)) return previous;
+  return snapshot;
+}
 
 export async function readReplyStream(id, turnId, controller, parts, paint, onSummary) {
   const summaries = new Map();
