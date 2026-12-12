@@ -480,3 +480,19 @@ test('a disabled title model does not read the terminal and closing cancels work
   assert.equal(running.generated.length, 1);
   assert.deepEqual(running.published, []);
 });
+
+test('a renamed category is kept even when fresh project evidence becomes available', async () => {
+  const terminal = fixtureTerminal('t1');
+  Object.assign(terminal.labels, {
+    'supera.title': '选择目录', 'supera.category': '自动分类', 'supera.categoryEvidence': fingerprint('选择目录'),
+    'supera.manualCategory': '我的工作区',
+  });
+  const state = fixtures([terminal], {
+    readProject: async () => ({ name: 'Another project' }), generateCategory: assert.fail,
+  });
+  const jobs = createSessionTitles(state.dependencies);
+  jobs.observe([terminal]);
+  await nextTick();
+  assert.equal(state.current.get('t1').labels['supera.manualCategory'], '我的工作区');
+  jobs.close();
+});

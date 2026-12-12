@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { continuation, localScorer } from '../continuation.mjs';
+import { createRouteControl } from '../route-control.mjs';
+
+const trip = { id: 't2', category: '旅行', title: '青舟 · 杭州西湖日落地点推荐', harness: 'codex', cwd: '/private', summary: 'private' };
+const drink = { id: 't3', category: '饮品', title: '晨雾咖啡豆冰拿铁配比', harness: 'codex' };
+const sessions = [trip, drink];
+const check = (text, overrides = {}) => continuation({ text, sessions, foreground: drink, ...overrides });
+
+test('a single explicit continuation can switch tasks before model routing', async () => {
+  assert.deepEqual(await check('刚才杭州日落那趟行程的代号是什么？'), { id: trip.id, source: 'title' });
+  assert.deepEqual(await check('上次的冰拿铁怎么做？'), { id: drink.id, source: 'title' });
+  assert.deepEqual(await check('再短一点'), { id: drink.id, source: 'context' });
+  assert.equal(await check('继续', { defaultHarness: 'claude' }), undefined);
+  assert.equal(await check('刚才的西湖日落', { defaultHarness: 'claude' }), undefined);
+});
+
+test('ambiguous, conflicting or unrelated messages never take the shortcut', async () => {
+  for (const text of ['上海看日出推荐几个地方', '别用之前的冰拿铁配比', '之前的西湖日落和冰拿铁',
+    '新建一个冰拿铁任务', '之前的冰拿铁，另外帮我看看航班', '之前的那个呢', '杭州西湖日落']) {
+    assert.equal(await check(text, { score: assert.fail }), undefined);
+  }
+  assert.equal(await check('之前的冰拿铁', { sessions: [drink, { ...drink, id: 't4' }] }), undefined);
+});
+
+const route = { type: 'choice', choice: 'a', probabilities: { a: .96, b: .02, new: .02 }, confidence: .91 };
+
+test('a local choice needs independent title evidence and cannot route to another ID', async () => {
+  const weak = '之前说的西湖是哪里？';
+  for (const override of [{}, { confidence: .32 }, { choice: 'b' }, { choice: 'new' }, { choice: 't2' }, { probabilities: { a: .7 } }]) {
+    let calls = 0;
+    const score = localScorer(async (text, options) => {
+      assert.equal(text, weak);
+      assert.doesNotMatch(JSON.stringify(options), /private|t2|t3/);
+      calls++;
+      return { ...route, ...override };
+    });
+    const result = await check(weak, { score });
+    assert.equal(calls, 1);
+    if (Object.keys(override).length) assert.equal(result, undefined);
+    else assert.deepEqual(result, { id: trip.id, source: 'jev' });
+  }
+});
+
+test('a stopped scorer, opt-out and images fall back once, while cancellation stops planning', async () => {
+  let calls = 0;
+  let fallback = 0;
+  const controller = new AbortController();
+  const api = createRouteControl({
+    score: localScorer(async () => {
+      if (++calls === 2) controller.abort();
+      throw new Error('offline');
+    }),
+    router: { decide() { fallback++; return { action: 'create' }; } },
+    inventory: async () => sessions,
+    harnesses: [{ id: 'codex', executable: '/codex' }],
+  });
+  const body = { text: '上次说的西湖呢', currentSessionId: drink.id, inbox: true };
+  for (const extra of [{}, { local: false }, { imageCount: 1 }]) assert.equal((await api.plan({ ...body, ...extra })).action, 'create');
+  assert.equal(calls, 1);
+  await assert.rejects(api.plan(body, controller.signal), { name: 'AbortError' });
+  assert.equal(fallback, 3);
+});

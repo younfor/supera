@@ -1,3 +1,4 @@
+import { continuation } from './continuation.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 
 const PLAN_LIFETIME_MS = 10 * 60_000;
@@ -50,7 +51,7 @@ function routeImages(value, count) {
   return { images, key: hash.digest('hex') };
 }
 
-export function createRouteControl({ router, alternatives = new Map(), harnesses, inventory, launch, deliver, prepareDraft, remember, readProject }) {
+export function createRouteControl({ router, score, alternatives = new Map(), harnesses, inventory, launch, deliver, prepareDraft, remember, readProject }) {
   const jobs = new Map();
   const allowedHarnesses = harnesses.filter(item => item.executable && item.id !== 'shell');
 
@@ -86,7 +87,8 @@ export function createRouteControl({ router, alternatives = new Map(), harnesses
       message: matched ? '已从咖啡话题接回西湖日落' : decision.mode === 'manual' ? decision.reason : '模型未匹配到西湖日落' };
   }
 
-  async function plan({ text, currentSessionId, defaultHarness, imageCount = 0, currentOnly = false, inbox = false, provider }, signal) {
+  async function plan({ text, currentSessionId, defaultHarness, imageCount = 0, currentOnly = false, inbox = false, provider, local = true }, signal) {
+    const start = Date.now();
     signal?.throwIfAborted();
     const classifier = resolveRouter(provider);
     if (typeof inbox !== 'boolean' || typeof currentOnly !== 'boolean') throw routeError(400, '无效的会话选择。');
@@ -96,7 +98,7 @@ export function createRouteControl({ router, alternatives = new Map(), harnesses
     if (typeof text !== 'string' || text.length > 60_000 || (!text.trim() && !imageCount)) {
       throw routeError(400, '请输入要归线的消息，最多 60,000 个字符。');
     }
-    if (allowedHarnesses.length === 0) throw routeError(409, '没有可用的 Codex、Claude Code 或 Pi。');
+    if (allowedHarnesses.length === 0) throw routeError(409, '没有可用的编程助手，请检查终端工具的安装。');
     expirePlans();
     if (jobs.size >= MAX_PLANS) throw routeError(503, '待处理的归线过多，请等待已有发送完成。');
     const id = randomUUID();
@@ -110,10 +112,13 @@ export function createRouteControl({ router, alternatives = new Map(), harnesses
       const preferred = harnessIds.includes(defaultHarness) ? defaultHarness : (foreground?.harness || harnessIds[0]);
       let decision;
       if (currentOnly && !foreground) throw routeError(409, '当前会话不可用，原文已保留。');
-      const followup = inbox && typed && foreground?.category && /^(?:继续|接着说|接着讲|再详细一点|展开说说|go on|continue)[。.!！\s]*$/iu.test(text.trim());
+      const followup = inbox && typed && !currentOnly && !imageCount && await continuation({
+        text, sessions: eligible, foreground, defaultHarness, score: local === true ? score : null, signal,
+      });
       if (currentOnly || followup || (!typed && foreground)) {
-        decision = { mode: 'model', action: 'continue', match: 'followup', sessionId: foreground.id,
-          reason: followup ? '承接上次发送的任务。' : currentOnly ? '按你的选择直接发到当前会话。' : '图片会发到当前会话。', candidates: [] };
+        decision = { mode: 'model', action: 'continue', match: 'followup', sessionId: followup?.id || foreground.id,
+          ...(followup && { source: followup.source }),
+          reason: followup ? ({ context: '承接上次发送的任务。', title: '追问与唯一任务标题匹配。', jev: '本机模型与任务标题匹配一致。' })[followup.source] : currentOnly ? '按你的选择直接发到当前会话。' : '图片会发到当前会话。', candidates: [] };
       } else {
         const sessions = [foreground, ...eligible.slice().reverse().filter(session => session.id !== foreground?.id)]
           .filter(Boolean).slice(0, MAX_SESSIONS);
@@ -131,7 +136,7 @@ export function createRouteControl({ router, alternatives = new Map(), harnesses
       }
       signal?.throwIfAborted();
       jobs.set(id, { text, imageCount, inbox, decision, preferred, cwd: foreground?.cwd, expiresAt: Date.now() + PLAN_LIFETIME_MS });
-      return { routeId: id, ...decision };
+      return { routeId: id, ...decision, ...(inbox && { durationMs: Date.now() - start }) };
     } catch (error) {
       jobs.delete(id);
       throw error;

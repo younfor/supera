@@ -6,6 +6,8 @@ const shapes = {
   current: 'M6 18H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 3z',
   codex: 'M8 8l-4 4 4 4m8-8 4 4-4 4m-2-12-4 16',
   claude: 'M12 2v20M2 12h20M5 5l14 14M19 5 5 19M8 3l8 18M3 16l18-8M3 8l18 8M16 3 8 21',
+  trae: 'M3 4h18v5h-6v11H9V9H3z',
+  gemini: 'M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z',
   pi: 'M3 8c2-3 4-3 8-3h10M9 5c0 9-2 13-3 15M16 5v12c0 4 4 4 5 1',
   dsh: 'M3 7 12 2l9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5',
   api: 'M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10',
@@ -47,8 +49,9 @@ export function choiceControl(select, kind) {
     const text = select.selectedOptions[0]?.textContent ?? '选择模型';
     trigger.setAttribute('aria-label', label + '，' + text);
     trigger.disabled = select.disabled;
-    name.textContent = kind === 'view' ? text.slice(0, 2) : text;
-    trigger.replaceChildren(...(kind === 'settings' || kind === 'view' ? [] : [icon(kind === 'target' ? select.value : 'dsh')]), name, icon('down'));
+    const newTool = kind === 'target' && select.value && select.value !== 'current';
+    name.textContent = kind === 'view' ? text.slice(0, 2) : newTool ? '新建 · ' + text : kind === 'router' ? '路由 · ' + text : text;
+    trigger.replaceChildren(...(kind === 'settings' || kind === 'view' ? [] : [icon(select.value.split(':')[0])]), name, icon('down'));
   }
   function heading(text) {
     const row = document.createElement('div');
@@ -58,10 +61,15 @@ export function choiceControl(select, kind) {
   }
   function build() {
     menu.replaceChildren();
-    heading(label);
+    if (!select.querySelector('[data-source]')) heading(label);
+    let source;
     let tools = false;
     for (const option of select.options) {
       if (option.disabled || option.hidden) continue;
+      if (option.dataset.source && source !== option.dataset.source) {
+        source = option.dataset.source;
+        heading(source);
+      }
       if (kind === 'target' && !tools && option.value && option.value !== 'current') {
         heading('新任务优先使用');
         tools = true;
@@ -77,10 +85,10 @@ export function choiceControl(select, kind) {
       text.textContent = option.textContent;
       if (kind === 'view') {
         const detail = document.createElement('small');
-        detail.textContent = option.value === 'follow' ? '自动切到实际执行的会话' : '消息放在一起，右侧看进度';
+        detail.textContent = option.value === 'follow' ? '自动切到实际执行的会话' : '汇总消息，自动展开任务详情';
         text.append(detail);
       }
-      row.append(icon(option.value), text);
+      row.append(icon(option.value.split(':')[0]), text);
       if (option.selected) row.append(icon('check'));
       row.addEventListener('click', () => {
         select.value = option.value;
@@ -116,7 +124,9 @@ export function choiceControl(select, kind) {
       if (!shown()) return;
       position();
       menu.style.visibility = '';
-      (menu.querySelector('[aria-checked="true"]') || menu.querySelector('button'))?.focus({ preventScroll: true });
+      const current = menu.querySelector('[aria-checked="true"]') || menu.querySelector('button');
+      current?.focus({ preventScroll: true });
+      current?.scrollIntoView({ block: 'nearest' });
     });
   });
   trigger.addEventListener('keydown', event => {
@@ -155,14 +165,14 @@ export function resizablePanels(workspace) {
     const handle = document.createElement('div');
     handle.className = 'pane-split ' + (left ? 'left' : 'right');
     handle.setAttribute('role', 'separator');
-    handle.setAttribute('aria-label', left ? '调整侧栏宽度' : '调整任务动态宽度');
+    handle.setAttribute('aria-label', left ? '调整侧栏宽度' : '调整任务面板宽度');
     handle.setAttribute('aria-controls', panel.id);
     handle.setAttribute('aria-orientation', 'vertical');
     handle.tabIndex = 0;
     handle.title = '拖动调整宽度，双击恢复默认';
     workspace.append(handle);
-    const low = left ? 196 : 228;
-    const max = () => Math.min(440, Math.floor(innerWidth * (left ? workspace.dataset.panel === 'true' ? .32 : .4 : .3)));
+    const low = left ? 196 : 250;
+    const max = () => Math.min(left ? 440 : 540, Math.floor(innerWidth * (left ? workspace.dataset.panel === 'true' ? .30 : .4 : .35)));
     const width = () => Math.round(panel.getBoundingClientRect().width);
     let drag;
     function persist() {

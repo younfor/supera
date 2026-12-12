@@ -185,7 +185,7 @@ function validateDecision(decision, context) {
   return isolatedDraft(context);
 }
 
-async function readBoundedJson(response, signal) {
+export async function readBoundedJson(response, signal) {
   if (!response.body) throw new Error('Missing routing response');
   const reader = response.body.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -345,7 +345,7 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
         return validateDecision(decision, { text, inbox, sessions: sessionMap, active, harnesses: available, defaultHarness: preferred });
       } catch (error) {
         if (error.uncertain) return manual('没有找到可靠的任务匹配，请补充具体话题。');
-        if (dsh) return manual('DeepSeek 归线失败，请检查 DSH 登录或切换路由模型。');
+        if (dsh) return manual('DeepSeek 归线失败，请检查 DeepSeek 登录或切换路由模型。');
         if (deepseek) return manual('DeepSeek 归线失败，' + (error.notice || '请检查网络或重试') + '。');
         return manual(codex ? 'GPT 归线失败，请检查 Codex 登录、网络和模型，也可以仅发当前会话。' : '自动归线未能确定会话。');
       }
