@@ -8,7 +8,7 @@ import { conversation, lifecycle, mountExtensions, needsSetup, suggestions } fro
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
-import { bindPopover, choiceControl, codexWheel, icon, matchingModels, resizablePanels, taskDirectory, trimChatRows } from './controls.mjs';
+import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, resizablePanels, taskDirectory, trimChatRows } from './controls.mjs';
 import { createInbox, categoryColor, deliveryNotice, directRoute, explainRoute, readChatSnapshot, readReplyStream, recentChats, sameSession, sessionKey } from './inbox.mjs';
 
 installLanguage();
@@ -319,6 +319,12 @@ function sessionRow(session) {
   const [state, tone] = stateLabel(session);
   const harness = toolLabel(session.harness);
   const entry = element('div', 'session-entry');
+  // Background inventory updates keep running while a row is held. Only
+  // dispatch to the same native destination and use its latest metadata.
+  const onCurrent = action => () => {
+    const current = sessions.find(item => item.id === session.id);
+    if (sameSession(session, current) && !!session.archived === !!current.archived) action(current);
+  };
   const row = element(session.archived ? 'div' : 'button', 'session-row');
   row.dataset.sessionId = session.id;
   const scope = { codex: '原生归档', workspace: 'SuperA 归档', pending: '原生归档待确认' };
@@ -337,20 +343,20 @@ function sessionRow(session) {
     status.dataset.tone = tone;
     status.setAttribute('aria-hidden', 'true');
     row.append(status);
-    row.addEventListener('click', () => {
-      if (!composingNew && !selected && !followsTask() && session.state !== 'finished' && session.harness !== 'shell') {
+    row.addEventListener('click', onCurrent(current => {
+      if (!composingNew && !selected && !followsTask() && current.state !== 'finished' && current.harness !== 'shell') {
         setDrawer(false);
-        inbox.inspect(session.id);
-      } else if (selected?.id !== session.id) openSession(session, row);
+        inbox.inspect(current.id);
+      } else if (selected?.id !== current.id) openSession(current, row);
       else { setDrawer(false); focusSessionInput(); }
-    });
+    }));
     const rename = element('button', 'session-rename');
     rename.type = 'button';
     rename.dataset.renameSessionId = session.id;
     ui(rename, '重命名会话', 'title');
     ui(rename, '重命名：' + session.title, 'aria-label');
     rename.append(activeRename.firstElementChild.cloneNode(true));
-    rename.addEventListener('click', () => showRename(session, false));
+    rename.addEventListener('click', onCurrent(current => showRename(current, false)));
     entry.append(rename);
   }
   const archive = element('button', 'session-archive');
@@ -360,7 +366,7 @@ function sessionRow(session) {
   ui(archive, (session.archived ? '恢复：' : '归档：') + session.title, 'aria-label');
   archive.append(byId(session.archived ? 'restore-icon' : 'archive-icon').content.cloneNode(true));
   archive.disabled = pendingArchives.has(session.id);
-  archive.addEventListener('click', () => toggleArchive(session));
+  archive.addEventListener('click', onCurrent(current => toggleArchive(current)));
   entry.append(archive);
   return entry;
 }
@@ -430,8 +436,14 @@ function visibleSessions() {
   return matchingSessions(listed, sessionSearch, recentSessionIds, sessionSearchText);
 }
 
+const paintSessionList = keepPressTarget(list, renderSessionList);
+
 function renderSessions(force = false) {
   conversation.permissions?.main(selected);
+  paintSessionList(force);
+}
+
+function renderSessionList(force) {
   const unarchived = sessions.filter(session => !session.archived);
   const hasArchives = unarchived.length < sessions.length;
   const visible = visibleSessions();
