@@ -12,6 +12,11 @@ const catalog = [
     load: () => import('./extensions/drafts.mjs'),
   },
   {
+    id: 'images', title: '图片拖放与预览', defaultOn: false,
+    note: '将图片拖到主输入框，点缩略图查看原图。',
+    load: () => import('./extensions/images.mjs'),
+  },
+  {
     id: 'suggestions', title: '会话建议', defaultOn: true,
     note: '匹配不明确时，推荐相关任务。点选后发送。',
     load: () => import('./extensions/suggestions.mjs'),
@@ -54,7 +59,7 @@ export function lifecycle({ load, context, error }) {
   };
 }
 
-export function mountExtensions(container, { request, activeSession, draftState }) {
+export function mountExtensions(container, { request, activeSession, draftState, imageInput }) {
   const shared = new Map();
   const controls = new Map();
   for (const entry of catalog) {
@@ -82,6 +87,7 @@ export function mountExtensions(container, { request, activeSession, draftState 
     const set = lifecycle({
       load: entry.load,
       context: {
+        ...(entry.id === 'images' && { imageInput }),
         ...(entry.id === 'drafts' && { draftState }),
         ...(entry.workspace && {
           activeSession,
