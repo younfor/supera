@@ -2086,6 +2086,18 @@ function routeChoices(targets, choose, pending, text = '', reason = '') {
   waitBox.dataset.pending = String(pending);
   elapsed.textContent = '';
   const candidates = targets.filter(s => s && !s.archived && s.state !== 'finished' && s.harness !== 'shell');
+  function chooseVisible(target) {
+    endWait();
+    const current = sessions.find(s => s.id === target.id);
+    if (!current || current.archived || current.state === 'finished' ||
+        current.revision !== target.revision || current.harness !== target.harness || current.cwd !== target.cwd) {
+      const reason = '会话已变化，请重新选择。草稿已保留。';
+      if (pending) planning?.abort(reason);
+      else showRouteFeedback(reason, 'notice');
+      return;
+    }
+    choose(target.id);
+  }
   const valid = candidates.slice(0, 2);
   if (valid.length) waitOptions.append(element('span', '', '直接发给'));
   for (const target of valid) {
@@ -2096,8 +2108,7 @@ function routeChoices(targets, choose, pending, text = '', reason = '') {
     button.style.setProperty('--task-hue', categoryColor(target.category));
     button.addEventListener('click', () => {
       if (!waitOptions.contains(button)) return;
-      endWait();
-      choose(target.id);
+      chooseVisible(target);
       routeInput.focus({ preventScroll: true });
     });
     waitOptions.append(button);
@@ -2106,15 +2117,7 @@ function routeChoices(targets, choose, pending, text = '', reason = '') {
     title.textContent = '还没发送。选一个会话，或补充话题后重试。';
     closeSuggestions = suggestions.render?.({
       targets: candidates, text, reason, title, container: waitOptions, categoryColor, toolLabel,
-      choose(target) {
-        endWait();
-        const current = sessions.find(s => s.id === target.id);
-        if (!current || current.archived || current.state === 'finished' || current.revision !== target.revision) {
-          showRouteFeedback('会话已变化，请重新选择。草稿已保留。', 'notice');
-          return;
-        }
-        choose(target.id);
-      },
+      choose: chooseVisible,
       create() { endWait(); showCreate(); },
     });
     waitBox.hidden = false;
@@ -2284,7 +2287,7 @@ async function planRoute(resume = false, chosenId) {
         if (choices.length && routeInput.value === text) {
           routeChoices(choices, id => {
             if (editorRevision === routeEditorRevision && routeInput.value === text) void planRoute(false, id);
-          }, false, text);
+          }, false, text, plan.reason);
           return;
         }
       }
@@ -2296,7 +2299,8 @@ async function planRoute(resume = false, chosenId) {
     if (unified) inbox.cancel();
     restorePendingText(text, editorRevision);
     if (routeInput.value !== text) saveRouteOriginal(text, fresh ? '未创建会话 · 上条原文' : '本次归线的原文', null, images);
-    if (classifier.signal.aborted) showRouteFeedback('已取消归线，消息未发送。', 'notice');
+    if (classifier.signal.aborted) showRouteFeedback(typeof classifier.signal.reason === 'string'
+      ? classifier.signal.reason : '已取消归线，消息未发送。', 'notice');
     else showRouteFeedback(fresh ? (error.message || '创建失败，原文已保留。') : direct ? '当前会话无法接收消息，原文已保留。' : '自动归线暂不可用，原文已保留。', 'error', null, fresh ? '' : error.message);
   } finally {
     planning = null;
