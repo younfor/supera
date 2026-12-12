@@ -1,6 +1,6 @@
 import {
   compactWorkspaceQuery, visualFrame, drawerAction, atChatEnd, sessionTransitions,
-  matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines,
+  matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from './workspace.mjs';
 
 const byId = id => document.getElementById(id);
@@ -71,7 +71,7 @@ const directoryHidden = byId('directory-hidden');
 const directoryConfirm = byId('directory-confirm');
 const surface = byId('terminal-surface');
 const terminalFrame = byId('terminal-frame');
-const sessionBar = byId('active-workspace').querySelector('.session-bar');
+const sessionBar = byId('session-bar');
 const routePanel = byId('route-panel');
 const routeResize = byId('route-resize');
 const routeForm = byId('route-form');
@@ -114,8 +114,7 @@ const chatLabels = {
 const folderStorageKey = 'supera.session-folders';
 const archiveVisibilityKey = 'supera.show-archives';
 const appearanceThemeKey = 'supera.theme';
-const appearanceThemes = new Set(['herdr-yellow', 'black', 'mint']);
-const defaultAppearanceTheme = 'black';
+const themeMeta = document.querySelector('meta[name="theme-color"]');
 const routeHeightStorageKey = 'supera.route-editor-height';
 const modelHistoryStorageKey = 'supera.model-picker-history';
 const modelHistory = new Map();
@@ -444,6 +443,7 @@ async function refreshSessions({ interactive = false } = {}) {
     routeModel.dataset.configured = 'false';
     routeModel.textContent = '无法读取路由配置';
     routeModel.removeAttribute('title');
+    renderDirectRouteInput();
     const message = byId('list-error');
     message.textContent = '读取会话失败 · ' + error.message;
     message.hidden = false;
@@ -856,7 +856,6 @@ async function openNativeModelPicker(view) {
 
 function renderSessionHeader() {
   byId('active-title').textContent = selected.title;
-  byId('mobile-title').textContent = selected.title;
   byId('active-symbol').textContent = toolMarks[selected.harness] ?? '›_';
   byId('active-symbol').dataset.tool = selected.harness;
   byId('active-harness').textContent = toolLabel(selected.harness);
@@ -872,6 +871,7 @@ function renderSessionHeader() {
   }
   renderTerminalInput();
   renderDraftActions();
+  renderDirectRouteInput();
 }
 
 function setConnection(state, error = '') {
@@ -936,55 +936,17 @@ function fitGrid(terminal, fit) {
 }
 
 function cancelSwitchMotion() {
-  const motion = switchMotion;
+  switchMotion?.cancel();
   switchMotion = null;
-  if (!motion) return;
-  for (const animation of motion.animations) animation.cancel();
-  for (const node of motion.overlays) node.remove();
 }
 
-function captureFlight(source) {
-  const origin = source.getBoundingClientRect();
-  const card = element('div', 'session-row session-flight');
-  card.setAttribute('aria-hidden', 'true');
-  card.append(...Array.from(source.childNodes, child => child.cloneNode(true)));
-  Object.assign(card.style, {
-    left: origin.left + 'px',
-    top: origin.top + 'px',
-    width: origin.width + 'px',
-    height: origin.height + 'px',
-  });
-  return { origin, card };
-}
-
-function playSwitchMotion({ origin, card }) {
-  const frame = mode === 'chat' ? chatPanel : terminalFrame;
-  const destination = (mode === 'chat' ? chatPanel : surface).getBoundingClientRect();
-  const x = destination.left + destination.width / 2 - origin.left - origin.width / 2;
-  const y = destination.top + destination.height / 2 - origin.top - origin.height / 2;
-  const atCenter = scale => 'translate3d(' + x + 'px, ' + y + 'px, 0) scale(' + scale + ')';
-  const spread = Math.max(3, Math.hypot(destination.width, destination.height) / 128);
-  const wave = element('div', 'session-wave');
-  wave.setAttribute('aria-hidden', 'true');
-  document.body.append(card);
-  frame.append(wave);
-  const timing = { duration: 510, fill: 'both' };
-  const flight = card.animate([
-    { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1, easing: 'cubic-bezier(.27,.64,.22,1)' },
-    { offset: .57, transform: atCenter(1.1), opacity: 1, easing: 'ease-out' },
-    { offset: .70, transform: atCenter(1.15), opacity: .76 },
-    { transform: atCenter(1.36), opacity: 0 },
-  ], timing);
-  const ripple = wave.animate([
-    { transform: 'scale(.48)', opacity: 0 },
-    { offset: .56, transform: 'scale(.48)', opacity: 0 },
-    { offset: .64, transform: 'scale(1.15)', opacity: .68, easing: 'cubic-bezier(.18,.58,.27,1)' },
-    { transform: 'scale(' + spread + ')', opacity: 0 },
-  ], timing);
-  const activity = { animations: [flight, ripple], overlays: [card, wave] };
-  switchMotion = activity;
-  flight.finished.then(() => {
-    if (switchMotion === activity) cancelSwitchMotion();
+function playSwitchMotion() {
+  const frame = mode === 'chat' ? chatPanel : surface;
+  if (reducedMotion.matches || typeof frame.animate !== 'function') return;
+  const animation = frame.animate([{ opacity: .88 }, { opacity: 1 }], { duration: 140, easing: 'ease-out' });
+  switchMotion = animation;
+  animation.finished.then(() => {
+    if (switchMotion === animation) switchMotion = null;
   }, () => {});
 }
 
@@ -997,7 +959,8 @@ function clearSessionSelection() {
   void refreshActiveModel();
   byId('active-workspace').hidden = true;
   byId('empty').hidden = false;
-  byId('mobile-title').textContent = 'SuperA';
+  chatNotice.hidden = true;
+  renderDirectRouteInput();
 }
 
 function openSession(session, source, { animate = false } = {}) {
@@ -1009,7 +972,6 @@ function openSession(session, source, { animate = false } = {}) {
   chatNotice.hidden = true;
   if (mode === 'chat' && !session.chat) mode = 'terminal';
   source?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-  const motion = animate && source && !reducedMotion.matches && typeof source.animate === 'function' ? captureFlight(source) : null;
   selected = session;
   recentSessionIds = [session.id, ...recentSessionIds.filter(id => id !== session.id)].slice(0, 20);
   setDrawer(false);
@@ -1019,9 +981,9 @@ function openSession(session, source, { animate = false } = {}) {
   renderMode();
   byId('empty').hidden = true;
   byId('active-workspace').hidden = false;
-  if (motion) playSwitchMotion(motion);
   if (mode === 'chat') startChat();
   else attachTerminal(session);
+  if (animate) playSwitchMotion();
   routeInput.focus({ preventScroll: true });
 }
 
@@ -1056,14 +1018,12 @@ function terminalTheme() {
   return theme;
 }
 
-const themeColors = { 'herdr-yellow': '#101115', black: '#050506', mint: '#f4f7f3' };
-
 function applyAppearanceTheme(value) {
-  const theme = appearanceThemes.has(value) ? value : defaultAppearanceTheme;
-  document.documentElement.dataset.theme = theme;
+  const theme = appearanceTheme(value);
+  const root = document.documentElement;
+  root.dataset.theme = theme;
   for (const choice of appearanceThemeChoices) choice.checked = choice.value === theme;
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = themeColors[theme] ?? themeColors.black;
+  themeMeta.content = getComputedStyle(root).getPropertyValue('--status-bar').trim();
   if (attachment) attachment.terminal.options.theme = terminalTheme();
 }
 
@@ -1082,7 +1042,7 @@ function attachTerminal(session) {
     fontFamily: 'SFMono-Regular, Cascadia Code, Consolas, Liberation Mono, monospace',
     fontSize: matchMedia(compactWorkspaceQuery).matches ? 12 : 13,
     lineHeight: 1.15,
-    cursorBlink: true,
+    cursorBlink: !reducedMotion.matches,
     disableStdin: true,
     scrollback: 2500,
     theme: terminalTheme(),
@@ -1179,7 +1139,8 @@ function renderMode() {
   const terminalPanel = byId('terminal-panel');
   terminalPanel.inert = chatting;
   terminalPanel.hidden = chatting;
-  byId('terminal-actions').hidden = chatting;
+  byId('terminal-find').hidden = chatting;
+  byId('mode-tabs').dataset.mode = mode;
   chatPanel.inert = !chatting;
   chatPanel.hidden = !chatting;
   renderTerminalInput();
@@ -1218,6 +1179,11 @@ function renderRouter(router) {
   routeModel.dataset.configured = String(configured);
   routeModel.textContent = configured ? (router.model || '路由已就绪') : '路由模型未配置';
   routeModel.title = configured ? '智能归线 · ' + routeModel.textContent : '';
+  renderDirectRouteInput();
+}
+
+function renderDirectRouteInput() {
+  byId('route-direct').hidden = routeModel.dataset.configured !== 'false' || !selected || selected.state === 'finished';
 }
 
 function showRouteFeedback(text, tone = '', target = null, reason = '', preview = '') {
@@ -1801,7 +1767,14 @@ function renderChat(view) {
     let row = view.messages.get(message.id);
     if (!row) {
       row = element('article', 'chat-message ' + message.role);
-      row.append(element('span', 'chat-message-author', message.role === 'user' ? '你' : view.author));
+      const author = element('span', 'chat-message-author');
+      if (message.role !== 'user') {
+        const mark = element('span', 'chat-author-mark', '›_');
+        mark.setAttribute('aria-hidden', 'true');
+        author.append(mark);
+      }
+      author.append(message.role === 'user' ? '你' : view.author);
+      row.append(author);
       row.append(element('div', 'chat-message-body'));
     }
     const body = row.lastElementChild;
@@ -2255,6 +2228,13 @@ routeOpenTerminal.addEventListener('click', () => {
     return;
   }
   if (selected?.id !== session.id) openRouteTarget(session);
+  focusNativeTerminal(session);
+});
+byId('route-direct').addEventListener('click', () => {
+  if (selected && selected.state !== 'finished') focusNativeTerminal(selected);
+});
+
+function focusNativeTerminal(session) {
   switchMode('terminal', false);
   if (!attachment || attachment.error || attachment.ws.readyState >= WebSocket.CLOSING) {
     stopTerminal();
@@ -2262,7 +2242,8 @@ routeOpenTerminal.addEventListener('click', () => {
   }
   if (canUseTerminal(attachment)) attachment.terminal.focus();
   else if (attachment) surface.focus({ preventScroll: true });
-});
+}
+
 routeFill.addEventListener('click', () => {
   const view = pasteTarget();
   if (!view) return;
@@ -2340,12 +2321,16 @@ let savedAppearanceTheme;
 try { savedAppearanceTheme = localStorage.getItem(appearanceThemeKey); } catch { /* The default still applies. */ }
 applyAppearanceTheme(savedAppearanceTheme);
 for (const choice of appearanceThemeChoices) choice.addEventListener('change', () => {
-  if (!choice.checked || !appearanceThemes.has(choice.value)) return;
+  if (!choice.checked) return;
   applyAppearanceTheme(choice.value);
   try { localStorage.setItem(appearanceThemeKey, choice.value); } catch { /* Keep the current theme for this page. */ }
 });
 window.addEventListener('storage', event => {
   if (event.key === appearanceThemeKey) applyAppearanceTheme(event.newValue);
+});
+reducedMotion.addEventListener('change', () => {
+  if (attachment) attachment.terminal.options.cursorBlink = !reducedMotion.matches;
+  if (reducedMotion.matches) cancelSwitchMotion();
 });
 archiveToggle.checked = showArchives;
 archiveToggle.addEventListener('change', () => {

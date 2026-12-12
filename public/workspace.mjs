@@ -1,5 +1,13 @@
 export const compactWorkspaceQuery = '(max-width: 768px), (max-width: 1024px) and (max-height: 500px) and (pointer: coarse)';
 
+const appearanceThemes = new Set(['fjord', 'graphite', 'pine', 'dusk', 'herdr-yellow', 'mint']);
+
+export function appearanceTheme(value) {
+  // Keep stored legacy values intact; the old Codex/black setting now renders as graphite.
+  if (value === 'black') return 'graphite';
+  return appearanceThemes.has(value) ? value : 'fjord';
+}
+
 export function visualFrame(viewport, compact) {
   if (!compact || !viewport || !Number.isFinite(viewport.height) || viewport.height < 1 ||
       Math.abs((viewport.scale ?? 1) - 1) > 0.02) return null;

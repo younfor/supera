@@ -2,8 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   compactWorkspaceQuery, visualFrame, drawerAction, atChatEnd, sessionTransitions,
-  matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines,
+  matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from '../public/workspace.mjs';
+
+test('appearance defaults to fjord, with graphite for explicit Codex preferences', () => {
+  for (const value of [null, undefined, '', 'unknown', '__proto__']) assert.equal(appearanceTheme(value), 'fjord');
+  assert.equal(appearanceTheme('black'), 'graphite');
+});
+
+test('appearance preserves supported primary and classic values', () => {
+  for (const theme of ['fjord', 'graphite', 'pine', 'dusk', 'mint', 'herdr-yellow']) {
+    assert.equal(appearanceTheme(theme), theme);
+  }
+});
 
 test('compact query targets phones and landscape phones', () => {
   assert.match(compactWorkspaceQuery, /max-width:\s*768px/u);
