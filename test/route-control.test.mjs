@@ -462,3 +462,14 @@ test('the model receives recaps for eligible workspaces only', async () => {
   assert.deepEqual(state.recapReads, [[pi.id]]);
   assert.deepEqual(state.seen.sessions, [pi]);
 });
+
+test('a stale browser tab cannot submit to a different tool before planning', async () => {
+  const state = fixture({}, 'sent');
+  state.entries[1] = { ...claude, harness: 'codex', revision: 'new' };
+  const body = { text: '接着处理', currentSessionId: claude.id, currentOnly: true };
+  await assert.rejects(state.api.plan({ ...body, currentRevision: '' }), /切换工具/);
+  await assert.rejects(state.api.plan({ ...body, currentRevision: 'old' }), /切换工具/);
+  const plan = await state.api.plan({ ...body, currentRevision: 'new' });
+  assert.equal(plan.sessionId, claude.id);
+  assert.equal(state.deliveries.length, 0);
+});

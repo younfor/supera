@@ -225,6 +225,7 @@ const handoffUI = createHandoffUI({
   change() {
     renderDirectRouteInput();
     renderRouteControls();
+    renderDraftActions();
     if (modelPickerView?.kind === 'managed') renderModelPicker(modelPickerView);
   },
 });
@@ -1099,12 +1100,18 @@ async function openNativeModelPicker(view) {
   }
 }
 
+function renderSessionTool() {
+  const setup = mode === 'terminal' && handoffUI.pending?.setup;
+  const harness = setup ? handoffUI.pending.to : selected.harness;
+  byId('active-symbol').textContent = toolMarks[harness] ?? '›_';
+  byId('active-symbol').dataset.tool = harness;
+  byId('active-harness').textContent = toolLabel(harness) + (setup ? ' · 待接续' : '');
+}
+
 function renderSessionHeader() {
   handoffUI.render();
   byId('active-title').textContent = selected.title;
-  byId('active-symbol').textContent = toolMarks[selected.harness] ?? '›_';
-  byId('active-symbol').dataset.tool = selected.harness;
-  byId('active-harness').textContent = toolLabel(selected.harness);
+  renderSessionTool();
   renderModelTrigger();
   byId('active-cwd').textContent = selected.cwd;
   byId('active-cwd').title = selected.cwd;
@@ -1373,18 +1380,18 @@ function attachTerminal(session) {
     byId('terminal-search-status').textContent = resultCount > 0 ? (resultIndex + 1) + ' / ' + resultCount : '无匹配';
   });
   terminal.open(surface);
-  if (session.harness === 'codex') codexWheel(terminal);
+  const setup = mode === 'terminal' && selected?.id === session.id && handoffUI.pending?.setup;
+  if ((setup ? handoffUI.pending.to : session.harness) === 'codex') codexWheel(terminal);
   fitGrid(terminal, fit);
   const cols = terminal.cols;
   const rows = terminal.rows;
 
   const url = new URL('/terminal', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const setup = selected?.id === session.id && handoffUI.pending?.setup;
-  url.search = new URLSearchParams({ sessionId: session.id, cols, rows, ...(setup && { setup }) }).toString();
+  url.search = new URLSearchParams({ sessionId: session.id, cols, rows, revision: session.revision || '', ...(setup && { setup }) }).toString();
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
-  const view = { sessionId: session.id, terminal, fit, search, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
+  const view = { sessionId: session.id, setup, terminal, fit, search, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
   attachment = view;
   renderTerminalInput();
 
@@ -1454,6 +1461,7 @@ function attachTerminal(session) {
 }
 
 function renderMode() {
+  renderSessionTool();
   for (const [name, tab] of modes) {
     const active = mode === name;
     const panel = byId(tab.getAttribute('aria-controls'));
@@ -1480,6 +1488,7 @@ function switchMode(next, moveFocus = true) {
   cancelSwitchMotion();
   renderMode();
   if (mode !== 'terminal') {
+    if (attachment?.setup) stopTerminal();
     if (!terminalSearch.hidden) setTerminalSearch(false);
     if (!activeChat) startChat();
     else if (mode === 'chat') restoreChatPosition(activeChat);
@@ -1779,6 +1788,10 @@ function pasteRouteImages(event) {
 }
 
 async function routeRequest(endpoint, body, signal) {
+  if (endpoint === 'plan' && body.currentSessionId) {
+    const source = sessions.find(item => item.id === body.currentSessionId);
+    if (source) body = { ...body, currentRevision: source.revision || '' };
+  }
   return request('/api/route/' + endpoint, {
     method: 'POST', signal,
     headers: { 'Content-Type': 'application/json' },
@@ -1810,9 +1823,14 @@ function clearRouteOriginal(text, sessionId, images = []) {
   routeHandoff.hidden = true;
 }
 
+function draftToolChanged() {
+  return routeDraftSession && (handoffUI.pending ||
+    sessions.find(s => s.id === routeDraftSession.id)?.revision !== routeDraftSession.revision);
+}
+
 function pasteTarget() {
   const view = attachment;
-  if (routeDraftFillUnknown || routePrefill?.sent || (routeDraftImages.length && !routeDraftNativeInput) ||
+  if (view?.setup || draftToolChanged() || routeDraftFillUnknown || routePrefill?.sent || (routeDraftImages.length && !routeDraftNativeInput) ||
       !routeDraftSession || selected?.id !== routeDraftSession.id ||
       view?.sessionId !== selected.id) return null;
   if (!['idle', 'ready', 'done'].includes(selected.state)) return null;
@@ -1827,7 +1845,7 @@ function renderResumeAction() {
   // resubmit the unchanged draft once this same session reports ready.
   const ready = selected ? routeDraftSession?.id === selected.id && activeChat?.sessionId === selected.id &&
     activeChat.verified && activeChat.snapshot?.status === 'ready' : inbox.ready(routeDraftSession?.id);
-  routeResume.hidden = routeDraftSession?.harness !== 'codex' || !routeDraftSession.chat || !ready ||
+  routeResume.hidden = Boolean(draftToolChanged()) || routeDraftSession?.harness !== 'codex' || !routeDraftSession.chat || !ready ||
     routeOriginal.textContent !== routeInput.value || routeImages.length !== routeDraftImages.length ||
     routeImages.some((image, index) => image !== routeDraftImages[index]);
   routeResume.disabled = routeSend.disabled;
@@ -1843,7 +1861,7 @@ function renderDraftActions() {
     ? (original ? '复制原文和图片路径' : '复制图片路径')
     : '复制原文';
   routeFill.toggleAttribute('hidden', !canFill);
-  routeOpenTerminal.toggleAttribute('hidden', !routeDraftSession || Boolean(archived) || canFill || Boolean(routePrefill?.sent));
+  routeOpenTerminal.toggleAttribute('hidden', !routeDraftSession || Boolean(draftToolChanged()) || Boolean(archived) || canFill || Boolean(routePrefill?.sent));
 }
 
 function showRouteResult(result, text, plan, target = null, imageCount = 0) {
@@ -2151,7 +2169,10 @@ async function sendHandoff(text) {
     } else if (result.setup && handoffUI.pending === attempt) {
       stopTerminal();
       if (mode !== 'terminal') switchMode('terminal', false);
-      else attachTerminal(selected);
+      else {
+        renderSessionTool();
+        attachTerminal(selected);
+      }
       showRouteFeedback(result.message, 'notice');
     }
   } catch (error) {
@@ -3262,7 +3283,7 @@ routeCopy.addEventListener('click', async () => {
   }
 });
 routeOpenTerminal.addEventListener('click', () => {
-  if (!routeDraftSession) return;
+  if (!routeDraftSession || draftToolChanged()) return;
   const session = sessions.find(item => item.id === routeDraftSession.id) ?? routeDraftSession;
   if (sessionIsArchived(session)) return;
   if (session.state === 'finished') {
@@ -3301,6 +3322,9 @@ byId('reconnect').addEventListener('click', () => {
     const session = detailTerminal;
     stopTerminal();
     showDetailTerminal(session, true);
+  } else if (selected && handoffUI.pending?.setup) {
+    stopTerminal();
+    attachTerminal(selected);
   } else if (selected) openSession(selected);
 });
 activeModelToggle.addEventListener('click', () => {
