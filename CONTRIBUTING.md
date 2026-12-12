@@ -1,59 +1,38 @@
 # Contributing to SuperA
 
-Thanks for taking a look. SuperA is small on purpose: a Node server, a browser client, and a routing layer. Please keep changes in that shape.
+English and Chinese are welcome. See our [community guidelines](CODE_OF_CONDUCT.md) and [security reporting instructions](SECURITY.md). For a larger change, open an issue first with the workflow you want to improve and how you would verify it. Keep each pull request focused on one behavior.
 
-## Before you start
+## Start a development workspace
 
-- **Open an issue first** for anything larger than a bug fix or a small polish. It saves you from building something that does not fit.
-- **One concern per pull request.** Separate refactors from behavior changes.
-- **No new runtime dependencies** unless there is no reasonable alternative. The current set is `@xterm/xterm`, `@xterm/addon-fit`, and `ws`.
-
-## Development
+Use Node.js 22+ and npm on macOS, Linux or a WSL 2 Linux distribution. Install [herdr-core](https://github.com/herdrdev/herdr-core) as `hc` for terminal work.
 
 ```sh
 npm ci
-npm start          # http://127.0.0.1:4317
+npm test
+SUPERA_HOME="$(mktemp -d)" SUPERA_PORT=0 npm start
 ```
 
-State lives in `SUPERA_HOME` (default `~/.local/state/supera`). Point it at a scratch directory while developing so you do not disturb your real sessions:
+Open the address printed by the server. The temporary directory separates SuperA's workspace state from your usual sessions. Your installed agent CLIs can still use their own accounts and files. Use synthetic conversations, a test project and disposable credentials where necessary.
+
+## Make a change
+
+- The browser client lives in `public/`. The Node server and native adapters use ES modules at the repository root. The web client has no build step.
+- Preserve native session identity, terminal input and approval boundaries. Keep routing, handoffs and extension work out of the terminal byte stream.
+- Prefer [bundled extensions](docs/extensions.md) for optional features. Verify turning the feature off removes its controls and stops background work.
+- Explain new dependencies, update the relevant lockfile and include applicable licenses. Document any changed settings or setup steps.
+
+## Verify and submit
+
+Add a regression test for behavior changes and run `npm test`. By default this skips native terminal tests. For changes to terminal input, attach, resize or reconnect, also run the [isolated native suite](docs/native-ci.md).
 
 ```sh
-SUPERA_HOME=$(mktemp -d) npm start
+SUPERA_TEST_NATIVE=1 SUPERA_ROUTE_ALTERNATES='' node --test test/native.test.mjs
 ```
 
-## Tests
+For platform changes, use the relevant guide and identify the systems you actually tested.
 
-```sh
-npm test                     # unit tests
-SUPERA_TEST_NATIVE=1 npm test  # + native PTY tests (starts an isolated herdr-core)
-```
+[Mac](docs/mac.md) · [Windows and Linux](desktop/README.md) · [Android](android/README.md) · [iOS](ios/README.md) · [Phone pairing](devices/README.md)
 
-Add a test for every behavior change. The native suite is the one that catches regressions in input handling, resize and reattach — if you touch the terminal path, run it.
+For UI changes, check both a desktop and a narrow layout. Attach a screenshot with sample data when it helps the review. Include commands run and any untested paths in the pull request.
 
-## Code style
-
-- ES modules, no build step, Node 22.
-- Keep browser code in `public/`, server code at the repository root.
-- Prefer the native harness interfaces over hooks or prompt edits. That is the whole point of the project.
-
-## Commit messages
-
-Conventional-commit style, scoped to the area you touched:
-
-```
-feat(supera): route short follow-ups to the active session
-fix(supera): keep the draft when the target input is not empty
-```
-
-## Reporting bugs
-
-Include:
-
-- what you expected and what happened,
-- the harness and its version (Codex 0.175.0, Claude Code, Pi, shell),
-- `hc` version,
-- relevant lines from the server log, with secrets removed.
-
-## License
-
-By contributing you agree that your work is licensed under the [MIT License](LICENSE).
+Contributions are licensed under the project's [MIT license](LICENSE).

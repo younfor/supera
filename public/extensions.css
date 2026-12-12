@@ -59,6 +59,21 @@
 .recover-draft button:first-of-type { color: var(--accent-ink); }
 .recover-draft button:is(:hover, :focus-visible) { background: var(--hover); outline-offset: -2px; }
 
+.desktop-launch { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 10px; margin-top: 4px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.desktop-workspace, .desktop-launch button {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 28px;
+  border: 0; border-radius: 6px; padding: 0; background: none; white-space: nowrap; color: var(--accent-ink);
+}
+.desktop-workspace { color: inherit; min-width: 0; }
+.desktop-workspace::after, .desktop-launch button::after { content: '↗'; font: 13px/1 sans-serif; }
+.desktop-workspace::after { color: var(--muted); }
+.desktop-workspace:is(:hover, :focus-visible), .desktop-launch button:is(:hover, :focus-visible) { color: var(--ink); }
+.desktop-workspace:disabled, .desktop-launch button:disabled { opacity: .6; }
+.rail-footer:has(#local-activity:not([hidden])) .desktop-workspace::after { display: none; }
+@media (max-width: 768px) {
+  .desktop-workspace, .desktop-launch button { min-height: 40px; }
+}
+
 .task-directory { display: none; }
 .show-directory .task-directory {
   display: inline-flex; align-items: center; gap: 5px; min-width: 22px; max-width: 142px;
@@ -152,3 +167,23 @@
 .workspace[data-inline=true] #active-workspace:has(> #hub-side:not([hidden])) { grid-template-rows: minmax(0, 1fr) auto var(--activity-height, 45.45%); }
 .workspace[data-inline=true] #active-workspace > #hub-side { grid-area: 3 / 1; }
 .workspace[data-inline=true] #active-workspace > .pane-split.bottom { grid-area: 3 / 1; }
+
+.child-row .row-title::before {
+  content: ''; display: inline-block; width: 14px; height: 14px; margin-right: 6px;
+  background: url('/herdr.png') center/contain no-repeat; vertical-align: -2px; border-radius: 4px;
+}
+.child-row:not([data-state=working],[data-state=blocked]) .row-title::before { opacity: .7; }
+
+#builtins { margin: 12px 0; border-bottom: 1px solid var(--line); }
+#builtins summary { padding: 8px 0 14px; font-weight: 500; cursor: pointer; }
+#builtin-count { margin-left: 5px; color: var(--muted); font-size: 12px; }
+#builtin-list [data-scope=workspace] .feature-impact::before { content: '共享 · '; }
+.feature-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0 9px; }
+.feature-head .feature-impact { font-size: 11px; color: var(--muted); cursor: help; }
+.feature-head .feature-move {
+  margin-left: auto; background: none; border: 0; font-size: 12px; min-height: 27px;
+  color: var(--accent-ink); padding: 0 5px; border-radius: 6px;
+}
+.feature-move:hover { background: var(--hover); }
+#extensions-settings .feature-head:not(:has(input:enabled:checked)) .feature-move { display: none; }
+#extensions-settings [role=group]:not(:has(.setting-block:not([hidden]))) { display: none; }

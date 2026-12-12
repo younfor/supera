@@ -12,8 +12,8 @@ curtain.innerHTML = `
     #phone-curtain button { appearance: none; border: 0; height: 44px; min-width: 120px; border-radius: 13px;
       background: var(--accent); color: var(--accent-fg); font-weight: 500; }
   </style>
-  <strong id="phone-title">与 Mac 的连接已断开</strong>
-  <p>请检查 Wi-Fi。如果共享已结束，<br>在 Mac 上按 ⇧⌘M 重新扫码。</p>
+  <strong id="phone-title">与电脑的连接已断开</strong>
+  <p>请检查 Wi-Fi。如果共享已结束，<br>请在电脑上重新生成配对码。</p>
   <button type="button">重新连接</button>`;
 curtain.addEventListener('cancel', event => event.preventDefault());
 document.body.append(curtain);

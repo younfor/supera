@@ -34,6 +34,22 @@ test('local scoring only starts by opt-in and ignores late progress after cancel
   assert.deepEqual(model.status(), { state: 'off' });
 });
 
+test('routing metrics distinguish disabled, warming, running and busy without a second inference', async () => {
+  const { model, workers } = fixture();
+  const events = [];
+  const run = () => model.infer('test', {}, new AbortController().signal, status => events.push(status));
+  await run();
+  model.toggle(true);
+  await run();
+  workers[0].send({ state: 'ready' });
+  const pending = run();
+  await run();
+  workers[0].send({ id: 1, answer: 'ok' });
+  assert.equal(await pending, 'ok');
+  model.toggle(false);
+  assert.deepEqual(events, ['off', 'install', 'started', 'busy']);
+});
+
 test('a failed download is retryable and stopping a pending score releases the caller', async () => {
   const { model, workers } = fixture();
   model.toggle(true);

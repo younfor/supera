@@ -258,12 +258,12 @@ html[data-theme="dsh"] .rail { background: var(--rail); }
   margin: 0 -10px; padding: 0 10px 20px;
 }
 #extensions-settings h3 { margin: 14px 0 1px; color: var(--muted); font-size: 12px; font-weight: 500; }
-#extensions-settings .setting-block { position: relative; padding: 10px 50px 10px 0; }
-#extensions-settings .setting-block:last-child { padding-bottom: 9px; }
-#extensions-settings label.settings-option { min-height: 0; font-weight: 500; line-height: 1.5; }
-#extensions-settings label::before { content: ''; position: absolute; right: -5px; top: calc(50% - 22px); width: 45px; height: 44px; }
-#extensions-settings input[role="switch"] { position: absolute; z-index: 1; right: 0; top: 50%; transform: translateY(-50%); }
-#settings-dialog #extensions-settings .archive-description { text-wrap: pretty; margin-top: 2px; font-size: 12px; line-height: 1.55; }
+:is(#extensions-settings,#builtin-list) .setting-block { position: relative; padding: 10px 50px 10px 0; }
+:is(#extensions-settings,#builtin-list) .setting-block:last-child { padding-bottom: 9px; }
+:is(#extensions-settings,#builtin-list) label.settings-option { min-height: 0; font-weight: 500; line-height: 1.5; }
+:is(#extensions-settings,#builtin-list) label::before { content: ''; position: absolute; right: -5px; top: calc(50% - 22px); width: 45px; height: 44px; }
+:is(#extensions-settings,#builtin-list) input[role="switch"] { position: absolute; z-index: 1; right: 0; top: 50%; transform: translateY(-50%); }
+#settings-dialog :is(#extensions-settings,#builtin-list) .archive-description { text-wrap: pretty; margin-top: 2px; font-size: 12px; line-height: 1.55; }
 @media (max-width: 540px) {
   #settings-dialog { height: min(668px, var(--overlay-height)); }
 }

@@ -2,9 +2,26 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   detailSelection, directRoute, includesHistory, inboxRows, latestDelivery, nextHistoryReads, sameSession, sameTurnMessages,
+  explainRoute, turnPresentation,
 } from '../public/inbox.mjs';
 import { inlinePanelSize } from '../public/controls.mjs';
 import { createRouteControl } from '../route-control.mjs';
+import { sameTrace } from '../public/activity-view.mjs';
+
+test('routing explanations identify the real fallback and never suggest disabled inference ran', () => {
+  const reason = '命中西湖日落';
+  const plan = { durationMs: 1270, reason };
+  const model = { modelMs: 1200, model: 'deepseek-flash', provider: 'dsh' };
+  assert.equal(explainRoute(plan), reason);
+  assert.equal(explainRoute({ ...plan, timing: model }), reason + '\nEdgeJev 未参与 · DeepSeek Flash 1.2 秒 · 共 1.3 秒');
+  assert.equal(explainRoute({ timing: model, durationMs: 1200 }), 'EdgeJev 未参与 · DeepSeek Flash 1.2 秒');
+  assert.match(explainRoute({ ...plan, timing: { ...model, jevSkipped: 'off' } }), /EdgeJev 已关闭/);
+  assert.match(explainRoute({ ...plan, timing: { ...model, jevMs: 60 } }), /EdgeJev 60 ms → DeepSeek Flash 兜底 1.2 秒/);
+  assert.match(explainRoute({ durationMs: 1350, timing: model }), /^准备候选 150 ms/);
+  assert.equal(explainRoute({ source: 'context', durationMs: 3, timing: {} }), '本机续聊 · 共 3 ms');
+  assert.equal(explainRoute({ source: 'title', durationMs: 0, timing: {} }), '本机匹配 · 共 <1 ms');
+  assert.equal(explainRoute({ source: 'jev', durationMs: 63, timing: { jevMs: 60 } }), 'EdgeJev · 共 63 ms');
+});
 
 test('receipts merge by session and native turn ID, even with identical prompts and out-of-order replies', () => {
   const [a, b, archived] = [{ id: 't1' }, { id: 't2' }, { id: 't3', archived: true }];
@@ -137,6 +154,31 @@ test('unconfirmed sends can sync late by turn ID without timing out actual ongoi
   assert.equal(receipt.status, 'inProgress');
   receipt.lastActivityAt = 89_000;
   assert.equal(read('unavailable')[0].status, 'inProgress');
+});
+
+test('completed turn signatures skip trace serialization without missing visible changes', () => {
+  const row = {
+    status: 'completed', summary: '思考摘要', session: { title: '调试' },
+    steps: [{ kind: 'command', status: 'completed', count: 1, detail: 'npm test' }],
+    progress: [{ id: 'p1', after: 1, text: '检查完毕' }],
+  };
+  const first = turnPresentation(row, false, false);
+  const cloned = structuredClone(row);
+  assert.ok(sameTrace(first.trace, turnPresentation(cloned, false, false).trace));
+  for (const key of ['steps', 'progress']) {
+    const collection = cloned[key];
+    collection.toJSON = () => assert.fail('serialized ' + key);
+    assert.equal(turnPresentation(cloned, false, false).trace[key], collection);
+    collection.push({ ...collection[0] });
+    assert.ok(!sameTrace(first.trace, turnPresentation(cloned, false, false).trace));
+    collection.pop();
+  }
+  assert.notEqual(first.signature, turnPresentation({ ...row, session: { title: '改名' } }, false, false).signature);
+  assert.ok(!sameTrace(first.trace, turnPresentation({ ...row, summary: '更新' }, false, false).trace));
+  assert.equal(turnPresentation(row, true, false).trace, null);
+  const running = { ...row, status: 'inProgress' };
+  assert.equal(turnPresentation(running, false, false).trace, null);
+  assert.ok(turnPresentation({ ...running, approval: true }, false, true).trace);
 });
 
 test('compact running turns ignore hidden assistant fragments but never ignore visible edits', () => {

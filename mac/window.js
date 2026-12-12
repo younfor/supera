@@ -15,7 +15,7 @@
       display: grid; grid-template-rows: var(--mac-head) 50px; padding: 0; margin-bottom: 4px;
     }
     .rail .brand { grid-row: 2; justify-self: start; gap: 7px; align-self: center; }
-    .rail .brand-mark { width: 28px; height: 24px; }
+    .rail .brand-mark { width: 28px; height: 26px; }
     .rail .brand strong { font-size: 20px; font-weight: 660; letter-spacing: -.045em; }
     .rail .sidebar-brand .drawer-close {
       grid-row: 1; grid-column: 1; position: static; justify-self: end; align-self: center;

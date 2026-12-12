@@ -41,7 +41,7 @@ function bootstrap(response) {
     const res = await fetch('/_pair', { method: 'POST', body: key }).catch(() => null);
     if (res?.status === 204) return location.replace('/');
   }
-  document.body.textContent = '连接已失效，请在 Mac 上重新生成二维码。';
+  document.body.textContent = '连接已失效，请在电脑上重新生成二维码。';
 })();
 </script></body></html>`);
 }
@@ -186,8 +186,10 @@ export async function startLan({ origin, address }, peers = lanPeers) {
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'DENY');
-    const deny = () => res.writeHead(403, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' }).end('请在 Mac 上重新配对。');
+    const deny = () => res.writeHead(403, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' }).end('请在电脑上重新配对。');
     if (!sameOrigin(req, host, site) || closing || Date.now() >= expiresAt) return deny();
+    const path = new URL(site + req.url).pathname;
+    if (path === '/api/desktop/open' || path === '/_desktop/proof') return deny();
     if (req.url === '/_pair') {
       if (req.method !== 'POST' || !code || req.headers['content-length'] !== '43' ||
           req.headers['content-type']?.split(';')[0] !== 'text/plain') return deny();

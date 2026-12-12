@@ -2,9 +2,44 @@ import { conversation } from './extensions.mjs';
 import { handoffDivider } from './handoff-ui.mjs';
 import { atChatEnd, compactWorkspaceQuery } from './workspace.mjs';
 import { choiceControl, taskDirectory } from './controls.mjs';
-import { processLabel, stepCountLabel, turnSummary } from './activity-view.mjs';
+import { processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
 
 const historyPending = (receipt, now) => now - (receipt.lastActivityAt ?? receipt.startedAt) < 60000;
+
+function modelName({ model, provider, displayName }) {
+  if (displayName) return displayName;
+  if (provider?.split(':')[0] === 'deepseek') return 'DeepSeek Flash · API';
+  if (provider?.split(':')[0] === 'dsh') return model === 'deepseek-flash' ? 'DeepSeek Flash' : model;
+  return model?.replace(/^gpt-(\d+(?:\.\d+)?)-(astra|sol|luna|terra)$/i, (_, version, family) =>
+    'GPT-' + version + ' ' + family[0].toUpperCase() + family.slice(1));
+}
+
+function routeTime(ms) {
+  if (ms < 1) return '<1 ms';
+  return ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' 秒';
+}
+const shortcuts = { title: '本机匹配', context: '本机续聊', jev: 'EdgeJev' };
+
+export function explainRoute({ timing, source, reason, durationMs }) {
+  if (!timing || !Number.isFinite(durationMs)) return reason;
+  const { jevSkipped, jevMs, modelMs } = timing;
+  const steps = [];
+  if (Number.isFinite(modelMs)) {
+    const prep = durationMs - modelMs - (jevMs || 0);
+    if (prep >= 100) steps.push('准备候选 ' + routeTime(prep));
+    const skipped = { off: '已关闭', busy: '忙碌', error: '不可用' };
+    const model = modelName(timing) || '路由模型';
+    if (Number.isFinite(jevMs)) {
+      steps.push('EdgeJev ' + routeTime(jevMs) + ' → ' + model + ' 兜底 ' + routeTime(modelMs));
+    } else {
+      steps.push('EdgeJev ' + (jevSkipped ? skipped[jevSkipped] || '未就绪' : '未参与'), model + ' ' + routeTime(modelMs));
+    }
+  } else if (shortcuts[source]) steps.push(shortcuts[source]);
+  if (!Number.isFinite(modelMs) || Number.isFinite(jevMs) || routeTime(durationMs) !== routeTime(modelMs)) {
+    steps.push('共 ' + routeTime(durationMs));
+  }
+  return [reason, steps.join(' · ')].filter(Boolean).join('\n');
+}
 
 // Use native turn IDs, never a text comparison, to reconcile pending sends
 // against the history reported asynchronously by several Codex processes.
@@ -85,6 +120,30 @@ export function includesHistory(session, index, focus, before) {
     needsAttention(session.state) || needsAttention(before?.state));
 }
 
+// A short tab switch shouldn't reopen every native thread. Recheck skipped
+// snapshots once on a later list update, even if an external edit didn't
+// change the terminal timestamp. Repeated switches never extend the deadline.
+export function historyChecks() {
+  const checks = new WeakMap();
+  const stale = (check, now) => !check || now < check.at || now - check.at >= 60_000;
+  return {
+    read(snapshot, now = Date.now()) {
+      checks.set(snapshot, { at: now, deferred: false });
+    },
+    restore(session, snapshot, detailId, now = Date.now()) {
+      if (session.id === detailId || needsAttention(session.state) || snapshot?.status !== 'ready') return true;
+      const check = checks.get(snapshot);
+      if (stale(check, now)) return true;
+      check.deferred = true;
+      return false;
+    },
+    due(snapshot, now = Date.now()) {
+      const check = checks.get(snapshot);
+      return Boolean(check?.deferred && stale(check, now));
+    },
+  };
+}
+
 export function nextHistoryReads(queue, sessions, inflight, focus) {
   const free = 3 - inflight.size;
   if (free <= 0 || !queue.size) return [];
@@ -109,6 +168,18 @@ export function sameTurnMessages(before, after, hideReply) {
   }
   return before.length === after.length &&
     before.every((m, i) => m.role === after[i].role && m.text === after[i].text);
+}
+
+export function turnPresentation(row, brief, approvalInSide) {
+  const running = row.status === 'inProgress' && !row.approval && !row.note;
+  const hideReply = brief && row.status === 'inProgress';
+  // Completed turns can hold hundreds of command details. Keep their
+  // immutable snapshot references instead of serializing them each frame.
+  const trace = !brief && !running ? { steps: row.steps, progress: row.progress, summary: row.summary } : null;
+  const signature = JSON.stringify([brief, Boolean(conversation.relay), row.status, row.syncing, row.handoff?.stamp, row.approval, approvalInSide, row.session?.revision,
+    row.approval && Boolean(conversation.approval), row.note, row.session?.harness, row.session?.category,
+    row.session?.title, row.session?.cwd, !hideReply && row.durationMs, row.reason, row.startedAt]);
+  return { running, hideReply, signature, trace };
 }
 
 const byId = id => document.getElementById(id);
@@ -329,7 +400,10 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         const tip = element('details', 'hub-why');
         const summary = element('summary', '', '归线依据');
         summary.title = reason;
-        tip.append(summary, element('p', '', reason));
+        const explanation = element('p', '', reason);
+        explanation.style.whiteSpace = 'pre-line';
+        tip.open = Boolean(previous?.querySelector('.hub-why[open]'));
+        tip.append(summary, explanation);
         meta.append(tip);
       }
       if (row.startedAt) meta.append(element('time', '', formatTime.format(row.startedAt)));
@@ -458,16 +532,11 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     for (const [index, row] of rows.entries()) {
       row.approval = row.status === 'inProgress' && snapshots.get(row.session?.id)?.status === 'approval';
       row.syncing = row.status === 'unconfirmed' && syncing.has(row.session.id);
-      const running = row.status === 'inProgress' && !row.approval && !row.note;
-      const hideReply = brief && row.status === 'inProgress';
       const approvalInSide = row.approval && !inDetail && panel && detailId === row.session?.id && !detail.hidden && !terminalMode;
-      const signature = JSON.stringify([brief, Boolean(conversation.relay), row.status, row.syncing, row.handoff?.stamp, row.approval, approvalInSide, row.session?.revision,
-        row.approval && Boolean(conversation.approval), row.note, row.session?.harness, row.session?.category,
-        row.session?.title, row.session?.cwd, !hideReply && row.durationMs, row.reason, row.startedAt,
-        !brief && !running && row.summary, !brief && !running && row.steps, !brief && !running && row.progress]);
+      const { running, hideReply, signature, trace } = turnPresentation(row, brief, approvalInSide);
       let view = cache.get(row.key);
       let previousSteps;
-      if (view?.signature !== signature || !sameTurnMessages(view.messages, row.messages, hideReply)) {
+      if (view?.signature !== signature || !sameTrace(view.trace, trace) || !sameTurnMessages(view.messages, row.messages, hideReply)) {
         if (running) previousSteps = view?.node.querySelector('.live-process, .turn-details');
         const node = turnNode(row, inDetail, view?.node, brief, approvalInSide);
         for (const prev of view?.node.querySelectorAll(':scope > details, .hub-why') || []) {
@@ -479,6 +548,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         cache.set(row.key, view);
       }
       view.messages = row.messages;
+      view.trace = trace;
       if (running && !brief) {
         const live = view.node.querySelector('.live-process');
         const label = processLabel(row.steps) + (row.progress?.length ? '' : stepCountLabel(row.steps));
@@ -645,7 +715,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const working = sessions.filter(s => s.chat ? snapshots.get(s.id)?.status === 'busy' : s.state === 'working').length;
     const live = byId('hub-live');
     live.hidden = !sessions.length;
-    live.textContent = working ? working + ' 个任务处理中' : count + ' 个分类 · ' + sessions.length + ' 个任务';
+    const label = working ? working + ' 个任务处理中' : count + ' 个分类 · ' + sessions.length + ' 个任务';
+    if (live.textContent !== label) live.textContent = label;
     if (panel && detail.hidden && !childPanel) sideContent(rows);
     if (!panel || detail.hidden || terminalMode) {
       for (const [key, view] of detailViews) {
@@ -760,8 +831,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     }
   }
 
-  // Idle conversations only refresh on session changes. Limit concurrent
-  // socket reads when restoring the workspace or returning to the tab.
+  const checks = historyChecks();
+  // Limit concurrent socket reads when restoring the workspace.
   function drain() {
     if (document.hidden || !active) return;
     for (const id of nextHistoryReads(queue, allowed, inflight, panel && detailId)) {
@@ -785,6 +856,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
             }
           }
           snapshots.set(id, snapshot);
+          checks.read(snapshot);
           if (snapshot.status === 'busy' && active && !timer) timer = setTimeout(tick, 1050);
           if (old !== snapshot) schedule();
         })
@@ -834,7 +906,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   function restoreHistory() {
     for (const [index, s] of sessions.entries()) {
       const read = inflight.get(s.id);
-      if ((!read || read.signal.aborted) && includesHistory(s, index, detailId)) queue.add(s.id);
+      if ((!read || read.signal.aborted) && includesHistory(s, index, detailId) &&
+          checks.restore(s, snapshots.get(s.id), detailId)) queue.add(s.id);
     }
     tick();
   }
@@ -883,7 +956,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       }
       if (!active || !includesHistory(s, index, detailId, before)) continue;
       const changed = switched || before?.updatedAt !== s.updatedAt || before?.state !== s.state;
-      if (changed || (!inflight.has(s.id) && snapshots.get(s.id)?.status !== 'ready')) queue.add(s.id);
+      const snapshot = snapshots.get(s.id);
+      if (changed || (!inflight.has(s.id) && (snapshot?.status !== 'ready' || checks.due(snapshot)))) queue.add(s.id);
     }
     tick();
     schedule();
@@ -1058,13 +1132,6 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   let choice;
   try { choice = localStorage.getItem(preference); } catch { /* Session only. */ }
 
-  function modelName({ model, provider, displayName }) {
-    if (displayName) return displayName;
-    if (provider?.split(':')[0] === 'deepseek') return 'DeepSeek Flash · API';
-    if (provider?.split(':')[0] === 'dsh') return model === 'deepseek-flash' ? 'DeepSeek Flash' : model;
-    return model?.replace(/^gpt-(\d+(?:\.\d+)?)-(astra|sol|luna|terra)$/i, (_, version, family) =>
-      'GPT-' + version + ' ' + family[0].toUpperCase() + family.slice(1));
-  }
   function showRouter() {
     resetProbe();
     const configured = Boolean(selector.value);
@@ -1200,12 +1267,12 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     },
     report(plan) {
       if (!Number.isFinite(plan.durationMs)) return;
-      const fast = { title: '本机匹配', context: '本机续聊', jev: 'EdgeJev' }[plan.source];
-      const name = fast || modelName(router.alternatives?.find(item => item.provider === selector.value) || router);
-      const elapsed = plan.durationMs < 1000 ? plan.durationMs + ' ms' : (plan.durationMs / 1000).toFixed(1) + ' 秒';
+      const name = shortcuts[plan.source] || modelName(plan.timing || {}) ||
+        modelName(router.alternatives?.find(item => item.provider === selector.value) || router);
+      const fallback = Number.isFinite(plan.timing?.jevMs) && Number.isFinite(plan.timing?.modelMs);
       for (const id of ['route-model', 'hub-status']) {
-        byId(id).textContent = name + ' · ' + elapsed;
-        byId(id).title = '上次路由用时 · ' + plan.reason;
+        byId(id).textContent = (fallback ? 'EdgeJev → ' : '') + name + ' · ' + routeTime(plan.durationMs);
+        byId(id).title = plan.reason || '上次路由用时 ' + routeTime(plan.durationMs);
       }
     },
     inspect,

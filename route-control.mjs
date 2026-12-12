@@ -125,9 +125,18 @@ export function createRouteControl({ router, score, alternatives = new Map(), pr
       const preferred = harnessIds.includes(defaultHarness) ? defaultHarness : (foreground?.harness || harnessIds[0]);
       let decision;
       if (currentOnly && !foreground) throw routeError(409, '当前会话不可用，原文已保留。');
+      // Measure the actual worker request. An installed but disabled or busy
+      // worker returns immediately and does not count as a fallback.
+      const timing = {};
+      let localStart;
       const followup = inbox && typed && !createOnly && !currentOnly && !imageCount && await continuation({
         text, sessions: eligible, foreground, defaultHarness, score: local === true ? score : null, signal,
+        onLocal(state) {
+          if (state === 'started') localStart = Date.now();
+          else timing.jevSkipped = state;
+        },
       });
+      if (localStart !== undefined) timing.jevMs = Date.now() - localStart;
       if (createOnly) {
         // The plus button always starts an independent thread, even for a short follow-up.
         decision = { mode: 'model', action: 'create', harness: preferred,
@@ -142,22 +151,29 @@ export function createRouteControl({ router, score, alternatives = new Map(), pr
         // Cheap, unambiguous continuations never touch terminal scrollback.
         // Only enrich the final candidate set, alongside the project lookup.
         signal?.throwIfAborted();
+        const separateCategory = skipCategory || categoryModel !== classifier;
         const [project, recaps] = await Promise.all([
-          classifier === router && readProject?.(cwd || foreground?.cwd),
+          !separateCategory && classifier === router && readProject?.(cwd || foreground?.cwd),
           source.loadRecaps?.(new Set(sessions.map(s => s.id))),
         ]);
         signal?.throwIfAborted();
+        const modelStart = Date.now();
         decision = await classifier.decide({
           text: typed ? text : '看看这张图片',
           currentSessionId: foreground?.id,
           defaultHarness: preferred,
           harnesses: harnessIds,
           ...(inbox && { inbox }),
-          ...((skipCategory || categoryModel !== classifier) && { separateCategory: true }),
+          ...(separateCategory && { separateCategory: true }),
           ...(signal && { signal }),
           sessions: recaps?.size ? sessions.map(s => recaps.has(s.id) ? { ...s, recap: recaps.get(s.id) } : s) : sessions,
           ...(project && { project }),
         });
+        if (classifier.configured !== false) {
+          timing.modelMs = Date.now() - modelStart;
+          timing.model = classifier.model;
+          timing.provider = provider ?? primaryProvider;
+        }
       }
       signal?.throwIfAborted();
       // Direct sends never submit text to a classifier. The new-session action
@@ -175,7 +191,8 @@ export function createRouteControl({ router, score, alternatives = new Map(), pr
       }
       jobs.set(id, { text, imageCount, inbox, decision, preferred, revisions: new Map(eligible.filter(s => s.revision).map(s => [s.id, s.revision])), scope: cwd, cwd: cwd || foreground?.cwd,
         categorize, skipCategory, named: createOnly && Boolean(title?.trim()), expiresAt: Date.now() + PLAN_LIFETIME_MS });
-      return { routeId: id, ...decision, ...(inbox && { durationMs: Date.now() - start }) };
+      return { routeId: id, ...decision, ...(inbox && { durationMs: Date.now() - start }),
+        ...(inbox && (followup || timing.modelMs !== undefined) && { timing }) };
     } catch (error) {
       jobs.delete(id);
       throw error;

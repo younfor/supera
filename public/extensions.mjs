@@ -64,6 +64,11 @@ const catalog = [
     load: () => import('./extensions/changes.mjs'),
   },
   {
+    id: 'desktop', apiVersion: 1, title: '在 Mac 打开', defaultOn: true,
+    note: '开启后，点侧栏底部的「本地工作区」即可在客户端继续工作。',
+    load: () => import('./extensions/desktop.mjs'),
+  },
+  {
     id: 'drafts', title: '刷新后找回草稿', defaultOn: false,
     note: '当前标签页只暂存文字。关闭开关会清除备份。',
     load: () => import('./extensions/drafts.mjs'),
@@ -72,6 +77,11 @@ const catalog = [
     id: 'directory', title: '显示工作目录', defaultOn: true,
     note: '在标题和汇总对话中显示目录，点开可复制完整路径。',
     load: () => import('./extensions/directory.mjs'),
+  },
+  {
+    id: 'folders', title: '工作区模糊匹配', defaultOn: true,
+    note: '输入文件夹名或简写，按 Tab 补全路径，回车进入目录。',
+    load: () => import('./extensions/folders.mjs'),
   },
   {
     id: 'images', title: '图片拖放与预览', defaultOn: false,
@@ -144,13 +154,103 @@ export function lifecycle({ load, apiVersion, context, error }) {
   };
 }
 
+// Static impact descriptions describe where a hook runs, not benchmark estimates.
+export const chatImpact = Object.freeze({
+  subtasks: ['会话刷新', '会话列表包含子任务，并订阅任务变化。'],
+  'relay-notes': ['消息收发', '处理跨会话消息来源和回执。'],
+  relay: ['消息渲染', '识别并绘制跨会话卡片。'],
+  compact: ['消息渲染', '精简汇总内容，减少主栏渲染。'],
+  permissions: ['会话切换', '为当前会话加载权限选项。'],
+  approvals: ['等待批准', '仅在检测到待确认请求时读取终端。'],
+  drafts: ['输入时', '在当前标签页保存草稿。'],
+  images: ['拖放图片', '仅处理拖入的图片和预览。'],
+  suggestions: ['路由结果', '仅在不确定时显示候选，不增加模型请求。'],
+  code: ['消息渲染', '检查 Markdown 代码块并添加工具栏。'],
+  quote: ['选择文字', '监听选区和滚动以定位引用按钮。'],
+});
+
+const builtinKey = id => 'supera.builtin.' + id;
+function readPreference(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+// The boot plan is made before constructing the preferences UI. Only allowlisted
+// entries can join it. Shared hooks always wait for server-side authorization.
+export function bootPlan(read = readPreference) {
+  const builtin = [], optional = [];
+  for (const entry of catalog) {
+    const pinned = read(builtinKey(entry.id)) === 'on';
+    (pinned ? builtin : optional).push({ entry, pinned });
+  }
+  return builtin.concat(optional);
+}
+
 export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, categoryHost }) {
   const shared = new Map();
   const controls = new Map();
-  for (const entry of catalog) {
+  const builtins = document.getElementById('builtins');
+  const list = document.getElementById('builtin-list');
+  function updateCount() {
+    const count = list.querySelectorAll('.setting-block:not([hidden])').length;
+    builtins.hidden = !count;
+    document.getElementById('builtin-count').textContent = count || '';
+  }
+  function placement(entry, block, toggle, pinned) {
+    const group = entry.workspace ? '#workspace-extensions' : '#browser-extensions';
+    const key = builtinKey(entry.id);
+    const head = document.createElement('div');
+    head.className = 'feature-head';
+    const label = block.querySelector('label');
+    label.before(head);
+    head.append(label);
+    const [stage, description] = chatImpact[entry.id] || ['按需', '仅在使用时工作。'];
+    const impact = document.createElement('span');
+    impact.className = 'feature-impact';
+    impact.textContent = stage;
+    impact.title = description;
+    const move = document.createElement('button');
+    move.type = 'button';
+    move.className = 'feature-move';
+    head.append(impact, move);
+    function place(value) {
+      pinned = value === 'on';
+      move.textContent = pinned ? '移回扩展' : '内置';
+      move.setAttribute('aria-label', move.textContent + '「' + entry.title + '」');
+      move.title = pinned ? '恢复为可选扩展，保留当前开关' : '随应用优先加载，可在外观与偏好中管理';
+      (pinned ? list : container.querySelector(group)).append(block);
+      block.dataset.scope = entry.workspace ? 'workspace' : 'browser';
+      updateCount();
+    }
+    place(pinned ? 'on' : null);
+    controls.set(key, place);
+    move.addEventListener('click', () => {
+      if (!pinned && (toggle.disabled || !toggle.checked)) return;
+      const value = pinned ? null : 'on';
+      try {
+        if (value) localStorage.setItem(key, value);
+        else localStorage.removeItem(key);
+      } catch {
+        block.querySelector('.archive-description').textContent = '无法保存偏好，请检查此页面的存储权限。';
+        return;
+      }
+      const next = block.nextElementSibling?.querySelector('input') ||
+        block.previousElementSibling?.querySelector('input') || document.querySelector('.settings-tabs [aria-selected=true]');
+      place(value);
+      next?.focus({ preventScroll: true });
+    });
+  }
+  const handoff = container.querySelector('#toggle-handoff');
+  if (handoff) placement({ id: 'handoff', title: '跨工具接续', workspace: true },
+    handoff.closest('.setting-block'), handoff, readPreference(builtinKey('handoff')) === 'on');
+  for (const { entry, pinned } of bootPlan()) {
+    // iPadOS may advertise MacIntel in desktop mode. Only a local Mac
+    // browser should ever see a launcher for a process on this computer.
+    if (entry.id === 'desktop' && (!['127.0.0.1', 'localhost'].includes(location.hostname) ||
+        !navigator.platform?.startsWith('Mac') || navigator.maxTouchPoints > 1)) continue;
     const key = 'supera.extension.' + entry.id;
     const block = document.createElement('div');
     block.className = 'setting-block';
+    block.hidden = entry.id === 'desktop';
     const label = document.createElement('label');
     label.className = 'settings-option';
     const title = document.createElement('span');
@@ -166,13 +266,18 @@ export function mountExtensions(container, { request, activeSession, draftState,
     toggle.setAttribute('aria-describedby', note.id);
     label.append(title, toggle);
     block.append(label, note);
-    const group = entry.workspace ? '#workspace-extensions' : '#browser-extensions';
-    (container.querySelector(group) || container).append(block);
+    placement(entry, block, toggle, pinned);
 
     const set = lifecycle({
       load: entry.load,
       apiVersion: entry.apiVersion,
       context: ({ signal, guard }) => ({
+        ...(entry.id === 'desktop' && {
+          block,
+          openDesktop: () => request('/api/desktop/open', {
+            method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: '{}',
+          }),
+        }),
         ...(entry.id === 'category-review' && { host: categoryHost }),
         ...(entry.id === 'subtasks' && {
           host: subtaskHost,
@@ -186,6 +291,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
         }),
         ...(entry.id === 'relay' && { register: render => install('relay', guard(render), signal) }),
         ...(entry.id === 'approvals' && { register: render => install('approval', guard(render), signal) }),
+        ...(entry.id === 'folders' && { register: api => install('folders', api, signal) }),
         ...(entry.id === 'images' && { imageInput }),
         ...(entry.id === 'drafts' && { draftState }),
         ...(entry.workspace && {
@@ -233,7 +339,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
     function apply(value) {
       toggle.checked = value === null ? entry.defaultOn : value === 'on';
       note.textContent = entry.note;
-      if (!entry.settingOnly) void set(toggle.checked);
+      if (!entry.settingOnly) void set(!block.hidden && toggle.checked);
     }
     if (entry.workspace) {
       toggle.disabled = true;
@@ -269,6 +375,27 @@ export function mountExtensions(container, { request, activeSession, draftState,
       });
       continue;
     }
+    if (entry.id === 'desktop') {
+      // WebKit can set its host marker after the first session response.
+      // Capability changes must not overwrite this browser's preference.
+      let supported = false;
+      const update = () => {
+        const hidden = !supported || document.documentElement.dataset.superaMac === 'true';
+        if (block.hidden === hidden) return;
+        block.hidden = hidden;
+        updateCount();
+        note.textContent = entry.note;
+        void set(!hidden && toggle.checked);
+      };
+      const observer = new MutationObserver(update);
+      shared.set(entry.id, (_, desktopWindow) => {
+        if (supported === (desktopWindow === true)) return;
+        supported = desktopWindow === true;
+        if (supported) observer.observe(document.documentElement, { attributeFilter: ['data-supera-mac'] });
+        else observer.disconnect();
+        update();
+      });
+    }
     toggle.addEventListener('change', () => {
       const value = toggle.checked ? 'on' : 'off';
       apply(value);
@@ -284,5 +411,5 @@ export function mountExtensions(container, { request, activeSession, draftState,
     if (event.key === null) for (const apply of controls.values()) apply(null);
     else controls.get(event.key)?.(event.newValue);
   });
-  return data => { for (const sync of shared.values()) sync(data); };
+  return (data, desktopWindow) => { for (const sync of shared.values()) sync(data, desktopWindow); };
 }
