@@ -61,7 +61,9 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
     }
   }
 
-  async function plan({ text, currentSessionId, defaultHarness, imageCount = 0 }) {
+  async function plan({ text, currentSessionId, defaultHarness, imageCount = 0, currentOnly = false }, signal) {
+    signal?.throwIfAborted();
+    if (typeof currentOnly !== 'boolean') throw routeError(400, '无效的会话选择。');
     if (!Number.isInteger(imageCount) || imageCount < 0 || imageCount > MAX_ROUTE_IMAGES) {
       throw routeError(400, '每条消息最多可发送 4 张图片。');
     }
@@ -75,15 +77,16 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
     jobs.set(id, { inProgress: true });
     try {
       const typed = Boolean(text.trim());
-      const eligible = (await inventory({ currentSessionId, includeRecaps: typed })).filter(session =>
+      const eligible = (await inventory({ currentSessionId, includeRecaps: typed && !currentOnly })).filter(session =>
         session.state !== 'finished' && allowedHarnesses.some(harness => harness.id === session.harness));
       const foreground = eligible.find(session => session.id === currentSessionId);
       const harnessIds = allowedHarnesses.map(harness => harness.id);
       const preferred = harnessIds.includes(defaultHarness) ? defaultHarness : (foreground?.harness || harnessIds[0]);
       let decision;
-      if (!typed && foreground) {
+      if (currentOnly && !foreground) throw routeError(409, '当前会话不可用，原文已保留。');
+      if (currentOnly || (!typed && foreground)) {
         decision = { mode: 'model', action: 'continue', match: 'followup', sessionId: foreground.id,
-          reason: '图片会发到当前会话。', candidates: [] };
+          reason: currentOnly ? '按你的选择直接发到当前会话。' : '图片会发到当前会话。', candidates: [] };
       } else {
         const sessions = [foreground, ...eligible.slice().reverse().filter(session => session.id !== foreground?.id)]
           .filter(Boolean).slice(0, MAX_SESSIONS);
@@ -93,10 +96,12 @@ export function createRouteControl({ router, harnesses, inventory, launch, deliv
           currentSessionId: foreground?.id,
           defaultHarness: preferred,
           harnesses: harnessIds,
+          ...(signal && { signal }),
           sessions,
           ...(project && { project }),
         });
       }
+      signal?.throwIfAborted();
       jobs.set(id, { text, imageCount, decision, preferred, cwd: foreground?.cwd, expiresAt: Date.now() + PLAN_LIFETIME_MS });
       return { routeId: id, ...decision };
     } catch (error) {

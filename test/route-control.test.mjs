@@ -320,3 +320,41 @@ test('attachment staging failure preserves the newly created session and draft r
   assert.equal(draft.nativeInput, undefined);
   assert.equal(state.launches.length, 1);
 });
+
+test('current-only delivery bypasses the model and never switches to another session', async () => {
+  const state = fixture({ action: 'create', harness: 'claude' }, 'sent', () => assert.fail('no project lookup'));
+  const plan = await state.api.plan({ currentSessionId: pi.id, text: '继续', currentOnly: true });
+  assert.equal(plan.action, 'continue');
+  assert.equal(plan.sessionId, pi.id);
+  assert.equal(state.seen, undefined);
+  assert.equal(state.inventoryReads[0].includeRecaps, false);
+  assert.equal(state.deliveries.length, 0);
+  await state.api.dispatch({ routeId: plan.routeId, sessionId: claude.id });
+  assert.equal(state.deliveries[0].session.id, pi.id);
+  assert.equal(state.launches.length, 0);
+});
+
+test('current-only refuses invalid destinations and cannot silently fall back to GPT', async () => {
+  const state = fixture({ action: 'create' });
+  for (const currentSessionId of [null, 'unknown', stopped.id, shell.id]) {
+    await assert.rejects(state.api.plan({ text: '消息', currentSessionId, currentOnly: true }), { status: 409 });
+  }
+  await assert.rejects(state.api.plan({ text: '消息', currentSessionId: pi.id, currentOnly: 'true' }), { status: 400 });
+  assert.equal(state.seen, undefined);
+});
+
+test('abandoning a pending route cancels classification without creating a dispatchable plan', async () => {
+  const controller = new AbortController();
+  let called = false;
+  const control = createRouteControl({
+    harnesses, inventory: async () => [pi],
+    router: { async decide({ signal }) {
+      called = true;
+      assert.equal(signal, controller.signal);
+      controller.abort();
+      return { mode: 'model', action: 'continue', sessionId: pi.id };
+    } },
+  });
+  await assert.rejects(control.plan({ text: '取消测试' }, controller.signal), { name: 'AbortError' });
+  assert.equal(called, true);
+});

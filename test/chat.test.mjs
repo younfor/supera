@@ -586,3 +586,9 @@ test('legacy history also returns the public trace in conversation order', async
   assert.deepEqual(snapshot.trace.map(item => item.answerId), ['a', 'b']);
   assert.deepEqual(snapshot.messages.map(item => item.id), ['a', 'b']);
 });
+
+test('composer can read the actual reasoning level without loading the model catalog', async () => {
+  const { chat, calls } = fixture({ metadata: { [threadId]: { model: 'current', reasoningEffort: 'high' } } });
+  assert.deepEqual(await chat.readModel('/managed.sock', { includeEffort: true }), { model: 'current', effort: 'high' });
+  assert.ok(calls.every(({ method }) => ['thread/loaded/list', 'thread/read'].includes(method)));
+});

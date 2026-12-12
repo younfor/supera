@@ -643,8 +643,8 @@ export async function createSuperA({
       switch (terminal.labels['supera.harness']) {
         case 'codex': {
           const socket = chatSocket(env.XDG_RUNTIME_DIR, terminal.labels);
-          model = await chat.readModel(socket, { signal: AbortSignal.timeout(2200) });
-          break;
+          const current = await chat.readModel(socket, { signal: AbortSignal.timeout(2200), includeEffort: true });
+          return current ? { ...current, source } : { model: null };
         }
         case 'claude': {
           const foreground = terminal.foreground;
@@ -927,8 +927,17 @@ export async function createSuperA({
     if (request.method === 'POST' && (pathname === '/api/route/plan' || pathname === '/api/route/dispatch')) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       const body = await readJson(request, pathname === '/api/route/plan' ? 256 * 1024 : IMAGE_DISPATCH_LIMIT);
-      const result = pathname === '/api/route/plan' ? await routing.plan(body) : await routing.dispatch(body);
-      sendJson(response, 200, result);
+      if (pathname === '/api/route/dispatch') {
+        sendJson(response, 200, await routing.dispatch(body));
+        return;
+      }
+      // The UI can cancel classification, never an already submitted dispatch.
+      const controller = new AbortController();
+      response.once('close', () => {
+        if (!response.writableFinished) controller.abort();
+      });
+      const result = await routing.plan(body, controller.signal);
+      if (!response.destroyed) sendJson(response, 200, result);
       return;
     }
     const modelRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/model$/i);

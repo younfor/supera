@@ -19,6 +19,7 @@
   },
   "scripts": {
     "start": "node server.mjs",
+    "start:gpt": "SUPERA_ROUTE_PROVIDER=codex node server.mjs",
     "test": "node --test"
   },
   "dependencies": {

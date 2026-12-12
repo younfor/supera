@@ -444,3 +444,43 @@ test('background categorization stays loopback only and sends at most 24 folder 
   const categories = Array.from({ length: 100 }, (_, index) => '项目 ' + index);
   assert.equal(await router.generateCategory('检查终端环境', { categories }), '终端与环境');
 });
+
+test('Codex routing is explicit, validates choices and keeps local-only clues out of GPT', async () => {
+  let request;
+  const router = createRouter({
+    environment: { ...localEnvironment, SUPERA_ROUTE_PROVIDER: 'codex', SUPERA_CODEX: '/bin/fixture' },
+    classify: async options => {
+      request = options;
+      return { action: 'continue', match: 'topic', sessionId: 't1', evidence: '登录回归' };
+    },
+    fetchImpl: () => assert.fail('should not fall back to HTTP'),
+  });
+  assert.equal(router.configured, true);
+  assert.equal(router.canGenerateTitle, false);
+  const plan = await router.decide({
+    ...context, text: '登录测试进展？', project: { name: 'private' },
+    sessions: sessions.map(item => ({ ...item, recap: 'local recap' })),
+  });
+  assert.equal(plan.sessionId, 't1');
+  assert.equal(request.executable, '/bin/fixture');
+  assert.equal(request.model, 'gpt-6.2-astra');
+  assert.equal(request.data.text, '登录测试进展？');
+  assert.doesNotMatch(JSON.stringify(request.data), /private|local recap/);
+  assert.equal(await router.generateTitle('local only'), undefined);
+});
+
+test('invalid, aborted or unavailable GPT routes never deliver or leak CLI output', async () => {
+  const environment = { SUPERA_ROUTE_PROVIDER: 'codex', SUPERA_ROUTE_MODEL: 'test' };
+  for (const classify of [
+    async () => ({ action: 'continue', sessionId: 'unknown', match: 'followup' }),
+    async () => { throw new Error('sensitive stderr'); },
+  ]) {
+    const decision = await createRouter({ environment, classify }).decide(context);
+    assert.equal(decision.mode, 'manual');
+    assert.doesNotMatch(decision.reason, /sensitive/);
+  }
+  let called = false;
+  const router = createRouter({ environment, classify() { called = true; } });
+  assert.equal((await router.decide({ ...context, signal: AbortSignal.abort() })).action, 'clarify');
+  assert.equal(called, false);
+});
