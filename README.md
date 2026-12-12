@@ -4,7 +4,7 @@
 
 SuperA is a local web workspace that wraps the native terminals of **Codex**, **Claude Code**, **Pi**, and plain **Shell** — and routes whatever you type in a single global input box to the right session, automatically.
 
-It does not re-implement your agents. It attaches to their real PTYs through [herdr-core](https://herdr.dev/core/), renders them with [xterm.js](https://xtermjs.org/), and lets a local routing model decide whether your message continues the current conversation, belongs to another one, or deserves a new session.
+It does not re-implement your agents. It attaches to their real PTYs through [herdr-core](https://herdr.dev/core/), renders them with [xterm.js](https://xtermjs.org/), and lets your chosen routing model decide whether your message continues the current conversation, belongs to another one, or deserves a new session.
 
 [中文说明](README.zh-CN.md)
 
@@ -21,8 +21,9 @@ Running several coding agents at once means juggling several terminals, and ever
 ## Features
 
 - **Native terminals, not reimplementations.** Keyboard, paste, resize and interrupt bytes go straight to the harness through herdr-core's attach streams. Closing the page detaches; the process keeps running.
-- **Smart routing.** A global input box asks a configured GPT or OpenAI-compatible model which session a message belongs to. Continuations are delivered in place, switches play a transition and deliver in the background, and standalone questions open a new session.
-- **Conversation, activity and terminal.** Compatible Codex sessions open in chat. The activity tab summarizes the available turn statuses, durations and tool categories. Commands, arguments, tool output and reasoning are excluded from this summary. Terminal-only sessions go directly to xterm.js. SuperA uses the native App Server; no hooks, no prompt rewriting.
+- **Follow the task.** The composer stays put as the page follows the actual task selected by the router. Topics retain separate native histories. A new Codex task can receive the first message as soon as its thread is ready. Approval prompts keep the draft intact.
+- **Optional combined conversation.** Change the view next to 智能对话 to 汇总对话 for a shared feed of recent Codex turns. A one-shot reply targets a specific task. On wide screens the task panel automatically opens for new requests. It shows live progress, replies and names of changed files. Drag either divider or double-click to reset it.
+- **Chat and terminal.** Compatible Codex sessions use native App Server text events with history polling as a fallback. Timings and tool categories are available inline. Terminal-only sessions, including Claude Code and Pi, open in xterm.js. Native prompts remain under the original tool's control.
 - **Automatic naming and grouping.** With a local router, sessions get a background title from the model, and are filed into collapsible task folders based on the project they touch. Manual names always win.
 - **Image input.** Paste PNG/JPEG/WebP into the global box. Codex receives native images, Claude Code gets file references, Pi gets paths typed into the terminal.
 - **Archive, resume, reattach.** Archive sessions out of the routing candidates, restore them later, and reattach to still-running terminals after restarting SuperA.
@@ -76,10 +77,17 @@ Open <http://127.0.0.1:4317> and pick a harness. New sessions start in the curre
 | `SUPERA_HC` | `hc` from `PATH` | Absolute path to herdr-core |
 | `SUPERA_CODEX` | `codex` from `PATH` | Absolute path to the Codex CLI, for machines with several versions |
 | `SUPERA_HOME` | `${XDG_STATE_HOME:-~/.local/state}/supera` | State directory (sessions, sockets, config) |
-| `SUPERA_ROUTE_PROVIDER` | — | Set to `codex` to use the signed-in Codex CLI for routing |
+| `SUPERA_ROUTE_PROVIDER` | `http` | Default router, one of `dsh`, `codex`, `deepseek`, `http` |
+| `SUPERA_DSH` | Installed DSH CLI or macOS app | Override the executable used for DeepSeek Harness |
+| `DEEPSEEK_API_KEY` | — | Server-side key for the DeepSeek API profile |
+| `SUPERA_ROUTE_ALTERNATES` | Available profiles | Comma-separated allowed alternatives, or empty for none |
 | `SUPERA_ROUTE_BASE_URL` | — | OpenAI-compatible base URL for the routing model |
 | `SUPERA_ROUTE_MODEL` | `gpt-6.2-astra` for Codex, `qwen4-35b-a3b` for HTTP | Routing model name |
 | `SUPERA_ROUTE_API_KEY` | — | API key, when the endpoint requires one |
+
+Choose a router in Settings → 路由模型 and try the built-in sample. It uses synthetic topics without reading your sessions or dispatching a task. The selected profile persists in this browser independently of the execution model. The server controls endpoints and credentials.
+
+For DeepSeek Flash, use `npm run start:dsh` with a signed-in DeepSeek Harness installation, or `npm run start:deepseek` with `DEEPSEEK_API_KEY`. The classifiers receive message text, candidate metadata and brief task summaries. Account usage or API charges may apply. A compatible service such as Luna can use the HTTP profile with its own URL, model ID and optional API key.
 
 Run `npm run start:gpt` with a signed-in Codex CLI (tested with 0.174.0). The optional classifier uses [non-interactive Codex](https://developers.openai.com/codex/noninteractive/) in an ephemeral read-only directory. It sends the message text, candidate session metadata and short summaries to GPT. Images, local recaps and project descriptions are excluded. Routing uses your account quota and may be cancelled before dispatch. The selected conversation model is independent.
 

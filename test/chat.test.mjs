@@ -592,3 +592,69 @@ test('composer can read the actual reasoning level without loading the model cat
   assert.deepEqual(await chat.readModel('/managed.sock', { includeEffort: true }), { model: 'current', effort: 'high' });
   assert.ok(calls.every(({ method }) => ['thread/loaded/list', 'thread/read'].includes(method)));
 });
+
+test('inbox history contains visible turns and safe patch filenames only', async () => {
+  const { chat } = fixture({ turns: [{
+    id: 'turn', startedAt: 123, durationMs: 456, status: 'completed',
+    items: [
+      { id: 'u', type: 'userMessage', content: [{ type: 'text', text: '写说明' }] },
+      { id: 'cmd', type: 'commandExecution', command: 'private' },
+      { id: 'patch', type: 'fileChange', status: 'completed', changes: [
+        { kind: { type: 'update' }, path: '/private/doc.md', diff: 'private' },
+        { kind: { type: 'add' }, path: '/private/..' },
+      ] },
+      { type: 'fileChange', status: 'failed', changes: [{ kind: { type: 'add' }, path: 'failed' }] },
+      { id: 'a', type: 'agentMessage', text: '已写好' },
+    ],
+  }] });
+  const snapshot = await chat.read('/managed.sock', { inbox: true });
+  assert.deepEqual(snapshot.timeline, [{
+    id: 'turn', startedAt: 123000, durationMs: 456, status: 'completed',
+    files: [{ kind: 'update', name: 'doc.md' }],
+    steps: [{ kind: 'command', status: null, count: 1 }, { kind: 'edit', status: 'completed', count: 1 },
+      { kind: 'edit', status: 'failed', count: 1 }],
+    messages: [{ id: 'u', role: 'user', text: '写说明' }, { id: 'a', role: 'assistant', text: '已写好' }],
+  }]);
+  assert.deepEqual(await chat.sendCurrent('/managed.sock', '继续', [], true), { accepted: true, turnId: 'turn' });
+});
+
+test('live replies expose only new assistant text from the verified active turn', async () => {
+  let closed = false;
+  const output = [];
+  const chat = createChat({ async open(socket, { onNotification }) {
+    return {
+      close() { closed = true; },
+      async request(method, params) {
+        if (method === 'thread/loaded/list') return { data: [threadId] };
+        if (method === 'thread/read') return { thread: { id: threadId, status: { type: 'active' } } };
+        assert.equal(method, 'thread/resume');
+        assert.deepEqual(params, { threadId, excludeTurns: true });
+        const turnId = otherId;
+        const meta = { threadId, turnId, itemId: 'answer' };
+        const delta = (extra = {}) => onNotification('item/agentMessage/delta', { ...meta, delta: 'private', ...extra });
+        delta();
+        onNotification('item/started', { ...meta, item: { id: 'answer', type: 'agentMessage' } });
+        delta({ threadId: otherId });
+        delta({ turnId: threadId });
+        onNotification('item/reasoning/textDelta', { ...meta, delta: 'private' });
+        onNotification('item/commandExecution/outputDelta', { ...meta, delta: 'private' });
+        delta({ delta: '你' });
+        onNotification('item/completed', { ...meta, item: { type: 'agentMessage', id: 'answer', text: '你好' } });
+        onNotification('turn/completed', { threadId, turn: { id: turnId } });
+        return { thread: { id: threadId } };
+      },
+    };
+  } });
+  await chat.watchTurn('/managed.sock', otherId, AbortSignal.timeout(1500), event => output.push(event));
+  assert.deepEqual(output, [{ id: 'answer', delta: '你' }, { id: 'answer', text: '你好' }]);
+  assert.equal(closed, true);
+});
+
+test('watching does not resume an idle thread, an approval prompt or an ambiguous thread', async () => {
+  for (const data of [{}, { status: { type: 'active', activeFlags: ['waitingOnApproval'] } }, { threads: [threadId, otherId] }]) {
+    const state = fixture(data);
+    await state.chat.watchTurn('/managed.sock', otherId, AbortSignal.timeout(1000), assert.fail);
+    assert.ok(!state.calls.some(call => call.method === 'thread/resume'));
+    assert.equal(state.closed, 1);
+  }
+});
