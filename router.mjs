@@ -151,8 +151,9 @@ function isolatedDraft({ text, defaultHarness, inbox }) {
 
 function specificTopic(evidence) {
   const phrase = evidence.normalize('NFKC').trim().replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, '');
-  return phrase.length >= 2 && /[\p{L}\p{N}]/u.test(phrase) &&
-    !/^(?:代码|项目|任务|规划|问题|测试|文件|模型|软件|应用|工具|开发|进度|工作区|终端|登录|codex|claude(?: code)?|gemini|trae|pi|shell|code|project|workspace|task|terminal)$/iu.test(phrase);
+  // A composite label such as “Codex · work” still has no topic.
+  return phrase.split(/[\p{P}\s]+/u).some(word => word.length >= 2 && /[\p{L}\p{N}]/u.test(word) &&
+    !/^(?:代码|项目|任务|规划|问题|测试|文件|模型|软件|应用|工具|开发|进度|工作区|终端|登录|codex|claude|gemini|trae|pi|shell|deepseek|cli|code|project|workspace|work|task|terminal)$/iu.test(word));
 }
 
 function validateDecision(decision, context) {

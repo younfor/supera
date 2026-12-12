@@ -1,0 +1,234 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createServer, request } from 'node:http';
+import { isIPv4, BlockList } from 'node:net';
+import { networkInterfaces } from 'node:os';
+import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
+
+const PAIR_MS = 120_000;
+const SESSION_MS = 3_600_000;
+const WS_PATHS = new Set(['/terminal', '/child-terminal', '/subtask-events']);
+const token = () => randomBytes(32).toString('base64url');
+const privateIp = ip => isIPv4(ip) && /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(ip);
+
+// Bind one assigned private IPv4 and accept only private peers on its subnet.
+export function lanPeers(address, interfaces = networkInterfaces()) {
+  const entry = Object.values(interfaces).flat().find(i => i?.address === address && !i.internal);
+  if (!privateIp(address) || !entry?.cidr?.startsWith(address + '/')) throw new Error('请选择本机的局域网 IPv4 地址。');
+  const prefix = Number(entry.cidr.split('/')[1]);
+  if (!Number.isInteger(prefix) || prefix < 1 || prefix > 32) throw new Error('无法确认局域网范围。');
+  const network = new BlockList();
+  network.addSubnet(address, prefix);
+  return ip => privateIp(ip) && network.check(ip);
+}
+
+function matches(value, secret) {
+  return secret && /^[\w-]{43}$/.test(value) && timingSafeEqual(Buffer.from(value), Buffer.from(secret));
+}
+
+function bootstrap(response) {
+  const nonce = token();
+  response.setHeader('Content-Type', 'text/html; charset=utf-8');
+  response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'nonce-" + nonce +
+    "'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+  response.end(`<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width">
+<title>SuperA</title><body>正在连接 SuperA…
+<script nonce="${nonce}">
+(async () => {
+  const key = new URLSearchParams(location.hash.slice(1)).get('pair');
+  history.replaceState(null, '', '/');
+  if (key && /^[a-zA-Z0-9_-]{43}$/.test(key)) {
+    const res = await fetch('/_pair', { method: 'POST', body: key }).catch(() => null);
+    if (res?.status === 204) return location.replace('/');
+  }
+  document.body.textContent = '连接已失效，请在 Mac 上重新生成二维码。';
+})();
+</script></body></html>`);
+}
+
+function sameOrigin(req, host, origin) {
+  const h = req.headersDistinct;
+  if (h.host?.length !== 1 || h.host[0] !== host || !/^\/(?!\/)/.test(req.url) || req.url.includes('\\')) return false;
+  if (h.origin && (h.origin.length !== 1 || h.origin[0] !== origin)) return false;
+  if (h.referer && (h.referer.length !== 1 || !h.referer[0].startsWith(origin + '/'))) return false;
+  if (h['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) return false;
+  return Boolean(h.origin) || (req.method === 'GET' && !req.headers.upgrade);
+}
+
+function relayHttp(req, res, upstream, host, track) {
+  const headers = {};
+  for (const field of ['content-type', 'content-length', 'if-none-match']) {
+    if (req.headers[field] !== undefined) headers[field] = req.headers[field];
+  }
+  const hop = request({ ...upstream, headers: { ...upstream.headers, ...headers }, method: req.method, path: req.url }, incoming => {
+    const output = {};
+    for (const field of ['content-type', 'content-length', 'etag']) {
+      if (incoming.headers[field] !== undefined) output[field] = incoming.headers[field];
+    }
+    const csp = incoming.headers['content-security-policy'];
+    if (csp) output['Content-Security-Policy'] = csp.replace('ws://' + upstream.headers.host, 'ws://' + host);
+    incoming.on('error', () => res.destroy());
+    // The desktop and browser builds have no extra script or connection.
+    if (incoming.statusCode === 200 && output['content-type']?.startsWith('text/html')) {
+      delete output['content-length'];
+      delete output.etag;
+      let html = '';
+      incoming.setEncoding('utf8');
+      incoming.on('data', chunk => { html += chunk; });
+      incoming.on('end', () => res.writeHead(200, output).end(
+        html.replace('</head>', '<script type="module" src="/_phone.mjs"></script></head>')));
+      return;
+    }
+    res.writeHead(incoming.statusCode, output);
+    res.flushHeaders();
+    incoming.pipe(res);
+  });
+  hop.once('socket', track);
+  hop.on('error', () => {
+    if (res.headersSent) res.destroy();
+    else res.writeHead(502).end();
+  });
+  res.once('close', () => hop.destroy());
+  req.pipe(hop);
+}
+
+// The local server owns the WebSocket protocol and validates every terminal.
+// Relay bytes directly after a fresh handshake, never forward cookies or extensions.
+function relayWs(req, socket, head, upstream, track) {
+  const key = req.headers['sec-websocket-key'];
+  if (req.method !== 'GET' || !WS_PATHS.has(req.url.split('?')[0]) ||
+      req.headers.upgrade?.toLowerCase() !== 'websocket' || req.headers['sec-websocket-version'] !== '13' ||
+      !/^[A-Za-z0-9+/]{22}==$/.test(key)) return socket.destroy();
+  const hop = request({ ...upstream, path: req.url, headers: { ...upstream.headers,
+    Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': key,
+  } });
+  hop.once('socket', track);
+  hop.on('upgrade', (response, peer, first) => {
+    const accept = response.headers['sec-websocket-accept'];
+    if (socket.destroyed || response.statusCode !== 101 || !/^[A-Za-z0-9+/]{27}=$/.test(accept)) {
+      peer.destroy();
+      return socket.destroy();
+    }
+    peer.on('error', () => socket.destroy());
+    peer.on('close', () => socket.destroy());
+    socket.on('close', () => peer.destroy());
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    if (head.length) peer.write(head);
+    if (first.length) socket.write(first);
+    peer.pipe(socket).pipe(peer);
+  });
+  hop.on('error', () => socket.destroy());
+  hop.on('response', response => { response.destroy(); socket.destroy(); });
+  socket.on('close', () => hop.destroy());
+  hop.end();
+}
+
+// The caller owns the listener. Plain HTTP is only appropriate on a trusted LAN.
+export async function startLan({ origin, address }, peers = lanPeers) {
+  if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin)) throw new Error('无效的本机服务地址。');
+  const target = new URL(origin);
+  const upstream = { hostname: '127.0.0.1', port: Number(target.port || 80), agent: false, headers: { host: target.host, origin } };
+  const permitted = peers(address);
+  const server = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 });
+  const sockets = new Set();
+  let code = token();
+  let session;
+  let timer;
+  let expiresAt;
+  let closing;
+
+  function close() {
+    if (closing) return closing;
+    code = session = null;
+    if (timer) clearTimeout(timer);
+    closing = new Promise(resolve => server.close(() => resolve()));
+    for (const socket of sockets) socket.destroy();
+    return closing;
+  }
+
+  function expireAfter(ms) {
+    if (timer) clearTimeout(timer);
+    expiresAt = Date.now() + ms;
+    timer = setTimeout(() => { timer = null; close(); }, ms);
+  }
+
+  // A normal server.close() does not revoke upgraded sockets. Track both
+  // sides, including pending loopback requests and long-lived event streams.
+  function track(socket) {
+    if (closing) return socket.destroy();
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  }
+
+  server.on('connection', socket => {
+    socket.on('error', () => socket.destroy());
+    if (!permitted(socket.remoteAddress)) return socket.destroy();
+    track(socket);
+  });
+  server.listen(0, address);
+  await once(server, 'listening');
+  const port = server.address().port;
+  const host = address + ':' + port;
+  const site = 'http://' + host;
+  const cookie = 'supera_' + port + '=';
+  expireAfter(PAIR_MS);
+
+  const paired = () => Boolean(session && Date.now() < expiresAt);
+  function authenticated(req) {
+    if (!paired() || req.socket.remoteAddress !== session.address) return false;
+    const values = req.headers.cookie?.split(/;\s*/).filter(v => v.startsWith(cookie));
+    return values?.length === 1 && matches(values[0].slice(cookie.length), session.key);
+  }
+
+  server.on('request', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('X-Frame-Options', 'DENY');
+    const deny = () => res.writeHead(403, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' }).end('请在 Mac 上重新配对。');
+    if (!sameOrigin(req, host, site) || closing || Date.now() >= expiresAt) return deny();
+    if (req.url === '/_pair') {
+      if (req.method !== 'POST' || !code || req.headers['content-length'] !== '43' ||
+          req.headers['content-type']?.split(';')[0] !== 'text/plain') return deny();
+      let body = '';
+      req.setEncoding('latin1');
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => {
+        if (!matches(body, code) || Date.now() >= expiresAt || res.destroyed) return deny();
+        code = null;
+        session = { key: token(), address: req.socket.remoteAddress };
+        expireAfter(SESSION_MS);
+        res.setHeader('Set-Cookie', cookie + session.key + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + SESSION_MS / 1000);
+        res.writeHead(204).end();
+      });
+      return;
+    }
+    if (!authenticated(req)) {
+      if (req.method === 'GET' && req.url === '/') return bootstrap(res);
+      return deny();
+    }
+    if (req.method === 'GET' && req.url === '/_phone.mjs') {
+      readFile(new URL('./phone.mjs', import.meta.url)).then(source => {
+        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }).end(source);
+      }, deny);
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/_connection') {
+      // Revocation closes this socket even when no terminal is attached.
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write('data: paired\n\n');
+      return;
+    }
+    if (!['GET', 'POST', 'PATCH'].includes(req.method)) return deny();
+    relayHttp(req, res, upstream, host, track);
+  });
+  server.on('upgrade', (req, socket, head) => {
+    if (!sameOrigin(req, host, site) || !authenticated(req)) {
+      return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n', () => socket.destroy());
+    }
+    relayWs(req, socket, head, upstream, track);
+  });
+
+  return { url: site + '/#pair=' + code, get expiresAt() { return expiresAt; }, close, paired };
+}

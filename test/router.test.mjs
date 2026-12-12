@@ -568,4 +568,8 @@ test('inbox clarification names only validated candidates and never sends based 
   }
   decision.evidence = '登录回归';
   assert.equal((await router.decide(request)).sessionId, 't1');
+  for (const title of ['Codex · work', 'Codex · 代码', 'Gemini CLI', 'DeepSeek']) {
+    request.sessions[0].title = decision.evidence = title;
+    assert.equal((await router.decide(request)).mode, 'manual');
+  }
 });

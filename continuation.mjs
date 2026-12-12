@@ -2,19 +2,22 @@
 // A local scorer never generates a title, selects a harness or creates a task.
 const same = /^(?:继续(?:吧|说|做|写|处理)?|接着[说讲做写]|再详细一?点|展开(?:说说|讲讲)|再短一?点|再简短一?点|改成[中英]文|go on|continue)[。.!！\s]*$/iu;
 const reference = /刚才|上次|之前|前面|刚刚|刚说|那(?:个|次|份|趟|篇|杯|段|件|首|套)|上面|接着|接回|回到|继续|再把|\b(?:earlier|previous|last time|back to)\b/iu;
-const reset = /新(?:建|开|任务|话题|项目|的)|另(?:一|外|开)|换(?:个|成|到|下)|不(?:要|是|用|再)|别[再用]|无关|忽略|改成|同时|对比|比较|顺便|以及|分别|\b(?:new|instead|ignore|unrelated|another|not|compare)\b/iu;
+const reset = /新(?:建|开|任务|话题|项目|的)|另(?:一|外|开)|换(?:个|成|到|下)|不(?:要|是|用|再|聊|谈|说|管|提)|别[再用聊谈说管提]|无关|忽略|忘掉|放下|改成|同时|对比|比较|顺便|以及|分别|\b(?:new|instead|ignore|forget|unrelated|another|not|compare)\b/iu;
 const generic = /(?:任务|话题|项目|对话|工作|问题|文件|名字|什么|哪个|那个|上次|之前|刚才|推荐|分析|如何|帮我|一下|功能|内容|测试|修复|设置|优化|实现|设计|使用|安装|继续|代码|修改|方案|提到|名字|叫什|我们|一下|时候|时间|这个|模型|应用|界面|确定|计划|可以|还是|怎么|需要|信息|相关|处理|检查)/gu;
 
 // A tool name or generic workspace title is not evidence of a topic.
 const genericWords = new Set(['codex', 'claude', 'code', 'gemini', 'trae', 'deepseek', 'shell', 'terminal',
-  'project', 'work', 'workspace', 'task', 'session', 'continue', 'previous', 'earlier', 'last', 'time', 'back']);
+  'project', 'work', 'workspace', 'task', 'session', 'conversation', 'discussion', 'continue', 'previous', 'earlier', 'last', 'time', 'back']);
 
-function evidence(title, input) {
+function evidence(title, input, words) {
   const phrases = new Set();
   let longest = 0;
-  for (const word of title.normalize('NFKC').toLowerCase().replace(generic, ' ').match(/[\p{Script=Han}]{2,}|[a-z][a-z0-9._-]{3,}/gu) || []) {
+  // An edited title can contain the very same reference as the question.
+  // “刚刚那份” indicates a follow-up, but does not identify its subject.
+  const topic = title.normalize('NFKC').toLowerCase().split(reference).join(' ').replace(generic, ' ');
+  for (const word of topic.match(/[\p{Script=Han}]{2,}|[a-z][a-z0-9._-]{3,}/gu) || []) {
     if (/^[a-z]/.test(word)) {
-      if (!genericWords.has(word) && input.split(/[^a-z0-9._-]/).includes(word)) longest = Math.max(longest, 3);
+      if (!genericWords.has(word) && words.has(word)) return 2;
       continue;
     }
     for (let i = 0; i + 1 < word.length;) {
@@ -57,9 +60,16 @@ export async function continuation({ text, sessions, foreground, defaultHarness,
   if (same.test(text.trim()) && compatible(foreground)) return { id: foreground.id, source: 'context' };
   if (text.length > 160 || !reference.test(text) || reset.test(text) || /[\r\n]/.test(text)) return;
   const input = text.normalize('NFKC').toLowerCase();
-  const candidates = sessions.map(s => ({ s, strength: evidence(s.title || '', input) })).filter(c => c.strength);
-  if (candidates.length !== 1 || !candidates[0].s.category || !compatible(candidates[0].s)) return;
-  const { s, strength } = candidates[0];
+  const words = new Set(input.split(/[^a-z0-9._-]/));
+  let candidate;
+  for (const s of sessions) {
+    const strength = evidence(s.title || '', input, words);
+    if (!strength) continue;
+    if (candidate || !s.category || !compatible(s)) return;
+    candidate = { s, strength };
+  }
+  if (!candidate) return;
+  const { s, strength } = candidate;
   if (strength === 2) return { id: s.id, source: 'title' };
   if (!score || sessions.length > 8) return;
   if (await score(text, sessions, signal) === s.id) return { id: s.id, source: 'jev' };
