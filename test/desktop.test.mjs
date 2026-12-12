@@ -55,3 +55,62 @@ test('only explicit Mac input starts a share, pairing consumes the QR and quitti
   const options = { origin, address: local.address };
   assert.deepEqual(calls, [options, 'revoke', options, 'revoke', 'exit']);
 });
+
+test('Mac offers a download-only QR separately from pairing and revokes on close', async () => {
+  const input = new PassThrough();
+  const manifest = { versionName: '0.2.0', size: 420000, sha256: 'b'.repeat(64) };
+  const bundle = { manifest, serve: assert.fail };
+  let reads = 0;
+  const calls = [];
+  const create = name => async options => {
+    assert.equal(options.android, bundle);
+    assert.equal(options.address, local.address);
+    assert.equal('origin' in options, name === 'pair');
+    calls.push(name);
+    return { url: 'http://' + local.address + ':8000/' + name, expiresAt: Date.now() + 90000,
+      close: () => calls.push('stop ' + name), paired: () => false };
+  };
+  const done = runDesktop({
+    input, interfaces, app: { url: 'http://127.0.0.1:43180', close() {} },
+    emit: event => input.emit('event', event),
+    readAndroid: async () => { reads++; return bundle; },
+    download: create('apk'), connect: create('pair'),
+  });
+  async function command(action, address) {
+    const event = once(input, 'event');
+    input.write(JSON.stringify({ action, address }) + '\n');
+    return (await event)[0];
+  }
+  try {
+    assert.equal(reads, 0);
+    assert.equal((await command('list')).android, manifest);
+    assert.equal((await command('download', '127.0.0.1')).type, 'error');
+    const qr = await command('download', local.address);
+    assert.equal(qr.type, 'download');
+    assert.ok(qr.url.endsWith('/apk'));
+    assert.equal(qr.android, manifest);
+    assert.deepEqual(await command('list'), qr);
+    assert.equal((await command('stop')).type, 'off');
+    assert.equal((await command('start', local.address)).type, 'qr');
+    await command('stop');
+    await command('download', local.address);
+    assert.equal(reads, 1);
+  } finally {
+    input.end();
+    await done;
+  }
+  assert.deepEqual(calls, ['apk','stop apk','pair','stop pair','apk','stop apk']);
+});
+
+test('Missing Android companion cannot open a workspace as a substitute', async () => {
+  const input = new PassThrough();
+  const events = [];
+  const done = runDesktop({
+    input, interfaces, app: { url: 'http://127.0.0.1:43180', close() {} },
+    emit: event => events.push(event.type), readAndroid: async () => null,
+    download: assert.fail, connect: assert.fail,
+  });
+  input.end(JSON.stringify({action: 'download', address: local.address}) + '\n');
+  await done;
+  assert.deepEqual(events, ['ready', 'error']);
+});

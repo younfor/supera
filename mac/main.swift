@@ -101,7 +101,8 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
 
     // Wake may reconnect to a different LAN with the same private address.
     @objc private func stopSharingBeforeSleep(_ notification: Notification) {
-        send(["action": "stop"])
+        pairing.stop()
+        updatePhone("off")
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -127,7 +128,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
 
     func windowWillClose(_ notification: Notification) {
         pairing.panel.close()
-        send(["action": "stop"])
+        pairing.stop()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -135,6 +136,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         web.configuration.userContentController.removeScriptMessageHandler(forName: "dragWindow", contentWorld: .defaultClient)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         if process.isRunning {
+            pairing.stop()
             send(["action": "quit"])
             try? commands.fileHandleForWriting.close()
         }
@@ -218,8 +220,8 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         } else if type == "fatal" {
             offline()
         } else {
-            updatePhone(type)
             pairing.receive(type, event)
+            updatePhone(pairing.state)
         }
     }
 
@@ -240,10 +242,10 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     }
 
     private func updatePhone(_ state: String, force: Bool = false) {
-        let next = state == "paired" || state == "qr" ? state : "off"
+        let next = ["paired", "qr", "download"].contains(state) ? state : "off"
         guard force || next != phoneState else { return }
         phoneState = next
-        let label = next == "paired" ? "手机已连接" : next == "qr" ? "等待扫码" : "连接手机"
+        let label = ["paired": "手机已连接", "qr": "等待扫码", "download": "安卓下载链接已开启"][next] ?? "连接手机"
         phone.title = label + "…"
         web.evaluateJavaScript("""
            (() => {

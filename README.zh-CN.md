@@ -20,7 +20,7 @@
 
 在[发布页](https://github.com/younfor/supera/releases)选择 `SuperA-arm64.dmg`（Apple 芯片）或 `SuperA-x86_64.dmg`（Intel）。需要 macOS 14+ 和已登录的编程助手 CLI。应用内含 Node.js 和 [herdr-core](https://herdr.dev/core/)。
 
-预览版仅有本地签名，未经 Apple 公证。请先核对同一发布页的 `SHA256SUMS.txt`。若系统无法验证开发者，确认来源可信后可按 [Apple 指引](https://support.apple.com/zh-cn/102445) 打开，或[从源码构建](docs/mac.md)。私有预览版需登录 GitHub 手动下载。
+预览版仅有本地签名，未经 Apple 公证。请先核对同一发布页的 `SHA256SUMS`。若系统无法验证开发者，确认来源可信后可按 [Apple 指引](https://support.apple.com/zh-cn/102445) 打开，或[从源码构建](docs/mac.md)。私有预览版需登录 GitHub 手动下载。
 
 ```sh
 git clone https://github.com/younfor/supera.git
@@ -49,7 +49,7 @@ open dist/SuperA.app
 | --- | --- |
 | [网页和 npm](docs/guide.zh-CN.md#启动) | macOS 或 Linux 安装 Node.js 22+ 和 `hc`。下载发布页的 npm 包，运行 `npm install -g ./younfor-supera-0.2.0.tgz`，再运行 `supera`。 |
 | [Windows 和 Linux](desktop/README.md) | 桌面启动器支持 amd64 和 arm64。Windows 需要在 WSL2 内安装 Node.js、`hc` 和助手。 |
-| [手机浏览器](devices/README.md) · [Android](android/README.md) · [iOS](ios/README.md) | 在 Mac 按 **⇧⌘M** 临时开启局域网扫码。Android 提供调试 APK，iOS 提供模拟器构建。 |
+| [手机浏览器](devices/README.md) · [Android](android/README.md) · [iOS](ios/README.md) | 在 Mac 按 **⇧⌘M** 临时开启局域网扫码。点「下载安卓端」扫码安装，连接时自动检查更新。iOS 提供模拟器构建。 |
 
 手机配对后可操作终端。连接使用明文 HTTP，仅适合可信局域网。[关闭共享](docs/mac.md#phone-access)
 

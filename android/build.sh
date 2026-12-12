@@ -22,8 +22,9 @@ OUT=$(mktemp -d build/apk.XXXXXX)
 trap 'rm -rf "$OUT"' EXIT
 mkdir -p "$OUT"/{gen,classes,dex,test}
 javac -encoding UTF-8 --release 8 -cp "$JAR" -d "$OUT/test" \
-  src/com/supera/phone/{PairLink,QrDecoder}.java test/PairLinkTest.java
+  src/com/supera/phone/{PairLink,QrDecoder,UpdatePolicy}.java test/{PairLinkTest,UpdatePolicyTest}.java
 java -cp "$JAR:$OUT/test" com.supera.phone.PairLinkTest
+java -cp "$JAR:$OUT/test" com.supera.phone.UpdatePolicyTest
 
 cp -R res "$OUT/res"
 mkdir -p "$OUT/res/drawable-nodpi"
@@ -37,12 +38,19 @@ jar cf "$OUT/app.jar" -C "$OUT/classes" .
 "$TOOLS/d8" --release --min-api 26 --lib "$PLATFORM" --output "$OUT/dex" "$OUT/app.jar" "$JAR"
 (cd "$OUT/dex" && zip -q ../raw.apk classes.dex)
 "$TOOLS/zipalign" -f 4 "$OUT/raw.apk" "$OUT/aligned.apk"
-if [[ ! -f build/debug.p12 ]]; then
+# Only the maintainer opts into an existing offline debug identity.
+key="${SUPERA_ANDROID_PREVIEW_KEY:-build/debug.p12}"
+if [[ -n ${SUPERA_ANDROID_PREVIEW_KEY:-} && ! -f $key ]]; then
+  echo 'The configured preview keystore is missing.' >&2
+  exit 1
+fi
+if [[ ! -f $key ]]; then
   (umask 077; keytool -genkeypair -noprompt -keystore build/debug.p12 -storetype PKCS12 \
     -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
     -alias local-debug -dname "CN=SuperA Local Debug")
 fi
 APK=build/SuperA-debug.apk
-"$TOOLS/apksigner" sign --ks build/debug.p12 --ks-pass pass:android --out "$APK" "$OUT/aligned.apk"
+"$TOOLS/apksigner" sign --ks "$key" --ks-pass pass:android --out "$APK" "$OUT/aligned.apk"
 "$TOOLS/apksigner" verify --verbose "$APK"
 shasum -a 256 "$APK"
+bash companion.sh "$APK" build/manifest.json
