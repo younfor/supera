@@ -168,13 +168,13 @@ export function createRouteControl({ router, score, alternatives = new Map(), pr
         delete decision.category;
       }
       let categorize;
-      if (separate && !skipCategory && typed && categoryModel.configured && saveCategory) {
+      if (separate && !skipCategory && typed && followup?.source !== 'context' && categoryModel.configured && saveCategory) {
         const categories = [...new Set(eligible.map(s => s.category).filter(Boolean))].slice(0, MAX_SESSIONS);
         const excerpt = routeSummary(text, 360);
         categorize = () => categoryModel.classifyMessage(excerpt, categories);
       }
       jobs.set(id, { text, imageCount, inbox, decision, preferred, revisions: new Map(eligible.filter(s => s.revision).map(s => [s.id, s.revision])), scope: cwd, cwd: cwd || foreground?.cwd,
-        categorize, named: createOnly && Boolean(title?.trim()), expiresAt: Date.now() + PLAN_LIFETIME_MS });
+        categorize, skipCategory, named: createOnly && Boolean(title?.trim()), expiresAt: Date.now() + PLAN_LIFETIME_MS });
       return { routeId: id, ...decision, ...(inbox && { durationMs: Date.now() - start }) };
     } catch (error) {
       jobs.delete(id);
@@ -215,7 +215,7 @@ export function createRouteControl({ router, score, alternatives = new Map(), pr
       const session = target.create
         ? await launch(
           { harness: target.harness, title: target.title, cwd: job.cwd, category: target.category },
-          { automaticTitle: !job.named, ...(job.categorize && { separateCategory: true }) },
+          { automaticTitle: !job.named, ...((job.categorize || job.skipCategory) && { separateCategory: true }) },
         )
         : (await inventory()).sessions.find(item => item.id === target.sessionId && item.state !== 'finished');
       if (!session) throw routeError(409, '目标会话已经结束，请重新归线。');

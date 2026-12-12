@@ -549,3 +549,23 @@ test('message-only categorization keeps background project data local and valida
   result = { category: '/invalid/path' };
   assert.equal(await model.classifyMessage('测试', []), undefined);
 });
+
+test('inbox clarification names only validated candidates and never sends based on a tool name alone', async () => {
+  let decision;
+  const router = createRouter({ environment: localEnvironment, fetchImpl: async () => completion(decision) });
+  const request = { ...context, inbox: true, sessions: [
+    { ...sessions[0], title: 'Codex 代码 · 登录回归' }, sessions[1],
+    { ...sessions[0], id: 't3', title: '登录速度' },
+  ] };
+  decision = { action: 'clarify', candidateIds: ['t3', 't1'] };
+  const result = await router.decide(request);
+  assert.equal(result.mode, 'manual');
+  assert.deepEqual(result.candidates.map(c => c.id), ['t3', 't1']);
+  assert.doesNotMatch(JSON.stringify(result), /private|前两项|晚饭/);
+  for (const evidence of ['Codex', '代码', '·', '登录']) {
+    decision = { action: 'continue', sessionId: 't1', match: 'topic', evidence };
+    assert.equal((await router.decide(request)).mode, 'manual');
+  }
+  decision.evidence = '登录回归';
+  assert.equal((await router.decide(request)).sessionId, 't1');
+});
