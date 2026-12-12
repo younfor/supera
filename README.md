@@ -45,7 +45,8 @@ SuperA has no separate mobile build. Open the same `http://<your-machine>:4317` 
 - **Keyboard and safe areas.** `visualViewport` drives `--visual-height`, so the terminal and input box shrink instead of sliding under the keyboard; `env(safe-area-inset-*)` keeps controls clear of the notch and home indicator.
 - **Input.** `↵` sends, `⇧↵` breaks the line, `↑` recalls your last message in that session, and the image button opens the photo library.
 - **Find.** The terminal has its own search bar (xterm.js search addon) with next/previous.
-- **Themes.** The default Codex-dark palette, Herdr yellow and mint all carry through the status bar (`theme-color`), the terminal palette and the composer. Each theme uses a single accent and opacity steps for hierarchy rather than separate hues per harness.
+- **Themes.** Settings remembers Fjord Blue (the default), Graphite, Pine Green or Dusk Purple in this browser. The classic Herdr Yellow and Mint choices are still available; an existing Codex (`black`) preference appears as the low-color Graphite palette without overwriting the stored value. The same palette drives the workspace, browser `theme-color` and terminal colors; status colors keep their meaning. On installed iOS web apps, the status-bar treatment is still controlled by iOS.
+- **Motion.** SuperA follows the system’s Reduce Motion setting for tab, drawer and attachment transitions and terminal cursor blinking.
 
 To install it: open the page in Safari or Chrome, then **Share → Add to Home Screen**. The manifest, icons and `apple-mobile-web-app-*` tags are served by SuperA itself; no service worker is needed.
 
