@@ -58,7 +58,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        window.toolbarStyle = .unified
+        window.toolbarStyle = .unifiedCompact
         let toolbar = NSToolbar(identifier: "SuperA")
         toolbar.showsBaselineSeparator = false
         toolbar.allowsUserCustomization = false
@@ -115,7 +115,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         let full = window.styleMask.contains(.fullScreen)
         let edge = window.standardWindowButton(.zoomButton).map { $0.convert($0.bounds, to: nil).maxX } ?? 72
         let inset = full ? 16.0 : max(82, edge + 15) / web.pageZoom
-        let height = full ? 50.0 : max(46, (window.frame.height - window.contentLayoutRect.maxY + 2) / web.pageZoom)
+        let height = full ? 40.0 : max(36, (window.frame.height - window.contentLayoutRect.maxY) / web.pageZoom)
         web.evaluateJavaScript("""
             document.documentElement.style.setProperty('--mac-inset', '\(inset)px')
             document.documentElement.style.setProperty('--mac-head', '\(height)px')
