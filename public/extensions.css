@@ -28,3 +28,21 @@
 }
 .quote-selection:hover { color: var(--accent-ink); }
 @media (pointer: coarse) { .code-tools button { min-height: 34px; } }
+
+#route-wait:has(.suggested-targets) { padding: 8px 14px; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+#route-wait:has(.suggested-targets) #wait-title { flex: 1; }
+#route-wait:has(.suggested-targets) #wait-time { display: none; }
+#wait-options:has(.suggested-targets) { margin-top: 3px; }
+.suggested-targets { width: 100%; max-height: min(108px, 16vh); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.suggested-task, .suggestion-new {
+  min-width: 0; display: flex; align-items: center; gap: 9px; height: 34px;
+  padding: 0 8px; background: transparent; border: 0; border-radius: 8px;
+  font-size: 13px; color: var(--ink); cursor: pointer;
+}
+.suggestion-new { font-size: 12px; height: 26px; color: var(--accent-ink); flex: none; }
+.suggested-task { width: 100%; }
+.suggested-task::before { content: ""; background: var(--task-hue); width: 6px; height: 6px; flex: none; border-radius: 50%; }
+.suggested-task::after { content: "↵"; color: var(--muted); font-size: 13px; }
+.suggested-task span { min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.suggested-task span:last-child { color: var(--muted); font-size: 11px; margin-left: auto; max-width: 40%; flex: none; }
+:is(.suggested-task, .suggestion-new):is(:hover, :focus-visible) { background: var(--hover); outline-offset: -2px; }
