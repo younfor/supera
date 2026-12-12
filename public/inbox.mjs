@@ -1,4 +1,4 @@
-import { compactWorkspaceQuery } from './workspace.mjs';
+import { atChatEnd, compactWorkspaceQuery } from './workspace.mjs';
 import { choiceControl } from './controls.mjs';
 
 // Use native turn IDs, never a text comparison, to reconcile pending sends
@@ -173,11 +173,29 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     input.focus({ preventScroll: true });
   });
 
-  const follow = () => scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 56;
+  const follow = () => atChatEnd(scroll, 55);
   const motion = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
   function syncJump() { byId('hub-jump').hidden = follow(); }
-  scroll.addEventListener('scroll', syncJump, { passive: true });
-  new ResizeObserver(syncJump).observe(scroll);
+  // Resize the panes independently. Keep the latest reply visible only if the
+  // reader was already at the bottom before the divider moved.
+  for (const pane of [scroll, thread]) {
+    let pinned = true;
+    let width, height;
+    const remember = () => {
+      // Browser scroll anchoring can emit scroll before the resize callback.
+      if (pane.clientHeight !== height || pane.clientWidth !== width) return;
+      pinned = atChatEnd(pane, 2);
+      if (pane === scroll) syncJump();
+    };
+    pane.addEventListener('scroll', remember, { passive: true });
+    new ResizeObserver(() => {
+      if (!pane.clientHeight) return;
+      width = pane.clientWidth;
+      height = pane.clientHeight;
+      if (pinned) pane.scrollTop = pane.scrollHeight;
+      remember();
+    }).observe(pane);
+  }
   byId('hub-jump').addEventListener('click', () => scroll.scrollTo({ top: scroll.scrollHeight, behavior: motion() }));
   function jump(key) {
     inspect(sessions.find(s => key.startsWith(s.id + '/'))?.id);
