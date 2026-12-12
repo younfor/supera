@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { createServer, request } from 'node:http';
+import { createServer, get, request } from 'node:http';
 import { isIPv4, BlockList } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { once } from 'node:events';
@@ -26,7 +26,7 @@ function matches(value, secret) {
   return secret && /^[\w-]{43}$/.test(value) && timingSafeEqual(Buffer.from(value), Buffer.from(secret));
 }
 
-function bootstrap(response) {
+function bootstrap(response, sshAlias) {
   const nonce = token();
   response.setHeader('Content-Type', 'text/html; charset=utf-8');
   response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'nonce-" + nonce +
@@ -41,7 +41,9 @@ function bootstrap(response) {
     const res = await fetch('/_pair', { method: 'POST', body: key }).catch(() => null);
     if (res?.status === 204) return location.replace('/');
   }
-  document.body.textContent = '连接已失效，请在电脑上重新生成二维码。';
+  document.body.textContent = navigator.language.startsWith('en')
+    ? '${sshAlias ? 'Link expired. Run supera ssh connect ' + sshAlias + ' again.' : 'Pair again with a new code from your computer.'}'
+    : '${sshAlias ? '链接已失效。请重新运行 supera ssh connect ' + sshAlias + '。' : '连接已失效，请在电脑上重新生成二维码。'}';
 })();
 </script></body></html>`);
 }
@@ -55,7 +57,25 @@ export function sameOrigin(req, host, origin) {
   return Boolean(h.origin) || (req.method === 'GET' && !req.headers.upgrade);
 }
 
-function relayHttp(req, res, upstream, host, track) {
+function workspacePage(text) {
+  return text.includes('SuperA') && text.includes('"/app.mjs"');
+}
+
+function relayHttp(req, res, upstream, host, track, sshAlias, unavailable) {
+  const landing = sshAlias && req.method === 'GET' && req.url === '/';
+  function failed() {
+    if (res.destroyed || res.writableEnded) return;
+    if (sshAlias) unavailable();
+    if (res.headersSent) return res.destroy();
+    if (!landing) return res.writeHead(502).end();
+    const english = /^en/i.test(req.headers['accept-language'] || '');
+    const help = english ? 'Check that SuperA is running on ' + sshAlias + '.'
+      : '暂时无法连接 ' + sshAlias + '，请检查远端 SuperA 是否在运行。';
+    res.writeHead(502, { 'Content-Type': 'text/html; charset=utf-8',
+      'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'" });
+    res.end('<!doctype html><meta charset="utf-8"><title>SSH · ' + sshAlias + '</title><p>' + help +
+      '</p><a href="/">' + (english ? 'Try again' : '重新连接') + '</a>');
+  }
   const headers = {};
   for (const field of ['content-type', 'content-length', 'if-none-match']) {
     if (req.headers[field] !== undefined) headers[field] = req.headers[field];
@@ -66,17 +86,38 @@ function relayHttp(req, res, upstream, host, track) {
       if (incoming.headers[field] !== undefined) output[field] = incoming.headers[field];
     }
     const csp = incoming.headers['content-security-policy'];
-    if (csp) output['Content-Security-Policy'] = csp.replace('ws://' + upstream.headers.host, 'ws://' + host);
-    incoming.on('error', () => res.destroy());
+    if (csp) {
+      // Rebase only the exact upstream WebSocket source, never relax other directives.
+      output['Content-Security-Policy'] = csp.split(';').map(directive =>
+        /^\s*connect-src\s/i.test(directive)
+          ? directive.split(/(\s+)/).map(value => value === 'ws://' + upstream.headers.host ? 'ws://' + host : value).join('')
+          : directive).join(';');
+    }
+    incoming.on('error', failed);
+    if (landing && (incoming.statusCode !== 200 || !output['content-type']?.startsWith('text/html'))) {
+      incoming.destroy();
+      return failed();
+    }
     // The desktop and browser builds have no extra script or connection.
     if (incoming.statusCode === 200 && output['content-type']?.startsWith('text/html')) {
       delete output['content-length'];
       delete output.etag;
       let html = '';
       incoming.setEncoding('utf8');
-      incoming.on('data', chunk => { html += chunk; });
-      incoming.on('end', () => res.writeHead(200, output).end(
-        html.replace('</head>', '<script type="module" src="/_phone.mjs"></script></head>')));
+      incoming.on('data', chunk => {
+        html += chunk;
+        if (sshAlias && html.length > 1_048_576) {
+          incoming.destroy();
+          failed();
+        }
+      });
+      incoming.on('end', () => {
+        if (landing && !workspacePage(html)) return failed();
+        if (sshAlias) html = html.replace('<title>', '<title>SSH · ' + sshAlias + ' · ');
+        const device = sshAlias ? ' data-supera-ssh="' + sshAlias + '"' : '';
+        res.writeHead(200, output).end(html.replace('</head>',
+          '<script type="module" src="/_phone.mjs"' + device + '></script></head>'));
+      });
       return;
     }
     res.writeHead(incoming.statusCode, output);
@@ -84,10 +125,8 @@ function relayHttp(req, res, upstream, host, track) {
     incoming.pipe(res);
   });
   hop.once('socket', track);
-  hop.on('error', () => {
-    if (res.headersSent) res.destroy();
-    else res.writeHead(502).end();
-  });
+  hop.on('error', failed);
+  if (landing) hop.setTimeout(8000, () => hop.destroy(new Error('Workspace unavailable')));
   res.once('close', () => hop.destroy());
   req.pipe(hop);
 }
@@ -128,9 +167,53 @@ export async function startLan({ origin, address, android }, peers = lanPeers) {
   if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin)) throw new Error('无效的本机服务地址。');
   const target = new URL(origin);
   const upstream = { hostname: '127.0.0.1', port: Number(target.port || 80), agent: false, headers: { host: target.host, origin } };
-  const permitted = peers(address);
+  return startPaired({ address, android, upstream, permitted: peers(address) });
+}
+
+function sshHost(socketPath, remotePort) {
+  if (typeof socketPath !== 'string' || !/^\/tmp\/supera-ssh-[A-Za-z0-9]{6,24}\/web$/.test(socketPath) ||
+      !Number.isInteger(remotePort) || remotePort < 1024 || remotePort > 65535) {
+    throw new Error('无效的 SSH 工作区地址。');
+  }
+  return '127.0.0.1:' + remotePort;
+}
+
+// Check only the landing page at startup and when re-establishing an existing
+// grant. No redirects, account data, chat requests or background polling.
+export async function probeSsh(socketPath, remotePort, signal) {
+  const host = sshHost(socketPath, remotePort);
+  const response = await new Promise((resolve, reject) => {
+    get({ socketPath, agent: false, path: '/', headers: { host }, signal }, resolve).once('error', reject);
+  });
+  try {
+    if (response.statusCode !== 200 || !response.headers['content-type']?.startsWith('text/html')) return false;
+    let start = '';
+    response.setEncoding('utf8');
+    for await (const chunk of response) {
+      start += chunk;
+      if (workspacePage(start)) return true;
+      if (start.length >= 16_384) break;
+    }
+    return false;
+  } finally {
+    response.destroy();
+  }
+}
+
+// SSH terminates in a private Unix socket. There is no unpaired TCP listener,
+// even briefly. The browser gets its own loopback origin and the same ACLs.
+export async function startSshBridge({ socketPath, remotePort, alias }) {
+  if (typeof alias !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$/.test(alias)) throw new Error('无效的 SSH 设备别名。');
+  const host = sshHost(socketPath, remotePort);
+  const upstream = { socketPath, agent: false, headers: { host, origin: 'http://' + host } };
+  return startPaired({ address: '127.0.0.1', sshAlias: alias, upstream,
+    probe: signal => probeSsh(socketPath, remotePort, signal), permitted: ip => ip === '127.0.0.1' });
+}
+
+async function startPaired({ address, android, upstream, permitted, sshAlias, probe }) {
   const server = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 });
   const sockets = new Set();
+  const watchers = new Set();
   let code = token();
   // A download URL can never be exchanged for a workspace session.
   const updateHash = android && createHash('sha256').update('supera-android-v1:' + code).digest('hex');
@@ -182,6 +265,26 @@ export async function startLan({ origin, address, android }, peers = lanPeers) {
     return values?.length === 1 && matches(values[0].slice(cookie.length), session.key);
   }
 
+  function unavailable() {
+    for (const watcher of watchers) watcher.end('data: unavailable\n\n');
+    watchers.clear();
+  }
+
+  async function watch(req, res) {
+    if (sshAlias) {
+      const controller = new AbortController();
+      res.once('close', () => { controller.abort(); watchers.delete(res); });
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
+      const ready = await probe(signal).catch(() => false);
+      if (res.destroyed) return;
+      if (!ready || !authenticated(req)) return res.writeHead(503).end();
+      watchers.add(res);
+    }
+    // Revocation closes this socket even when no terminal is attached.
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write('data: paired\n\n');
+  }
+
   server.on('request', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -215,7 +318,7 @@ export async function startLan({ origin, address, android }, peers = lanPeers) {
       return;
     }
     if (!authenticated(req)) {
-      if (req.method === 'GET' && req.url === '/') return bootstrap(res);
+      if (req.method === 'GET' && req.url === '/') return bootstrap(res, sshAlias);
       return deny();
     }
     if (req.method === 'GET' && req.url === '/_phone.mjs') {
@@ -224,14 +327,9 @@ export async function startLan({ origin, address, android }, peers = lanPeers) {
       }, deny);
       return;
     }
-    if (req.method === 'GET' && req.url === '/_connection') {
-      // Revocation closes this socket even when no terminal is attached.
-      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      res.write('data: paired\n\n');
-      return;
-    }
+    if (req.method === 'GET' && req.url === '/_connection') return void watch(req, res).catch(() => res.destroy());
     if (!['GET', 'POST', 'PATCH'].includes(req.method)) return deny();
-    relayHttp(req, res, upstream, host, track);
+    relayHttp(req, res, upstream, host, track, sshAlias, unavailable);
   });
   server.on('upgrade', (req, socket, head) => {
     if (!sameOrigin(req, host, site) || !authenticated(req)) {
@@ -240,5 +338,6 @@ export async function startLan({ origin, address, android }, peers = lanPeers) {
     relayWs(req, socket, head, upstream, track);
   });
 
-  return { url: site + '/#pair=' + code, get expiresAt() { return expiresAt; }, close, paired };
+  const closed = new Promise(resolve => server.once('close', resolve));
+  return { url: site + '/#pair=' + code, get expiresAt() { return expiresAt; }, close, closed, paired };
 }
