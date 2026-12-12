@@ -158,3 +158,30 @@ test('history validators only reuse an exact in-memory snapshot and never mask r
   const legacy = await read();
   assert.equal(await read(legacy), legacy);
 });
+
+test('instant-reopen memory is bounded and never replays a different task environment', async () => {
+  const { recentChats } = await import('../public/inbox.mjs');
+  const chats = recentChats(2, 1200);
+  const a = { id: 'a', cwd: '/tmp/a', harness: 'codex' };
+  const b = { ...a, id: 'b' };
+  const c = { ...a, id: 'c' };
+  const entry = { messages: [{ text: '工作记录' }] };
+  chats.set(a, entry);
+  chats.set(b, entry);
+  chats.set(a, entry);
+  chats.set(c, entry);
+  assert.equal(chats.get(b), undefined);
+  assert.equal(chats.get(a), entry);
+  assert.equal(chats.get({ ...a, revision: 'next' }), undefined);
+  assert.equal(chats.get({ ...a, harness: 'claude' }), undefined);
+  chats.set(b, { messages: [{ text: 'a'.repeat(400) }] });
+  assert.equal(chats.get(a), undefined);
+  assert.equal(chats.get(c), undefined);
+  chats.set(b, { messages: [{ text: 'a'.repeat(1200) }] });
+  assert.equal(chats.get(b), undefined);
+  chats.set(a, entry);
+  chats.set(b, entry);
+  chats.retain([{ ...a, archived: true }, { ...b, cwd: '/tmp/other' }]);
+  assert.equal(chats.get(a), undefined);
+  assert.equal(chats.get(b), undefined);
+});

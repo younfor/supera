@@ -39,7 +39,7 @@ const statusNames = { inProgress: '正在回复', interrupted: '已中断', fail
 const fileNames = { add: '新增', update: '修改', delete: '删除' };
 const category = session => session?.category || '未分类';
 // A handoff can keep the sidebar ID while changing the native destination.
-export const detailDraftKey = session => session?.id &&
+export const sessionKey = session => session?.id &&
   JSON.stringify([session.id, session.cwd, session.harness, session.revision]);
 
 const byId = id => document.getElementById(id);
@@ -365,7 +365,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
 
   function syncDraft(session) {
-    const id = detailDraftKey(session);
+    const id = sessionKey(session);
     compose.hidden = !id;
     if (id !== draftId) {
       if (document.activeElement === draft) draft.blur();
@@ -406,7 +406,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const id = detailId;
     const key = draftId;
     const session = sessions.find(s => s.id === id);
-    if (!active || !panel || compose.hidden || !session || key !== detailDraftKey(session) ||
+    if (!active || !panel || compose.hidden || !session || key !== sessionKey(session) ||
         pending || send.disabled || draft.value.length > draft.maxLength) return;
     const text = draft.value;
     const startedAt = Date.now();
@@ -692,14 +692,17 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       streams.get(key)?.abort();
       receipts.delete(key);
     }
-    for (const s of sessions.slice(0, 24)) {
+    for (const [index, s] of sessions.entries()) {
       const before = prev.get(s.id);
-      if (before?.revision !== s.revision) {
+      const switched = before && (before.revision !== s.revision ||
+        before.harness !== s.harness || before.cwd !== s.cwd);
+      if (switched) {
         inflight.get(s.id)?.abort();
         snapshots.delete(s.id);
         if (active && terminalMode && detailId === s.id) showDetailTerminal(s);
       }
-      if (s.chat && (snapshots.get(s.id)?.status !== 'ready' || before?.updatedAt !== s.updatedAt || before?.state !== s.state)) queue.add(s.id);
+      if (active && s.chat && (index < 24 || s.id === detailId) &&
+          (snapshots.get(s.id)?.status !== 'ready' || before?.updatedAt !== s.updatedAt || before?.state !== s.state)) queue.add(s.id);
     }
     tick();
     schedule();
@@ -994,7 +997,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     draftKey() { return draftId; },
     unsentDrafts() {
       return sessions.flatMap(session => {
-        const key = detailDraftKey(session);
+        const key = sessionKey(session);
         const text = drafts.get(key)?.text;
         return text?.trim() ? [[key, text]] : [];
       });
@@ -1008,7 +1011,19 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       active = home && combined;
       if (!active) {
         reply();
+        queue.clear();
+        clearTimeout(timer);
+        timer = null;
+        for (const read of inflight.values()) read.abort();
         for (const stream of streams.values()) stream.abort();
+        if (!merged && (views.size || detailViews.size || snapshots.size)) {
+          log.replaceChildren();
+          thread.replaceChildren();
+          views.clear();
+          detailViews.clear();
+          snapshots.clear();
+          previousTop = -1;
+        }
       }
       root.dataset.inbox = String(home);
       root.dataset.view = combined ? 'inbox' : 'follow';
@@ -1096,9 +1111,40 @@ export async function readChatSnapshot(path, previous, signal) {
   const snapshot = await response.json();
   if (!response.ok) throw new Error(snapshot.error || '读取对话失败');
   const next = response.headers.get('ETag');
-  if (next) historyTags.set(snapshot, { path, tag: next });
+  if (next) historyTags.set(snapshot, { path, tag: next, bytes: Number(response.headers.get('Content-Length')) });
   else if (previous && JSON.stringify(snapshot) === JSON.stringify(previous)) return previous;
   return snapshot;
+}
+
+// Bound the instant-reopen cache. Eviction only costs an ordinary native
+// read when that task is reopened. Never reuse a pre-handoff snapshot.
+export function recentChats(limit = 12, maxBytes = 8 * 1024 * 1024) {
+  const entries = new Map();
+  let total = 0;
+  function remove(id) {
+    total -= entries.get(id)?.bytes || 0;
+    entries.delete(id);
+  }
+  function get(session) {
+    const entry = entries.get(session.id);
+    return entry && entry.key === sessionKey(session) ? entry.snapshot : undefined;
+  }
+  return {
+    get, delete: remove,
+    set(session, snapshot) {
+      remove(session.id);
+      const bytes = historyTags.get(snapshot)?.bytes ||
+        (snapshot.messages || []).reduce((size, m) => size + (m.text?.length || 0) * 2, 256);
+      if (bytes > maxBytes) return;
+      total += bytes;
+      entries.set(session.id, { key: sessionKey(session), bytes, snapshot });
+      while (entries.size > limit || total > maxBytes) remove(entries.keys().next().value);
+    },
+    retain(sessions) {
+      const live = new Set(sessions.filter(s => !s.archived && s.state !== 'finished' && get(s)).map(s => s.id));
+      for (const id of entries.keys()) if (!live.has(id)) remove(id);
+    },
+  };
 }
 
 export async function readReplyStream(id, turnId, controller, parts, paint, onSummary) {

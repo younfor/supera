@@ -7,7 +7,7 @@ import { mountExtensions, suggestions } from './extensions.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, resizablePanels } from './controls.mjs';
-import { createInbox, categoryColor, readChatSnapshot, readReplyStream } from './inbox.mjs';
+import { createInbox, categoryColor, readChatSnapshot, readReplyStream, recentChats } from './inbox.mjs';
 
 const byId = id => document.getElementById(id);
 const toolMarks = { codex: '⌘', claude: '✳', pi: 'π', trae: 'T', gemini: '✦', shell: '›_' };
@@ -119,7 +119,7 @@ const chatScroll = byId('chat-scroll');
 const engineIndicator = document.querySelector('.engine');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const modes = new Map([['chat', chatTab], ['terminal', terminalTab]]);
-const chatSnapshots = new Map();
+const chatSnapshots = recentChats();
 const chatPositions = new Map();
 const chatLabels = {
   ready: '会话就绪',
@@ -394,7 +394,7 @@ function renderSessionFolder(key, label, items, reveal) {
 }
 
 function sessionSearchText(session) {
-  const recent = chatSnapshots.get(session.id)?.messages?.slice(-32).map(m => m.text).join('\n');
+  const recent = chatSnapshots.get(session)?.messages?.slice(-32).map(m => m.text).join('\n');
   return [recent, inbox.searchText(session.id)].filter(Boolean).join('\n');
 }
 
@@ -481,6 +481,7 @@ async function refreshSessions() {
     const data = await request('/api/sessions' + active);
     if (requestId !== listRequest) return;
     sessions = data.sessions;
+    chatSnapshots.retain(sessions);
     handoffUI.configure(data);
     syncExtensions(data.extensions);
     const changed = JSON.stringify([...tools.values()]) !== JSON.stringify(data.harnesses) || defaultCwd !== data.defaultCwd;
@@ -2332,7 +2333,8 @@ function startChat() {
     sessionId: selected.id,
     path: '/api/sessions/' + encodeURIComponent(selected.id) + '/chat',
     author: toolLabel(selected.harness),
-    snapshot: chatSnapshots.get(selected.id),
+    session: selected,
+    snapshot: chatSnapshots.get(selected),
     follow: true,
     verified: false,
     readError: '',
@@ -2363,6 +2365,8 @@ function stopChat() {
   view.read?.abort();
   view.stream?.abort();
   view.partial?.remove();
+  chatHistory.replaceChildren();
+  byId('turn-nav').replaceChildren();
 }
 
 function paintPartial(view) {
@@ -2421,7 +2425,7 @@ async function readChat(view) {
       chatPositions.delete(view.sessionId);
     }
     view.snapshot = snapshot;
-    chatSnapshots.set(view.sessionId, snapshot);
+    chatSnapshots.set(view.session, snapshot);
     view.verified = true;
     view.readError = '';
   } catch (error) {
