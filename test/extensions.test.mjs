@@ -50,6 +50,99 @@ test('activation errors clean up and allow manual retry', async () => {
   assert.equal(listeners, 0);
 });
 
+test('legacy and explicit v1 extensions receive the same host contract', async () => {
+  const activations = [];
+  for (const version of [undefined, 1]) {
+    const set = lifecycle({
+      apiVersion: version,
+      context: { name: 'example' },
+      load: async () => ({
+        apiVersion: version,
+        activate(context) { activations.push(context); },
+      }),
+      error: assert.fail,
+    });
+    await set(true);
+    assert.equal(activations.at(-1).apiVersion, 1);
+    assert.equal(activations.at(-1).name, 'example');
+    await set(false);
+    assert.ok(activations.at(-1).signal.aborted);
+  }
+  assert.equal(activations.length, 2);
+});
+
+test('incompatible catalog versions skip the import and incompatible modules never activate', async () => {
+  for (const [apiVersion, module] of [[2, {}], [1, { apiVersion: 2 }], [1, { apiVersion: '1' }], [1, { activate: null }]]) {
+    let imports = 0;
+    let activations = 0;
+    const errors = [];
+    const set = lifecycle({
+      apiVersion,
+      load: async () => {
+        imports++;
+        return { activate() { activations++; }, ...module };
+      },
+      error: reason => errors.push(reason),
+    });
+    await set(true);
+    assert.equal(imports, apiVersion === 1 ? 1 : 0);
+    assert.equal(activations, 0);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /扩展/);
+  }
+});
+
+test('a rejected activation cleans up its own resources and a late failure cannot stop a replacement', async () => {
+  const errors = [];
+  const activations = [];
+  const set = lifecycle({
+    load: async () => ({
+      activate: ({ signal }) => new Promise((resolve, reject) => activations.push({ signal, resolve, reject })),
+    }),
+    error: reason => errors.push(reason.message),
+  });
+  const initial = set(true);
+  await Promise.resolve();
+  activations[0].reject(Error('init'));
+  await initial;
+  assert.ok(activations[0].signal.aborted);
+  const stale = set(true);
+  await Promise.resolve();
+  await set(false);
+  const next = set(true);
+  await Promise.resolve();
+  activations[1].reject(Error('stale'));
+  activations[2].resolve();
+  await Promise.all([stale, next]);
+  assert.deepEqual(errors, ['init']);
+  assert.equal(activations[2].signal.aborted, false);
+  await set(false);
+});
+
+test('registered render callbacks isolate sync and async failures without blocking other extensions', async () => {
+  const errors = [];
+  const callbacks = [];
+  const plugins = [
+    () => { throw Error('broken'); },
+    async () => { throw Error('rejected'); },
+    text => text.toUpperCase(),
+  ].map(render => lifecycle({
+    context: ({ guard }) => ({ register: fn => guard(fn, () => '') }),
+    load: async () => ({
+      activate({ register, signal }) { callbacks.push({ render: register(render), signal }); },
+    }),
+    error: reason => errors.push(reason.message),
+  }));
+  for (const set of plugins) await set(true);
+  assert.equal(callbacks[0].render(), '');
+  await callbacks[1].render();
+  assert.equal(callbacks[0].render(), '');
+  assert.equal(callbacks[2].render('visible'), 'VISIBLE');
+  assert.deepEqual(errors, ['broken', 'rejected']);
+  assert.deepEqual(callbacks.map(c => c.signal.aborted), [true, true, false]);
+  for (const set of plugins) await set(false);
+});
+
 test('selection quotes every line, keeps the complete draft and never truncates', () => {
   assert.equal(quotedDraft(' 示例\r\n第二行 ', '原草稿\n', 30), '> 示例\n> 第二行\n\n原草稿\n');
   assert.equal(quotedDraft('abc', 'def', 10), '> abc\n\ndef');

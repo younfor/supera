@@ -325,12 +325,13 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
     },
     // Explicit per-message categorization may use a remote profile. Never
     // include background clues, local project metadata, paths or attachments.
-    async classifyMessage(text, categories) {
+    async classifyMessage(text, categories, signal) {
       const options = categoryIndex(categories);
       const result = await complete(MESSAGE_CATEGORY_PROMPT, {
         context: text, categories: [...options.values()],
-      }, { timeoutMs: ROUTE_TIMEOUT_MS, maxTokens: 80 });
+      }, { signal, timeoutMs: ROUTE_TIMEOUT_MS, maxTokens: 80 });
       if (!result || Object.keys(result).length !== 1) return;
+      if (result.category === null) return null;
       const label = categoryLabel(result.category);
       return label && (options.get(categoryKey(label)) ?? label);
     },

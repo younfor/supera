@@ -1,0 +1,150 @@
+import { bindPopover, icon } from '../controls.mjs';
+
+export const apiVersion = 1;
+
+const modes = {
+  manual: ['请求批准', '需要额外权限时先询问你', 'current'],
+  auto: ['帮我批准', '由 Codex 评估风险，决定允许或拒绝', 'shell'],
+  full: ['完全访问权限', '可访问本机文件和网络，不再请求批准', 'shield'],
+};
+
+function el(tag, name, text) {
+  const node = document.createElement(tag);
+  if (name) node.className = name;
+  if (text) node.textContent = text;
+  return node;
+}
+
+function mount(anchor, detail, { signal, invoke }) {
+  const trigger = el('button', 'button subtle icon-button permission-trigger');
+  trigger.type = 'button';
+  trigger.hidden = true;
+  trigger.append(icon('shield'));
+  trigger.setAttribute('aria-haspopup', 'menu');
+  if (detail) anchor.before(trigger);
+  else anchor.after(trigger);
+  const menu = el('div', 'choice-menu permission-menu');
+  menu.id = detail ? 'detail-permissions' : 'session-permissions';
+  menu.popover = 'auto';
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', '会话权限');
+  trigger.setAttribute('popovertarget', menu.id);
+  document.body.append(menu);
+  let target, pending;
+  const position = bindPopover(trigger, menu, 'target', () => void request(), signal);
+  function reset() {
+    pending?.abort();
+    pending = null;
+    if (menu.matches(':popover-open')) menu.hidePopover();
+  }
+  menu.addEventListener('beforetoggle', event => {
+    if (event.newState === 'closed') pending?.abort();
+  });
+  signal.addEventListener('abort', () => {
+    reset();
+    trigger.remove();
+    menu.remove();
+  }, { once: true });
+
+  function status(view) {
+    const full = view?.scope === 'dangerFullAccess';
+    trigger.dataset.mode = full ? 'full' : view?.mode || '';
+    const label = view ? ' · ' + (modes[view.mode]?.[0] || '自定义权限') : '';
+    trigger.title = '会话权限' + label;
+    trigger.setAttribute('aria-label', trigger.title);
+  }
+
+  function show(...items) {
+    menu.replaceChildren(...items);
+    position();
+    if (menu.matches(':popover-open')) {
+      const focus = menu.querySelector('[aria-checked="true"]') || menu.querySelector('button');
+      focus?.focus({ preventScroll: true });
+    }
+  }
+
+  function choices(view) {
+    const heading = el('div', 'choice-heading', '仅此会话 · ' + target.title);
+    heading.title = target.title;
+    const scope = view.restricted === 'readOnly' ? '只读限制' : '工作区限制';
+    const note = view.scope === 'dangerFullAccess' ? '切回请求批准或帮我批准，将恢复' + scope
+      : (view.mode === 'custom' ? '当前为自定义权限 · ' : '') + '当前范围 · ' + scope;
+    const options = Object.entries(modes).map(([mode, [label, subtitle, shape]]) => {
+      const row = el('button', 'choice-row');
+      row.type = 'button';
+      row.dataset.mode = mode;
+      row.setAttribute('role', 'menuitemradio');
+      row.setAttribute('aria-checked', String(mode === view.mode));
+      const text = el('span', '', label);
+      text.append(el('small', '', subtitle));
+      row.append(icon(shape), text);
+      if (mode === view.mode) row.append(icon('check'));
+      row.onclick = () => {
+        if (mode === view.mode) menu.hidePopover();
+        else if (mode === 'full') confirm(view);
+        else void request({ mode, token: view.token });
+      };
+      return row;
+    });
+    show(heading, ...options, el('div', 'permission-note', note));
+  }
+
+  function confirm(view) {
+    const message = el('div', 'permission-warning');
+    message.append(el('strong', '', '允许完全访问？'), el('p', '',
+      '「' + target.title + '」可在工作目录外读写文件、运行命令和访问网络，无需再次询问你。'));
+    const cancel = el('button', 'button subtle', '取消');
+    const grant = el('button', 'button', '允许完全访问');
+    cancel.type = grant.type = 'button';
+    cancel.onclick = () => choices(view);
+    grant.onclick = event => {
+      if (event.detail < 2) void request({ mode: 'full', token: view.token, confirmFull: true });
+    };
+    const actions = el('div', 'permission-actions');
+    actions.append(cancel, grant);
+    show(message, actions);
+  }
+
+  async function request(change) {
+    if (!target || signal.aborted) return;
+    pending?.abort();
+    const controller = pending = new AbortController();
+    const revision = target.revision || '';
+    const message = el('div', 'choice-heading', change ? '正在应用权限…' : '正在读取会话权限…');
+    message.setAttribute('role', 'status');
+    show(message);
+    try {
+      const view = await invoke(target, { action: change ? 'set' : 'inspect', revision, ...change }, controller.signal);
+      if (controller.signal.aborted) return;
+      status(view);
+      if (change) menu.hidePopover();
+      else choices(view);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      message.textContent = /[\u4e00-\u9fff]/.test(error.message) ? error.message : '暂时无法确认权限，请在终端中查看。';
+      position();
+    }
+  }
+
+  return session => {
+    const next = session?.chat && session.harness === 'codex' && !session.archived && session.state !== 'finished' ? session : null;
+    if (target?.id !== next?.id || target?.revision !== next?.revision) {
+      reset();
+      status(null);
+      trigger.hidden = !next;
+    }
+    target = next;
+  };
+}
+
+export function activate(context) {
+  const css = el('link');
+  css.rel = 'stylesheet';
+  css.href = new URL('./permissions.css', import.meta.url);
+  document.head.append(css);
+  context.signal.addEventListener('abort', () => css.remove(), { once: true });
+  context.register({
+    main: mount(document.getElementById('route-image-pick'), false, context),
+    detail: mount(document.getElementById('hub-draft'), true, context),
+  }, context.signal);
+}

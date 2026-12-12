@@ -1,0 +1,22 @@
+.permission-trigger svg {
+  width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.button.permission-trigger { color: var(--secondary); border-radius: 50%; }
+.permission-trigger:is([aria-expanded="true"], :hover) { background: var(--hover); }
+.permission-trigger[data-mode="auto"] { color: var(--accent-ink); }
+.button.permission-trigger[data-mode="full"] svg, .permission-menu [data-mode="full"] :is(svg, span),
+.permission-warning strong { color: var(--hub-accent); }
+#route-form:has(#handoff-preview:not([hidden])) .permission-trigger { display: none; }
+.permission-menu { width: min(316px, calc(100vw - 16px)); }
+.permission-menu .choice-heading { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.permission-menu [role="status"] { white-space: normal; padding-block: 12px; }
+.permission-menu .choice-row { padding-block: 9px; font-weight: 500; }
+.permission-menu .choice-row span { white-space: normal; }
+.permission-menu .choice-row small { font-size: 12px; font-weight: 400; line-height: 1.4; }
+.permission-note { padding: 9px 10px 5px; margin-top: 4px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.permission-warning { padding: 10px; font-size: 14px; }
+.permission-warning p { margin: 7px 0; line-height: 1.55; font-size: 13px; color: var(--secondary); overflow-wrap: anywhere; }
+.permission-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 0 5px 5px; }
+.permission-actions button { font-size: 13px; }
+.permission-actions button:last-child { background: var(--hub-accent); color: var(--accent-fg); }

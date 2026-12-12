@@ -26,6 +26,18 @@ function compactHint(value, maxLength = MAX_CONTEXT) {
   return Array.from(text).slice(0, maxLength).join('');
 }
 
+// The only context shared with explicit reclassification. Keep terminal
+// scrollback, project metadata and the working directory out of it.
+export function categoryHint(terminal, defaultTitle) {
+  const labels = terminal.labels;
+  if (!AGENT_HARNESSES.has(labels?.['supera.harness']) || labels[MANUAL_CATEGORY]) return '';
+  const title = compactHint(labels[MANUAL_TITLE] || labels['supera.title'], 80);
+  const task = compactHint(labels['supera.lastDelivered'], 220).split(' · ')
+    .filter(part => !ACKNOWLEDGEMENT.test(part)).join(' · ');
+  const hasTitle = title && (labels[MANUAL_TITLE] || (title !== defaultTitle(terminal) && labels['supera.titleSource'] !== 'default'));
+  return [hasTitle ? title : '', task].filter(Boolean).join('\n');
+}
+
 export function claudeRecap(screen) {
   if (!screen?.complete || screen.how !== 'screen' || typeof screen.text !== 'string') return '';
   const lines = screen.text.slice(-16_384).split('\n').slice(-32);
@@ -227,17 +239,13 @@ export function createSessionTitles({ router, query, defaultTitle, owned, readTi
   }
 
   function categoryContext(terminal) {
-    if (!owned(terminal) || !AGENT_HARNESSES.has(terminal.labels?.['supera.harness'])) return '';
+    if (!owned(terminal)) return '';
     const labels = terminal.labels;
-    if (labels[MANUAL_CATEGORY] || labels['supera.categorySource'] === 'selected') return '';
+    if (!labels || labels['supera.categorySource'] === 'selected') return '';
     const evidence = labels[CATEGORY_EVIDENCE];
     const canRefine = readProject && evidence && !evidence.startsWith(PROJECT_EVIDENCE_PREFIX);
     if (labels['supera.category'] && !canRefine) return '';
-    const title = compactHint(labels[MANUAL_TITLE] || labels['supera.title'], 80);
-    const task = compactHint(labels['supera.lastDelivered'], 220).split(' · ')
-      .filter(part => !ACKNOWLEDGEMENT.test(part)).join(' · ');
-    const hasTitle = title && (labels[MANUAL_TITLE] || (title !== defaultTitle(terminal) && labels['supera.titleSource'] !== 'default'));
-    return [hasTitle ? title : '', task].filter(Boolean).join('\n');
+    return categoryHint(terminal, defaultTitle);
   }
 
   async function classify(terminal, context, fingerprint, project, signal) {
