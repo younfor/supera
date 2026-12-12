@@ -111,6 +111,9 @@
 .command-choices span:empty { display: none; }
 #hub-thread .command-card { padding: 10px 11px; }
 
+.relay-open { display: inline-grid; place-items: center; margin-left: auto; padding: 3px; background: transparent; border: 0; border-radius: 5px; color: var(--muted); }
+.relay-open:hover { background: var(--hover); color: var(--ink); }
+.relay-open svg { color: inherit; }
 .child-group { margin-left: 21px; padding-left: 4px; border-left: 1px solid var(--line); min-width: 0; }
 .child-group .session-row { padding-left: 10px; font-size: 12.5px; min-height: 30px; }
 .child-row[data-state=blocked] .row-age, .child-state[data-state=blocked] { color: var(--hub-accent); }

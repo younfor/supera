@@ -128,7 +128,7 @@ Browser (xterm.js + chat UI)
 
 - The page binds to loopback only; session creation and WebSocket attach require the same local page.
 - One terminal per page at a time. Session state and PTYs stay under herdr-core, so restarting SuperA does not kill them.
-- SuperA keeps its own herdr-core configuration, with automatic notes disabled and its own sessions, state and socket.
+- SuperA keeps its own herdr-core configuration, with its own sessions, state and socket. Automatic notes default to off. Enabling 跨会话消息与通知 under 设置 → 扩展 adds sender tags and child task notifications, which may trigger a new parent turn.
 - The router model sees the message text and a small amount of session context (titles, task summaries, recent recaps). Terminal scrollback never leaves the machine.
 
 ## Testing

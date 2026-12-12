@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const uuid7 = /^[a-f\d]{8}-[a-f\d]{4}-7[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/;
+const usage = /^Token usage: total=\d[\d,]* input=\d[\d,]*(?: \(\+ ?\d[\d,]* cached\))? output=\d[\d,]*(?: \(reasoning \d[\d,]*\))?$/;
 const inWindow = (t, time) => time >= t.created_ms && time <= t.finished_ms;
 
 // Only the native exit footer can identify a finished TUI. A truncated
@@ -25,9 +26,17 @@ function resumeId(t, snapshot) {
   if (command !== 'codex' && !(isAbsolute(command) && basename(command) === 'codex' &&
       (process.env.PATH || '').split(':').includes(dirname(command)))) return;
   if (t.argv.slice(index + 1).some(x => /^(?:resume|fork|exec|app-server|--(?:remote|cloud|env)(?:=.*)?)$/.test(x))) return;
-  const text = snapshot.text.trim().replace(/\r\n/g, '\n');
-  if (text.split('codex resume ').length !== 2) return;
-  const id = /^(?:(?:Disconnected\. No turn is running\.\n)?To reconnect, run:|(?:Token usage: [^\n]+\n)?To continue this session, run)\s+codex resume (\S+)(?:\nToken usage: [^\n]+)?$/.exec(text)?.[1];
+  const lines = snapshot.text.trim().replace(/\r\n/g, '\n').split('\n', 5);
+  if (lines.length > 4) return;
+  if (usage.test(lines[0])) lines.shift();
+  else if (usage.test(lines.at(-1))) lines.pop();
+  // Newer TUIs also suggest a title picker. The title is untrusted display
+  // text and must never identify a session or introduce another command.
+  if (lines[0] === 'To continue this session, run:' && lines.length === 3) {
+    const title = /^Or run codex resume --all and select ([^\p{C}\p{Zl}\p{Zp};&|<>`$]{1,200})\.$/u.exec(lines.pop())?.[1];
+    if (!title?.trim() || /codex\s+resume|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}/i.test(title)) return;
+  }
+  const id = /^(?:(?:Disconnected\. No turn is running\.\n)?To reconnect, run:|To continue this session, run:?)(?:\n)? +codex resume (\S+)$/.exec(lines.join('\n'))?.[1];
   return uuid7.test(id) ? id : undefined;
 }
 
