@@ -31,8 +31,17 @@ const catalog = [
   },
   {
     id: 'subtasks', title: '原生子任务', workspace: true,
-    note: '将子任务收在父会话下。新任务在右栏显示，结束后可查看最近的终端输出。',
+    note: '点会话名前的箭头查看子任务。运行时可接入终端，结束后收起，保留可读取的对话。',
     load: () => import('./extensions/subtasks.mjs'),
+  },
+  {
+    id: 'relay-notes', title: '跨会话消息与通知', workspace: true, settingOnly: true,
+    note: '为智能体互发的消息标注来源，并向父会话自动发送子任务状态，可能触发新一轮回复。仅影响此工作区。',
+  },
+  {
+    id: 'relay', title: '跨会话消息卡片', defaultOn: true,
+    note: '将带来源标记的消息显示为卡片。关闭后显示原文，不改变消息收发。',
+    load: () => import('./extensions/relay.mjs'),
   },
   {
     id: 'compact', title: '精简汇总', defaultOn: true,
@@ -175,6 +184,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
         ...(entry.id === 'permissions' && {
           register: api => install('permissions', { main: guard(api.main), detail: guard(api.detail) }, signal),
         }),
+        ...(entry.id === 'relay' && { register: render => install('relay', guard(render), signal) }),
         ...(entry.id === 'approvals' && { register: render => install('approval', guard(render), signal) }),
         ...(entry.id === 'images' && { imageInput }),
         ...(entry.id === 'drafts' && { draftState }),
@@ -223,7 +233,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
     function apply(value) {
       toggle.checked = value === null ? entry.defaultOn : value === 'on';
       note.textContent = entry.note;
-      void set(toggle.checked);
+      if (!entry.settingOnly) void set(toggle.checked);
     }
     if (entry.workspace) {
       toggle.disabled = true;

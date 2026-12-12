@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { inboxRows } from '../public/inbox.mjs';
+import { includesHistory, inboxRows, nextHistoryReads, sameSession } from '../public/inbox.mjs';
 import { inlinePanelSize } from '../public/controls.mjs';
 import { createRouteControl } from '../route-control.mjs';
 
@@ -23,6 +23,47 @@ test('receipts merge by session and native turn ID, even with identical prompts 
   assert.deepEqual(rows[0].messages, [user, answer]);
   assert.equal(rows[0].reason, receipt.reason);
   assert.equal(inboxRows([b], snapshots, receipts).length, 1);
+});
+
+test('a handoff neither relabels a pending receipt nor merges it into a reused native turn ID', () => {
+  const session = { id: 't1', harness: 'codex', cwd: '/a', title: 'First' };
+  const key = 't1/turn';
+  const receipts = new Map([[key, { session, key, startedAt: 1, reason: 'old', messages: [{ role: 'user', text: 'private draft' }] }]]);
+  const turn = { id: 'turn', startedAt: 2, messages: [{ role: 'assistant', text: 'new reply' }] };
+  const snapshots = new Map([['t1', { timeline: [turn] }]]);
+  for (const change of [{ revision: 'v1' }, { harness: 'claude' }, { cwd: '/b' }]) {
+    const next = { ...session, ...change };
+    assert.equal(sameSession(session, next), false);
+    assert.deepEqual(inboxRows([next], new Map(), receipts), []);
+    const [visible] = inboxRows([next], snapshots, receipts);
+    assert.deepEqual(visible.messages, turn.messages);
+    assert.equal(visible.reason, undefined);
+    assert.equal(visible.startedAt, 2);
+  }
+  const renamed = { ...session, title: 'Second' };
+  assert.ok(sameSession(session, renamed));
+  assert.equal(inboxRows([renamed], snapshots, receipts)[0].messages.length, 2);
+});
+
+test('history prioritizes the inspected task and waiting requests without a full idle scan', () => {
+  const sessions = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, chat: true, state: 'live' }));
+  sessions[25].state = 'working';
+  sessions[28].state = 'waiting';
+  sessions[29].state = 'blocked';
+  const selected = 29;
+  const queue = new Set(sessions.filter((s, index) => includesHistory(s, index, selected)).map(s => s.id));
+  const byId = new Map(sessions.map(s => [s.id, s]));
+  assert.equal(queue.size, 27);
+  assert.deepEqual(nextHistoryReads(queue, byId, new Set(), selected), [29, 30, 26]);
+  const inflight = new Set([1, 2, 3]);
+  assert.deepEqual(nextHistoryReads(queue, byId, inflight, selected), []);
+  inflight.delete(1);
+  assert.deepEqual(nextHistoryReads(queue, byId, inflight, selected), [29]);
+  inflight.add(29);
+  inflight.delete(2);
+  assert.deepEqual(nextHistoryReads(queue, byId, inflight, 6), [6]);
+  assert.ok(includesHistory({ ...sessions[25], state: 'done' }, 25, selected, sessions[25]));
+  assert.ok(!includesHistory({ ...sessions[25], chat: false }, 25, selected));
 });
 
 test('one composer launches once, switches topics, resumes the first task and fast-paths simple continuations', async () => {
