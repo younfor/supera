@@ -350,7 +350,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         view = { node, signature };
         cache.set(row.key, view);
       }
-      if (row.status === 'inProgress') paintStream(view.node, row);
+      view.live = row.status === 'inProgress' ? row : null;
+      if (view.live) paintStream(view.node, row);
       if (container.children[index] !== view.node) container.insertBefore(view.node, container.children[index] || null);
     }
   }
@@ -495,6 +496,32 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
 
 
+  // Deltas only touch the corresponding live rows. A scheduled full render
+  // already includes every fragment, so it takes precedence in the same frame.
+  const dirtyStreams = new Set();
+  function scheduleStream(key) {
+    if (!active || frame || dirtyStreams.has(key)) return;
+    dirtyStreams.add(key);
+    if (dirtyStreams.size > 1) return;
+    requestAnimationFrame(() => {
+      if (active && !frame) {
+        const pinned = follow();
+        const inDetail = panel && !detail.hidden && !thread.hidden;
+        const scrollDetail = inDetail && atChatEnd(thread, 48);
+        for (const id of dirtyStreams) {
+          const main = views.get(id);
+          const side = inDetail && detailViews.get(id);
+          if (main?.live) paintStream(main.node, main.live);
+          if (side?.live) paintStream(side.node, side.live);
+        }
+        if (pinned) scroll.scrollTop = scroll.scrollHeight;
+        if (scrollDetail) thread.scrollTop = thread.scrollHeight;
+        syncJump();
+      }
+      dirtyStreams.clear();
+    });
+  }
+
   // The persisted native turn always wins over a live text fragment. Paint
   // incremental text in its own node to preserve selection and scroll position.
   function paintStream(node, row) {
@@ -541,7 +568,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const parts = new Map();
     receipt.parts = parts;
     try {
-      await readReplyStream(session.id, turnId, controller, parts, schedule, text => { receipt.liveSummary = text; });
+      await readReplyStream(session.id, turnId, controller, parts, () => scheduleStream(key), text => { receipt.liveSummary = text; });
     }
     finally {
       streams.delete(key);
