@@ -19,15 +19,17 @@ function fixture(decision, delivery = 'draft', readProject, recaps = {}, options
   const handoffs = [];
   const remembered = [];
   const inventoryReads = [];
+  const recapReads = [];
   const entries = [pi, claude, shell, stopped];
   const api = createRouteControl({
     router: { async decide(input) { seen = input; return decision; }, ...options.primary }, harnesses, readProject,
     alternatives: options.alternatives, primaryProvider: options.primaryProvider, saveCategory: options.saveCategory,
     async inventory(options) {
       inventoryReads.push(options);
-      return entries.map(session => options?.includeRecaps && recaps[session.id]
-        ? { ...session, recap: recaps[session.id] }
-        : session);
+      return { sessions: entries, loadRecaps: options?.includeRecaps ? async ids => {
+        recapReads.push([...ids]);
+        return new Map(Object.entries(recaps).filter(([id]) => ids.has(id)));
+      } : undefined };
     },
     async launch(input, launchOptions) {
       launches.push({ input, options: launchOptions });
@@ -46,7 +48,7 @@ function fixture(decision, delivery = 'draft', readProject, recaps = {}, options
     },
     async remember(id, summary) { remembered.push({ id, summary }); },
   });
-  return { api, launches, deliveries, handoffs, remembered, inventoryReads, entries, get seen() { return seen; } };
+  return { api, launches, deliveries, handoffs, remembered, inventoryReads, recapReads, entries, get seen() { return seen; } };
 }
 
 test('plan never delivers and continuation immediately binds the selected harness to the original text', async () => {
@@ -177,6 +179,7 @@ test('planning includes a nonactive candidate recap without carrying it into del
   const text = '看不到代码咋规划啊';
   const { routeId } = await state.api.plan({ text, currentSessionId: pi.id });
   assert.deepEqual(state.seen.sessions, [pi, { ...claude, recap }]);
+  assert.deepEqual(state.recapReads, [[pi.id, claude.id]]);
 
   const result = await state.api.dispatch({ routeId });
   assert.equal(result.session.recap, undefined);
@@ -348,7 +351,7 @@ test('abandoning a pending route cancels classification without creating a dispa
   const controller = new AbortController();
   let called = false;
   const control = createRouteControl({
-    harnesses, inventory: async () => [pi],
+    harnesses, inventory: async () => ({ sessions: [pi] }),
     router: { async decide({ signal }) {
       called = true;
       assert.equal(signal, controller.signal);
@@ -440,4 +443,22 @@ test('a routing plan cannot silently cross a native tool switch', async () => {
   state.entries[1] = { ...claude, harness: 'codex', revision: 'switched' };
   await assert.rejects(state.api.dispatch({ routeId }), /切换工具/);
   assert.equal(state.deliveries.length, 0);
+});
+
+test('an explicit continuation skips all terminal recap reads and project lookups', async () => {
+  const state = fixture({}, 'sent', () => assert.fail('project read'), { t2: 'not needed' });
+  state.entries[1] = { ...claude, category: '用餐' };
+  const plan = await state.api.plan({ inbox: true, text: '继续', currentSessionId: claude.id });
+  assert.equal(plan.sessionId, claude.id);
+  assert.equal(plan.source, 'context');
+  assert.deepEqual(state.recapReads, []);
+  assert.equal(state.seen, undefined);
+});
+
+test('the model receives recaps for eligible workspaces only', async () => {
+  const state = fixture({ action: 'create', harness: 'pi' }, 'sent', undefined, { t2: 'unrelated information' });
+  state.entries[1] = { ...claude, cwd: '/somewhere-else' };
+  await state.api.plan({ text: '新问题', currentSessionId: pi.id, cwd: pi.cwd });
+  assert.deepEqual(state.recapReads, [[pi.id]]);
+  assert.deepEqual(state.seen.sessions, [pi]);
 });

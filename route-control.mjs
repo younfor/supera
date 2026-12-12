@@ -113,7 +113,9 @@ export function createRouteControl({ router, score, alternatives = new Map(), pr
     jobs.set(id, { inProgress: true });
     try {
       const typed = Boolean(text.trim());
-      const eligible = (await inventory({ currentSessionId, includeRecaps: typed && !createOnly && !currentOnly && classifier === router })).filter(session =>
+      const source = await inventory({ currentSessionId, includeRecaps: typed && !createOnly && !currentOnly && classifier === router });
+      signal?.throwIfAborted();
+      const eligible = source.sessions.filter(session =>
         (!cwd || session.cwd === cwd) && session.state !== 'finished' && allowedHarnesses.some(harness => harness.id === session.harness));
       const foreground = eligible.find(session => session.id === currentSessionId);
       const harnessIds = allowedHarnesses.map(harness => harness.id);
@@ -134,7 +136,14 @@ export function createRouteControl({ router, score, alternatives = new Map(), pr
       } else {
         const sessions = [foreground, ...eligible.slice().reverse().filter(session => session.id !== foreground?.id)]
           .filter(Boolean).slice(0, MAX_SESSIONS);
-        const project = classifier === router && await readProject?.(cwd || foreground?.cwd);
+        // Cheap, unambiguous continuations never touch terminal scrollback.
+        // Only enrich the final candidate set, alongside the project lookup.
+        signal?.throwIfAborted();
+        const [project, recaps] = await Promise.all([
+          classifier === router && readProject?.(cwd || foreground?.cwd),
+          source.loadRecaps?.(new Set(sessions.map(s => s.id))),
+        ]);
+        signal?.throwIfAborted();
         decision = await classifier.decide({
           text: typed ? text : '看看这张图片',
           currentSessionId: foreground?.id,
@@ -143,7 +152,7 @@ export function createRouteControl({ router, score, alternatives = new Map(), pr
           ...(inbox && { inbox }),
           ...((skipCategory || categoryModel !== classifier) && { separateCategory: true }),
           ...(signal && { signal }),
-          sessions,
+          sessions: recaps?.size ? sessions.map(s => recaps.has(s.id) ? { ...s, recap: recaps.get(s.id) } : s) : sessions,
           ...(project && { project }),
         });
       }
@@ -205,7 +214,7 @@ export function createRouteControl({ router, score, alternatives = new Map(), pr
           { harness: target.harness, title: target.title, cwd: job.cwd, category: target.category },
           { automaticTitle: !job.named, ...(job.categorize && { separateCategory: true }) },
         )
-        : (await inventory()).find(item => item.id === target.sessionId && item.state !== 'finished');
+        : (await inventory()).sessions.find(item => item.id === target.sessionId && item.state !== 'finished');
       if (!session) throw routeError(409, '目标会话已经结束，请重新归线。');
 
       if (!target.create && session.revision !== job.revisions.get(session.id)) {

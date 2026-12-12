@@ -264,11 +264,14 @@ function nativeModelShortcut(terminal) {
   return null;
 }
 
-export async function readClaudeRoutingRecaps(terminals, currentSessionId, request) {
-  const candidates = terminals.filter(terminal =>
-    owned(terminal) && terminal.state === 'live' && terminal.labels['supera.harness'] === 'claude' &&
+function claudeRecapCandidate(terminal) {
+  return !terminal.link && owned(terminal) && terminal.state === 'live' && terminal.labels['supera.harness'] === 'claude' &&
     terminal.status?.app === 'claude-code' &&
-    (terminal.status.state === 'done' || (terminal.status.state === 'idle' && terminal.turn > 0)));
+    (terminal.status.state === 'done' || (terminal.status.state === 'idle' && terminal.turn > 0));
+}
+
+export async function readClaudeRoutingRecaps(terminals, currentSessionId, request) {
+  const candidates = terminals.filter(claudeRecapCandidate);
   candidates.sort((a, b) => Number(b.address === currentSessionId) - Number(a.address === currentSessionId) ||
     (b.status_ms ?? b.created_ms ?? 0) - (a.status_ms ?? a.created_ms ?? 0));
   const recaps = await Promise.all(candidates.slice(0, MAX_ROUTE_RECAPS).map(async terminal => {
@@ -888,17 +891,19 @@ export async function createSuperA({
     inventory({ currentSessionId, includeRecaps = false } = {}) {
       return withCore(async request => {
         const terminals = (await ownedTerminals(request)).filter(terminal => !archiveState(terminal) && !archiving.has(terminal.address));
-        const recaps = includeRecaps && router.canGenerateTitle
-          ? await readClaudeRoutingRecaps(terminals.filter(t => !t.link), currentSessionId, request) : null;
-        return terminals.map(terminal => {
+        const sessions = terminals.map(terminal => {
           const session = sessionView(terminal);
           const titles = terminal.link ? [] : [terminal.status?.title, terminal.title].filter(title =>
             typeof title === 'string' && title && title !== session.title);
           const summary = [...new Set(titles.map(title => title.trim().slice(0, 120))),
             terminal.labels?.['supera.lastDelivered']].filter(Boolean).join(' · ');
-          const recap = recaps?.get(terminal.address);
-          return { ...session, summary, ...(recap && { recap }) };
+          return { ...session, summary };
         });
+        if (!includeRecaps || !router.canGenerateTitle) return { sessions };
+        return { sessions, loadRecaps(ids) {
+          const candidates = terminals.filter(t => ids.has(t.address) && !archiving.has(t.address) && claudeRecapCandidate(t));
+          if (candidates.length) return withCore(check => readClaudeRoutingRecaps(candidates, currentSessionId, check));
+        } };
       });
     },
     launch,
