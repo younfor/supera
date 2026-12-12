@@ -578,6 +578,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
             }
           }
           snapshots.set(id, snapshot);
+          if (snapshot.status === 'busy' && active && !timer) timer = setTimeout(tick, 1050);
           if (JSON.stringify(old) !== JSON.stringify(snapshot)) schedule();
         })
         .catch(() => {
@@ -591,18 +592,26 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
 
   function tick() {
     clearTimeout(timer);
+    timer = null;
     if (!active || document.hidden) return;
+    let pending = false;
     for (const s of sessions) {
       if (!s.chat) continue;
       const snapshot = snapshots.get(s.id);
-      if (snapshot?.status === 'busy' || recentNative.get(s.id) > Date.now()) queue.add(s.id);
+      if (snapshot?.status === 'busy' || recentNative.get(s.id) > Date.now()) {
+        queue.add(s.id);
+        pending = true;
+      }
       else recentNative.delete(s.id);
     }
     for (const r of receipts.values()) {
-      if (!r.seen && r.session.chat && Date.now() - r.startedAt < 60000) queue.add(r.session.id);
+      if (!r.seen && r.session.chat && Date.now() - r.startedAt < 60000) {
+        queue.add(r.session.id);
+        pending = true;
+      }
     }
     drain();
-    timer = setTimeout(tick, 1050);
+    if (pending) timer = setTimeout(tick, 1050);
   }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) for (const stream of streams.values()) stream.abort();
