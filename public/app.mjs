@@ -2510,7 +2510,7 @@ function chatInlineNode(token) {
   return document.createTextNode(token.text);
 }
 
-function chatMessageBody(text, user) {
+function chatMessageBody(text, user, session) {
   const body = element('div', 'chat-message-body');
   if (!user) {
     markdown(body, text);
@@ -2518,6 +2518,11 @@ function chatMessageBody(text, user) {
   }
   const relay = conversation.relay?.(text);
   if (relay) {
+    if (session?.id) {
+      relay.dataset.recipient = session.id;
+      relay.dataset.recipientRevision = session.revision || '';
+      conversation.subtasks?.link(relay);
+    }
     body.append(relay);
     return body;
   }
@@ -2619,7 +2624,6 @@ function renderChat(view) {
     // Do not treat an interim assistant update as the final answer.
     const running = trace && trace === turns.at(-1) && trace.status === 'inProgress' && view.snapshot?.status === 'busy';
     const turn = running ? null : trace;
-    if (user) prompts.set(message.id, message.text);
     let row = view.messages.get(message.id);
     if (!row) {
       row = element('article', 'chat-message ' + message.role);
@@ -2631,10 +2635,11 @@ function renderChat(view) {
     if (body.dataset.source !== message.text || (user && relayChanged)) {
       body.dataset.source = message.text;
       if (user) {
-        body.replaceChildren(...chatMessageBody(message.text, true).childNodes);
+        body.replaceChildren(...chatMessageBody(message.text, true, view.session).childNodes);
         row.setAttribute('aria-label', body.querySelector('.relay-card') ? '跨会话消息' : '你');
       } else markdown(body, message.text);
     }
+    if (user && !body.querySelector('.relay-card')) prompts.set(message.id, message.text);
     // A prompt with an answer only owns its timestamp. Keep trace data
     // out of DOM attributes and render a turn's details once, on demand.
     const displayed = user && turn?.answerId ? null : turn;

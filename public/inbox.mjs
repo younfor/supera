@@ -289,7 +289,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     if (row.handoff) node.append(handoffDivider(row.handoff));
     for (const message of messages.filter(item => item.role === 'user')) {
       const bubble = element('div', 'chat-message user');
-      bubble.append(chatMessageBody(message.text, true));
+      bubble.append(chatMessageBody(message.text, true, session));
       node.append(bubble);
     }
     if (session && !inDetail) {

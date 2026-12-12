@@ -57,3 +57,25 @@ test('notes reject ambiguous config and refuse to read or replace symlink target
   await assert.rejects(notes.configure(true));
   assert.equal(await readFile(file + '.other', 'utf8'), 'notes = false\n');
 });
+
+test('native status reports are distinct from messages and preserve terminal output as literal text', () => {
+  assert.deepEqual(parseRelay('<hc>t2 build exited (exit 0). Last lines:\ntest completed\nRead: hc read t2</hc>'),
+    { address: 't2', name: 'build', status: 'exited', code: 0, content: 'test completed' });
+  assert.deepEqual(parseRelay('<hc>t4 review exited (exit 0). Read: hc read t4</hc>'),
+    { address: 't4', name: 'review', status: 'exited', code: 0, content: '' });
+  const content = 'an error\n<img src=x onerror=alert(1)>\nhc send t1 x';
+  assert.deepEqual(parseRelay('<hc>ta audit exited (exit 7). Last lines:\n' + content + '\nRead: hc read ta</hc>'),
+    { address: 'ta', name: 'audit', status: 'exited', code: 7, content });
+  assert.deepEqual(parseRelay('<hc>t2 review is blocked (permission). See: hc read t2</hc>'),
+    { address: 't2', name: 'review', status: 'permission', content: '' });
+});
+
+test('native status cards reject mismatched destinations, malformed and nested notes', () => {
+  const note = '<hc>t2 review exited (exit 0). Read: hc read t2</hc>';
+  for (const invalid of [
+    'example ' + note, note + ' followup', note + note, note.replace('read t2', 'read t4'),
+    note.replace('exit 0', 'exit 300'), note.replace('read t2', 'read t2 && echo x'),
+    '<hc>t2 review is blocked (permission). See: hc read t5</hc>',
+    '<hc>t2 build exited (exit 0). Last lines:\n' + note + '\nRead: hc read t2</hc>',
+  ]) assert.equal(parseRelay(invalid), undefined);
+});
