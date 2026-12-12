@@ -161,7 +161,7 @@ export function createRouteControl({ router, score, alternatives = new Map(), pr
         const excerpt = routeSummary(text, 360);
         categorize = () => categoryModel.classifyMessage(excerpt, categories);
       }
-      jobs.set(id, { text, imageCount, inbox, decision, preferred, scope: cwd, cwd: cwd || foreground?.cwd,
+      jobs.set(id, { text, imageCount, inbox, decision, preferred, revisions: new Map(eligible.filter(s => s.revision).map(s => [s.id, s.revision])), scope: cwd, cwd: cwd || foreground?.cwd,
         categorize, named: createOnly && Boolean(title?.trim()), expiresAt: Date.now() + PLAN_LIFETIME_MS });
       return { routeId: id, ...decision, ...(inbox && { durationMs: Date.now() - start }) };
     } catch (error) {
@@ -208,6 +208,9 @@ export function createRouteControl({ router, score, alternatives = new Map(), pr
         : (await inventory()).find(item => item.id === target.sessionId && item.state !== 'finished');
       if (!session) throw routeError(409, '目标会话已经结束，请重新归线。');
 
+      if (!target.create && session.revision !== job.revisions.get(session.id)) {
+        throw routeError(409, '目标会话已切换工具，请重新发送。');
+      }
       // A shell can change folders while the classifier is working.
       if (job.scope && session.cwd !== job.scope) throw routeError(409, '会话的工作目录已变化，请重新发送。');
       let result;

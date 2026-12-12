@@ -638,7 +638,7 @@ export function createChat({ open = openCodex } = {}) {
         close();
       }
     },
-    async read(socket, { inbox = false, detail = false } = {}) {
+    async read(socket, { inbox = false, detail = false, switching = false } = {}) {
       const display = inbox ? inboxHistory : displayHistory;
       if (!socket) return blocked('unavailable', '此终端使用原生输入。新建支持聊天的 Codex 会话即可切换视图。');
       let rpc;
@@ -649,8 +649,9 @@ export function createChat({ open = openCodex } = {}) {
         throw error;
       }
       try {
-        const { thread, view } = await identifyThread(rpc);
+        const { thread, view, hasActiveSubagent } = await identifyThread(rpc);
         if (!thread) return view;
+        if (switching && hasActiveSubagent) return blocked('busy', '还有子任务在运行。');
         const usage = metrics.get(thread.id);
         const snapshot = { ...view, threadId: thread.id, ...(usage && { usage }) };
         if (limitedHistories.get(socket) !== thread.id) {
@@ -683,6 +684,7 @@ export function createChat({ open = openCodex } = {}) {
       }
     },
     send: (socket, threadId, text) => submit(socket, threadId ?? '', text),
+    sendHandoff: (socket, threadId, text) => submit(socket, threadId, text, [], true),
     sendCurrent: (socket, text, images = [], receipt) => submit(socket, null, text, images, receipt),
   };
 }

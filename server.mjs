@@ -9,6 +9,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
+import { createHandoff } from './handoff.mjs';
+import { nativeHandoff } from './handoff-native.mjs';
 import { HerdrClient } from './herdr.mjs';
 import { hookArgs, hookFile, readClaudeChat } from './claude-hook.mjs';
 import { chatSocket, createChat } from './chat.mjs';
@@ -19,7 +21,7 @@ import { createLocalModel } from './local-jev.mjs';
 import { localScorer } from './continuation.mjs';
 import { createRouteControl } from './route-control.mjs';
 import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from './native-model.mjs';
-import { canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './native-submit.mjs';
+import { isClaudeProcess, canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './native-submit.mjs';
 import { createProjectReader } from './project-context.mjs';
 import { claudeRecap, createSessionTitles, MANUAL_CATEGORY, MANUAL_TITLE } from './session-titles.mjs';
 
@@ -38,6 +40,8 @@ const IMAGE_EXTENSION = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['
 const thisUser = process.getuid();
 const execute = promisify(execFile);
 const assets = new Map([
+  ['/handoff-ui.mjs', ['public/handoff-ui.mjs', 'text/javascript; charset=utf-8']],
+  ['/handoff.css', ['public/handoff.css', 'text/css; charset=utf-8']],
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/supera-mark.png', ['public/supera-mark.png', 'image/png']],
   ['/markdown.mjs', ['public/markdown.mjs', 'text/javascript; charset=utf-8']],
@@ -181,6 +185,7 @@ function sessionView(terminal) {
   const category = labels[MANUAL_CATEGORY] || labels['supera.category'];
   return {
     id: terminal.address,
+    ...(terminal.link && { revision: terminal.link.info.stamp }),
     title: labels[MANUAL_TITLE] || labels['supera.title'] || terminal.name,
     harness: labels['supera.harness'],
     cwd: terminal.cwd,
@@ -248,7 +253,7 @@ function nativeModelShortcut(terminal) {
   if (terminal.state !== 'live' || !foreground || !Number.isInteger(terminal.pid) || foreground.pid !== terminal.pid) return null;
   const harness = terminal.labels['supera.harness'];
   const status = terminal.status;
-  if (harness === 'claude' && ['claude', 'claude.exe'].includes(foreground.name) && status?.app === 'claude-code' &&
+  if (harness === 'claude' && isClaudeProcess(terminal) && status?.app === 'claude-code' &&
       ['idle', 'done'].includes(status.state)) return 'alt+p';
   if (harness === 'pi' && ['pi', 'node', 'node.exe'].includes(foreground.name) &&
       (!status || ['idle', 'done'].includes(status.state))) return 'ctrl+l';
@@ -363,7 +368,7 @@ function grid(cols, rows) {
   return { cols, rows };
 }
 
-export function relayTerminal(ws, client, terminal, size, prefill) {
+export function relayTerminal(ws, client, terminal, size, prefill, resolveTarget) {
   let stream;
   let closed = false;
   let outstanding = 0;
@@ -425,9 +430,10 @@ export function relayTerminal(ws, client, terminal, size, prefill) {
   });
   void (async () => {
     await client.connect();
-    const result = await client.request('terminal.get', { terminal });
+    const result = resolveTarget ? await resolveTarget(client.request.bind(client))
+      : await client.request('terminal.get', { terminal });
     if (!owned(result) || result.state === 'finished' || archiveState(result)) throw new Error('会话不可连接。');
-    const attachment = await client.attach(terminal, {
+    const attachment = await client.attach(result.address || terminal, {
       ...size,
       onData(data) {
         if (closed || ws.readyState !== WebSocket.OPEN) return;
@@ -619,7 +625,7 @@ export async function createSuperA({
   function query(method, params, timeoutMs) {
     return withCore(request => request(method, params, timeoutMs));
   }
-  async function launch({ harness, title, cwd, category }, { automaticTitle = false, separateCategory = false } = {}) {
+  async function launch({ harness, title, cwd, category }, { automaticTitle = false, separateCategory = false, parent } = {}) {
     const choice = harnesses.find(item => item.id === harness);
     if (!choice?.executable) throw new RequestError(400, '所选 harness 尚未安装或不在 PATH 中。');
     const directory = await resolveWorkingDirectory(cwd ?? localCwd);
@@ -632,6 +638,7 @@ export async function createSuperA({
       'supera.harness': choice.id,
       'supera.titleSource': suppliedName ? (automaticTitle ? 'generated' : 'provided') : 'default',
     };
+    if (parent) labels['supera.parent'] = parent;
     if (separateCategory) labels['supera.categorySource'] = 'selected';
     const folder = categoryLabel(category);
     if (folder) labels['supera.category'] = folder;
@@ -651,15 +658,28 @@ export async function createSuperA({
       no_notify: true,
       size: { cols: 100, rows: 30 },
     });
-    return sessionView(result);
+    return parent ? result : sessionView(result);
   }
 
+  const handoffAvailable = Boolean(codexChat && process.env.SUPERA_CLAUDE_HOOKS !== '0' &&
+    harnesses.find(choice => choice.id === 'claude').executable);
+  const adapters = nativeHandoff({ runtime: env.XDG_RUNTIME_DIR, chat, get: physicalSession, query, submitting: nativeSubmitting });
+  const handoff = await createHandoff({
+    ...adapters, home, list: listPhysical, archiving, archived: archiveState, available: () => handoffAvailable,
+    launch: (root, harness, parent) => launch({ harness, cwd: root.cwd, title: sessionView(root).title }, { parent }),
+  });
   async function ownedTerminals(request = query) {
+    return handoff.project(await listPhysical(request));
+  }
+  async function ownedSession(id, request = query) {
+    return handoff.resolve(await physicalSession(id, request), next => physicalSession(next, request));
+  }
+  async function listPhysical(request = query) {
     const result = await request('terminal.list', { all: true, labels: ownerLabels });
     return result.terminals.filter(owned);
   }
 
-  async function ownedSession(id, request = query) {
+  async function physicalSession(id, request = query) {
     const terminal = await request('terminal.get', { terminal: id }, 1000).catch(error => {
       if (error.kind === 'not_found') return null;
       throw error;
@@ -686,7 +706,7 @@ export async function createSuperA({
         }
         case 'claude': {
           const foreground = terminal.foreground;
-          if (foreground?.name === 'claude' || foreground?.name === 'claude.exe') {
+          if (isClaudeProcess(terminal)) {
             model = await readClaudeModel(foreground.pid, terminal.cwd);
             source = 'recent';
           }
@@ -720,7 +740,7 @@ export async function createSuperA({
         if (!await usesNativeModelShortcut(terminal.labels['supera.harness'])) {
           throw new RequestError(409, '无法确认当前快捷键，请在终端用 /model 打开模型选择器。');
         }
-        const target = { terminal: id };
+        const target = { terminal: terminal.address };
         const screen = await request('terminal.read', { ...target, lines: 0 }, 1000);
         if (!hasNativeModelPrompt(terminal.labels['supera.harness'], terminal.cols, screen)) {
           throw new RequestError(409, '原生输入界面暂不可识别。请回到输入界面后再试。');
@@ -779,7 +799,7 @@ export async function createSuperA({
       const labels = { [MANUAL_TITLE]: title };
       try {
         const terminal = await request('terminal.get', target);
-        if (!owned(terminal)) throw new RequestError(404, '找不到会话。');
+        if (!owned(terminal) || terminal.labels['supera.parent']) throw new RequestError(404, '找不到会话。');
         await request('terminal.label', { ...target, labels });
         return sessionView({ ...terminal, labels: { ...terminal.labels, ...labels } });
       } catch (error) {
@@ -791,16 +811,16 @@ export async function createSuperA({
 
   async function setSessionArchive(id, archived) {
     if (typeof archived !== 'boolean') throw new RequestError(400, '请选择归档或恢复。');
-    if (archiving.has(id)) throw new RequestError(409, '此会话正在更新归档状态。');
+    if (handoff.busy(id) || archiving.has(id)) throw new RequestError(409, '此会话正在更新归档状态。');
     archiving.add(id);
     try {
       return await withCore(async request => {
         const target = { terminal: id };
         let terminal = await request('terminal.get', target);
-        if (!owned(terminal)) throw new RequestError(404, '找不到会话。');
+        if (!owned(terminal) || terminal.labels['supera.parent']) throw new RequestError(404, '找不到会话。');
         const current = archiveState(terminal);
         if (Boolean(current) === archived) return sessionView(terminal);
-        const isCodex = terminal.labels?.['supera.harness'] === 'codex';
+        const isCodex = !handoff.linkOf(terminal) && terminal.labels?.['supera.harness'] === 'codex';
         const socket = isCodex ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
         let archiveHome = terminal.labels?.[archiveHomeLabel] || '';
         async function writeArchive(value, home = '') {
@@ -865,10 +885,10 @@ export async function createSuperA({
       return withCore(async request => {
         const terminals = (await ownedTerminals(request)).filter(terminal => !archiveState(terminal) && !archiving.has(terminal.address));
         const recaps = includeRecaps && router.canGenerateTitle
-          ? await readClaudeRoutingRecaps(terminals, currentSessionId, request) : null;
+          ? await readClaudeRoutingRecaps(terminals.filter(t => !t.link), currentSessionId, request) : null;
         return terminals.map(terminal => {
           const session = sessionView(terminal);
-          const titles = [terminal.status?.title, terminal.title].filter(title =>
+          const titles = terminal.link ? [] : [terminal.status?.title, terminal.title].filter(title =>
             typeof title === 'string' && title && title !== session.title);
           const summary = [...new Set(titles.map(title => title.trim().slice(0, 120))),
             terminal.labels?.['supera.lastDelivered']].filter(Boolean).join(' · ');
@@ -880,7 +900,8 @@ export async function createSuperA({
     launch,
     prepareDraft: prepareImageDraft,
     async deliver(session, text, images = [], { created = false } = {}) {
-      const terminal = await query('terminal.get', { terminal: session.id });
+      const terminal = await ownedSession(session.id);
+      if (handoff.busy(session.id) || terminal.link?.info.stamp !== session.revision) throw new RequestError(409, '会话正在切换工具，请稍后重新发送。');
       if (!owned(terminal) || terminal.state === 'finished') throw new RequestError(409, '目标会话已经结束，请重新归线。');
       if (archiveState(terminal) || archiving.has(session.id)) throw new RequestError(409, '目标会话已归档或正在归档，请重新归线。');
       const socket = session.harness === 'codex' && session.chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
@@ -935,8 +956,8 @@ export async function createSuperA({
   const titles = createSessionTitles({
     router,
     query,
-    owned: terminal => owned(terminal) && !archiveState(terminal),
-    listTerminals: ownedTerminals,
+    owned: terminal => owned(terminal) && !archiveState(terminal) && !handoff.linkOf(terminal) && !terminal.labels['supera.parent'],
+    listTerminals: async request => (await ownedTerminals(request)).filter(t => !t.link),
     readProject,
     defaultTitle(terminal) {
       const harness = harnesses.find(choice => choice.id === terminal.labels?.['supera.harness']);
@@ -976,12 +997,34 @@ export async function createSuperA({
       const terminals = await ownedTerminals();
       sendJson(response, 200, {
         sessions: terminals.map(sessionView),
+        handoffEnabled: handoff.enabled, handoffAvailable,
         harnesses: harnesses.map(({ id, label, executable }) => ({ id, label, available: Boolean(executable) })),
         defaultCwd: localCwd,
         ...(['install', 'download', 'verify', 'loading', 'error'].includes(localModel.status().state) && { localTransfer: true }),
         router: routes.current(),
       });
-      titles.observe(terminals, searchParams.get('active'));
+      titles.observe(terminals.filter(t => !t.link), searchParams.get('active'));
+      return;
+    }
+    if (request.method === 'PATCH' && pathname === '/api/settings/handoff') {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      await handoff.configure((await readJson(request)).enabled);
+      sendJson(response, 200, { enabled: handoff.enabled });
+      return;
+    }
+    const transfer = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/handoff$/);
+    if (request.method === 'POST' && transfer) {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const body = await readJson(request, 256 * 1024);
+      const id = transfer[1];
+      const result = await handoff.run(id, body);
+      if (result.sent) {
+        const label = Array.from(body.text.replace(/\s+/g, ' ').trim()).slice(0, 130).join('');
+        await query('terminal.label', { terminal: id, labels: { 'supera.lastDelivered': label } }).catch(() => {});
+        const fresh = (await ownedTerminals().catch(() => [])).find(t => t.address === id);
+        if (fresh) result.session = sessionView(fresh);
+      }
+      sendJson(response, 200, result);
       return;
     }
     if (request.method === 'POST' && pathname === '/api/sessions') {
@@ -1090,11 +1133,15 @@ export async function createSuperA({
       if (request.method === 'POST' && request.headers.origin !== origin) {
         throw new RequestError(403, '请求必须来自 SuperA 页面。');
       }
-      const terminal = await query('terminal.get', { terminal: chatRoute[1] });
-      if (!owned(terminal)) throw new RequestError(404, '找不到会话。');
-      if (archiveState(terminal) || archiving.has(terminal.address)) throw new RequestError(409, '请先恢复已归档的会话。');
+      const terminal = await ownedSession(chatRoute[1]);
+      if (request.method === 'POST' && handoff.busy(chatRoute[1])) throw new RequestError(409, '会话正在接续。');
+      if (archiveState(terminal) || archiving.has(chatRoute[1])) throw new RequestError(409, '请先恢复已归档的会话。');
       const view = searchParams.get('view');
       const historyOptions = { inbox: view === 'inbox' || view === 'detail', detail: view === 'detail' };
+      if (terminal.link && request.method === 'GET') {
+        sendJson(response, 200, await handoff.history(terminal.link, await adapters.read(terminal), historyOptions.inbox));
+        return;
+      }
       const hook = hookFile(env.XDG_RUNTIME_DIR, terminal.labels);
       if (hook) {
         if (request.method !== 'GET') throw new RequestError(405, 'Claude Code 仅通过原生终端接收输入。');
@@ -1141,9 +1188,22 @@ export async function createSuperA({
       }
       const size = grid(Number(url.searchParams.get('cols')), Number(url.searchParams.get('rows')));
       sockets.handleUpgrade(request, socket, head, ws => {
-        relayTerminal(ws, newClient(), terminal.toLowerCase(), size, (route, ready, write) =>
-          routing.prefill(route, (session, text) => withCore(check =>
-            prefillNativeClaude(session.id, text, check, ready, write, nativeSubmitting, id => archiving.has(id)))));
+        const id = terminal.toLowerCase();
+        const setup = url.searchParams.get('setup');
+        let attached;
+        relayTerminal(ws, newClient(), id, size, (route, ready, write) =>
+          routing.prefill(route, (session, text) => withCore(async check => {
+            const live = await ownedSession(id, check);
+            if (setup || handoff.busy(id) || live.address !== attached || live.link?.info.stamp !== session.revision) {
+              throw new RequestError(409, '会话已变化。');
+            }
+            return prefillNativeClaude(attached, text, check, ready, write, nativeSubmitting, () => archiving.has(id));
+          })), async check => {
+            const live = setup ? await handoff.setup(await physicalSession(id, check), setup, next => physicalSession(next, check))
+              : await ownedSession(id, check);
+            attached = live.address;
+            return live;
+          });
       });
     } catch {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
