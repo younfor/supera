@@ -1,152 +1,28 @@
 # SuperA
 
-**One input box for every terminal agent you run.**
+**One input for all your coding agents on Mac.** Ask Codex about checkout, switch to a design question for Claude Code, then ask about checkout again. SuperA finds the right session and brings it back into view.
 
-SuperA is a local web workspace that wraps the native terminals of **Codex**, **Claude Code**, **Pi**, **TRAE CLI**, **Gemini CLI**, and plain **Shell** — and routes whatever you type in a single global input box to the right session, automatically.
+[简体中文](README.zh-CN.md) · [Mac setup](docs/mac.md) · [User guide](docs/guide.md) · [Extensions](docs/extensions.md)
 
-It does not re-implement your agents. It attaches to their real PTYs through [herdr-core](https://herdr.dev/core/), renders them with [xterm.js](https://xtermjs.org/), and lets your chosen routing model decide whether your message continues the current conversation, belongs to another one, or deserves a new session.
+![The same composer follows a checkout task to a dark mode task and back](docs/supera-follow.gif)
 
-[中文说明](README.zh-CN.md)
+*Demo with sample conversations. The selected task changes while the composer stays in place.*
 
----
+## Run on Mac
 
-## Why
-
-Running several coding agents at once means juggling several terminals, and every one of them has its own idea of where a message should go. SuperA keeps the native harness — logins, model selection, approval prompts, history — and adds only the layer that is missing:
-
-- one place to type,
-- one place to see what every agent is doing,
-- and a router that picks the session for you.
-
-## Features
-
-- **Native terminals, not reimplementations.** Keyboard, paste, resize and interrupt bytes go straight to the harness through herdr-core's attach streams. Closing the page detaches; the process keeps running.
-- **Follow the task.** The composer stays put as the page follows the actual task selected by the router. Topics retain separate native histories. A new Codex task can receive the first message as soon as its thread is ready. Approval prompts keep the draft intact.
-- **Optional combined conversation.** Change the view next to 智能对话 to 汇总对话 for a shared feed of recent Codex and verified Claude Code turns. A one-shot reply targets a specific task. On wide screens the task panel automatically opens for new requests. The panel has its own draft for each task, a direct reply box and a terminal tab connected to the same process. The center composer still routes across tasks. Drag the divider vertically on narrow screens or horizontally on wide screens. The browser remembers the split ratio and desktop widths separately. Double-click a divider to reset it.
-- **Chat and terminal.** Compatible Codex sessions use native App Server text events with history polling as a fallback. Expand the progress line to see recent searches, page paths, filenames and short command labels. The last six rows appear first. Longer captions expand on click. Codex mouse reporting in full-screen mode uses the displayed row height to translate trackpad deltas. Claude Code uses per-process lifecycle hooks to identify the active local transcript. Native prompts remain interactive in the terminal. Pi, TRAE and Gemini use terminal drafts.
-- **Conversation controls.** Markdown tables, lists, quotes and code work in both views. Expand the live status for public reasoning summaries and tool activity. Compatible idle Codex threads offer effort, approval and Fast controls. Usage events supply context occupancy and estimated output tokens per second across a turn.
-- **Automatic naming and grouping.** Choose separate models for routing and grouping in Settings. By default a single routing decision also suggests a folder. When the models differ, ungrouped tasks can be classified after dispatch. Only a default loopback router can backfill older threads from local history. Use the pencil beside a category to rename the group. This name takes precedence over generated categories.
-- **Image input.** Paste PNG/JPEG/WebP into the global box. Enable 图片拖放与预览 under 设置 → 扩展 to drop image files onto the main composer and inspect them at full size before sending. Arrow keys switch images. Codex receives native images, Claude Code gets file references, Pi, Gemini and TRAE get paths in the draft.
-- **Desktop notifications.** Enable 桌面通知 under 设置 → 外观与偏好 to get alerts for completion or input requests while the page is in the background. Only task IDs, revisions, states and timestamps are polled. The browser must allow notifications and keep the tab running. Disabling stops the observer in open tabs.
-- **Built-in extensions.** Enable or disable conversation suggestions, code block controls and selection quotes under 设置 → 扩展. When routing is uncertain, suggestions rank candidate titles and categories locally. Choose a session to send or open a new draft. Browser preferences control dynamic imports for these tools. Quotes are inserted above your draft in the same pane. They never send automatically. See [adding a bundled extension](docs/extensions.md).
-- **Recover drafts on reload.** Enable 刷新后找回草稿 under 设置 → 扩展 to offer unsent text after a refresh. Up to eight drafts stay in the tab's session storage for up to 12 hours. Drafts in the task panel remain scoped to the original task, directory and tool. Choose to restore, append or discard. Images, routing settings and in-flight submissions are excluded. Disabling clears the backup and leaves the current input alone.
-- **Review local Git changes.** Turn on 工作区改动 under 设置 → 扩展 for this SuperA workspace. Click the Git icon in the conversation header or task panel to list files under that session's working directory. Pick a tracked file to view its staged or unstaged diff. Untracked and conflicted entries display names only. This read-only view runs on demand and includes work from any session sharing the directory.
-- **Switch tools in one conversation.** Open the session menu or model picker to hand off between Codex and Claude Code. Review the excerpt above the composer and send a text message to confirm. Use one line for Claude Code. Returning to the original terminal carries only the intervening turns. The receiving tool sees the excerpt in its native prompt history. SuperA persists native IDs and turn references, and reconstructs the recent timeline on demand. Linked conversations archive in the workspace only. Disable new handoffs under 设置 → 扩展.
-- **Archive, resume, reattach.** One click archives a session. Undo within six seconds or use 自动分类 → 已归档 to restore it. The same menu contains the running filter. The session list refreshes automatically.
-- **Works on a phone.** The same page is a first-class mobile workspace: a swipeable session drawer, session search, terminal find, and an input box that keeps clear of the on-screen keyboard. Add it to the home screen and it opens full screen.
-
-## Mobile
-
-SuperA has no separate mobile build. The web interface adapts at 768px: the session list becomes a drawer, the input box pins to the bottom above the gesture bar, and the terminal refits when the keyboard opens or the phone rotates.
-
-The screenshots below show the previous mobile layout.
-
-| | |
-| --- | --- |
-| Empty state | ![Empty state](docs/screenshots/mobile/01-empty.png) |
-| Session drawer | ![Session drawer](docs/screenshots/mobile/02-drawer.png) |
-| Terminal | ![Terminal](docs/screenshots/mobile/03-terminal.png) |
-| Mint | ![Mint](docs/screenshots/mobile/04-mint.png) |
-| Herdr yellow | ![Herdr yellow](docs/screenshots/mobile/05-herdr.png) |
-| Landscape | ![Landscape](docs/screenshots/mobile/06-landscape.png) |
-
-- **Drawer.** Tap the top-left button or swipe in from the left edge; swipe left or tap the backdrop to close. Session search sits at the top of the drawer.
-- **Keyboard and safe areas.** `visualViewport` drives `--visual-height`, so the terminal and input box shrink instead of sliding under the keyboard; `env(safe-area-inset-*)` keeps controls clear of the notch and home indicator.
-- **Input.** `↵` sends, `⇧↵` breaks the line, `↑` recalls your last message in that session, and the image button opens the photo library.
-- **Find.** The terminal has its own search bar (xterm.js search addon) with next/previous.
-- **Themes.** The default is [Obsidian](THIRD_PARTY_NOTICES.md). Settings preserves earlier choices including Fjord Blue, Graphite, Pine Green and Dusk Purple. Amber and Mint are also available. An existing Codex (`black`) preference appears as the low-color Graphite palette without overwriting the stored value. The same palette drives the workspace, browser `theme-color` and terminal colors; status colors keep their meaning. On installed iOS web apps, the status-bar treatment is still controlled by iOS.
-- **Motion.** SuperA follows the system’s Reduce Motion setting for tab, drawer and attachment transitions and terminal cursor blinking.
-
-To install it: open the page in Safari or Chrome, then **Share → Add to Home Screen**. The manifest, icons and `apple-mobile-web-app-*` tags are served by SuperA itself; no service worker is needed.
-
-## Requirements
-
-- macOS or Linux
-- Node.js 22+
-- [`hc`](https://herdr.dev/core/) (herdr-core CLI) on `PATH` — verified with `hc 0.1.23`
-- At least one harness installed: Codex, Claude Code, Pi, TRAE CLI, Gemini CLI, or a shell
-
-## Quick start
+On macOS 14 or later, install Node.js 22+, Xcode Command Line Tools and the agent CLI you want to use.
 
 ```sh
-npm ci
-npm start
+git clone https://github.com/younfor/supera.git
+cd supera
+npm run build:mac
+open dist/SuperA.app
 ```
 
-Open <http://127.0.0.1:4317>. Press **+** for a blank conversation with the current working directory preselected. Click the folder name to choose another directory. Single-click to select, double-click to enter, or paste a path. The first send creates an independent session. The terminal shortcut starts the selected tool without sending anything.
+The app bundles Node.js and [herdr-core](https://herdr.dev/core/). Sign into your agents as usual. Choose a router in **设置 → 智能路由**, or press **⌘N** to start a specific task. The interface is currently in Chinese.
 
-### Configuration
+- **Follow** shows the matched conversation. **Overview** keeps results in the center and opens a live task on the right.
+- **Chat or terminal** uses the same running session. Codex and Claude Code support chat. Pi, TRAE CLI, Gemini CLI and Shell run in the terminal.
+- **Phone access** is optional. Press **⇧⌘M** to pair over trusted Wi-Fi. The connection uses plain HTTP and grants terminal access. [Limits and controls](docs/mac.md#phone-access)
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `SUPERA_PORT` | `4317` | Local HTTP port |
-| `SUPERA_HC` | `hc` from `PATH` | Absolute path to herdr-core |
-| `SUPERA_CODEX` | `codex` from `PATH` | Absolute path to the Codex CLI, for machines with several versions |
-| `SUPERA_TRAE`, `SUPERA_GEMINI` | `traecli`, `gemini` | CLI executable paths |
-| `SUPERA_CLAUDE_HOOKS` | enabled | Set to `0` to launch new Claude Code sessions without the session hooks |
-| `SUPERA_HOME` | `${XDG_STATE_HOME:-~/.local/state}/supera` | State directory (sessions, sockets, config) |
-| `SUPERA_ROUTE_PROVIDER` | `http` | Default router, one of `dsh`, `codex`, `deepseek`, `http` |
-| `SUPERA_DSH` | Installed DSH CLI or macOS app | Override the executable used for DeepSeek Harness |
-| `DEEPSEEK_API_KEY` | — | Server-side key for the DeepSeek API profile |
-| `SUPERA_ROUTE_ALTERNATES` | Available profiles | Comma-separated allowed alternatives, or empty for none |
-| `SUPERA_ROUTE_BASE_URL` | — | OpenAI-compatible base URL for the routing model |
-| `SUPERA_ROUTE_MODEL` | `gpt-6.2-astra` for Codex, `qwen4-35b-a3b` for HTTP | Routing model name |
-| `SUPERA_ROUTE_API_KEY` | — | API key, when the endpoint requires one |
-
-The server checks native CLI availability, the visible Codex catalog and loopback model lists on ports 11434 and 1234. The routing settings reuse detection results for one minute. Click 重新检测 to rescan immediately after signing in. Discovery also reads DeepSeek API and compatible endpoint settings from `$XDG_CONFIG_HOME/supera/.env` (default `~/.config/supera/.env`). Detection does not send a prompt. Try a sample to verify account access.
-
-Local follow-up scoring is optional and starts disabled. Enable it in 智能路由 to install EdgeJev with Python 3 and uv or pip. The [Laya model and tokenizer](https://huggingface.co/mizchi/laya-multilingual-onnx) use about 682 MB of the roughly 830 MB installation. Files are cached under `SUPERA_HOME/laya-v1` and verified before loading. The worker exits after five idle minutes. Disabling stops it immediately. Restarting the server resets the switch.
-
-Choose a router in Settings → 智能路由 and try the built-in sample. It uses synthetic topics without reading your sessions or dispatching a task. Both model choices persist in this browser independently of the execution model. Explicit new chats bypass routing. For separate classification and explicit new chats, the folder model can receive up to 360 characters of the message and up to 24 existing folder names. Direct replies from the task panel bypass both models. The server controls endpoints and credentials.
-
-The DeepSeek account menu reads the installed macOS client's bundled catalog for Flash and V4 Pro labels, with the request ID below each. If no catalog is available, the menu shows the Flash alias alone. Test a route to check access. The catalog cannot establish the deployed server version.
-
-For DeepSeek Flash, use `npm run start:dsh` with a signed-in DeepSeek Harness installation, or `npm run start:deepseek` with `DEEPSEEK_API_KEY`. The classifiers receive message text, candidate metadata and brief task summaries. Account usage or API charges may apply. A compatible service such as Luna can use the HTTP profile with its own URL, model ID and optional API key.
-
-Run `npm run start:gpt` with a signed-in Codex CLI (tested with 0.174.0). The optional classifier uses [non-interactive Codex](https://developers.openai.com/codex/noninteractive/) in an ephemeral read-only directory. It sends the message text, candidate session metadata and short summaries to GPT. Images, local recaps and project descriptions are excluded. Routing uses your account quota and may be cancelled before dispatch. The selected conversation model is independent.
-
-Use the composer's **仅当前会话** option to skip classification for a specific session in this tab. The Codex model menu also provides this switch, quick model and reasoning level changes, and access to the full catalog.
-
-To use local Qwen4, run
-
-```sh
-SUPERA_ROUTE_BASE_URL=http://127.0.0.1:8000/v1 \
-SUPERA_ROUTE_MODEL=qwen4-35b-a3b \
-npm start
-```
-
-## How it works
-
-```
-Browser (xterm.js + chat UI)
-        │  WebSocket (loopback only)
-        ▼
-   SuperA server  ──►  herdr-core  ──►  PTY  ──►  Codex / Claude Code / Pi / TRAE / Gemini / Shell
-        │
-        └──►  routing model (Codex CLI or OpenAI-compatible Chat Completions)
-```
-
-- The page binds to loopback only; session creation and WebSocket attach require the same local page.
-- One terminal per page at a time. Session state and PTYs stay under herdr-core, so restarting SuperA does not kill them.
-- SuperA keeps its own herdr-core configuration, with its own sessions, state and socket. Automatic notes default to off. Enabling 跨会话消息与通知 under 设置 → 扩展 adds sender tags and child task notifications, which may trigger a new parent turn.
-- The router model sees the message text and a small amount of session context (titles, task summaries, recent recaps). Terminal scrollback never leaves the machine.
-
-## Testing
-
-```sh
-SUPERA_TEST_NATIVE=1 npm test
-```
-
-The native suite spins up an isolated herdr-core instance and two temporary shells to verify raw input, Ctrl+C, resize, state isolation, and reattaching after a SuperA restart. The chat suite has been exercised against Codex 0.175.0 with a local model simulator and Chromium. Router unit tests cover decision validation, manual selection when the model is unavailable, and duplicate-request de-duplication.
-
-## Status
-
-Early. `0.1.x` — the API and the on-disk state format may still change.
-
-## Contributing
-
-Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## License
-
-[MIT](LICENSE)
+The workspace runs locally. A remote router receives message text and limited session context. [Routing and privacy](docs/guide.md#configuration) · [Browser setup for macOS and Linux](docs/guide.md#quick-start) · [MIT](LICENSE)

@@ -1,0 +1,91 @@
+// This channel is a pair of private pipes inherited from the Mac app.
+// The HTTP API (including a paired phone) cannot start sharing or read a QR.
+import { networkInterfaces, homedir } from 'node:os';
+import { createInterface } from 'node:readline';
+import { realpathSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { createSuperA } from '../server.mjs';
+
+export function lanChoices(interfaces) {
+  return Object.entries(interfaces).filter(([name]) => /^en\d+$/.test(name))
+    .flatMap(([name, addrs]) => addrs.filter(a => a.family === 'IPv4' && !a.internal &&
+      /^(?:192\.168\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(a.address))
+      .map(({ address }) => ({ name, address })))
+    .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+}
+
+export async function runDesktop({ app, input, emit, interfaces = networkInterfaces,
+  connect = async options => (await import('./lan.mjs')).startLan(options) }) {
+  const lines = createInterface({ input, terminal: false });
+  let connection, timer;
+  async function stop() {
+    clearInterval(timer);
+    const previous = connection;
+    connection = null;
+    await previous?.close();
+  }
+  const status = () => {
+    const active = connection;
+    if (!active) return emit({ type: 'off' });
+    if (Date.now() >= active.expiresAt || !lanChoices(interfaces()).some(item => item.address === new URL(active.url).hostname)) {
+      void stop();
+      return emit({ type: 'off' });
+    }
+    const paired = active.paired();
+    emit({ type: paired ? 'paired' : 'qr', expiresAt: active.expiresAt, ...(paired ? {} : { url: active.url }) });
+  };
+  try {
+    emit({ type: 'ready', url: app.url });
+    for await (const line of lines) {
+      let message;
+      try { message = JSON.parse(line); } catch { continue; }
+      if (message?.action === 'quit') break;
+      if (message?.action === 'stop') {
+        await stop();
+        status();
+      } else if (message?.action === 'list') {
+        if (connection) status();
+        else emit({ type: 'choices', items: lanChoices(interfaces()) });
+      } else if (message?.action === 'start' && !connection) {
+        const { address } = message;
+        if (!lanChoices(interfaces()).some(item => item.address === address)) {
+          emit({ type: 'error', message: '网络地址已变化，请重新选择。' });
+          continue;
+        }
+        try {
+          connection = await connect({ origin: app.url, address });
+          timer = setInterval(status, 1000);
+          status();
+        } catch {
+          emit({ type: 'error', message: '无法开启局域网连接，请检查本地网络权限后重试。' });
+        }
+      }
+    }
+  } finally {
+    await stop();
+    await app.close();
+  }
+}
+
+if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
+  const emit = event => process.stdout.write(JSON.stringify(event) + '\n');
+  const shutdown = () => process.stdin.destroy();
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
+  process.stdout.on('error', shutdown);
+  try {
+    const options = { defaultCwd: process.env.SUPERA_WORKDIR || homedir(), port: Number(process.env.SUPERA_PORT || 43180) };
+    const app = await createSuperA(options).catch(error => {
+      if (error.code !== 'EADDRINUSE') throw error;
+      // Never load an existing listener, even if it claims to be SuperA.
+      return createSuperA({ ...options, port: 0 });
+    });
+    // Overlap the first read-only handshake with WebKit loading the UI.
+    void app.warmup?.();
+    await runDesktop({ app, input: process.stdin, emit });
+    process.exit(0);
+  } catch {
+    emit({ type: 'fatal' });
+    process.exit(1);
+  }
+}

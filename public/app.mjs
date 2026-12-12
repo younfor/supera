@@ -8,7 +8,7 @@ import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, resizablePanels, taskDirectory } from './controls.mjs';
-import { createInbox, categoryColor, readChatSnapshot, readReplyStream, recentChats, sameSession } from './inbox.mjs';
+import { createInbox, categoryColor, directRoute, readChatSnapshot, readReplyStream, recentChats, sameSession, sessionKey } from './inbox.mjs';
 
 const byId = id => document.getElementById(id);
 const toolMarks = { codex: '⌘', claude: '✳', pi: 'π', trae: 'T', gemini: '✦', shell: '›_' };
@@ -1527,6 +1527,12 @@ function renderRouter(router) {
 }
 
 let newSessionHarness = '';
+let pinnedDraft;
+function trackPinnedDraft(retarget = false) {
+  if (!routeInput.value.trim() && !routeImages.length) pinnedDraft = null;
+  else if (retarget || !pinnedDraft) pinnedDraft = routeHarness.value === 'current' ? selected : null;
+}
+
 routeHarness.addEventListener('change', () => {
   const direct = routeHarness.value === 'current';
   if (!direct && modelPickerKind() !== 'managed') newSessionHarness = routeHarness.value;
@@ -1534,6 +1540,8 @@ routeHarness.addEventListener('change', () => {
     if (direct) currentOnly.add(selected.id);
     else currentOnly.delete(selected.id);
   }
+  if (pinnedDraft && (!sameSession(pinnedDraft, selected) || !availableTarget(pinnedDraft))) showRouteFeedback('');
+  trackPinnedDraft(true);
   renderDirectRouteInput();
 });
 
@@ -1704,6 +1712,7 @@ function removeRouteImages(removed) {
     routeInput.setSelectionRange(start, end, selectionDirection);
     ++routeEditorRevision;
   }
+  trackPinnedDraft();
   renderRouteImages();
 }
 
@@ -1904,7 +1913,10 @@ function openRouteTarget(session, options) {
 }
 
 function completeRouteFill(original, images, clearInput) {
-  if (clearInput && routeInput.value === original) routeInput.value = '';
+  if (clearInput && routeInput.value === original) {
+    routeInput.value = '';
+    pinnedDraft = null;
+  }
   routeDraftSession = null;
   routeDraftImages = [];
   if (images.length) removeRouteImages(images);
@@ -2053,7 +2065,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
       if (activeChat?.sessionId === session.id) refreshChat();
       const recalled = textWithoutImages(text, images.length);
       if (unified) rememberInput(routeInputHistory, 'inbox', recalled, { delivery, queued: result.queued });
-      rememberInput(routeInputHistory, session.id, recalled, { delivery, queued: result.queued });
+      rememberInput(routeInputHistory, sessionKey(session), recalled, { delivery, queued: result.queued });
       if (routeInput.value === text && editorRevision === routeEditorRevision && !routeComposing) routeInput.value = '';
       clearRouteOriginal(text, session.id, images);
       if (images.length) removeRouteImages(images);
@@ -2128,7 +2140,7 @@ function routeChoices(targets, choose, pending, text = '', reason = '') {
       else showRouteFeedback(reason, 'notice');
       return;
     }
-    choose(target.id);
+    choose(target);
   }
   const valid = candidates.slice(0, 2);
   if (valid.length) waitOptions.append(element('span', '', '直接发给'));
@@ -2192,8 +2204,11 @@ async function sendHandoff(text) {
     const result = await handoffUI.send(text);
     if (result.sent) {
       ++listRequest;
-      if (revision === routeEditorRevision && routeInput.value === text && !routeComposing) routeInput.value = '';
-      rememberInput(routeInputHistory, attempt.id, text, { delivery: 'sent' });
+      if (revision === routeEditorRevision && routeInput.value === text && !routeComposing) {
+        routeInput.value = '';
+        pinnedDraft = null;
+      }
+      rememberInput(routeInputHistory, sessionKey(result.session), text, { delivery: 'sent' });
       clearRouteOriginal(text, attempt.id, []);
       const { session } = result;
       if (session) {
@@ -2224,11 +2239,18 @@ async function sendHandoff(text) {
   }
 }
 
-async function planRoute(resume = false, chosenId) {
+async function planRoute(resume = false, chosen) {
   const text = routeInput.value;
   renderRouteControls();
   if (routeSend.disabled || (resume && routeResume.hidden)) return;
   if (handoffUI.pending) return sendHandoff(text);
+  // A pinned draft stays bound to its original native destination, even if
+  // another tab switches tools, archives it or changes the working directory.
+  if (pinnedDraft && !composingNew && !resume && !chosen && !inbox.replyTarget() &&
+      (routeHarness.value !== 'current' || !sameSession(pinnedDraft, selected) || !availableTarget(pinnedDraft))) {
+    showRouteFeedback('原会话已变化，草稿已保留。请重新选择发送方式。', 'notice');
+    return;
+  }
   noteRoutePrefillActivity();
   // An expanded task is a temporary inspection view in the combined feed.
   endWait();
@@ -2239,8 +2261,10 @@ async function planRoute(resume = false, chosenId) {
   }
   const fresh = composingNew;
   const unified = !fresh && !selected && !followsTask();
-  const replyTarget = unified && !resume && !chosenId && inbox.replyTarget();
-  if (replyTarget && !availableTarget(replyTarget)) {
+  const replyTarget = unified && !resume && !chosen && inbox.replyTarget();
+  const current = !fresh && routeHarness.value === 'current';
+  let target = chosen || (resume && routeDraftSession) || replyTarget || (current && selected);
+  if ((current && !target) || (target && !availableTarget(target))) {
     showRouteFeedback('会话已变化，原文未发送。请重新点击「追问」或取消追问。', 'notice');
     return;
   }
@@ -2252,7 +2276,7 @@ async function planRoute(resume = false, chosenId) {
   routeBusy = true;
   renderRouteControls();
   routeInput.focus({ preventScroll: true });
-  const direct = fresh || Boolean(chosenId) || resume || Boolean(replyTarget) || routeHarness.value === 'current';
+  const direct = fresh || Boolean(target);
   showRouteFeedback('');
   if (!unified) showProgress(direct ? '正在投递…' : '正在匹配 · ' + (text.trim().slice(0, 80) || '图片'));
   const profile = inbox.routeProfile();
@@ -2262,8 +2286,8 @@ async function planRoute(resume = false, chosenId) {
     renderRouteControls();
     if (suggestions.render && sessions.some(s => !s.archived && s.state !== 'finished' && s.harness !== 'shell')) {
       const latest = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
-      routeChoices(latest, id => {
-        if (editorRevision === routeEditorRevision && routeInput.value === text) void planRoute(false, id);
+      routeChoices(latest, choice => {
+        if (editorRevision === routeEditorRevision && routeInput.value === text) void planRoute(false, choice);
       }, false, text, '路由未配置，选择会话直接发送');
     } else showRouteFeedback('请在设置中选择路由模型，原文已保留。', 'notice');
     return;
@@ -2277,29 +2301,30 @@ async function planRoute(resume = false, chosenId) {
     const title = byId('session-title').value.trim();
     if (title) body.title = title;
     if (!profile) Object.assign(body, inbox.categoryProfile());
-  } else if (direct) body.currentOnly = true;
-  else if (newSessionHarness) body.defaultHarness = newSessionHarness;
-  if (unified) {
-    body.currentSessionId = chosenId || (resume ? routeDraftSession.id : replyTarget?.id || inbox.context());
-    if (replyTarget) {
-      body.currentRevision = replyTarget.revision || '';
-      body.cwd = replyTarget.cwd;
-    }
-    inbox.begin(body.text, images.length, body);
-  } else body.currentSessionId = chosenId || selected?.id;
+  } else if (target) Object.assign(body, directRoute(target));
+  else {
+    body.currentSessionId = unified ? inbox.context() : selected?.id;
+    if (newSessionHarness) body.defaultHarness = newSessionHarness;
+  }
+  if (unified) inbox.begin(body.text, images.length, body);
   // Free the text editor immediately, even for direct sends. The submitted
   // revision is restored separately on failure without overwriting new typing.
-  if (!images.length) routeInput.value = '';
+  const submittedPin = pinnedDraft;
+  if (!images.length) {
+    routeInput.value = '';
+    pinnedDraft = null;
+  }
   let classifier = new AbortController();
   let override;
+  const candidates = sessions;
   if (!direct) {
     planning = classifier;
     renderRouteControls();
     const latest = [...sessions]
       .sort((a, b) => b.updatedAt - a.updatedAt);
-    routeChoices(latest, id => {
+    routeChoices(latest, choice => {
       if (planning !== classifier || classifier.signal.aborted) return;
-      override = id;
+      override = choice;
       classifier.abort();
     }, true, unified ? '' : body.text);
   }
@@ -2316,25 +2341,27 @@ async function planRoute(resume = false, chosenId) {
       renderRouteControls();
     }
     if (override) {
+      target = override;
+      if (!availableTarget(target)) throw new Error('目标会话已变化，请重新选择。');
       classifier = new AbortController();
-      plan = await routeRequest('plan', { ...body, currentSessionId: override, currentOnly: true }, classifier.signal);
+      plan = await routeRequest('plan', { ...body, ...directRoute(target) }, classifier.signal);
     }
     if (!plan.routeId) throw new Error('服务未返回可用的路由计划。');
     if (plan.mode !== 'model' || !['continue', 'create'].includes(plan.action)) {
-      if (!direct && plan.candidates?.length && editorRevision === routeEditorRevision && !routeComposing) {
+      if (!target && !direct && plan.candidates?.length && editorRevision === routeEditorRevision && !routeComposing) {
         if (unified) inbox.cancel();
         restorePendingText(text, editorRevision);
-        const choices = plan.candidates.map(c => sessions.find(s => s.id === c.id)).filter(Boolean);
+        const choices = plan.candidates.map(c => candidates.find(s => s.id === c.id)).filter(s => s && availableTarget(s));
         if (choices.length && routeInput.value === text) {
-          routeChoices(choices, id => {
-            if (editorRevision === routeEditorRevision && routeInput.value === text) void planRoute(false, id);
+          routeChoices(choices, choice => {
+            if (editorRevision === routeEditorRevision && routeInput.value === text) void planRoute(false, choice);
           }, false, text, plan.reason);
           return;
         }
       }
       throw new Error(plan.reason || '路由模型暂未给出可用结果。');
     }
-    if (replyTarget && (!availableTarget(replyTarget) || plan.action !== 'continue' || plan.sessionId !== replyTarget.id)) {
+    if (target && (!availableTarget(target) || plan.action !== 'continue' || plan.sessionId !== target.id)) {
       throw new Error('会话已变化，请重新选择追问。');
     }
     await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified);
@@ -2347,6 +2374,7 @@ async function planRoute(resume = false, chosenId) {
       ? classifier.signal.reason : '已取消归线，消息未发送。', 'notice');
     else showRouteFeedback(fresh ? (error.message || '创建失败，原文已保留。') : direct ? '当前会话无法接收消息，原文已保留。' : '自动归线暂不可用，原文已保留。', 'error', null, fresh ? '' : error.message);
   } finally {
+    if (editorRevision === routeEditorRevision && routeInput.value === text && submittedPin) pinnedDraft = submittedPin;
     planning = null;
     showProgress('');
     routeBusy = false;
@@ -3205,6 +3233,7 @@ for (const type of ['pointerdown', 'keydown', 'paste', 'wheel']) {
 }
 routeInput.addEventListener('input', () => {
   ++routeEditorRevision;
+  trackPinnedDraft();
   if (!routeBusy && !waitBox.hidden) endWait();
   if (!routeBusy && !routeTargetResult && routeFeedback.dataset.tone === 'ok') showRouteFeedback('');
   noteRoutePrefillActivity();
@@ -3717,13 +3746,16 @@ routeInput.addEventListener('keydown', event => {
   if (event.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey) return;
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
   const direction = event.key === 'ArrowUp' ? 'up' : 'down';
+  const scope = sessionKey(selected) || 'inbox';
+  if (routeHistoryCursor?.scope !== scope) routeHistoryCursor = null;
   if (!routeHistoryCursor && !historyEligible(direction)) return;
-  const entries = routeInputHistory.get(selected?.id || 'inbox');
+  const entries = routeInputHistory.get(scope);
   const step = stepInputHistory(routeHistoryCursor, entries, event.key, routeInput.value);
   if (!step) return;
   event.preventDefault();
-  routeHistoryCursor = step.cursor;
+  routeHistoryCursor = step.cursor && { ...step.cursor, scope };
   routeInput.value = step.text;
+  trackPinnedDraft();
   ++routeEditorRevision;
   renderRouteControls();
   routeInput.setSelectionRange(step.text.length, step.text.length);

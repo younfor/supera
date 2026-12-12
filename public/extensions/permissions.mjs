@@ -1,4 +1,4 @@
-import { bindPopover, icon } from '../controls.mjs';
+import { bindPopover, icon, popoverOpen } from '../controls.mjs';
 
 export const apiVersion = 1;
 
@@ -35,7 +35,7 @@ function mount(anchor, detail, { signal, invoke }) {
   function reset() {
     pending?.abort();
     pending = null;
-    if (menu.matches(':popover-open')) menu.hidePopover();
+    if (popoverOpen(menu)) menu.hidePopover();
   }
   menu.addEventListener('beforetoggle', event => {
     if (event.newState === 'closed') pending?.abort();
@@ -57,7 +57,7 @@ function mount(anchor, detail, { signal, invoke }) {
   function show(...items) {
     menu.replaceChildren(...items);
     position();
-    if (menu.matches(':popover-open')) {
+    if (popoverOpen(menu)) {
       const focus = menu.querySelector('[aria-checked="true"]') || menu.querySelector('button');
       focus?.focus({ preventScroll: true });
     }
