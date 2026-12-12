@@ -4,7 +4,7 @@ import { join } from 'node:path';
 // Only built-in modules. State belongs to this private SuperA workspace,
 // and disabled tools cannot be invoked by a tab with stale preferences.
 const catalog = {
-  changes: async (cwd, body, signal) => {
+  changes: async ({ cwd }, body, signal) => {
     const { readChanges } = await import('./workspace-changes.mjs');
     return readChanges(cwd, body.file, signal);
   },
@@ -14,12 +14,16 @@ function reject(message, status) {
   throw Object.assign(new Error(message), { status });
 }
 
-export async function workspaceExtensions(home) {
+export async function workspaceExtensions(home, defaults = {}) {
   const modules = new Map();
-  for (const [id, run] of Object.entries(catalog)) {
-    const path = join(home, 'extension-' + id + '.enabled');
-    const enabled = await access(path).then(() => true, () => false);
-    modules.set(id, { enabled, path, run, active: new Set(), saving: false });
+  for (const [id, run] of Object.entries({ ...catalog, ...defaults })) {
+    const defaultOn = Object.hasOwn(defaults, id);
+    const path = join(home, 'extension-' + id + (defaultOn ? '.disabled' : '.enabled'));
+    const changed = await access(path).then(() => true, error => {
+      if (error.code !== 'ENOENT') throw error;
+      return false;
+    });
+    modules.set(id, { enabled: changed !== defaultOn, defaultOn, path, run, active: new Set(), saving: false });
   }
 
   function lookup(id) {
@@ -36,7 +40,7 @@ export async function workspaceExtensions(home) {
       if (p.saving) reject('正在保存设置。', 409);
       p.saving = true;
       try {
-        if (enabled) await writeFile(p.path, '', { mode: 0o600, flag: 'a' });
+        if (enabled !== p.defaultOn) await writeFile(p.path, '', { mode: 0o600, flag: 'a' });
         else await rm(p.path, { force: true });
         p.enabled = enabled;
         if (!enabled) for (const controller of p.active) controller.abort();
@@ -52,7 +56,7 @@ export async function workspaceExtensions(home) {
       try {
         const terminal = await session();
         cancellation.throwIfAborted();
-        const result = await p.run(terminal.cwd, body, cancellation);
+        const result = await p.run(terminal, body, cancellation, session);
         cancellation.throwIfAborted();
         return result;
       } finally { p.active.delete(controller); }

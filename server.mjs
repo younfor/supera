@@ -46,6 +46,7 @@ const assets = new Map([
   ['/extensions/suggestions.mjs', ['public/extensions/suggestions.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.mjs', ['public/extensions/changes.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.css', ['public/extensions/changes.css', 'text/css; charset=utf-8']],
+  ['/extensions/approvals.mjs', ['public/extensions/approvals.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/directory.mjs', ['public/extensions/directory.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/notifications.mjs', ['public/extensions/notifications.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/drafts.mjs', ['public/extensions/drafts.mjs', 'text/javascript; charset=utf-8']],
@@ -607,7 +608,23 @@ export async function createSuperA({
   if (!hc) throw new Error('找不到 herdr-core 的 hc。请安装 hc 或设置 SUPERA_HC。');
   const localCwd = await realpath(defaultCwd);
   const env = await coreEnvironment(home);
-  const extensions = await workspaceExtensions(home);
+  const extensions = await workspaceExtensions(home, {
+    async approvals(terminal, body, signal, read) {
+      const { commandApproval } = await import('./command-approval.mjs');
+      const socket = codexControl(terminal, body);
+      return commandApproval(socket, body, {
+        signal, verify: async () => codexControl(await read(), body) === socket,
+      });
+    },
+  });
+
+  function codexControl(terminal, body) {
+    const socket = terminal.labels['supera.harness'] === 'codex' && chatSocket(env.XDG_RUNTIME_DIR, terminal.labels);
+    if (!socket || (terminal.link?.info.stamp || '') !== (body.revision ?? '')) {
+      throw new RequestError(409, '会话已变化，请重新查看。');
+    }
+    return socket;
+  }
   const harnessEnv = {
     XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
     XDG_STATE_HOME: process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'),
@@ -1066,7 +1083,7 @@ export async function createSuperA({
       response.once('close', () => controller.abort());
       const result = await extensions.invoke(extension[2], async () => {
         const terminal = await ownedSession(extension[1]);
-        if (archiveState(terminal) || archiving.has(extension[1]) || terminal.state !== 'live') {
+        if (archiveState(terminal) || archiving.has(extension[1]) || handoff.busy(extension[1]) || terminal.state !== 'live') {
           throw new RequestError(409, '会话已归档或退出。');
         }
         return terminal;
