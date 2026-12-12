@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { processLabel, sameSteps, sameTrace, stepCountLabel, turnSummary } from '../public/activity-view.mjs';
+import { processGroups, processLabel, sameSteps, sameTrace, stepCountLabel, turnSummary } from '../public/activity-view.mjs';
 
 test('activity labels follow the native step and retain grouped call counts', () => {
   const steps = [{ kind: 'search', status: 'completed', count: 3 }, { kind: 'command', status: 'inProgress', count: 1 }];
@@ -29,4 +29,14 @@ test('equivalent snapshots preserve disclosure content but visible changes alway
   }
   assert.ok(!sameSteps(trace.steps, []));
   assert.ok(!sameSteps([], undefined));
+});
+
+test('a progress timeline preserves native boundaries and avoids a turn-wide step count', () => {
+  const steps = [{ count: 4 }, { count: 1 }];
+  const progress = [{ id: 'a', after: 1, text: 'A' }, { id: 'b', after: 1, text: 'B' }, { id: 'c', after: 2, text: 'C' }];
+  assert.deepEqual(processGroups(steps, progress).map(g => [g.update?.id, g.steps.length]),
+    [[undefined, 1], ['a', 0], ['b', 1], ['c', 0]]);
+  assert.equal(turnSummary({ steps, progress, durationMs: 2000 }), '处理过程 · 2 秒');
+  assert.ok(sameTrace({ progress }, { progress: structuredClone(progress) }));
+  assert.ok(!sameTrace({ progress }, { progress: progress.slice(1) }));
 });

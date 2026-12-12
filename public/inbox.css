@@ -495,7 +495,7 @@ html[data-theme="dsh"] .rail { background: var(--rail); }
 .live-content { padding-left: 15px; margin: 9px 0 8px 7px; border-left: 2px solid var(--line-strong); color: var(--muted); }
 .live-content .steps, .live-content .chat-message-body { font-size: 13px; line-height: 1.7; }
 .live-content .steps { margin: 6px 0 0; }
-.hub-progress.live-process summary::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--hub-accent); }
+.hub-progress.live-process > summary::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--hub-accent); }
 
 .markdown { min-width: 0; }
 .markdown :is(h2, h3, h4, h5, h6).chat-line { font-size: 1.06em; font-weight: 610; line-height: 1.5; }
@@ -605,3 +605,27 @@ html[data-theme="dsh"] .rail { background: var(--rail); }
 @media (prefers-reduced-motion: no-preference) {
   [data-new] #new-intro, [data-new] .route-composer { animation: hub-send .2s var(--ease-out); }
 }
+
+/* A completed turn has one answer. Its updates and local actions live in the disclosure. */
+.progress-preview, .progress-stages, .progress-tail { max-width: var(--content-width); margin: 12px auto; color: var(--secondary); font-size: 13px; line-height: 1.7; }
+.progress-preview { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.progress-preview:has(+ .live-process:is([open],[hidden])), .hub-stream:not([hidden]) + .progress-preview { display: none; }
+.progress-preview + #chat-live { margin-top: 8px; }
+.progress-stages { padding-inline-start: 16px; border-inline-start: 1px solid var(--line-strong); margin-inline: 4px 0; }
+.live-content:has(.progress-stages) { padding: 0; border: 0; margin-left: 0; }
+.progress-stage { position: relative; min-width: 0; }
+.progress-stage + .progress-stage { margin-top: 18px; }
+.progress-stage::before { position: absolute; content: ''; left: -20px; top: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
+.live-process .progress-stage:last-child::before { background: var(--hub-accent); }
+.progress-stage .chat-message-body, .chat-message.user .progress-stage .chat-message-body {
+  padding: 0; background: none; max-width: none; font-size: 13px; line-height: 1.7; gap: 5px;
+}
+.stage-actions { margin-top: 5px; min-width: 0; color: var(--muted); font-size: 12px; }
+.stage-actions > summary { display: flex; cursor: pointer; list-style: none; gap: 9px; line-height: 22px; align-items: center; white-space: nowrap; }
+.stage-actions > summary::-webkit-details-marker { display: none; }
+.stage-actions > summary:hover { color: var(--ink); }
+.stage-actions > summary::before { content: ''; width: 5px; height: 5px; flex: none; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(-45deg); }
+.stage-actions[open] > summary::before { transform: rotate(45deg) translateY(-2px); }
+.stage-last { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.stage-last:not(:empty)::before { content: '·  '; }
+.stage-actions[open] .stage-last { display: none; }
