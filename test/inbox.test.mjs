@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inboxRows } from '../public/inbox.mjs';
+import { inlinePanelSize } from '../public/controls.mjs';
 import { createRouteControl } from '../route-control.mjs';
 
 test('receipts merge by session and native turn ID, even with identical prompts and out-of-order replies', () => {
@@ -95,4 +96,23 @@ test('one-shot replies require an active target and never fall through to a diff
   const plan = await api.plan({ ...input, currentSessionId: 't2' });
   session.state = 'finished';
   await assert.rejects(api.dispatch(plan), { status: 409 });
+});
+
+test('stacked task pane keeps its share of the space above the composer', () => {
+  assert.equal(inlinePanelSize(660).size, 300);
+  assert.equal(inlinePanelSize(660, NaN).size, 300);
+  assert.equal(inlinePanelSize(660, 1.25).size, 300);
+  assert.equal(inlinePanelSize(660, .60).size, 396);
+  assert.equal(inlinePanelSize(840, .60).size, 504);
+});
+
+test('both panes remain reachable at the drag limits and with the software keyboard open', () => {
+  assert.equal(inlinePanelSize(660, .01).size, 200);
+  assert.equal(inlinePanelSize(660, .99).size, 660 - 108);
+  for (const height of [150, 220, 270, 360, 660, 1200]) {
+    const { min, max, size } = inlinePanelSize(height, .45);
+    assert.ok(0 < min && min <= size && size <= max && max < height);
+    assert.equal(inlinePanelSize(height, min / height).size, min);
+    assert.equal(inlinePanelSize(height, max / height).size, max);
+  }
 });
