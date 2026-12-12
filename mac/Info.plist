@@ -3,12 +3,13 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>dev.younfor.SuperA</string>
+  <key>SuperASharedWorkspace</key><true/>
   <key>CFBundleName</key><string>SuperA</string>
   <key>CFBundleExecutable</key><string>SuperA</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleIconFile</key><string>SuperA.icns</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleIconFile</key><string>SuperAFox.icns</string>
+  <key>CFBundleShortVersionString</key><string>0.2.0</string>
+  <key>CFBundleVersion</key><string>2</string>
   <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>

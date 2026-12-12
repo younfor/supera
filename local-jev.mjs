@@ -79,9 +79,14 @@ export function createLocalModel(home, launch = spawn) {
       else stop();
       return state;
     },
-    async infer(text, route, signal) {
+    async infer(text, route, signal, onLocal) {
       if (state.state === 'idle') start();
-      if (state.state !== 'ready' || pending || signal.aborted) return;
+      if (signal.aborted) return;
+      if (state.state !== 'ready' || pending) {
+        onLocal?.(pending ? 'busy' : state.state);
+        return;
+      }
+      onLocal?.('started');
       idle();
       return new Promise(resolve => {
         const id = ++sequence;

@@ -78,12 +78,55 @@ test('a stopped scorer, opt-out and images fall back once, while cancellation st
 
 test('explicit follow-ups do not depend on a background folder assignment', async () => {
   const foreground = { ...drink, category: undefined };
-  for (const text of ['继续', '接着做', '继续吧！', '继续处理', '再详细点', '展开讲讲']) {
+  for (const text of ['继续', '接着做', '继续吧！', '继续处理', '再详细点', '展开讲讲',
+    '请继续', '展开说', '再具体一点', '继续讲吧', '请接着做', '继续下去']) {
     assert.deepEqual(await check(text, { foreground }), { id: drink.id, source: 'context' });
   }
   assert.equal(await check('继续', { foreground: null }), undefined);
   assert.equal(await check('继续处理登录问题', { foreground }), undefined);
+  assert.equal(await check('请继续检查上次的权限', { foreground }), undefined);
+  assert.equal(await check('再具体一点，展开说一下代码', { foreground }), undefined);
   assert.equal(await check('接着做', { foreground, defaultHarness: 'claude' }), undefined);
+});
+
+test('only a real local request counts as a fallback and model timing excludes preparation', async t => {
+  let clock = 100;
+  t.mock.method(Date, 'now', () => clock);
+  let state = 'off';
+  const api = createRouteControl({
+    score: localScorer(async (text, criteria, signal, onLocal) => {
+      onLocal(state === 'off' ? 'off' : 'started');
+      if (state === 'off') return;
+      clock += 60;
+      return state === 'match' ? route : { ...route, confidence: .25 };
+    }),
+    router: {
+      model: 'deepseek-flash', configured: true,
+      decide() { clock += 1200; return { mode: 'model', action: 'continue', sessionId: trip.id }; },
+    },
+    primaryProvider: 'dsh',
+    inventory: async () => { clock += 5; return { sessions }; },
+    harnesses: [{ id: 'codex', executable: '/codex' }],
+  });
+  const body = { text: '之前说的西湖是哪里？', currentSessionId: drink.id, inbox: true };
+  const direct = { model: 'deepseek-flash', provider: 'dsh', modelMs: 1200 };
+  assert.deepEqual((await api.plan(body)).timing, { ...direct, jevSkipped: 'off' });
+  state = 'weak';
+  assert.deepEqual((await api.plan({ ...body, text: '独立问题' })).timing, direct);
+  assert.deepEqual((await api.plan({ ...body, imageCount: 1 })).timing, direct);
+  assert.deepEqual((await api.plan({ ...body, local: false })).timing, direct);
+  assert.equal((await api.plan({ ...body, currentOnly: true })).timing, undefined);
+  const fallback = await api.plan(body);
+  assert.deepEqual(fallback.timing, { ...direct, jevMs: 60 });
+  assert.equal(fallback.durationMs, 1265);
+  state = 'match';
+  const local = await api.plan(body);
+  assert.deepEqual(local.timing, { jevMs: 60 });
+  assert.equal(local.source, 'jev');
+  assert.equal(local.durationMs, 65);
+  const fast = await api.plan({ ...body, text: '请继续' });
+  assert.equal(fast.source, 'context');
+  assert.equal(fast.durationMs, 5);
 });
 
 test('tool names and repeated two-character terms alone cannot cause a topic switch', async () => {

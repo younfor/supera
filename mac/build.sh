@@ -56,7 +56,7 @@ cp mac/window.js "$resources/"
 cp ./*.mjs local-jev.py LICENSE THIRD_PARTY_NOTICES.md package.json package-lock.json "$app/"
 cp mac/desktop.mjs mac/lan.mjs mac/phone.mjs "$app/mac/"
 cp -R public "$app/"
-npm ci --prefix "$app" --omit=dev --ignore-scripts --no-audit --no-fund
+npm ci --prefix "$app" --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund
 mkdir "$work/SuperA.iconset"
 for size in 16 32 128 256 512; do
   for scale in 1 2; do
@@ -65,8 +65,8 @@ for size in 16 32 128 256 512; do
     sips -Z "$((size * scale))" public/icon-512.png --out "$work/SuperA.iconset/icon_${size}x${size}$suffix.png" >/dev/null
   done
 done
-iconutil -c icns "$work/SuperA.iconset" -o "$resources/SuperA.icns"
-xcrun swiftc -O -target "$arch-apple-macosx14.0" mac/main.swift mac/Pairing.swift -o "$contents/MacOS/SuperA"
+iconutil -c icns "$work/SuperA.iconset" -o "$resources/SuperAFox.icns"
+xcrun swiftc -O -target "$arch-apple-macosx14.0" mac/main.swift mac/Pairing.swift mac/Updater.swift -o "$contents/MacOS/SuperA"
 codesign --force --sign - "$work/SuperA.app"
 codesign --verify --deep --strict "$work/SuperA.app"
 ditto -c -k --keepParent --norsrc "$work/SuperA.app" "$work/SuperA-$arch.zip"

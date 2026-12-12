@@ -1,6 +1,6 @@
 // Only short, explicit references can skip the configured general router.
 // A local scorer never generates a title, selects a harness or creates a task.
-const same = /^(?:继续(?:吧|说|做|写|处理)?|接着[说讲做写]|再详细一?点|展开(?:说说|讲讲)|再短一?点|再简短一?点|改成[中英]文|go on|continue)[。.!！\s]*$/iu;
+const same = /^(?:请?(?:继续(?:说|讲|做|写|处理|下去)?|接着[说讲做写])(?:一下|吧)?|再(?:详细|具体|短|简短)一?点|展开(?:说说?|讲讲?)|改成[中英]文|go on|continue)[。.!！\s]*$/iu;
 const reference = /刚才|上次|之前|前面|刚刚|刚说|那(?:个|次|份|趟|篇|杯|段|件|首|套)|上面|接着|接回|回到|继续|再把|\b(?:earlier|previous|last time|back to)\b/iu;
 const reset = /新(?:建|开|任务|话题|项目|的)|另(?:一|外|开)|换(?:个|成|到|下)|不(?:要|是|用|再|聊|谈|说|管|提)|别[再用聊谈说管提]|无关|忽略|忘掉|放下|改成|同时|对比|比较|顺便|以及|分别|\b(?:new|instead|ignore|forget|unrelated|another|not|compare)\b/iu;
 const generic = /(?:任务|话题|项目|对话|工作|问题|文件|名字|什么|哪个|那个|上次|之前|刚才|推荐|分析|如何|帮我|一下|功能|内容|测试|修复|设置|优化|实现|设计|使用|安装|继续|代码|修改|方案|提到|名字|叫什|我们|一下|时候|时间|这个|模型|应用|界面|确定|计划|可以|还是|怎么|需要|信息|相关|处理|检查)/gu;
@@ -34,13 +34,13 @@ function evidence(title, input, words) {
 }
 
 export function localScorer(infer) {
-  return async (text, sessions, signal) => {
+  return async (text, sessions, signal, onLocal) => {
     const criteria = Object.fromEntries(sessions.map((s, i) => [String.fromCharCode(97 + i), (s.category || '未分类') + ' · ' + s.title]));
     criteria.new = '其他话题、独立新任务或不确定';
     const route = { type: 'choice', instructions: '用户的问题在追问哪个已有任务？只有话题明确一致时选择对应的任务，否则选其他。', criteria };
     const deadline = AbortSignal.timeout(450);
     try {
-      const answer = await infer(text, route, signal ? AbortSignal.any([signal, deadline]) : deadline);
+      const answer = await infer(text, route, signal ? AbortSignal.any([signal, deadline]) : deadline, onLocal);
       const key = answer?.choice;
       const score = answer?.probabilities?.[key];
       if (answer?.type !== 'choice' || !/^[a-h]$/.test(key) || !Number.isFinite(score) ||
@@ -53,7 +53,7 @@ export function localScorer(infer) {
   };
 }
 
-export async function continuation({ text, sessions, foreground, defaultHarness, score, signal }) {
+export async function continuation({ text, sessions, foreground, defaultHarness, score, signal, onLocal }) {
   // Folder assignment is asynchronous. An explicit request to keep going
   // should not need an extra model call while the folder is being chosen.
   const compatible = s => Boolean(s?.id && (!defaultHarness || defaultHarness === s.harness));
@@ -72,5 +72,5 @@ export async function continuation({ text, sessions, foreground, defaultHarness,
   const { s, strength } = candidate;
   if (strength === 2) return { id: s.id, source: 'title' };
   if (!score || sessions.length > 8) return;
-  if (await score(text, sessions, signal) === s.id) return { id: s.id, source: 'jev' };
+  if (await score(text, sessions, signal, onLocal) === s.id) return { id: s.id, source: 'jev' };
 }

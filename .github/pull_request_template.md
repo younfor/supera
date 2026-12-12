@@ -1,14 +1,15 @@
-## What
+## Change · 改动
 
-## Why
+<!-- Explain the problem and the user-visible result. Link an issue if relevant. -->
 
-## How
+## Verification · 验证
 
-## Testing
+<!-- List commands, results and platforms tested. Note any skipped checks. Include redacted screenshots for UI changes. -->
 
-- [ ] `npm test`
-- [ ] `SUPERA_TEST_NATIVE=1 npm test` (required when the terminal path changed)
+- [ ] Ran `npm test`
+- [ ] Ran the native suite if terminal behavior changed
+- [ ] Updated setup or usage docs if needed
 
-## Notes
+## Risks · 风险
 
-Anything reviewers should know: trade-offs, follow-ups, deliberate omissions.
+<!-- Mention changes to permissions, data sent to providers, workspace compatibility or dependencies. Never include live credentials or pairing codes. -->

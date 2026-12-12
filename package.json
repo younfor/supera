@@ -1,9 +1,8 @@
 {
-  "name": "supera",
-  "version": "0.1.0",
-  "private": true,
+  "name": "@younfor/supera",
+  "version": "0.2.0",
   "type": "module",
-  "description": "A local workspace for native harness terminals powered by herdr-core",
+  "description": "A local workspace with intelligent routing for native coding agents",
   "keywords": [
     "codex",
     "claude-code",
@@ -26,7 +25,10 @@
     "start:dsh": "SUPERA_ROUTE_PROVIDER=dsh node server.mjs",
     "start:deepseek": "SUPERA_ROUTE_PROVIDER=deepseek node server.mjs",
     "start:gpt": "SUPERA_ROUTE_PROVIDER=codex node server.mjs",
-    "test": "node --test"
+    "test": "node --test test/*.test.mjs desktop/*.test.mjs",
+    "build:dmg": "bash mac/dmg.sh",
+    "build:desktop": "bash desktop/build.sh",
+    "share": "node devices/share.mjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",
@@ -42,5 +44,27 @@
   "homepage": "https://github.com/younfor/supera#readme",
   "bugs": {
     "url": "https://github.com/younfor/supera/issues"
+  },
+  "bin": {
+    "supera": "bin/supera.mjs"
+  },
+  "files": [
+    "bin/",
+    "*.mjs",
+    "public/",
+    "local-jev.py",
+    "mac/workspace.mjs",
+    "mac/lan.mjs",
+    "mac/phone.mjs",
+    "devices/share.mjs",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "README.zh-CN.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "optionalDependencies": {
+    "qrcode-terminal": "0.12.0"
   }
 }
