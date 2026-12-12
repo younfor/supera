@@ -3,11 +3,12 @@ import {
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from './workspace.mjs';
 
+import { markdown } from './markdown.mjs';
 import { choiceControl, resizablePanels } from './controls.mjs';
 import { createInbox, categoryColor, readReplyStream } from './inbox.mjs';
 
 const byId = id => document.getElementById(id);
-const toolMarks = { codex: '⌘', claude: '✳', pi: 'π', shell: '›_' };
+const toolMarks = { codex: '⌘', claude: '✳', pi: 'π', trae: 'T', gemini: '✦', shell: '›_' };
 const tools = new Map();
 const states = new Map([
   ['live', ['运行中', 'running']],
@@ -162,7 +163,7 @@ try {
 try {
   const history = JSON.parse(localStorage.getItem(modelHistoryStorageKey) || '[]');
   if (Array.isArray(history)) for (const entry of history.slice(-maxModelScopes)) {
-    if (!entry || !['codex', 'claude', 'pi'].includes(entry.harness) ||
+    if (!entry || !['codex', 'claude', 'pi', 'trae', 'gemini'].includes(entry.harness) ||
         (entry.provider !== null && !validModelValue(entry.provider))) continue;
     const { harness, provider } = entry;
     modelHistory.set(JSON.stringify([harness, provider]), {
@@ -265,8 +266,8 @@ function renderToolOptions(harnesses) {
   harnessPicker.replaceChildren(...options);
   const first = harnesses.find(item => item.available);
   harnessPicker.value = tools.get(previous)?.available ? previous : first?.id ?? '';
-  const routeTools = harnesses.filter(item => item.available && ['codex', 'claude', 'pi'].includes(item.id));
-  routeHarness.replaceChildren(new Option('自动选择', ''), new Option('仅当前会话', 'current'), ...routeTools.map(item => new Option(item.label, item.id)));
+  const routeTools = harnesses.filter(item => item.available && item.id !== 'shell');
+  routeHarness.replaceChildren(new Option('自动路由', ''), new Option('仅当前会话', 'current'), ...routeTools.map(item => new Option(item.label, item.id)));
   byId('new-project').disabled = !first;
   byId('new-session').disabled = !first;
   byId('empty-message').textContent = first ? '直接输入任务，或选择工具新建会话。' : '当前没有可用工具。';
@@ -301,13 +302,16 @@ function sessionRow(session) {
   entry.append(row);
   if (!session.archived) {
     row.type = 'button';
-    row.setAttribute('aria-current', String(selected?.id === session.id));
+    row.setAttribute('aria-current', String((selected?.id || inbox.selectedId()) === session.id));
     const status = element('span', 'status-dot');
     status.dataset.tone = tone;
     status.setAttribute('aria-hidden', 'true');
     row.append(status);
     row.addEventListener('click', () => {
-      if (selected?.id !== session.id) openSession(session, row);
+      if (!selected && !followsTask() && session.state !== 'finished' && session.harness !== 'shell') {
+        setDrawer(false);
+        inbox.inspect(session.id);
+      } else if (selected?.id !== session.id) openSession(session, row);
       else { setDrawer(false); routeInput.focus({ preventScroll: true }); }
     });
     const rename = element('button', 'session-rename');
@@ -355,6 +359,19 @@ function renderSessionFolder(key, label, items, reveal) {
   icon.setAttribute('aria-hidden', 'true');
   icon.append(byId('folder-open-icon').content.cloneNode(true));
   summary.append(icon, element('span', 'folder-name', label), element('span', 'session-count', items.length));
+  if (key.startsWith('category:')) {
+    const edit = element('button', 'session-rename category-rename');
+    edit.type = 'button';
+    edit.title = '重命名分类';
+    edit.setAttribute('aria-label', '重命名分类 ' + label);
+    edit.append(activeRename.firstElementChild.cloneNode(true));
+    edit.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      showRename({ title: label }, false, label);
+    });
+    summary.append(edit);
+  }
   const rows = element('div', 'folder-sessions');
   rows.append(...items.map(sessionRow));
   folder.append(summary, rows);
@@ -365,7 +382,8 @@ function renderSessionFolder(key, label, items, reveal) {
 }
 
 function sessionSearchText(session) {
-  return chatSnapshots.get(session.id)?.messages?.at(-1)?.text ?? '';
+  const recent = chatSnapshots.get(session.id)?.messages?.slice(-32).map(m => m.text).join('\n');
+  return [recent, inbox.searchText(session.id)].filter(Boolean).join('\n');
 }
 
 function visibleSessions() {
@@ -379,14 +397,15 @@ function renderSessions(force = false) {
   const hasArchives = unarchived.length < sessions.length;
   const visible = visibleSessions();
   const fingerprint = JSON.stringify([showArchives, sessionSearch, sessionFilter, sessionSearch && visible.map(item => item.id), Math.floor(Date.now() / 60000), sessions, [...tools.values()].map(item => [item.id, item.label])]);
-  const activeKey = sessionFolderKey(selected);
-  const activeSession = selected ? JSON.stringify([selected.id, activeKey]) : '';
+  const highlighted = selected || sessions.find(s => s.id === inbox.selectedId());
+  const activeKey = sessionFolderKey(highlighted);
+  const activeSession = highlighted ? JSON.stringify([highlighted.id, activeKey]) : '';
   const reveal = activeSession !== revealedSession;
   revealedSession = activeSession;
   if (!force && fingerprint === listFingerprint) {
     if (reveal) {
       list.querySelector('.session-row[aria-current="true"]')?.setAttribute('aria-current', 'false');
-      const row = selected && findSessionRow(selected.id);
+      const row = highlighted && findSessionRow(highlighted.id);
       if (row) {
         row.setAttribute('aria-current', 'true');
         row.closest('details').open = true;
@@ -457,8 +476,9 @@ async function refreshSessions({ interactive = false } = {}) {
     inbox.configure(data.router);
     inbox.update(sessions);
     if (initialView) {
+      if (data.localTransfer) inbox.resumeTransfer();
       initialView = false;
-      if (followsTask() && !selected && !routeBusy && !viewRevision) showLatestTask();
+      if (followsTask() && !selected && !routeBusy && !viewRevision) showLatestTask(false);
     }
     engineIndicator.dataset.ready = 'true';
     byId('list-error').hidden = true;
@@ -510,11 +530,13 @@ function renderActiveModel() {
     : model === undefined ? '正在读取当前会话模型' : '当前会话模型未知';
   const source = model && recent ? '最近使用' : (effortLabels.get(effort) || effort || '');
   activeModel.dataset.known = String(Boolean(model));
+  const tool = tools.get(selected?.harness)?.label;
+  activeModelName.dataset.tool = tool && !text.toLowerCase().startsWith(tool.toLowerCase()) ? tool + ' · ' : '';
   if (activeModelName.textContent !== text) activeModelName.textContent = text;
   if (activeModelSource.textContent !== source) activeModelSource.textContent = source;
   activeModelSource.hidden = !source;
-  activeModel.title = label;
-  activeModel.setAttribute('aria-label', label);
+  activeModel.title = tool ? tool + ' · ' + label : label;
+  activeModel.setAttribute('aria-label', activeModel.title);
   renderModelTrigger();
   const view = modelPickerView;
   if (view?.kind === 'native' && modelPickerOwns(view) && view.id === activeModelState.id) {
@@ -565,7 +587,7 @@ function renderModelTrigger() {
   activeModelControl.hidden = activeModelState === null;
   const kind = modelPickerKind();
   const pending = Boolean(modelAction);
-  const label = '切换当前会话模型';
+  const label = kind === 'managed' ? '模型与执行设置' : '切换当前会话模型';
   activeModelToggle.hidden = !kind;
   activeModelToggle.disabled = pending;
   activeModelToggle.title = activeModel.title ? activeModel.title + '\n' + label : label;
@@ -732,6 +754,32 @@ function quickModelPage(view, page, focusKey) {
   target?.scrollIntoView({ block: 'nearest' });
 }
 
+const approvalLabels = { 'on-request': '按需确认', untrusted: '谨慎确认', never: '从不询问' };
+async function applyPreference(view, setting) {
+  if (!modelPickerOwns(view) || modelAction || view.read) return;
+  const action = modelAction = { id: view.id, state: activeModelState };
+  setModelPickerStatus('正在更新当前会话…');
+  renderModelPicker(view);
+  try {
+    const changed = await request('/api/sessions/' + encodeURIComponent(view.id) + '/preferences', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(setting),
+    });
+    if (modelPickerOwns(view)) {
+      Object.assign(view, changed);
+      view.page = 'home';
+      setModelPickerStatus('');
+    }
+  } catch (error) {
+    if (modelPickerOwns(view)) setModelPickerStatus(error.message, true);
+  } finally {
+    if (action === modelAction) modelAction = null;
+    if (modelPickerOwns(view)) {
+      renderModelPicker(view);
+      quickModels.querySelector('[data-key="' + Object.keys(setting)[0] + '"]')?.focus({ preventScroll: true });
+    }
+  }
+}
+
 function renderQuickModels(view, busy) {
   const focused = quickModels.contains(document.activeElement) ? document.activeElement.dataset.key : '';
   const rows = [];
@@ -754,6 +802,7 @@ function renderQuickModels(view, busy) {
       button.append(element('span', 'quick-value', value), element('span', 'quick-chevron'));
       button.title = title + ' · ' + value;
     };
+    rows.push(element('div', 'quick-heading', '当前会话 · Codex'));
     link('model', '模型', current?.label || view.model || (view.read ? '读取中…' : '管理模型'), busy);
     link('effort', '推理等级', effortLabels.get(view.effort) || view.effort || (view.read ? '…' : current?.efforts.length ? '默认' : '不可用'),
       busy || !current?.efforts.length);
@@ -761,15 +810,36 @@ function renderQuickModels(view, busy) {
       rows.at(-1).title = 'Codex 暂未提供此模型的可选推理等级。';
       if (view.effort) rows.at(-1).lastChild.remove();
     }
-    const toggle = row('direct', '仅发当前会话', button => {
-      setCurrentOnly(!currentOnly.has(view.id));
-      button.setAttribute('aria-checked', String(currentOnly.has(view.id)));
-    }, Boolean(modelAction));
-    toggle.setAttribute('role', 'switch');
-    toggle.setAttribute('aria-checked', String(currentOnly.has(view.id)));
-    toggle.title = '开启后跳过自动归线，消息只发给此会话。仅对本页的当前会话生效。';
-    toggle.append(element('span', 'quick-info', 'i'), element('span', 'quick-switch'));
-    for (const icon of toggle.children) if (!icon.classList.contains('quick-label')) icon.setAttribute('aria-hidden', 'true');
+    if (approvalLabels[view.approval]) link('approval', '确认模式', approvalLabels[view.approval], busy);
+    if (typeof view.fast === 'boolean') {
+      const fast = row('fast', 'Fast 模式', () => void applyPreference(view, { fast: !view.fast }), busy);
+      fast.setAttribute('role', 'switch');
+      fast.setAttribute('aria-checked', String(view.fast));
+      fast.append(element('span', 'quick-value', '用量较高'), element('span', 'quick-switch'));
+    }
+    rows.push(element('div', 'quick-heading', '新建任务'));
+    link('harness', '默认工具', tools.get(newSessionHarness)?.label || '自动选择', Boolean(modelAction));
+  } else if (view.page === 'harness') {
+    row('back', '新任务工具', () => quickModelPage(view, 'home', 'harness')).prepend(element('span', 'quick-chevron'));
+    rows.push(element('div', 'quick-hint', '只影响新建任务，追问沿用原会话的工具。'));
+    const available = [...tools.values()].filter(tool => tool.available && tool.id !== 'shell');
+    for (const option of [{ id: '', label: '自动选择' }, ...available]) {
+      const button = row('tool-' + option.id, option.label, () => {
+        newSessionHarness = option.id;
+        renderDirectRouteInput();
+        quickModelPage(view, 'home', 'harness');
+      }, Boolean(modelAction));
+      button.setAttribute('aria-current', String(newSessionHarness === option.id));
+      if (newSessionHarness === option.id) button.append(element('span', 'quick-check', '✓'));
+    }
+  } else if (view.page === 'approval') {
+    row('back', '确认模式', () => quickModelPage(view, 'home', 'approval')).prepend(element('span', 'quick-chevron'));
+    for (const [approval, note] of [['on-request', '由 Codex 判断何时询问'], ['untrusted', '更多命令需先征得同意']]) {
+      const button = row(approval, approvalLabels[approval], () => void applyPreference(view, { approval }), busy);
+      button.append(element('span', 'quick-value', note));
+      button.setAttribute('aria-current', String(view.approval === approval));
+      if (view.approval === approval) button.append(element('span', 'quick-check', '✓'));
+    }
   } else {
     const models = view.page === 'model';
     const back = row('back', models ? '模型' : '推理等级', () => quickModelPage(view, 'home', view.page));
@@ -799,7 +869,7 @@ modelPicker.addEventListener('keydown', event => {
   if (event.key === 'ArrowLeft' && view.page !== 'home') {
     event.preventDefault();
     quickModelPage(view, 'home', view.page);
-  } else if (event.key === 'ArrowRight' && ['model', 'effort'].includes(event.target.dataset.key)) {
+  } else if (event.key === 'ArrowRight' && ['model', 'effort', 'approval', 'harness'].includes(event.target.dataset.key)) {
     event.preventDefault();
     event.target.click();
   } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -878,6 +948,8 @@ async function readModelCatalog(view) {
     }
     view.provider = validModelValue(data.provider) ? data.provider : null;
     view.model = validModelValue(data.model) ? data.model : null;
+    view.approval = data.approval;
+    view.fast = data.fast;
     view.effort = validModelValue(data.effort) ? data.effort : null;
     view.defaultModel = validModelValue(data.defaultModel) ? data.defaultModel : null;
     view.defaultEffort = validModelValue(data.defaultEffort) ? data.defaultEffort : null;
@@ -1023,7 +1095,8 @@ function renderSessionHeader() {
 
 function setConnection(state, error = '') {
   const label = byId('connection');
-  const labels = { connecting: '连接中', attached: '已附着', closed: '已断开', error: '连接异常' };
+  const labels = { connecting: '连接中', attached: '', closed: '已断开', error: '连接异常' };
+  label.closest('.terminal-footer').hidden = state === 'attached';
   label.dataset.state = state;
   label.textContent = labels[state];
   byId('reconnect').hidden = selected?.state === 'finished' || (state !== 'closed' && state !== 'error');
@@ -1038,8 +1111,27 @@ function control(view, message) {
   if (attachment === view && view.ws.readyState === WebSocket.OPEN) view.ws.send(JSON.stringify(message));
 }
 
+let inlineApproval = false;
+function showApproval(open) {
+  if (open === inlineApproval) return;
+  inlineApproval = open;
+  const panel = byId('terminal-panel');
+  byId('active-workspace').classList.toggle('awaiting-confirmation', open);
+  if (mode !== 'chat') return;
+  panel.hidden = panel.inert = !open;
+  if (open) {
+    if (!attachment) attachTerminal(selected);
+    else fitTerminal(attachment);
+    renderTerminalInput();
+  } else {
+    // Stop forwarding keystrokes immediately after the native prompt closes.
+    if (panel.contains(document.activeElement)) routeInput.focus({ preventScroll: true });
+    stopTerminal();
+  }
+}
+
 function canUseTerminal(view) {
-  return Boolean(view?.attached && !view.error && attachment === view && mode === 'terminal' &&
+  return Boolean(view?.attached && !view.error && attachment === view && (mode === 'terminal' || inlineApproval) &&
     selected?.id === view.sessionId && selected.state !== 'finished' && view.ws.readyState === WebSocket.OPEN);
 }
 
@@ -1067,7 +1159,7 @@ function stopTerminal() {
 }
 
 function fitTerminal(view) {
-  if (mode !== 'terminal' || attachment !== view) return;
+  if ((mode !== 'terminal' && !inlineApproval) || attachment !== view) return;
   fitGrid(view.terminal, view.fit);
   const { cols, rows } = view.terminal;
   if (view.attached && (view.cols !== cols || view.rows !== rows)) {
@@ -1090,19 +1182,25 @@ function cancelSwitchMotion() {
 function playSwitchMotion() {
   const frame = mode === 'chat' ? chatPanel : surface;
   if (reducedMotion.matches || typeof frame.animate !== 'function') return;
-  const animation = frame.animate([{ opacity: .76, transform: 'translateY(3px)' }, { opacity: 1, transform: 'translateY(0)' }],
-    { duration: 150, easing: 'cubic-bezier(.2,.7,.25,1)' });
+  // An uncached session has no content to transition until its first read.
+  if (mode === 'chat' && activeChat && !activeChat.snapshot && !activeChat.readError) {
+    activeChat.animateOnRead = true;
+    return;
+  }
+  cancelSwitchMotion();
+  const animation = frame.animate([{ opacity: .28, transform: 'translateY(9px)' }, { opacity: 1, transform: 'translateY(0)' }],
+    { duration: 260, easing: 'cubic-bezier(.2,.75,.2,1)' });
   switchMotion = animation;
   animation.finished.then(() => {
     if (switchMotion === animation) switchMotion = null;
   }, () => {});
 }
 
-function showLatestTask() {
+function showLatestTask(animate = true) {
   const available = sessions.filter(s => !s.archived && s.state !== 'finished' && s.harness !== 'shell');
   const latest = available.find(s => s.id === recentTask) ||
     available.sort((a, b) => b.updatedAt - a.updatedAt)[0];
-  if (latest && latest.id !== selected?.id) openSession(latest, null, { animate: false });
+  if (latest && latest.id !== selected?.id) openSession(latest, null, { animate });
   else if (!latest || !selected) clearSessionSelection();
   else inbox.setActive(false, false);
 }
@@ -1112,12 +1210,14 @@ function clearSessionSelection() {
   closeModelPicker(false);
   stopChat();
   stopTerminal();
+  const previous = selected?.id;
   selected = null;
   void refreshActiveModel();
   byId('active-workspace').hidden = true;
   byId('empty').hidden = false;
-  inbox.setActive(true, !followsTask());
+  inbox.setActive(true, !followsTask(), previous);
   inbox.update(sessions);
+  renderSessions();
   sessionMenu.open = false;
   renderDirectRouteInput();
 }
@@ -1344,17 +1444,14 @@ function renderRouter(router) {
 }
 
 let newSessionHarness = '';
-function setCurrentOnly(enabled) {
-  if (!selected) return;
-  if (enabled) currentOnly.add(selected.id);
-  else currentOnly.delete(selected.id);
-  renderDirectRouteInput();
-}
-
 routeHarness.addEventListener('change', () => {
   const direct = routeHarness.value === 'current';
-  if (!direct) newSessionHarness = routeHarness.value;
-  setCurrentOnly(direct);
+  if (!direct && modelPickerKind() !== 'managed') newSessionHarness = routeHarness.value;
+  if (selected) {
+    if (direct) currentOnly.add(selected.id);
+    else currentOnly.delete(selected.id);
+  }
+  renderDirectRouteInput();
 });
 
 function renderDirectRouteInput() {
@@ -1363,10 +1460,14 @@ function renderDirectRouteInput() {
   // A closed pinned session must not silently revert to cloud routing.
   const direct = selected && currentOnly.has(selected.id);
   if (option) option.disabled = option.hidden = !canSend && !direct;
-  routeHarness.value = direct ? 'current' : tools.get(newSessionHarness)?.available ? newSessionHarness : '';
+  // Managed threads expose the tool preference alongside the native model.
+  const managed = modelPickerKind() === 'managed';
+  for (const tool of routeHarness.options) if (tool.value && tool !== option) tool.hidden = managed;
+  if (!tools.get(newSessionHarness)?.available) newSessionHarness = '';
+  routeHarness.value = direct ? 'current' : managed ? '' : newSessionHarness;
   syncHarness();
   routeHarness.parentElement.dataset.direct = String(Boolean(direct));
-  routeHarness.parentElement.title = direct ? '跳过归线，直接发送到 ' + selected.title : '发送方式与新会话工具';
+  routeHarness.parentElement.title = direct ? '跳过归线，直接发送到 ' + selected.title : managed ? '自动匹配任务或仅发给当前会话' : '发送方式与新会话工具';
   routeInput.placeholder = direct ? '发送到当前会话' : '说说你想做的事，或直接追问…';
   byId('route-direct').hidden = routeModel.dataset.configured !== 'false' || !selected || selected.state === 'finished';
 }
@@ -1657,7 +1758,7 @@ function renderResumeAction() {
   // resubmit the unchanged draft once this same session reports ready.
   const ready = selected ? routeDraftSession?.id === selected.id && activeChat?.sessionId === selected.id &&
     activeChat.verified && activeChat.snapshot?.status === 'ready' : inbox.ready(routeDraftSession?.id);
-  routeResume.hidden = !routeDraftSession?.chat || !ready ||
+  routeResume.hidden = routeDraftSession?.harness !== 'codex' || !routeDraftSession.chat || !ready ||
     routeOriginal.textContent !== routeInput.value || routeImages.length !== routeDraftImages.length ||
     routeImages.some((image, index) => image !== routeDraftImages[index]);
   routeResume.disabled = routeSend.disabled;
@@ -1841,7 +1942,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
       showRouteResult(result, text, plan, target, images.length);
     } else if (!unified) showRouteFeedback('');
     if (delivery === 'draft') {
-      if (unified) restorePendingText(text, editorRevision);
+      restorePendingText(text, editorRevision);
       saveRouteOriginal(text, images.length ? '图片待提交' : '待提交原文', session, images, result.nativeInput);
     }
     renderSessions();
@@ -1858,26 +1959,81 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
       chatScroll.scrollTop = chatScroll.scrollHeight;
       void followReply(activeChat, result.turnId);
     }
+    if (delivery === 'draft' && canNavigate && session.harness === 'claude' && mode === 'chat') switchMode('terminal', false);
     if (delivery === 'draft' && result.autoFill === true && canNavigate) {
       beginRoutePrefill(plan, result, text, images, activity, editorRevision);
     }
     void refreshSessions();
   } catch (error) {
-    if (unified) {
-      inbox.cancel();
-      restorePendingText(text, editorRevision);
-    }
+    if (unified) inbox.cancel();
+    restorePendingText(text, editorRevision);
     if (routeInput.value !== text) saveRouteOriginal(text, '本次投递的原文', null, images);
     showRouteFeedback('投递未确认。请先查看目标会话，再决定是否重新发送。' +
       (error.message ? ' · ' + error.message : ''), 'error');
   }
 }
 
-async function planRoute(resume = false) {
+const waitBox = byId('route-wait');
+const waitOptions = byId('wait-options');
+let waitTimer;
+function endWait() {
+  clearInterval(waitTimer);
+  waitBox.hidden = true;
+  waitOptions.replaceChildren();
+}
+
+// These are shortcuts to known tasks, never guesses displayed as confidence scores.
+function routeChoices(targets, choose, pending, text = '') {
+  byId('wait-preview').textContent = text.slice(0, 80);
+  endWait();
+  const started = performance.now();
+  const title = byId('wait-title');
+  const elapsed = byId('wait-time');
+  waitBox.dataset.pending = String(pending);
+  elapsed.textContent = '';
+  const valid = targets.filter(s => s && !s.archived && s.state !== 'finished' && s.harness !== 'shell').slice(0, 2);
+  if (valid.length) waitOptions.append(element('span', '', '直接发给'));
+  for (const target of valid) {
+    const button = element('button', 'wait-target', target.title);
+    button.type = 'button';
+    button.title = '将刚才的消息发给「' + target.title + '」';
+    button.setAttribute('aria-label', button.title);
+    button.style.setProperty('--task-hue', categoryColor(target.category));
+    button.addEventListener('click', () => {
+      if (!waitOptions.contains(button)) return;
+      endWait();
+      choose(target.id);
+      routeInput.focus({ preventScroll: true });
+    });
+    waitOptions.append(button);
+  }
+  if (!pending) {
+    title.textContent = '还没发送。选一个会话，或补充话题后重试。';
+    waitBox.hidden = false;
+    return;
+  }
+  waitTimer = setInterval(() => {
+    const seconds = Math.floor((performance.now() - started) / 1000);
+    if (!seconds) return;
+    const label = seconds >= 5 ? '还在核对，可以继续写下一条' : '正在核对话题，匹配后自动发送';
+    if (title.textContent !== label) title.textContent = label;
+    elapsed.textContent = seconds + ' 秒';
+    waitBox.hidden = false;
+  }, 500);
+}
+
+async function planRoute(resume = false, chosenId) {
   const text = routeInput.value;
   renderRouteControls();
   if (routeSend.disabled || (resume && routeResume.hidden)) return;
   noteRoutePrefillActivity();
+  // An expanded task is a temporary inspection view in the combined feed.
+  endWait();
+  if (selected && !followsTask() && !resume && routeHarness.value !== 'current') {
+    const previous = selected.id;
+    clearSessionSelection();
+    inbox.useContext(previous);
+  }
   const images = routeImages.slice();
   const revision = viewRevision;
   const activity = routePrefillActivity;
@@ -1887,9 +2043,9 @@ async function planRoute(resume = false) {
   routeInput.focus({ preventScroll: true });
   const unified = !selected && !followsTask();
   const replyTarget = unified && !resume && inbox.replyTarget();
-  const direct = resume || Boolean(replyTarget) || routeHarness.value === 'current';
+  const direct = Boolean(chosenId) || resume || Boolean(replyTarget) || routeHarness.value === 'current';
   showRouteFeedback('');
-  if (!unified) showProgress(direct ? '正在投递…' : '正在匹配任务…');
+  if (!unified) showProgress(direct ? '正在投递…' : '正在匹配 · ' + (text.trim().slice(0, 80) || '图片'));
   const profile = inbox.routeProfile();
   if (!direct && !profile) {
     showProgress('');
@@ -1901,32 +2057,61 @@ async function planRoute(resume = false) {
   const body = { ...profile, inbox: true, text: routeMessageText(text, images.length) };
   if (images.length) body.imageCount = images.length;
   if (direct) body.currentOnly = true;
-  else if (routeHarness.value) body.defaultHarness = routeHarness.value;
+  else if (newSessionHarness) body.defaultHarness = newSessionHarness;
   if (unified) {
-    body.currentSessionId = resume ? routeDraftSession.id : replyTarget || inbox.context();
+    body.currentSessionId = chosenId || (resume ? routeDraftSession.id : replyTarget || inbox.context());
     inbox.begin(body.text, images.length, body);
-    if (!images.length) routeInput.value = '';
-  } else body.currentSessionId = selected?.id;
-  const classifier = new AbortController();
+  } else body.currentSessionId = chosenId || selected?.id;
+  if (!images.length && (unified || !direct)) routeInput.value = '';
+  let classifier = new AbortController();
+  let override;
   if (!direct) {
     planning = classifier;
     renderRouteControls();
+    const latest = [...sessions]
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    routeChoices(latest, id => {
+      if (planning !== classifier || classifier.signal.aborted) return;
+      override = id;
+      classifier.abort();
+    }, true, unified ? '' : body.text);
   }
   try {
-    const plan = await routeRequest('plan', body, classifier.signal);
-    classifier.signal.throwIfAborted();
-    planning = null;
-    renderRouteControls();
+    let plan;
+    try {
+      plan = await routeRequest('plan', body, classifier.signal);
+      classifier.signal.throwIfAborted();
+    } catch (error) {
+      if (!override) throw error;
+    } finally {
+      endWait();
+      planning = null;
+      renderRouteControls();
+    }
+    if (override) {
+      classifier = new AbortController();
+      plan = await routeRequest('plan', { ...body, currentSessionId: override, currentOnly: true }, classifier.signal);
+    }
     if (!plan.routeId) throw new Error('服务未返回可用的路由计划。');
     if (plan.mode !== 'model' || !['continue', 'create'].includes(plan.action)) {
+      if (!direct && plan.candidates?.length && editorRevision === routeEditorRevision && !routeComposing) {
+        if (unified) inbox.cancel();
+        restorePendingText(text, editorRevision);
+        const choices = plan.candidates.map(c => sessions.find(s => s.id === c.id)).filter(Boolean);
+        if (choices.length && routeInput.value === text) {
+          routeChoices(choices, id => {
+            if (editorRevision === routeEditorRevision && routeInput.value === text) void planRoute(false, id);
+          }, false);
+          return;
+        }
+      }
       throw new Error(plan.reason || '路由模型暂未给出可用结果。');
     }
     await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified);
+    if (!direct && !override) inbox.report(plan);
   } catch (error) {
-    if (unified) {
-      inbox.cancel();
-      restorePendingText(text, editorRevision);
-    }
+    if (unified) inbox.cancel();
+    restorePendingText(text, editorRevision);
     if (routeInput.value !== text) saveRouteOriginal(text, '本次归线的原文', null, images);
     if (classifier.signal.aborted) showRouteFeedback('已取消归线，消息未发送。', 'notice');
     else showRouteFeedback(direct ? '当前会话无法接收消息，原文已保留。' : '自动归线暂不可用，原文已保留。', 'error', null, error.message);
@@ -1977,11 +2162,16 @@ function startChat() {
 
 function stopChat() {
   rememberChatPosition();
+  showApproval(false);
+  byId('chat-live').hidden = true;
+  byId('chat-live').open = false;
+  byId('chat-live').querySelector('.live-content').replaceChildren();
   const view = activeChat;
   activeChat = null;
   chatCount.textContent = '';
   chatCount.hidden = true;
   if (!view) return;
+  clearInterval(view.clock);
   clearTimeout(view.timer);
   view.read?.abort();
   view.stream?.abort();
@@ -1991,18 +2181,20 @@ function stopChat() {
 function paintPartial(view) {
   const text = [...view.parts].filter(([id]) => !view.messages.has(id)).map(([, value]) => value).join('\n\n');
   view.partial.hidden = !text;
-  view.partial.textContent = text;
+  if (text) markdown(view.partial, text);
+  if (view.snapshot?.status === 'busy') updateProcess(view);
   if (view.follow && mode === 'chat') chatScroll.scrollTop = chatScroll.scrollHeight;
 }
 
 async function followReply(view, turnId) {
   view.stream?.abort();
   view.partial?.remove();
+  view.summary = '';
   const controller = view.stream = new AbortController();
   view.parts = new Map();
-  view.partial = element('div', 'hub-stream task-stream');
+  view.partial = element('div', 'chat-message-body hub-stream task-stream');
   view.partial.hidden = true;
-  chatScroll.append(view.partial);
+  byId('chat-live').before(view.partial);
   let frame;
   await readReplyStream(view.sessionId, turnId, controller, view.parts, () => {
     if (frame) return;
@@ -2010,6 +2202,9 @@ async function followReply(view, turnId) {
       frame = null;
       if (view === activeChat && view.stream === controller) paintPartial(view);
     });
+  }, text => {
+    if (view !== activeChat || view.stream !== controller) return;
+    view.summary = text;
   });
   if (view === activeChat && view.stream === controller) refreshChat();
 }
@@ -2051,6 +2246,10 @@ async function readChat(view) {
     if (activeChat === view && view.read === read) {
       view.read = null;
       if (changed) renderChat(view);
+      if (view.animateOnRead && mode === 'chat') {
+        view.animateOnRead = false;
+        playSwitchMotion();
+      }
       const delay = view.refreshPending ? 0 : view.snapshot?.status === 'busy' ? 850 : 1500;
       view.refreshPending = false;
       view.timer = setTimeout(() => void readChat(view), delay);
@@ -2072,6 +2271,10 @@ function chatInlineNode(token) {
 
 function chatMessageBody(text, user) {
   const body = element('div', 'chat-message-body');
+  if (!user) {
+    markdown(body, text);
+    return body;
+  }
   for (const block of chatBlocks(text)) {
     if (block.kind === 'code') {
       const pre = element('pre', 'chat-code');
@@ -2081,14 +2284,8 @@ function chatMessageBody(text, user) {
     }
     for (const line of block.text.split(/\n{2,}/u)) {
       if (!line.trim()) continue;
-      const heading = !user && /^#{1,6}\s+(.+)$/u.exec(line);
-      const paragraph = element(heading ? 'h3' : 'p', 'chat-line');
-      for (const token of chatInlines(heading ? heading[1] : line)) {
-        if (user || token.kind !== 'text') paragraph.append(chatInlineNode(token));
-        else for (const [index, part] of token.text.split(/\*\*([^*\n]+)\*\*/gu).entries()) {
-          paragraph.append(index % 2 ? element('strong', '', part) : document.createTextNode(part));
-        }
-      }
+      const paragraph = element('p', 'chat-line');
+      for (const token of chatInlines(line)) paragraph.append(chatInlineNode(token));
       body.append(paragraph);
     }
   }
@@ -2168,6 +2365,13 @@ function renderTurnNav(view, prompts) {
   }));
 }
 
+function thinkingSummary(text, expanded = false) {
+  const details = element('details', 'thinking-summary');
+  details.open = expanded;
+  details.append(element('summary', '', '思考摘要'), chatMessageBody(text, false));
+  return details;
+}
+
 function renderChat(view) {
   const records = view.snapshot?.messages ?? [];
   const turns = view.snapshot?.trace ?? [];
@@ -2177,28 +2381,42 @@ function renderChat(view) {
     if (turn.answerId) turnsByMessage.set(turn.answerId, turn);
   }
   const pinned = view.follow;
+  const append = view.painted && view.messages.size > 0 && records.some(m => view.messages.has(m.id));
+  view.painted = view.verified || records.length > 0;
   const current = new Map();
   const prompts = new Map();
   for (const [index, message] of records.entries()) {
     const user = message.role === 'user';
-    const turn = turnsByMessage.get(message.id);
+    const trace = turnsByMessage.get(message.id);
+    // During execution, show one disclosure below the last visible message.
+    // Do not treat an interim assistant update as the final answer.
+    const running = trace && trace === turns.at(-1) && trace.status === 'inProgress' && view.snapshot?.status === 'busy';
+    const turn = running ? null : trace;
     if (user) prompts.set(message.id, message.text);
     let row = view.messages.get(message.id);
     if (!row) {
       row = element('article', 'chat-message ' + message.role);
       row.setAttribute('aria-label', user ? '你' : view.author);
       row.append(element('div', 'chat-message-body'));
+      if (append && pinned && !reducedMotion.matches) row.classList.add('turn-enter');
     }
-    const body = row.querySelector('.chat-message-body');
+    const body = row.querySelector(':scope > .chat-message-body');
     if (body.dataset.source !== message.text) {
       body.dataset.source = message.text;
-      body.replaceChildren(...chatMessageBody(message.text, user).childNodes);
+      if (user) body.replaceChildren(...chatMessageBody(message.text, true).childNodes);
+      else markdown(body, message.text);
     }
     const signature = JSON.stringify(turn ?? null);
     if (row.dataset.trace !== signature) {
-      const expanded = row.querySelector('details')?.open;
+      const expanded = row.querySelector('.turn-details')?.open;
+      const summaryOpen = row.querySelector('.thinking-summary')?.open;
       row.dataset.trace = signature;
-      row.replaceChildren(body, messageActions(body, user && turn?.startedAt));
+      row.replaceChildren(body, messageActions(body, user && trace?.startedAt));
+      if (turn?.summary && (!user || !turn.answerId)) {
+        const summary = thinkingSummary(turn.summary, summaryOpen);
+        if (user) row.append(summary);
+        else row.prepend(summary);
+      }
       if (user && turn?.steps.length && !turn.answerId) {
         const event = element('div', 'turn-event');
         const first = turn.steps[0];
@@ -2226,7 +2444,16 @@ function renderChat(view) {
   if (view.partial) paintPartial(view);
   renderTurnNav(view, prompts);
   const steps = turns.flatMap(turn => turn.steps).reduce((total, step) => total + step.count, 0);
-  const count = turns.length ? turns.length + ' 轮' + (steps ? ' ' + steps + ' 步' : '') : '';
+  const usage = view.snapshot?.usage;
+  const count = [
+    turns.length && (turns.length + ' 轮' + (steps ? ' ' + steps + ' 步' : '')),
+    usage?.rate && ('≈' + usage.rate + ' tok/s'),
+    usage?.limit && ('上下文 ' + Math.round(100 * usage.used / usage.limit) + '%'),
+  ].filter(Boolean).join('  ·  ');
+  chatCount.title = usage ? [
+    usage.limit && ('上次调用 ' + usage.used.toLocaleString() + ' / ' + usage.limit.toLocaleString() + ' tokens'),
+    usage.rate && '速率按已记录的输出 token 和整轮耗时估算',
+  ].filter(Boolean).join(' · ') : '';
   if (chatCount.textContent !== count) chatCount.textContent = count;
   chatCount.hidden = !chatCount.textContent;
   byId('chat-empty').hidden = records.length > 0 || !view.verified || view.snapshot?.status !== 'ready';
@@ -2237,16 +2464,66 @@ function renderChat(view) {
 }
 
 
+function updateProcess(view) {
+  const live = byId('chat-live');
+  const latest = view.snapshot?.trace?.at(-1);
+  const turn = latest?.status === 'inProgress' ? latest : null;
+  const step = turn?.steps?.at(-1);
+  const label = step?.status === 'inProgress' ? '正在' + activityNames[step.kind]
+    : view.partial && !view.partial.hidden ? '正在回复' : '正在处理';
+  const caption = byId('chat-live-label');
+  if (caption.textContent !== label) caption.textContent = label;
+  const summary = turn?.summary || view.summary || '';
+  const signature = JSON.stringify([summary, turn?.steps]);
+  if (signature === view.processSignature) return;
+  view.processSignature = signature;
+  const content = live.querySelector('.live-content');
+  content.replaceChildren();
+  if (summary) content.append(chatMessageBody(summary, false));
+  if (turn?.steps?.length) content.append(stepList(turn.steps));
+  if (!content.childElementCount) content.textContent = '任务已开始，等待下一条进展。';
+}
+
+byId('chat-live').addEventListener('toggle', event => {
+  if (event.target.open && activeChat?.follow) chatScroll.scrollTop = chatScroll.scrollHeight;
+});
+
 function renderChatStatus(view) {
   const status = byId('chat-state');
   const snapshot = view.verified ? view.snapshot : null;
   const phase = view.readError ? 'unavailable' : snapshot?.status || 'starting';
   const label = !view.verified && !view.readError ? '读取聊天状态' : chatLabels[phase] || chatLabels.unavailable;
   const detail = snapshot?.message;
-  const text = phase === 'busy' && detail === 'Codex 正在处理当前消息。' ? '正在回复…'
-    : detail && detail !== label ? label + ' · ' + detail : label;
+  const active = phase === 'busy';
+  const live = byId('chat-live');
+  live.hidden = !active;
+  if (active) {
+    updateProcess(view);
+    const turn = snapshot.trace?.at(-1);
+    view.since ??= (turn?.status === 'inProgress' && turn.startedAt) || Date.now();
+    const time = live.querySelector('time');
+    if (!view.clock) {
+      time.textContent = '';
+      view.clock = setInterval(() => {
+        const seconds = Math.floor((Date.now() - view.since) / 1000);
+        time.textContent = seconds > 0 ? seconds + ' 秒' : '';
+      }, 1000);
+    }
+  } else {
+    clearInterval(view.clock);
+    view.clock = view.since = null;
+    if (phase === 'ready') {
+      live.open = false;
+      view.summary = '';
+      view.processSignature = null;
+    }
+  }
+  showApproval(phase === 'approval');
+  const text = phase === 'approval' ? '等待确认 · 请在上方原生提示中选择' :
+    detail && detail !== label ? label + ' · ' + detail : label;
   byId('chat-check-terminal').hidden = !view.verified || !['starting', 'approval', 'unavailable'].includes(phase);
-  status.hidden = phase === 'ready' && !detail;
+  byId('chat-check-terminal').textContent = phase === 'approval' ? '展开终端 ↗' : '查看终端 ↗';
+  status.hidden = active || (phase === 'ready' && !detail);
   status.dataset.state = phase;
   if (status.textContent !== text) status.textContent = text;
   const error = byId('chat-error');
@@ -2311,7 +2588,9 @@ async function browseDirectory(path) {
     });
     directoryList.replaceChildren(...rows);
     directoryList.scrollTop = 0;
-    showDirectoryStatus(rows.length ? '' : '没有可显示的子文件夹');
+    showDirectoryStatus('');
+    if (!rows.length) directoryList.append(element('li', 'directory-empty', '没有可见的子文件夹'));
+    directoryConfirm.title = '选择 ' + view.path;
   } catch (error) {
     if (directoryRequest === controller && directoryDialog.open) showDirectoryStatus(error.message, true);
   } finally {
@@ -2348,9 +2627,14 @@ directoryDialog.addEventListener('close', () => {
   directoryRequest = null;
 });
 
-function showRename(session, fromHeader) {
+function showRename(session, fromHeader, category) {
   if (renameTarget) return;
-  renameTarget = { id: session.id, fromHeader };
+  renameTarget = { id: session.id, fromHeader, category };
+  byId('rename-heading').textContent = category ? '重命名分类' : '重命名会话';
+  renameDialog.querySelector('label').textContent = category ? '分类名称' : '会话标题';
+  const note = byId('rename-note');
+  note.hidden = !category;
+  if (category) note.textContent = '将更新此分类下的 ' + sessions.filter(s => s.category === category).length + ' 个会话，保留原有会话标题。';
   renameTitle.value = session.title;
   renameTitle.removeAttribute('aria-invalid');
   renameError.hidden = true;
@@ -2390,6 +2674,11 @@ renameDialog.addEventListener('close', () => {
   const target = renameTarget;
   renameTarget = null;
   if (!target) return;
+  if (target.category) {
+    const folder = [...list.querySelectorAll('[data-folder]')].find(el => el.dataset.folder === 'category:' + target.category);
+    (folder?.querySelector('summary') || routeInput).focus({ preventScroll: true });
+    return;
+  }
   const row = findSessionRow(target.id);
   const folder = row?.closest('details');
   const trigger = target.fromHeader
@@ -2400,11 +2689,13 @@ renameDialog.addEventListener('close', () => {
 byId('rename-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (savingTitle || !renameTarget) return;
-  const id = renameTarget.id;
+  const { id, category } = renameTarget;
   const title = renameTitle.value.trim();
-  if (!title || Array.from(title).length > 80) {
+  const limit = category ? 24 : 80;
+  if (!title || Array.from(title).length > limit) {
     renameTitle.setAttribute('aria-invalid', 'true');
-    renameError.textContent = title ? '会话标题最多 80 个字符。' : '请输入会话标题。';
+    const field = category ? '分类名' : '会话标题';
+    renameError.textContent = title ? field + '最多 ' + limit + ' 个字符。' : '请输入' + field + '。';
     renameError.hidden = false;
     renameTitle.focus();
     return;
@@ -2417,6 +2708,23 @@ byId('rename-form').addEventListener('submit', async event => {
   renameError.hidden = true;
   renameError.textContent = '';
   try {
+    if (category) {
+      if (category === title) return renameDialog.close();
+      const result = await request('/api/categories', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ previous: category, name: title }),
+      });
+      const changed = new Set(result.ids);
+      ++listRequest;
+      sessions = sessions.map(s => changed.has(s.id) ? { ...s, category: result.category } : s);
+      if (changed.has(selected?.id)) selected = sessions.find(s => s.id === selected.id);
+      renameTarget.category = result.category;
+      folderStates.set('category:' + result.category, folderStates.get('category:' + category) ?? true);
+      inbox.update(sessions);
+      renderSessions();
+      renameDialog.close();
+      return;
+    }
     const { session } = await request('/api/sessions/' + encodeURIComponent(id), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -2429,6 +2737,7 @@ byId('rename-form').addEventListener('submit', async event => {
       selected = { ...selected, title: session.title };
       renderSessionHeader();
     }
+    inbox.update(sessions);
     renderSessions();
     renameDialog.close();
   } catch (error) {
@@ -2496,6 +2805,7 @@ byId('archive-form').addEventListener('submit', async event => {
     ++listRequest;
     sessions = sessions.map(item => item.id === id ? { ...item, archived, archiveScope: session.archiveScope } : item);
     if (archived && selected?.id === id) clearSessionSelection();
+    else inbox.update(sessions);
     renderRouteTarget();
     renderDraftActions();
     renderSessions();
@@ -2549,6 +2859,7 @@ form.addEventListener('submit', async event => {
     sessions = [session, ...sessions.filter(item => item.id !== session.id)];
     dialog.close();
     openSession(session);
+    if (session.harness === 'claude') switchMode('terminal', false);
     void refreshSessions();
   } catch (error) {
     byId('create-error').textContent = error.message;
@@ -2587,6 +2898,7 @@ for (const type of ['pointerdown', 'keydown', 'paste', 'wheel']) {
 }
 routeInput.addEventListener('input', () => {
   ++routeEditorRevision;
+  if (!routeBusy && !waitBox.hidden) endWait();
   if (!routeBusy && !routeTargetResult && routeFeedback.dataset.tone === 'ok') showRouteFeedback('');
   noteRoutePrefillActivity();
   renderRouteControls();
@@ -2846,7 +3158,7 @@ function setDrawer(open) {
   const expanded = compactQuery.matches ? drawerOpen : !railCollapsed;
   workspace.dataset.collapsed = String(!compactQuery.matches && railCollapsed);
   drawerToggle.setAttribute('aria-expanded', String(expanded));
-  rail.inert = !expanded || !byId('hub-shade').hidden;
+  rail.inert = !expanded;
   if (drawerOpen) {
     const target = sessionSearch ? byId('drawer-search') : rail.querySelector('details[open] button.session-row') || drawerClose;
     target.focus({ preventScroll: true });
@@ -2954,7 +3266,8 @@ function chooseCommand(session) {
     sessionSearch = drawerSearch.value = '';
     renderSessions();
   }
-  if (selected?.id !== session.id) openSession(session, findSessionRow(session.id));
+  if (!selected && !followsTask() && session.state !== 'finished' && session.harness !== 'shell') inbox.inspect(session.id);
+  else if (selected?.id !== session.id) openSession(session, findSessionRow(session.id));
   else routeInput.focus({ preventScroll: true });
 }
 
@@ -3208,14 +3521,13 @@ if (compactQuery.matches) routeInput.rows = 1;
 
 resizablePanels(workspace);
 const inbox = createInbox({
-  request, element, chatMessageBody, messageActions, durationLabel, stepList, renderDraft: renderResumeAction, renderRouter,
-  setModal(open) {
-    rail.inert = open || (compactQuery.matches ? !drawerOpen : railCollapsed);
-  },
+  request, element, chatMessageBody, messageActions, durationLabel, stepList, markdown, renderDraft: renderResumeAction, renderRouter,
+  renderSelection: renderSessions, thinkingSummary,
   home() {
     setDrawer(false);
     if (followsTask()) showLatestTask();
     else if (selected) clearSessionSelection();
+    else inbox.inspect(inbox.context());
     setSessionFilter('');
     if (!compactQuery.matches) routeInput.focus({ preventScroll: true });
   },

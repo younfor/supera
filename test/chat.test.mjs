@@ -535,7 +535,7 @@ test('chat associates public activity with the last answer and keeps native tool
     items: [
       { id: 'u', type: 'userMessage', content: [{ type: 'text', text: '检查样式' }] },
       { id: 'a1', type: 'agentMessage', text: '正在检查' },
-      { id: 'internal', type: 'reasoning', summary: ['private summary'] },
+      { id: 'internal', type: 'reasoning', summary: ['检查界面', { text: 'private' }], content: ['private reasoning'] },
       { type: 'commandExecution', status: 'completed', command: 'private command', aggregatedOutput: 'private content' },
       { type: 'commandExecution', status: 'completed', cwd: '/private/example' },
       { type: 'commandExecution', status: 'failed', error: 'private error' },
@@ -547,7 +547,7 @@ test('chat associates public activity with the last answer and keeps native tool
   }] });
   const snapshot = await chat.read('/managed.sock');
   assert.deepEqual(snapshot.trace, [{
-    promptId: 'u', answerId: 'a2', startedAt: 1796862480000, durationMs: 164000, status: 'completed',
+    promptId: 'u', answerId: 'a2', startedAt: 1796862480000, durationMs: 164000, status: 'completed', summary: '检查界面',
     steps: [
       { kind: 'command', status: 'completed', count: 2 },
       { kind: 'command', status: 'failed', count: 1 },
@@ -637,6 +637,8 @@ test('live replies expose only new assistant text from the verified active turn'
         delta({ threadId: otherId });
         delta({ turnId: threadId });
         onNotification('item/reasoning/textDelta', { ...meta, delta: 'private' });
+        onNotification('item/reasoning/summaryTextDelta', { ...meta, turnId: threadId, summaryIndex: 0, delta: 'private' });
+        onNotification('item/reasoning/summaryTextDelta', { ...meta, itemId: 'r', summaryIndex: 0, delta: '检查结果' });
         onNotification('item/commandExecution/outputDelta', { ...meta, delta: 'private' });
         delta({ delta: '你' });
         onNotification('item/completed', { ...meta, item: { type: 'agentMessage', id: 'answer', text: '你好' } });
@@ -646,7 +648,7 @@ test('live replies expose only new assistant text from the verified active turn'
     };
   } });
   await chat.watchTurn('/managed.sock', otherId, AbortSignal.timeout(1500), event => output.push(event));
-  assert.deepEqual(output, [{ id: 'answer', delta: '你' }, { id: 'answer', text: '你好' }]);
+  assert.deepEqual(output, [{ summary: true, id: 'r/0', delta: '检查结果' }, { id: 'answer', delta: '你' }, { id: 'answer', text: '你好' }]);
   assert.equal(closed, true);
 });
 
@@ -657,4 +659,40 @@ test('watching does not resume an idle thread, an approval prompt or an ambiguou
     assert.ok(!state.calls.some(call => call.method === 'thread/resume'));
     assert.equal(state.closed, 1);
   }
+});
+
+test('session controls read back Fast and approval changes, including a default tier after reset', async () => {
+  const socket = '/managed.sock';
+  const config = { thread: { id: threadId }, serviceTier: 'default', approvalPolicy: 'on-request' };
+  const { chat, calls } = fixture({ metadata: { [threadId]: { modelProvider: 'openai', model: 'm' } },
+    override(method, params) {
+      if (method === 'thread/resume') return config;
+      if (method === 'model/list') return { data: [{ model: 'm', serviceTiers: [{ id: 'priority' }] }] };
+      if (method === 'thread/settings/update') {
+        if ('serviceTier' in params) config.serviceTier = params.serviceTier ?? 'default';
+        if ('approvalPolicy' in params) config.approvalPolicy = params.approvalPolicy;
+        return {};
+      }
+    },
+  });
+  assert.equal((await chat.listModels(socket, { includePreferences: true })).fast, false);
+  assert.equal((await chat.changePreference(socket, { fast: true })).fast, true);
+  assert.equal((await chat.changePreference(socket, { fast: false })).fast, false);
+  assert.equal((await chat.changePreference(socket, { approval: 'untrusted' })).approval, 'untrusted');
+  await assert.rejects(chat.changePreference(socket, { approval: 'never' }), { status: 400 });
+  await assert.rejects(chat.changePreference(socket, { fast: true, approval: 'on-request' }), { status: 400 });
+  config.thread.id = otherId;
+  await assert.rejects(chat.changePreference(socket, { fast: true }), { status: 409 });
+  assert.equal(calls.filter(call => call.method === 'thread/settings/update').length, 3);
+});
+
+test('an active turn does not resume or modify native preferences', async () => {
+  const { calls, chat } = fixture({
+    status: { type: 'active', activeFlags: ['waitingOnApproval'] },
+    metadata: { [threadId]: { modelProvider: 'openai', model: 'm' } },
+    override: method => method === 'model/list' ? { data: [{ model: 'm' }] } : undefined,
+  });
+  await chat.listModels('/managed.sock', { includePreferences: true });
+  await assert.rejects(chat.changePreference('/managed.sock', { approval: 'untrusted' }), { status: 409 });
+  assert.equal(calls.some(c => ['thread/resume', 'thread/settings/update'].includes(c.method)), false);
 });

@@ -60,8 +60,14 @@ function displayMessages(turn) {
   });
 }
 
-// Only forward public activity categories. Commands, arguments, output and
-// reasoning stay in the native terminal. Older servers may omit timing data.
+// Keep raw reasoning, tool inputs and outputs out of both chat views.
+function publishedSummary(turn) {
+  const summary = (turn.items || []).flatMap(item =>
+    item.type === 'reasoning' && Array.isArray(item.summary)
+      ? item.summary.filter(part => typeof part === 'string') : []
+  ).join('\n\n').trim().slice(0, 8192);
+  return summary ? { summary } : {};
+}
 const activityKinds = new Map([
   ['commandExecution', 'command'], ['fileChange', 'edit'], ['webSearch', 'search'],
   ['mcpToolCall', 'tool'], ['dynamicToolCall', 'tool'], ['collabAgentToolCall', 'agent'],
@@ -104,7 +110,7 @@ function inboxHistory(turns) {
     const messages = displayMessages(turn);
     if (!messages.length && !files.length) continue;
     timeline.push({
-      id: turn.id, messages, files, steps: activitySteps(turn),
+      id: turn.id, messages, files, steps: activitySteps(turn), ...publishedSummary(turn),
       startedAt: Number.isFinite(turn.startedAt) && turn.startedAt > 0 && turn.startedAt < 1e11
         ? Math.floor(turn.startedAt * 1000) : null,
       durationMs: Number.isSafeInteger(turn.durationMs) && turn.durationMs >= 0 ? turn.durationMs : null,
@@ -125,10 +131,11 @@ function displayHistory(turns) {
     const durationMs = Number.isSafeInteger(turn.durationMs) && turn.durationMs >= 0 ? turn.durationMs : null;
     const startedAt = Number.isFinite(turn.startedAt) && turn.startedAt > 0 && turn.startedAt < 1e11
       ? Math.floor(turn.startedAt * 1000) : null;
-    if (!steps.length && !status && !startedAt && durationMs === null) continue;
+    const published = publishedSummary(turn);
+    if (!published.summary && !steps.length && !status && !startedAt && durationMs === null) continue;
     const prompt = visible.find(message => message.role === 'user');
     const answer = visible.findLast(message => message.role === 'assistant');
-    trace.push({ promptId: prompt?.id, answerId: answer?.id, status, startedAt, durationMs, steps });
+    trace.push({ promptId: prompt?.id, answerId: answer?.id, status, startedAt, durationMs, steps, ...published });
   }
   return trace.length ? { messages, trace } : { messages };
 }
@@ -217,7 +224,7 @@ async function modelCatalog(rpc, provider) {
         : null;
       const defaultEffort = nativeEffort(entry.defaultReasoningEffort);
       models.set(id, {
-        id, label: label || id, efforts, isDefault: entry.isDefault === true,
+        id, label: label || id, efforts, fastTier: entry.serviceTiers?.some?.(tier => tier?.id === 'priority') ? 'priority' : null, isDefault: entry.isDefault === true,
         defaultEffort: efforts?.includes(defaultEffort) ? defaultEffort : null,
       });
     }
@@ -265,6 +272,17 @@ function requireModelThread({ thread, view }, { idle } = {}) {
 export function createChat({ open = openCodex } = {}) {
   const mutating = new Set();
   const limitedHistories = new Map();
+  const metrics = new Map();
+
+  async function preferences(rpc, thread, catalog) {
+    const state = await rpc.request('thread/resume', { threadId: thread.id, excludeTurns: true });
+    if (state.thread?.id !== thread.id) throw modelError(409, '会话已切换，请重试。');
+    const tier = catalog?.get(nativeModel(thread))?.fastTier;
+    return {
+      ...(tier && [null, 'default', tier].includes(state.serviceTier) && { fast: state.serviceTier === tier }),
+      ...(['untrusted', 'on-request', 'never'].includes(state.approvalPolicy) && { approval: state.approvalPolicy }),
+    };
+  }
   async function withModelConnection(socket, signal, useConnection) {
     if (!socket) throw modelError(409, '当前 Codex 会话无法连接到模型选择器。');
     const checkSignal = () => {
@@ -310,7 +328,7 @@ export function createChat({ open = openCodex } = {}) {
       const input = text.trim() ? [{ type: 'text', text }] : [];
       for (const { type, data } of images) input.push({ type: 'image', url: `data:${type};base64,${data}` });
       turnRequestStarted = true;
-      const { turn } = await rpc.request('turn/start', { threadId: thread.id, input });
+      const { turn } = await rpc.request('turn/start', { threadId: thread.id, input, ...(receipt && { summary: 'auto' }) });
       return { accepted: true, ...(receipt && turn?.id && { turnId: turn.id }) };
     } catch (error) {
       if (turnRequestStarted) error.turnRequestStarted = true;
@@ -414,13 +432,35 @@ export function createChat({ open = openCodex } = {}) {
       signal.addEventListener('abort', finish, { once: true });
       function onNotification(method, params) {
         if (!threadId || signal.aborted || params?.threadId !== threadId) return;
-        if (method === 'turn/completed' && params.turn?.id === turnId) return finish();
+        if (method === 'turn/completed' && params.turn?.id === turnId) {
+          const data = metrics.get(threadId);
+          const ms = params.turn.durationMs;
+          if (data?.turnId === turnId && Number.isFinite(ms) && ms > 0 && data.output) {
+            data.rate = Math.round(data.output * 1000 / ms);
+          }
+          return finish();
+        }
         if (params.turnId !== turnId) return;
+        if (method === 'thread/tokenUsage/updated') {
+          const { total, last, modelContextWindow: limit } = params.tokenUsage || {};
+          if (![last?.totalTokens, last?.outputTokens, total?.totalTokens].every(n => Number.isSafeInteger(n) && n >= 0)) return;
+          const old = metrics.get(threadId);
+          if (old?.turnId === turnId && old.total >= total.totalTokens) return;
+          if (metrics.size >= 128 && !old) metrics.delete(metrics.keys().next().value);
+          metrics.set(threadId, {
+            turnId, total: total.totalTokens, output: (old?.turnId === turnId ? old.output : 0) + last.outputTokens,
+            ...(Number.isSafeInteger(limit) && limit > 0 && { used: last.totalTokens, limit }),
+          });
+          return;
+        }
         const item = params.item;
         // A connection may start mid-paragraph. Wait for an authoritative
         // completed message if the beginning of that item was missed.
         if (method === 'item/started' && item?.type === 'agentMessage' && typeof item.id === 'string') {
           seen.add(item.id);
+        } else if (method === 'item/reasoning/summaryTextDelta' && typeof params.itemId === 'string' &&
+            typeof params.delta === 'string' && Number.isSafeInteger(params.summaryIndex) && params.summaryIndex >= 0) {
+          emit({ summary: true, id: params.itemId + '/' + params.summaryIndex, delta: params.delta });
         } else if (method === 'item/agentMessage/delta' && seen.has(params.itemId) && typeof params.delta === 'string') {
           emit({ id: params.itemId, delta: params.delta });
         } else if (method === 'item/completed' && item?.type === 'agentMessage' &&
@@ -463,18 +503,44 @@ export function createChat({ open = openCodex } = {}) {
         close();
       }
     },
-    async listModels(socket, { signal } = {}) {
+    async listModels(socket, { signal, includePreferences = false } = {}) {
       return withModelConnection(socket, signal, async (rpc, checkSignal) => {
-        const thread = requireModelThread(await identifyThread(rpc));
+        const current = await identifyThread(rpc);
+        const thread = requireModelThread(current);
         const provider = thread.modelProvider;
         const [catalog, config] = await Promise.all([modelCatalog(rpc, provider), readModelConfig(rpc, thread.cwd)]);
         checkSignal();
         return {
           model: nativeModel(thread), effort: nativeEffort(thread.reasoningEffort), provider,
+          ...(includePreferences && current.view.status === 'ready' && await preferences(rpc, thread, catalog).catch(() => ({}))),
           ...modelDefaults(config, provider, catalog),
           models: [...catalog.values()].map(({ id, label, efforts, defaultEffort }) => ({ id, label, efforts: efforts ?? [], defaultEffort })),
         };
       });
+    },
+    async changePreference(socket, { approval, fast, signal }) {
+      if ((approval === undefined) === (fast === undefined) ||
+          (approval !== undefined && !['untrusted', 'on-request'].includes(approval)) ||
+          (fast !== undefined && typeof fast !== 'boolean')) throw modelError(400, '不支持的会话设置。');
+      if (!socket || mutating.has(socket)) throw modelError(409, '请稍后重试。');
+      mutating.add(socket);
+      try {
+        return await withModelConnection(socket, signal, async (rpc, checkSignal) => {
+          const thread = requireModelThread(await identifyThread(rpc), { idle: true });
+          const catalog = fast === undefined ? null : await modelCatalog(rpc, thread.modelProvider);
+          const before = await preferences(rpc, thread, catalog);
+          const key = fast === undefined ? 'approval' : 'fast';
+          if (!(key in before)) throw modelError(409, '当前会话不支持该设置。');
+          const current = requireModelThread(await identifyThread(rpc), { idle: true });
+          if (current.id !== thread.id || nativeModel(current) !== nativeModel(thread)) throw modelError(409, '会话或模型已变化。');
+          checkSignal();
+          const change = fast === undefined ? { approvalPolicy: approval } : { serviceTier: fast ? 'priority' : null };
+          await rpc.request('thread/settings/update', { threadId: thread.id, ...change });
+          const applied = await preferences(rpc, thread, catalog);
+          if (applied[key] !== (fast ?? approval)) throw modelError(409, '设置尚未获确认，请重新查看。');
+          return applied;
+        });
+      } finally { mutating.delete(socket); }
     },
     async setModel(socket, model, { signal, effort, useDefault = false } = {}) {
       if (typeof useDefault !== 'boolean' || (useDefault && (model != null || effort != null))) {
@@ -589,7 +655,8 @@ export function createChat({ open = openCodex } = {}) {
       try {
         const { thread, view } = await identifyThread(rpc);
         if (!thread) return view;
-        const snapshot = { ...view, threadId: thread.id };
+        const usage = metrics.get(thread.id);
+        const snapshot = { ...view, threadId: thread.id, ...(usage && { usage }) };
         if (limitedHistories.get(socket) !== thread.id) {
           limitedHistories.delete(socket);
           try {

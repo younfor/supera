@@ -10,14 +10,18 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
 import { HerdrClient } from './herdr.mjs';
+import { hookArgs, hookFile, readClaudeChat } from './claude-hook.mjs';
 import { chatSocket, createChat } from './chat.mjs';
 import { readPrivateCodexSocket } from './codex-rpc.mjs';
-import { categoryLabel, createRouter } from './router.mjs';
+import { categoryLabel } from './router.mjs';
+import { createRouteProfiles } from './route-profiles.mjs';
+import { createLocalModel } from './local-jev.mjs';
+import { localScorer } from './continuation.mjs';
 import { createRouteControl } from './route-control.mjs';
 import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from './native-model.mjs';
 import { canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './native-submit.mjs';
 import { createProjectReader } from './project-context.mjs';
-import { claudeRecap, createSessionTitles, MANUAL_TITLE } from './session-titles.mjs';
+import { claudeRecap, createSessionTitles, MANUAL_CATEGORY, MANUAL_TITLE } from './session-titles.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const loopback = '127.0.0.1';
@@ -36,6 +40,8 @@ const execute = promisify(execFile);
 const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/supera-mark.png', ['public/supera-mark.png', 'image/png']],
+  ['/markdown.mjs', ['public/markdown.mjs', 'text/javascript; charset=utf-8']],
+  ['/vendor/marked.mjs', ['node_modules/marked/lib/marked.esm.js', 'text/javascript; charset=utf-8']],
   ['/controls.mjs', ['public/controls.mjs', 'text/javascript; charset=utf-8']],
   ['/inbox.mjs', ['public/inbox.mjs', 'text/javascript; charset=utf-8']],
   ['/inbox.css', ['public/inbox.css', 'text/css; charset=utf-8']],
@@ -172,6 +178,7 @@ function archiveState(terminal) {
 function sessionView(terminal) {
   const labels = terminal.labels || {};
   const archive = archiveState(terminal);
+  const category = labels[MANUAL_CATEGORY] || labels['supera.category'];
   return {
     id: terminal.address,
     title: labels[MANUAL_TITLE] || labels['supera.title'] || terminal.name,
@@ -180,8 +187,9 @@ function sessionView(terminal) {
     updatedAt: terminal.status_ms ?? terminal.created_ms,
     state: terminal.state === 'finished' ? 'finished' : (terminal.status?.state || 'live'),
     archived: Boolean(archive),
-    chat: terminal.state !== 'finished' && labels['supera.harness'] === 'codex' && Boolean(chatSocket('', labels)),
-    ...(labels['supera.category'] ? { category: labels['supera.category'] } : {}),
+    chat: terminal.state !== 'finished' && Boolean(labels['supera.harness'] === 'codex'
+      ? chatSocket('', labels) : hookFile('', labels)),
+    ...(category && { category }),
     ...(archive ? { archiveScope: archive.scope } : {}),
   };
 }
@@ -417,7 +425,7 @@ export function relayTerminal(ws, client, terminal, size, prefill) {
       onClose(details) {
         if (closed) return;
         if (details?.reason === 'disconnected') {
-          fail(new Error('与 herdr-core 的连接已中断。可以重新附着。'));
+          fail(new Error('终端连接已中断。可以重新连接。'));
           return;
         }
         event('status', { status: 'closed' });
@@ -566,6 +574,8 @@ export async function createSuperA({
     ['codex', 'Codex', process.env.SUPERA_CODEX || 'codex'],
     ['claude', 'Claude Code', 'claude'],
     ['pi', 'Pi', 'pi'],
+    ['trae', 'TRAE CLI', process.env.SUPERA_TRAE || 'traecli'],
+    ['gemini', 'Gemini CLI', process.env.SUPERA_GEMINI || 'gemini'],
     ['shell', 'Shell', process.env.SHELL || '/bin/sh'],
   ].map(async ([id, label, name]) => ({ id, label, executable: await findExecutable(name, path) })));
   const chat = createChat();
@@ -575,18 +585,9 @@ export async function createSuperA({
     (!process.env.SUPERA_DSH && process.platform === 'darwin' &&
       await findExecutable('/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh', path));
   const profiles = { ...process.env, SUPERA_DSH: installedDsh || process.env.SUPERA_DSH };
-  const primary = profiles.SUPERA_ROUTE_PROVIDER || 'http';
-  const router = createRouter({ environment: profiles });
-  const alternatives = new Map();
-  const enabled = (profiles.SUPERA_ROUTE_ALTERNATES ?? 'dsh,codex,deepseek,http').split(',').map(s => s.trim());
-  for (const provider of ['dsh', 'codex', 'deepseek', 'http']) {
-    if (provider === primary || !enabled.includes(provider)) continue;
-    if (provider === 'dsh' && !installedDsh) continue;
-    if (provider === 'codex' && !harnesses.find(h => h.id === 'codex')?.executable) continue;
-    const candidate = createRouter({ environment: { ...profiles, SUPERA_ROUTE_PROVIDER: provider,
-      SUPERA_ROUTE_MODEL: provider === 'codex' ? undefined : profiles.SUPERA_ROUTE_MODEL } });
-    if (candidate.configured) alternatives.set(provider, candidate);
-  }
+  const routes = createRouteProfiles({ environment: profiles, findExecutable: name => findExecutable(name, path) });
+  const { router, alternatives } = routes;
+  await routes.refresh();
   const readProject = router.canGenerateTitle ? createProjectReader() : undefined;
   const codexChat = await supportsCodexChat(harnesses.find(choice => choice.id === 'codex').executable);
   const nativeSubmitting = new Set();
@@ -630,8 +631,11 @@ export async function createSuperA({
     const folder = categoryLabel(category);
     if (folder) labels['supera.category'] = folder;
     if (choice.id === 'codex' && codexChat) labels['supera.chat'] = randomUUID().replaceAll('-', '').slice(0, 20);
+    if (choice.id === 'claude' && process.env.SUPERA_CLAUDE_HOOKS !== '0') labels['supera.claude'] = randomUUID();
     const socket = chatSocket(env.XDG_RUNTIME_DIR, labels);
-    const argv = socket ? [process.execPath, join(root, 'codex-native.mjs'), choice.executable, socket] : [choice.executable];
+    const hook = hookFile(env.XDG_RUNTIME_DIR, labels);
+    const argv = socket ? [process.execPath, join(root, 'codex-native.mjs'), choice.executable, socket]
+      : [choice.executable, ...(hook ? hookArgs(hook) : [])];
     const result = await query('terminal.run', {
       argv,
       cwd: directory,
@@ -729,6 +733,39 @@ export async function createSuperA({
     }
   }
 
+  let renamingCategory = false;
+  async function renameCategory(previous, value) {
+    const name = categoryLabel(value);
+    if (!name || ['默认工作区', '已归档', '已退出'].includes(name)) throw new RequestError(400, '请使用 1 到 24 个字的分类名，避免特殊符号和系统名称。');
+    if (!categoryLabel(previous)) throw new RequestError(400, '请选择已有分类。');
+    if (renamingCategory) throw new RequestError(409, '正在更新另一个分类，请稍后重试。');
+    renamingCategory = true;
+    try {
+      return await withCore(async request => {
+        const all = await ownedTerminals(request);
+        const matches = all.filter(t => sessionView(t).category === previous);
+        if (!matches.length) throw new RequestError(409, '分类已变化，请刷新列表后重试。');
+        const key = text => text?.normalize('NFKC').toLowerCase();
+        if (all.some(t => !matches.includes(t) && key(sessionView(t).category) === key(name))) {
+          throw new RequestError(409, '已有同名分类，请换一个名字。');
+        }
+        const changed = [];
+        try {
+          for (const terminal of matches) {
+            await request('terminal.label', { terminal: terminal.address, labels: { [MANUAL_CATEGORY]: name } });
+            changed.push(terminal);
+          }
+        } catch {
+          for (const t of changed) {
+            await request('terminal.label', { terminal: t.address, labels: { [MANUAL_CATEGORY]: t.labels[MANUAL_CATEGORY] || '' } }).catch(() => {});
+          }
+          throw new RequestError(409, '分类未能完整更新，请检查列表后重试。');
+        }
+        return { category: name, ids: matches.map(t => t.address) };
+      });
+    } finally { renamingCategory = false; }
+  }
+
   async function renameSession(id, value) {
     const title = cleanSessionTitle(value);
     if (!title) throw new RequestError(400, '请输入会话名称。');
@@ -807,14 +844,16 @@ export async function createSuperA({
   }
 
   async function prepareImageDraft(session, text, images) {
-    if (session.harness !== 'claude' && session.harness !== 'pi') return {};
+    if (!['claude', 'pi', 'gemini', 'trae'].includes(session.harness)) return {};
     const paths = await stageImages(images);
     const references = session.harness === 'claude' ? paths.map(path => '@' + path) : paths;
     return { nativeInput: [text, ...references].filter(Boolean).join(' ') };
   }
 
+  const localModel = createLocalModel(resolve(home));
+  const score = localScorer(localModel.infer);
   const routing = createRouteControl({
-    router, alternatives,
+    router, alternatives, score,
     harnesses,
     readProject: readProject && (cwd => readProject(cwd || localCwd)),
     inventory({ currentSessionId, includeRecaps = false } = {}) {
@@ -839,7 +878,7 @@ export async function createSuperA({
       const terminal = await query('terminal.get', { terminal: session.id });
       if (!owned(terminal) || terminal.state === 'finished') throw new RequestError(409, '目标会话已经结束，请重新归线。');
       if (archiveState(terminal) || archiving.has(session.id)) throw new RequestError(409, '目标会话已归档或正在归档，请重新归线。');
-      const socket = session.chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
+      const socket = session.harness === 'codex' && session.chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
       if (!socket) {
         if (!images.length) return deliverNative(terminal, text, query, nativeSubmitting);
         const draft = await prepareImageDraft(session, text, images);
@@ -927,9 +966,8 @@ export async function createSuperA({
         sessions: terminals.map(sessionView),
         harnesses: harnesses.map(({ id, label, executable }) => ({ id, label, available: Boolean(executable) })),
         defaultCwd: localCwd,
-        router: { configured: router.configured, model: router.model,
-          provider: primary,
-          alternatives: [...alternatives].map(([provider, option]) => ({ provider, model: option.model })) },
+        ...(['install', 'download', 'verify', 'loading', 'error'].includes(localModel.status().state) && { localTransfer: true }),
+        router: routes.current(),
       });
       titles.observe(terminals, searchParams.get('active'));
       return;
@@ -938,6 +976,12 @@ export async function createSuperA({
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       const session = await launch(await readJson(request));
       sendJson(response, 201, { session });
+      return;
+    }
+    if (request.method === 'PATCH' && pathname === '/api/categories') {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const { previous, name } = await readJson(request);
+      sendJson(response, 200, await renameCategory(previous, name));
       return;
     }
     const sessionRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)$/i);
@@ -961,6 +1005,17 @@ export async function createSuperA({
       const { path = localCwd, showHidden } = await readJson(request);
       sendJson(response, 200, await listDirectories({ path, showHidden }));
       return;
+    }
+    if (pathname === '/api/route/detect' && request.method === 'POST') {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      return sendJson(response, 200, await routes.refresh());
+    }
+    if (pathname === '/api/route/local' && ['POST', 'GET'].includes(request.method)) {
+      if (request.method === 'GET') return sendJson(response, 200, localModel.status());
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const { enabled } = await readJson(request, 256);
+      if (typeof enabled !== 'boolean') throw new RequestError(400, '请指定是否开启本机模型。');
+      return sendJson(response, 200, localModel.toggle(enabled));
     }
     if (request.method === 'POST' && ['/api/route/plan', '/api/route/dispatch', '/api/route/probe'].includes(pathname)) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
@@ -998,7 +1053,15 @@ export async function createSuperA({
     const modelsRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/models$/i);
     if (request.method === 'GET' && modelsRoute) {
       const socket = await codexModelSocket(modelsRoute[1].toLowerCase());
-      sendJson(response, 200, await chat.listModels(socket, { signal: AbortSignal.timeout(5500) }));
+      sendJson(response, 200, await chat.listModels(socket, { signal: AbortSignal.timeout(5500), includePreferences: true }));
+      return;
+    }
+    const preferenceRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/preferences$/i);
+    if (request.method === 'PATCH' && preferenceRoute) {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const socket = await codexModelSocket(preferenceRoute[1].toLowerCase());
+      const { approval, fast } = await readJson(request, 2048);
+      sendJson(response, 200, await chat.changePreference(socket, { approval, fast, signal: AbortSignal.timeout(7000) }));
       return;
     }
     const pickerRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/model-picker$/i);
@@ -1015,6 +1078,12 @@ export async function createSuperA({
       const terminal = await query('terminal.get', { terminal: chatRoute[1] });
       if (!owned(terminal)) throw new RequestError(404, '找不到会话。');
       if (archiveState(terminal) || archiving.has(terminal.address)) throw new RequestError(409, '请先恢复已归档的会话。');
+      const hook = hookFile(env.XDG_RUNTIME_DIR, terminal.labels);
+      if (hook) {
+        if (request.method !== 'GET') throw new RequestError(405, 'Claude Code 仅通过原生终端接收输入。');
+        sendJson(response, 200, await readClaudeChat(terminal, hook, { inbox: searchParams.get('view') === 'inbox' }));
+        return;
+      }
       const socket = sessionView(terminal).chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
       if (request.method === 'GET') {
         sendJson(response, 200, await chat.read(socket, { inbox: searchParams.get('view') === 'inbox' }));
@@ -1073,6 +1142,7 @@ export async function createSuperA({
   return {
     url: 'http://' + loopback + ':' + server.address().port,
     async close() {
+      localModel.toggle(false);
       titles.close();
       for (const ws of sockets.clients) ws.terminate();
       sockets.close();
