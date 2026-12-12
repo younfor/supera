@@ -61,6 +61,35 @@ test('exact TUI reconnect footer can recover public messages even from incomplet
   }), expected);
 });
 
+test('normal exit accepts the native title picker only after one exact resume command', async t => {
+  const f = await fixture(t);
+  const lines = [
+    'Token usage: total=24 input=12 output=12',
+    'To continue this session, run:',
+    '  codex resume ' + f.id,
+    'Or run codex resume --all and select 确认命令.',
+  ];
+  const expected = await f.read();
+  assert.equal(expected.length, 1);
+  const text = lines.join('\n') + '\n';
+  assert.deepEqual(await f.read({}, { text }), expected);
+  const tokens = 'Token usage: total=2,485 input=1,182 (+ 1,024 cached) output=1,303 (reasoning 500)';
+  assert.deepEqual(await f.read({}, { text: text.replace(lines[0], tokens) }), expected);
+  assert.deepEqual(await f.read({}, { text: f.snapshot.text.replace(/Token usage:.*/, tokens) }), expected);
+  assert.deepEqual(await f.read({}, { text: lines.join('\r\n') }), expected);
+  assert.deepEqual(await f.read({}, { text: lines.slice(1, 3).join('\n') }), expected);
+  for (const bad of [
+    text.replace(lines[2], '  codex resume ' + f.turn + '\n' + lines[2]),
+    text.replace(lines[2], lines[2] + ' ' + f.turn),
+    text.replace(lines[3], 'Or run codex resume ' + f.turn),
+    text.replace('确认命令', f.turn.toUpperCase()), text.replace('确认命令', f.id),
+    text.replace('确认命令', 'codex resume --last'), text.replace('确认命令', '标题; echo wrong'),
+    text.replace('确认命令', '标题\n  codex resume ' + f.turn),
+    text.replace('output=12', 'output=12 ' + f.turn), text.replace(lines[1], 'To reconnect, run:'),
+    text.replace(lines[2], '  codex resume --all'), text + 'extra', text + text,
+  ]) assert.deepEqual(await f.read({}, { text: bad }), []);
+});
+
 test('unverified process, wrong session window and pasted or ambiguous resume commands do not open history', async t => {
   const f = await fixture(t);
   for (const change of [
