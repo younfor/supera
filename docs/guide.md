@@ -56,12 +56,26 @@ A phone link expires. Scan a new code after the Mac stops sharing.
 
 ## Quick start
 
+Install the CLI directly from the public repository. Run it in the project you want your agent to use. The browser workspace uses the current directory.
+
 ```sh
-npm ci
-npm start
+npm install -g github:younfor/supera
+supera
 ```
 
+For a reproducible install, copy the versioned npm command from [Releases](https://github.com/younfor/supera/releases) or download and verify the tarball against `SHA256SUMS`, then run `npm install -g ./younfor-supera-0.2.0.tgz`. To update the GitHub install, run the install command again. To remove the CLI, run `npm uninstall -g @younfor/supera`. The package includes the web workspace and pairing CLI. It expects `hc` and agent CLIs to be installed separately.
+
+Developers can run `npm ci` followed by `npm start` in a checkout.
+
 Open <http://127.0.0.1:4317>. Press **+** for a blank conversation with the current working directory preselected. Click the folder name to choose another directory. Single-click to select, double-click to enter, or paste a path. The first send creates an independent session. The terminal shortcut starts the selected tool without sending anything.
+
+## Language and startup
+
+Select **设置 → 外观与偏好 → 界面语言 → English** for English. UI text changes without altering messages or terminal output. On Mac the menus and phone panel follow the interface language.
+
+With no eligible conversations, an ordinary first message starts the default tool directly. Explicit agent requests can still use the router. When Claude Code prompts for trust, verify the folder in Terminal. Once ready, use the saved draft to send the first message.
+
+If Codex keeps retrying its WebSocket connection, **Settings → Extensions → Codex network compatibility** is an opt-in HTTP transport for new Codex sessions. It uses a separate provider ID (`supera_openai_http`) with the default OpenAI connection. It checks configuration at launch and rejects custom providers, proxy environment variables and managed profiles. Existing sessions retain their transport. Use the full session list when resuming across provider IDs.
 
 ## Configuration
 

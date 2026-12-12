@@ -26,4 +26,28 @@ MODULE="$scratch/my prefix/lib/node_modules/@younfor/supera/server.mjs" node --i
   import { pathToFileURL } from "node:url";
   const server = await import(pathToFileURL(process.env.MODULE).href);
   if (typeof server.createSuperA !== "function") process.exit(1);'
+# With a verified native binary, exercise the installed CLI from outside the
+# checkout. A successful import alone cannot catch missing web assets.
+if [[ -n ${SUPERA_HC:-} ]]; then
+  (
+    cd "$scratch"
+    export SUPERA_HOME="$scratch/state" SUPERA_ROUTE_PROVIDER=http SUPERA_ROUTE_ALTERNATES=''
+    "$bin" --port 0 > startup.log &
+    pid=$!
+    trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
+    for _ in {1..150}; do
+      grep -q '^SuperA http://' startup.log && break
+      kill -0 "$pid"
+      sleep 0.1
+    done
+    url=$(sed -n 's/^SuperA //p' startup.log)
+    [[ $url =~ ^http://127\.0\.0\.1:[0-9]+$ ]]
+    curl --noproxy '*' --max-time 5 -fsS "$url/" -o index.html
+    grep -Fq SuperA index.html
+    for asset in app.mjs i18n.mjs english.mjs; do
+      curl --noproxy '*' --max-time 5 -fsS "$url/$asset" -o "$asset"
+      node --check "$asset"
+    done
+  )
+fi
 mv "$scratch/$name" "$out/$name"

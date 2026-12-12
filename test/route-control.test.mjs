@@ -381,6 +381,27 @@ test('plus starts exactly one new native thread in the chosen workspace without 
   await assert.rejects(state.api.plan({ ...body, currentOnly: true, currentSessionId: pi.id }), { status: 400 });
 });
 
+test('an empty workspace launches locally without blocking on a remote decision or classifying greetings', async () => {
+  let categories = 0;
+  const state = fixture(null, 'sent', () => assert.fail('project lookup'), {}, {
+    chat: true, primary: { configured: true, classifyMessage() { categories++; } }, saveCategory() {},
+  });
+  state.entries.length = 0;
+  for (const text of ['你好', 'Hello!', '帮我检查代码']) {
+    const plan = await state.api.plan({ inbox: true, text });
+    assert.equal(plan.source, 'first');
+    assert.equal(plan.harness, 'codex');
+    assert.equal(state.seen, undefined);
+    assert.equal((await state.api.dispatch(plan)).delivery, 'sent');
+  }
+  assert.equal(categories, 1);
+  assert.deepEqual(state.recapReads, []);
+  const named = fixture({ mode: 'model', action: 'create', title: '测试', harness: 'claude' });
+  named.entries.length = 0;
+  assert.equal((await named.api.plan({ inbox: true, text: '交给 Claude 处理' })).harness, 'claude');
+  assert.ok(named.seen);
+});
+
 test('scoped matching excludes other folders and checks the live directory again at dispatch', async () => {
   const state = fixture({ mode: 'model', action: 'create', title: '新项目', harness: 'pi' });
   const plan = await state.api.plan({ cwd: '/other', text: '继续', currentSessionId: pi.id, inbox: true });

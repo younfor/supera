@@ -1,3 +1,4 @@
+import { ui, original } from '../i18n.mjs';
 // Tab-local and opt-in. Never store an attachment, a delivery instruction or a
 // route token. The pagehide snapshot also avoids synchronous writes on input.
 const storageKey = 'supera.unsent.v1';
@@ -45,8 +46,8 @@ export function activate({ draftState, signal }) {
     const restore = document.createElement('button');
     const discard = document.createElement('button');
     restore.type = discard.type = 'button';
-    discard.textContent = '忽略';
-    discard.title = '丢弃上次草稿';
+    ui(discard, '忽略');
+    ui(discard, '丢弃上次草稿', 'title');
     bar.append(label, restore, discard);
     anchor.before(bar);
     let key;
@@ -54,13 +55,13 @@ export function activate({ draftState, signal }) {
       key = getKey();
       const entry = saved.get(key);
       bar.hidden = !entry;
-      if (!entry) { label.textContent = ''; return; }
+      if (!entry) { ui(label, ''); return; }
       const preview = '上次草稿 · ' + entry[1].trim().slice(0, 80);
-      if (label.textContent !== preview) label.textContent = preview;
+      if (original(label) !== preview) ui(label, preview);
       const action = input.value ? '追加' : '恢复';
-      if (restore.textContent !== action) {
-        restore.textContent = action;
-        restore.title = input.value ? '追加到当前输入末尾' : '恢复到输入框';
+      if (original(restore) !== action) {
+        ui(restore, action);
+        ui(restore, input.value ? '追加到当前输入末尾' : '恢复到输入框', 'title');
       }
     }
     function clear() {
@@ -73,12 +74,12 @@ export function activate({ draftState, signal }) {
       const [, text, time] = saved.get(key);
       if (Date.now() - time >= maxAge) return clear();
       if (input.disabled || input.readOnly || (key === 'main' && draftState.blocked())) {
-        label.textContent = '请在输入框可用后恢复';
+        ui(label, '请在输入框可用后恢复');
         return;
       }
       const combined = input.value && input.value !== text ? input.value + '\n' + text : text;
       if (combined.length > input.maxLength) {
-        label.textContent = '文字过长，请先缩短当前输入';
+        ui(label, '文字过长，请先缩短当前输入');
         return;
       }
       input.value = combined;

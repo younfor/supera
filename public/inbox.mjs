@@ -1,3 +1,4 @@
+import { ui, original, translateLabel } from './i18n.mjs';
 import { conversation } from './extensions.mjs';
 import { handoffDivider } from './handoff-ui.mjs';
 import { atChatEnd, compactWorkspaceQuery } from './workspace.mjs';
@@ -194,7 +195,8 @@ function action(label, className, onClick) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = className;
-  button.textContent = label;
+  if (['hub-expand', 'hub-target', 'hub-notice'].includes(className)) button.textContent = label;
+  else ui(button, label);
   button.addEventListener('click', onClick);
   return button;
 }
@@ -231,7 +233,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     replyTo = session && { id: session.id, harness: session.harness, cwd: session.cwd, revision: session.revision };
     replyChip.hidden = !session;
     if (session) {
-      replyChip.querySelector('span').textContent = '仅本条追问 · ' + session.title;
+      ui(replyChip.querySelector('span'), '仅本条追问 · ' + session.title);
       replyChip.style.setProperty('--task-hue', categoryColor(category(session)));
     }
   }
@@ -380,6 +382,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
 
   function stamp(session) {
     const tag = element('span', 'hub-tag', category(session));
+    if (!session.category) ui(tag, '未分类');
     tag.style.setProperty('--task-hue', categoryColor(category(session)));
     return tag;
   }
@@ -400,14 +403,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       const meta = element('div', 'hub-meta');
       const title = session.id ? action(session.title, 'hub-target', () => inspect(session.id))
         : element('span', 'hub-target', session.title);
-      title.title = '查看对话详情 · ' + session.title;
+      ui(title, '查看对话详情 · ' + session.title, 'title');
       meta.append(stamp(session), title);
       if (session.cwd) meta.append(taskDirectory(session.cwd));
       if (reason) {
         const tip = element('details', 'hub-why');
-        const summary = element('summary', '', '归线依据');
-        summary.title = reason;
-        const explanation = element('p', '', reason);
+        const summary = ui(element('summary', ''), '归线依据');
+        ui(summary, reason, 'title');
+        const explanation = ui(element('p', ''), reason);
         explanation.style.whiteSpace = 'pre-line';
         tip.open = Boolean(previous?.querySelector('.hub-why[open]'));
         tip.append(summary, explanation);
@@ -452,7 +455,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         drain();
       });
       refresh.disabled = row.syncing;
-      refresh.title = '只读取最新状态，不会重新发送消息';
+      ui(refresh, '只读取最新状态，不会重新发送消息', 'title');
       node.append(refresh);
     } else if (brief && running && !row.note) {
       node.append(action('子任务运行中  ›', 'hub-check status-active', () => inspect(session.id)));
@@ -462,14 +465,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       live.open = Boolean(prior);
       node.append(live);
     } else if (row.note || statusNames[status]) {
-      const state = element('div', 'hub-progress', row.note || statusNames[status]);
+      const state = ui(element('div', 'hub-progress'), row.note || statusNames[status]);
       if (row.note || status === 'inProgress') state.classList.add('loading');
       node.append(state);
     }
     if (answers.length) {
       const actions = messageActions({ dataset: { source: answers.map(m => m.text).join('\n\n') } });
       const duration = durationLabel(row.durationMs);
-      if (duration) actions.prepend(element('span', '', duration));
+      if (duration) actions.prepend(ui(element('span', ''), duration));
       const ask = action('追问', 'hub-ask', () => {
         if (inDetail) draft.focus({ preventScroll: true });
         else {
@@ -478,7 +481,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
           composer.focus({ preventScroll: true });
         }
       });
-      ask.title = inDetail ? '在本栏继续对话' : '只将下一条消息发到「' + session.title + '」';
+      ui(ask, inDetail ? '在本栏继续对话' : '只将下一条消息发到「' + session.title + '」', 'title');
       actions.append(ask);
       node.append(actions);
     }
@@ -504,13 +507,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       const prompt = row.messages.find(m => m.role === 'user')?.text;
       const line = element('span', 'hub-route-label');
       line.append(tag);
-      if (continued) line.append(element('span', 'hub-returning', '追问'));
+      if (continued) line.append(ui(element('span', 'hub-returning'), '追问'));
       item.append(line, element('time', '', row.startedAt ? formatTime.format(row.startedAt) : ''),
         element('span', 'hub-route-title', continued && prompt ? prompt.slice(0, 120) : row.session.title));
-      item.title = row.reason || row.session.title;
+      if (row.reason) ui(item, row.reason, 'title');
+      else item.title = row.session.title;
       return item;
     });
-    byId('hub-routes').replaceChildren(...(trail.length ? trail : [element('p', 'hub-muted', '发送后，这里会显示消息归到了哪个任务。')]));
+    byId('hub-routes').replaceChildren(...(trail.length ? trail : [ui(element('p', 'hub-muted'), '发送后，这里会显示消息归到了哪个任务。')]));
     const outputs = [];
     const done = new Set();
     for (const row of recent) {
@@ -519,7 +523,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         if (outputs.length >= 6 || done.has(row.session.id + '/' + file.name)) continue;
         done.add(row.session.id + '/' + file.name);
         const item = action('', 'hub-output', () => jump(row.key));
-        item.append(element('strong', '', file.name), element('span', '', fileNames[file.kind] + ' · ' + row.session.title));
+        item.append(element('strong', '', file.name), ui(element('span', ''), fileNames[file.kind] + ' · ' + row.session.title, '', translateLabel(fileNames[file.kind]) + ' · ' + row.session.title));
         outputs.push(item);
       }
       const answer = row.messages.findLast(m => m.role === 'assistant');
@@ -529,7 +533,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       item.append(element('strong', '', row.session.title), element('span', '', answer.text.slice(0, 120)));
       outputs.push(item);
     }
-    byId('hub-outputs').replaceChildren(...(outputs.length ? outputs : [element('p', 'hub-muted', '完成后，回复和文件变更会汇总在这里。')]));
+    byId('hub-outputs').replaceChildren(...(outputs.length ? outputs : [ui(element('p', 'hub-muted'), '完成后，回复和文件变更会汇总在这里。')]));
   }
 
   function renderTurns(rows, container, cache, inDetail = false) {
@@ -559,7 +563,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       if (running && !brief) {
         const live = view.node.querySelector('.live-process');
         const label = processLabel(row.steps) + (row.progress?.length ? '' : stepCountLabel(row.steps));
-        if (live.firstChild.textContent !== label) live.firstChild.textContent = label;
+        if (original(live.firstChild) !== label) ui(live.firstChild, label);
         const receipt = receipts.get(row.key);
         activityView.progress(live, row.steps, row.summary || receipt?.liveSummary, previousSteps, row.progress, receipt?.latestProgress);
       }
@@ -580,17 +584,17 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       draft.dispatchEvent(new Event('draft-context'));
     }
     const placeholder = id ? '回复「' + session.title + '」' : '';
-    if (draft.placeholder !== placeholder) draft.placeholder = placeholder;
+    if (original(draft, 'placeholder') !== placeholder) ui(draft, placeholder, 'placeholder');
     const state = drafts.get(id);
     send.disabled = !id || !draft.value.trim() || Boolean(state?.sending);
     if (displayedNotice?.key === id && displayedNotice?.notice === state?.notice &&
         displayedNotice?.unsent === state?.unsent) return;
     displayedNotice = { key: id, notice: state?.notice, unsent: state?.unsent };
     composeStatus.hidden = !state?.notice;
-    composeStatus.textContent = state?.notice || '';
+    ui(composeStatus, state?.notice || '');
     if (state?.unsent) {
       const details = element('details', 'hub-unsent');
-      details.append(element('summary', '', '查看上条原文'), element('pre', '', state.unsent));
+      details.append(ui(element('summary', ''), '查看上条原文'), element('pre', '', state.unsent));
       composeStatus.append(details);
     }
   }
@@ -683,7 +687,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const signature = JSON.stringify([task?.id, task?.title, task?.cwd, task?.category, state, needsInput, busy, task?.chat]);
     if (signature !== box.dataset.view) {
       box.dataset.view = signature;
-      const status = element('span', 'hub-stage', state);
+      const status = ui(element('span', 'hub-stage'), state);
       status.dataset.busy = String(busy && !needsInput);
       const line = element('div', 'hub-task-state');
       if (task?.category) line.append(stamp(task));
@@ -692,9 +696,9 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       const title = task?.title || '智能路由';
       if (task?.id) {
         const expand = action(title + ' ↗', 'hub-expand', () => open(task.id, needsInput || !task.chat));
-        expand.title = (needsInput || !task.chat ? '打开终端' : '打开独立会话') + ' · ' + title;
+        ui(expand, (needsInput || !task.chat ? '打开终端' : '打开独立会话') + ' · ' + title, 'title');
         box.replaceChildren(expand, line);
-      } else box.replaceChildren(element('strong', '', title), line);
+      } else box.replaceChildren(ui(element('strong', ''), title), line);
     }
     const terminal = Boolean(task?.id && (terminalMode || !task.chat));
     terminalTab.disabled = !task?.id;
@@ -725,7 +729,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const live = byId('hub-live');
     live.hidden = !sessions.length;
     const label = working ? working + ' 个任务处理中' : count + ' 个分类 · ' + sessions.length + ' 个任务';
-    if (live.textContent !== label) live.textContent = label;
+    if (original(live) !== label) ui(live, label);
     if (panel && detail.hidden && !childPanel) sideContent(rows);
     if (!panel || detail.hidden || terminalMode) {
       for (const [key, view] of detailViews) {
@@ -936,7 +940,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       // Keep the chip and draft. Removing the chip would silently switch
       // the next Enter from a targeted reply to automatic routing.
       replyTo.stale = true;
-      replyChip.querySelector('span').textContent = '会话已变化 · 请重新选择追问';
+      ui(replyChip.querySelector('span'), '会话已变化 · 请重新选择追问');
     }
     if (pending?.session?.id && !sameSession(pending.session, allowed.get(pending.session.id))) pending = null;
     if (detailId ? !allowed.has(detailId) : sessions.length) {
@@ -1045,13 +1049,13 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     if (downloading) progress.value = percent;
     else progress.removeAttribute('value');
     const amount = downloading && total ? Math.floor(received / 1e6) + ' / ' + Math.ceil(total / 1e6) + ' MB' : '';
-    if (localNote.textContent !== notes[state]) localNote.textContent = notes[state];
-    byId('local-amount').textContent = downloading ? percent + '%  ·  ' + amount
-      : working ? '关闭设置后仍会继续' : failed ? '仍可使用路由模型' : '';
-    localAction.textContent = working ? '取消' : failed ? '重试' : '重新连接';
+    if (original(localNote) !== notes[state]) ui(localNote, notes[state]);
+    ui(byId('local-amount'), downloading ? percent + '%  ·  ' + amount
+      : working ? '关闭设置后仍会继续' : failed ? '仍可使用路由模型' : '');
+    ui(localAction, working ? '取消' : failed ? '重试' : '重新连接');
     activity.hidden = !working && !failed;
-    activity.textContent = downloading ? percent + '%' : failed ? '需重试' : '准备中';
-    activity.title = notes[state];
+    ui(activity, downloading ? percent + '%' : failed ? '需重试' : '准备中');
+    ui(activity, notes[state], 'title');
     if (working || (dialog.open && !byId('routing-settings').hidden && ['idle', 'ready', 'unavailable'].includes(state))) {
       poll = setTimeout(updateLocal, working ? 650 : 5000);
     }
@@ -1063,7 +1067,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     changing = enabled !== undefined;
     if (changing) {
       local.disabled = localAction.disabled = true;
-      localNote.textContent = enabled ? '正在启动本机匹配…' : '正在停止本机匹配…';
+      ui(localNote, enabled ? '正在启动本机匹配…' : '正在停止本机匹配…');
     }
     try {
       const data = await request('/api/route/local', !changing ? {} : {
@@ -1093,12 +1097,12 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     for (const button of probes) button.disabled = Boolean(testing) || (button === probe && !selector.value);
   };
   const note = byId('route-probe-note');
-  const hint = note.textContent;
+  const hint = original(note);
   let testing;
   function resetProbe() {
     testing?.abort();
     testing = null;
-    note.textContent = hint;
+    ui(note, hint);
     note.removeAttribute('data-matched');
     updateProbes();
   }
@@ -1109,7 +1113,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const controller = testing = new AbortController();
     updateProbes();
     note.removeAttribute('data-matched');
-    note.textContent = '正在匹配示例话题…';
+    ui(note, '正在匹配示例话题…');
     try {
       const result = await request('/api/route/probe', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1118,9 +1122,9 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       if (testing !== controller) return;
       note.dataset.matched = String(result.matched);
       const name = shortcuts[result.source] || (mode === 'model' ? '路由模型' : '');
-      note.textContent = [name, result.message, routeTime(result.durationMs)].filter(Boolean).join(' · ');
+      ui(note, [name, result.message, routeTime(result.durationMs)].filter(Boolean).join(' · '));
     } catch {
-      if (testing === controller) note.textContent = '测试失败，请检查连接。';
+      if (testing === controller) ui(note, '测试失败，请检查连接。');
     } finally {
       if (testing === controller) {
         testing = null;
@@ -1158,26 +1162,27 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     syncProvider();
     syncSettings();
     label.dataset.ready = String(configured);
-    label.textContent = configured ? '智能路由 · 自动分类' : '请选择路由模型';
-    selector.parentElement.title = configured ? '路由模型 · ' + providerName(chosen.provider) + ' · ' + chosen.model : '请选择路由模型';
-    byId('hub-intro').textContent = configured
+    ui(label, configured ? '智能路由 · 自动分类' : '请选择路由模型');
+    ui(selector.parentElement, configured ? '路由模型 · ' + providerName(chosen.provider) + ' · ' + chosen.model : '请选择路由模型', 'title',
+      configured ? translateLabel('路由模型') + ' · ' + translateLabel(providerName(chosen.provider)) + ' · ' + chosen.model : undefined);
+    ui(byId('hub-intro'), configured
       ? (combined ? '新话题自动分类，追问接回原任务。所有回复都在这里。' : '直接提问，页面自动跟随任务。每个话题保留自己的上下文。')
-      : '请先在设置中选择路由模型，或直接启动原生工具。';
-    byId('settings-routing-note').textContent = configured
+      : '请先在设置中选择路由模型，或直接启动原生工具。');
+    ui(byId('settings-routing-note'), configured
       ? '明确的追问在本机接回。无法确定时，' + providerName(chosen.provider) + ' 根据消息、候选标题和摘要决定续聊或新建。'
-      : '先选择一个模型。独立会话仍可直接发送。';
+      : '先选择一个模型。独立会话仍可直接发送。');
     const follow = categorySelect.querySelector('option[value=""]');
     if (follow) follow.textContent = configured ? '跟随路由 · ' + modelName(chosen) : '跟随路由';
     const unavailable = categoryChoice && categorySelect.value !== categoryChoice;
     syncCategory();
-    byId('category-note').textContent = unavailable ? '上次选择的分类模型不可用，请重新选择。'
+    ui(byId('category-note'), unavailable ? '上次选择的分类模型不可用，请重新选择。'
       : !configured && !categoryChoice ? '选好路由模型后，新话题会自动归入文件夹。'
       : !categoryChoice || categoryChoice === selector.value
         ? '路由模型为新话题选择文件夹。点「＋」新建时，另发消息节选和已有分类名。'
-        : '未分类的会话会将消息节选和已有分类名发给 ' + providerName(categoryChoice) + '，在后台归类。';
-    byId('category-background').textContent = router.backgroundCategoryModel
+        : '未分类的会话会将消息节选和已有分类名发给 ' + providerName(categoryChoice) + '，在后台归类。');
+    ui(byId('category-background'), router.backgroundCategoryModel
       ? '读取列表时，本机服务 ' + router.backgroundCategoryModel + ' 会参考标题、任务摘要和项目简介，补分类或按项目调整。已用独立模型分类的新会话会跳过这一步。'
-      : '当前未启用本机后台补分类。';
+      : '当前未启用本机后台补分类。');
     renderRouter({ ...chosen, model: modelName(chosen), configured });
   }
   for (const input of [selector, settings]) input.addEventListener('change', () => {
@@ -1196,18 +1201,18 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   function showDetected() {
     const count = [...settings.options].filter(o => !o.disabled).length;
     const logins = router.needsLogin?.length ? ' · 请登录 ' + router.needsLogin.join('、') : '';
-    found.textContent = (count ? '本机找到 ' + count + ' 个选项，选中后可测试' : '未检测到模型') + logins;
+    ui(found, (count ? '本机找到 ' + count + ' 个选项，选中后可测试' : '未检测到模型') + logins);
   }
   async function detectProfiles() {
     if (detect.disabled) return;
     detect.disabled = true;
-    found.textContent = '正在检测本机服务…';
+    ui(found, '正在检测本机服务…');
     try {
       const result = await request('/api/route/detect', { method: 'POST' }, 5500);
       configure({ detectedAt: Date.now(), ...result });
       showDetected();
     } catch {
-      found.textContent = '检测失败，已保留原有选项。';
+      ui(found, '检测失败，已保留原有选项。');
     } finally { detect.disabled = false; }
   }
   detect.addEventListener('click', detectProfiles);
@@ -1288,8 +1293,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         modelName(router.alternatives?.find(item => item.provider === selector.value) || router);
       const fallback = Number.isFinite(plan.timing?.jevMs) && Number.isFinite(plan.timing?.modelMs);
       for (const id of ['route-model', 'hub-status']) {
-        byId(id).textContent = (fallback ? 'EdgeJev → ' : '') + name + ' · ' + routeTime(plan.durationMs);
-        byId(id).title = plan.reason || '上次路由用时 ' + routeTime(plan.durationMs);
+        ui(byId(id), (fallback ? 'EdgeJev → ' : '') + name + ' · ' + routeTime(plan.durationMs));
+        ui(byId(id), plan.reason || '上次路由用时 ' + routeTime(plan.durationMs), 'title');
       }
     },
     inspect,

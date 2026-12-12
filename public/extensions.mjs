@@ -1,3 +1,4 @@
+import { ui, original } from './i18n.mjs';
 // Only bundled modules may be activated. A preference is a boolean, never
 // a script name or a URL supplied by the workspace, model or storage.
 export const conversation = { compact: false, approval: null };
@@ -41,6 +42,10 @@ const catalog = [
     id: 'route-flight', title: '跨会话动效', apiVersion: 1, defaultOn: true,
     note: '跟随模式切换任务时，消息飞向侧栏，再展开目标会话。尊重系统的减少动态效果设置。',
     load: () => import('./extensions/route-flight.mjs'),
+  },
+  {
+    id: 'codex-http', title: 'Codex 网络兼容模式', workspace: true, settingOnly: true, defaultOn: false,
+    note: '仅新建的 Codex 会话改用 HTTP，适合 WebSocket 连接反复超时的网络。使用独立的服务标识，原会话和配置文件不变。',
   },
   {
     id: 'retrieval', title: '近期会话检索', workspace: true, settingOnly: true,
@@ -179,6 +184,7 @@ export function lifecycle({ load, apiVersion, context, error }) {
 // Static impact descriptions describe where a hook runs, not benchmark estimates.
 export const chatImpact = Object.freeze({
   'route-flight': ['会话切换', '仅自动切换时播放，不等待动画结束再投递。'],
+  'codex-http': ['新建会话', '启动前检查 Codex 配置，跳过 WebSocket 重试。'],
   retrieval: ['发送前', '本机检索，命中时跳过路由模型。'],
   subtasks: ['会话刷新', '会话列表包含子任务，并订阅任务变化。'],
   'relay-notes': ['消息收发', '处理跨会话消息来源和回执。'],
@@ -230,17 +236,17 @@ export function mountExtensions(container, { request, activeSession, draftState,
     const [stage, description] = chatImpact[entry.id] || ['按需', '仅在使用时工作。'];
     const impact = document.createElement('span');
     impact.className = 'feature-impact';
-    impact.textContent = stage;
-    impact.title = description;
+    ui(impact, stage);
+    ui(impact, description, 'title');
     const move = document.createElement('button');
     move.type = 'button';
     move.className = 'feature-move';
     head.append(impact, move);
     function place(value) {
       pinned = value === 'on';
-      move.textContent = pinned ? '移回扩展' : '内置';
-      move.setAttribute('aria-label', move.textContent + '「' + entry.title + '」');
-      move.title = pinned ? '恢复为可选扩展，保留当前开关' : '随应用优先加载，可在外观与偏好中管理';
+      ui(move, pinned ? '移回扩展' : '内置');
+      ui(move, original(move) + '「' + entry.title + '」', 'aria-label');
+      ui(move, pinned ? '恢复为可选扩展，保留当前开关' : '随应用优先加载，可在外观与偏好中管理', 'title');
       (pinned ? list : container.querySelector(group)).append(block);
       block.dataset.scope = entry.workspace ? 'workspace' : 'browser';
       updateCount();
@@ -254,7 +260,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
         if (value) localStorage.setItem(key, value);
         else localStorage.removeItem(key);
       } catch {
-        block.querySelector('.archive-description').textContent = '无法保存偏好，请检查此页面的存储权限。';
+        ui(block.querySelector('.archive-description'), '无法保存偏好，请检查此页面的存储权限。');
         return;
       }
       const next = block.nextElementSibling?.querySelector('input') ||
@@ -278,7 +284,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
     const label = document.createElement('label');
     label.className = 'settings-option';
     const title = document.createElement('span');
-    title.textContent = entry.title;
+    ui(title, entry.title);
     const toggle = document.createElement('input');
     toggle.type = 'checkbox';
     toggle.setAttribute('role', 'switch');
@@ -358,19 +364,19 @@ export function mountExtensions(container, { request, activeSession, draftState,
       error(reason) {
         // Keep the saved preference. Otherwise each workspace refresh would
         // see a different switch value and repeatedly load a broken module.
-        note.textContent = reason instanceof IncompatibleExtension
+        ui(note, reason instanceof IncompatibleExtension
           ? '此扩展与当前版本不兼容，已暂停。请更新 SuperA 后刷新页面。'
-          : '此扩展在本页已暂停。关闭后重新开启可重试。';
+          : '此扩展在本页已暂停。关闭后重新开启可重试。');
       },
     });
     function apply(value) {
       toggle.checked = value === null ? entry.defaultOn : value === 'on';
-      note.textContent = entry.note;
+      ui(note, entry.note);
       if (!entry.settingOnly) void set(!block.hidden && toggle.checked);
     }
     if (entry.workspace) {
       toggle.disabled = true;
-      note.textContent = entry.note;
+      ui(note, entry.note);
       let saving = false;
       const sync = data => {
         if (saving) return;
@@ -379,10 +385,10 @@ export function mountExtensions(container, { request, activeSession, draftState,
         if (typeof data?.[entry.id] !== 'boolean') {
           if (toggle.checked) apply('off');
           toggle.disabled = true;
-          note.textContent = '当前服务不支持此扩展。请检查版本并刷新页面。';
+          ui(note, '当前服务不支持此扩展。请检查版本并刷新页面。');
           return;
         }
-        if (toggle.disabled) note.textContent = entry.note;
+        if (toggle.disabled) ui(note, entry.note);
         toggle.disabled = false;
         if (toggle.checked !== data[entry.id]) apply(data[entry.id] ? 'on' : 'off');
       };
@@ -397,7 +403,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
           apply(data[entry.id] ? 'on' : 'off');
         } catch (error) {
           toggle.checked = !enabled;
-          note.textContent = error.message;
+          ui(note, error.message);
         } finally { saving = toggle.disabled = false; }
       });
       continue;
@@ -419,7 +425,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
         if (block.hidden === hidden) return;
         block.hidden = hidden;
         updateCount();
-        note.textContent = entry.note;
+        ui(note, entry.note);
         void set(!hidden && toggle.checked);
       };
       const observer = new MutationObserver(update);
@@ -435,7 +441,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
       const value = toggle.checked ? 'on' : 'off';
       apply(value);
       try { localStorage.setItem(key, value); }
-      catch { note.textContent = '仅在当前页面生效。'; }
+      catch { ui(note, '仅在当前页面生效。'); }
     });
     let value = null;
     try { value = localStorage.getItem(key); } catch { /* Current tab only. */ }

@@ -1,3 +1,4 @@
+import { ui } from '../i18n.mjs';
 import { icon } from '../controls.mjs';
 
 export const apiVersion = 1;
@@ -37,16 +38,16 @@ function render(text) {
   card.dataset.relayAddress = address;
   card.setAttribute('role', 'note');
   const head = el('div', '', 'relay-source');
-  head.title = '来源取自消息中的标记，未经身份验证';
+  ui(head, '来源取自消息中的标记，未经身份验证', 'title');
   head.append(icon(status ? 'shell' : 'current'), el('strong', name || address));
   if (name) head.append(el('span', address));
   const body = el('div', content, 'relay-content');
   if (status) {
     card.dataset.relayStatus = status;
-    card.setAttribute('aria-label', '子任务通知');
+    ui(card, '子任务通知', 'aria-label');
     const label = status === 'exited' ? (code === 0 ? '已退出' : '退出码 ' + code)
       : status === 'permission' ? '等待批准' : '等待回答';
-    head.append(el('span', label, 'relay-state' + (code === 0 ? '' : ' attention')));
+    head.append(ui(el('span', '', 'relay-state' + (code === 0 ? '' : ' attention')), label));
     if (content) {
       const details = el('details');
       const summary = el('summary');
@@ -56,7 +57,7 @@ function render(text) {
     } else card.append(head);
     return card;
   }
-  head.append(el('span', '→'), el('span', '当前会话'));
+  head.append(el('span', '→'), ui(el('span'), '当前会话'));
   card.append(head);
   if (content.length <= 220 && content.split('\n').length <= 4) card.append(body);
   else {

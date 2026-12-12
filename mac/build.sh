@@ -94,7 +94,7 @@ for size in 16 32 128 256 512; do
   done
 done
 iconutil -c icns "$work/SuperA.iconset" -o "$resources/SuperAFox.icns"
-xcrun swiftc -O -target "$arch-apple-macosx14.0" mac/main.swift mac/Pairing.swift mac/Updater.swift -o "$contents/MacOS/SuperA"
+xcrun swiftc -O -target "$arch-apple-macosx14.0" mac/main.swift mac/Pairing.swift mac/Updater.swift mac/Language.swift -o "$contents/MacOS/SuperA"
 codesign --force --sign - "$work/SuperA.app"
 codesign --verify --deep --strict "$work/SuperA.app"
 ditto -c -k --keepParent --norsrc "$work/SuperA.app" "$work/SuperA-$arch.zip"

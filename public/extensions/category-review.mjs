@@ -1,3 +1,4 @@
+import { ui, original, translateLabel } from '../i18n.mjs';
 import { icon } from '../controls.mjs';
 
 function node(tag, className, text) {
@@ -21,9 +22,9 @@ function openReview({ host, invoke, signal }) {
     .map(s => s.category).filter(Boolean))].slice(0, 24);
   const dialog = node('dialog', 'session-dialog category-review');
   dialog.setAttribute('aria-labelledby', 'review-title');
-  const title = node('h2', '', '重新分类');
+  const title = ui(node('h2', ''), '重新分类');
   title.id = 'review-title';
-  const note = node('p', 'archive-description', model
+  const note = ui(node('p', 'archive-description'), model
     ? '预览时，' + model.name + ' 会逐个读取所选会话的标题、近期任务摘要和已有分类名。确认后才移动。'
     : '请先在「智能路由」中选一个可用的分类模型。');
   const toolbar = node('div', 'review-bar');
@@ -33,8 +34,8 @@ function openReview({ host, invoke, signal }) {
   toolbar.append(status, select);
   const list = node('div', 'review-list');
   const actions = node('div', 'dialog-actions');
-  const cancel = node('button', 'button subtle', '取消');
-  const retry = node('button', 'button subtle', '重试失败项');
+  const cancel = ui(node('button', 'button subtle'), '取消');
+  const retry = ui(node('button', 'button subtle'), '重试失败项');
   const confirm = node('button', 'button review-confirm');
   actions.append(retry, cancel, confirm);
   dialog.append(title, note, toolbar, list, actions);
@@ -45,7 +46,7 @@ function openReview({ host, invoke, signal }) {
     check.checked = true;
     const name = node('span', 'review-name', session.title);
     name.title = session.title;
-    const detail = node('span', 'review-detail', session.category || '未分类');
+    const detail = ui(node('span', 'review-detail'), session.category || '未分类', '', session.category || undefined);
     label.append(check, name, detail);
     list.append(label);
     return { label, check, session, detail };
@@ -61,12 +62,12 @@ function openReview({ host, invoke, signal }) {
     const total = available().length;
     const failed = failures().length;
     const applied = rows.filter(r => r.applied).length;
-    select.textContent = count === total ? '取消全选' : '全选';
+    ui(select, count === total ? '取消全选' : '全选');
     select.hidden = !total || Boolean(working);
     retry.hidden = !failed || Boolean(working);
     cancel.disabled = working === 'apply';
-    cancel.textContent = working === 'preview' ? '取消预览' : reviewed && !total ? '关闭' : '取消';
-    confirm.textContent = !model ? '前往设置' : reviewed ? '移动所选' : '预览建议';
+    ui(cancel, working === 'preview' ? '取消预览' : reviewed && !total ? '关闭' : '取消');
+    ui(confirm, !model ? '前往设置' : reviewed ? '移动所选' : '预览建议');
     confirm.hidden = Boolean(working) || Boolean(model && !total);
     confirm.disabled = Boolean(model && !count);
     list.hidden = !rows.length;
@@ -74,14 +75,14 @@ function openReview({ host, invoke, signal }) {
     if (working) return;
     for (const r of rows) r.check.disabled = reviewed && !r.proposal;
     if (!rows.length) {
-      if (model) note.textContent = '暂无可整理的会话。已归档、已退出、跨工具接续和手动改过分类名的会话会保留原样。';
+      if (model) ui(note, '暂无可整理的会话。已归档、已退出、跨工具接续和手动改过分类名的会话会保留原样。');
       return;
     }
-    status.textContent = [
+    ui(status, [
       applied && '已移动 ' + applied + ' 个',
       total && '已选 ' + count + ' / ' + total + ' 个会话',
       failed && failed + ' 个失败',
-    ].filter(Boolean).join(' · ') || '没有需要移动的会话';
+    ].filter(Boolean).join(' · ') || '没有需要移动的会话');
   }
 
   async function run(action, batch) {
@@ -92,7 +93,7 @@ function openReview({ host, invoke, signal }) {
     update();
     let next = 0, done = 0;
     const progress = () => {
-      status.textContent = (action === 'preview' ? '正在分类 ' : '正在移动 ') + done + ' / ' + batch.length;
+      ui(status, (action === 'preview' ? '正在分类 ' : '正在移动 ') + done + ' / ' + batch.length);
     };
     progress();
     async function work() {
@@ -101,7 +102,7 @@ function openReview({ host, invoke, signal }) {
         const { session, detail, check } = row;
         const previous = session.category || '';
         const body = { action, provider: model.provider, model: model.model, title: session.title, previous };
-        detail.textContent = action === 'preview' ? '分类中…' : '移动中…';
+        ui(detail, action === 'preview' ? '分类中…' : '移动中…');
         detail.classList.remove('failed');
         row.failed = false;
         try {
@@ -113,20 +114,25 @@ function openReview({ host, invoke, signal }) {
           if (action === 'apply') {
             if (!result.applied) throw new Error('请刷新列表后重试');
             row.applied = true;
-            detail.textContent = '已移动';
+            ui(detail, '已移动');
           } else if (result.category && result.proof) {
             row.proposal = result;
-            detail.replaceChildren((previous || '未分类') + ' → ', node('strong', '', result.category));
-          } else detail.textContent = result.skipped ? '已跳过' : '无需移动';
+            const before = previous || '未分类';
+            ui(detail, before + ' → ', '', (previous || translateLabel(before)) + ' → ');
+            detail.append(node('strong', '', result.category));
+          } else ui(detail, result.skipped ? '已跳过' : '无需移动');
         } catch (error) {
           if (pending.aborted) return;
           row.failed = true;
           row.proposal = null;
           detail.classList.add('failed');
-          detail.textContent = error.name === 'TimeoutError' ? '请求超时' : error.message || '暂时无法分类';
+          ui(detail, error.name === 'TimeoutError' ? '请求超时' : error.message || '暂时无法分类');
         }
         check.checked = false;
-        detail.title = detail.textContent;
+        if (row.proposal) {
+          const next = ' → ' + row.proposal.category;
+          ui(detail, (previous || '未分类') + next, 'title', (previous || translateLabel('未分类')) + next);
+        } else ui(detail, original(detail), 'title');
         done++;
         progress();
       }
@@ -137,7 +143,7 @@ function openReview({ host, invoke, signal }) {
     if (pending.aborted) return;
     working = null;
     reviewed = true;
-    note.textContent = '勾选要移动的会话。标题和消息会保留。';
+    ui(note, '勾选要移动的会话。标题和消息会保留。');
     if (action === 'apply') {
       void host.refresh();
       if (!failures().length) return dialog.close();
@@ -186,7 +192,7 @@ export function activate(context) {
   option.type = 'button';
   option.role = 'menuitem';
   option.setAttribute('aria-haspopup', 'dialog');
-  option.append(icon('folder'), node('span', '', '重新分类'));
+  option.append(icon('folder'), ui(node('span', ''), '重新分类'));
   option.addEventListener('click', () => {
     menu.hidePopover();
     openReview(context);

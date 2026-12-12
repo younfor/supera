@@ -72,6 +72,10 @@ jobs:
             exit 1
           fi
 
+      - name: Start the globally installed npm package
+        if: matrix.node == 22
+        run: bash scripts/check-package.sh
+
   package:
     name: CLI and dependency audit
     runs-on: ubuntu-latest
@@ -142,6 +146,7 @@ jobs:
           path: android/build
       - run: test "$(uname -m)" = "${{ matrix.arch }}"
       - run: bash mac/update-test.sh
+      - run: bash mac/language-test.sh
       - run: bash mac/sign-test.sh
       - if: github.ref_type != 'tag'
         env:
@@ -256,4 +261,5 @@ jobs:
           done
           sha256sum -- * > SHA256SUMS
           sha256sum -c SHA256SUMS
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" "${options[@]}" --title "SuperA $tag" --notes-file ../docs/release.md ./*
+          sed "s|@TAG@|$tag|g;s|@VERSION@|$version|g" ../docs/release.md > "$RUNNER_TEMP/supera-notes.md"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" "${options[@]}" --title "SuperA $tag" --notes-file "$RUNNER_TEMP/supera-notes.md" ./*

@@ -1,10 +1,11 @@
+import { ui, original } from '../i18n.mjs';
 import { icon } from '../controls.mjs';
 
 function button(label, className) {
   const el = document.createElement('button');
   el.type = 'button';
-  el.title = label;
-  el.setAttribute('aria-label', label);
+  ui(el, label, 'title');
+  ui(el, label, 'aria-label');
   el.className = className;
   return el;
 }
@@ -14,7 +15,7 @@ function preview(thumb, list) {
   let index = images.indexOf(thumb);
   const dialog = document.createElement('dialog');
   dialog.className = 'image-viewer';
-  dialog.setAttribute('aria-label', '待发送图片预览');
+  ui(dialog, '待发送图片预览', 'aria-label');
   dialog.autofocus = true;
   const stage = document.createElement('div');
   stage.tabIndex = -1;
@@ -31,7 +32,7 @@ function preview(thumb, list) {
   function setZoom(expanded, x = 0.5, y = 0.5) {
     stage.classList.toggle('actual-size', expanded);
     zoom.setAttribute('aria-pressed', String(expanded));
-    zoom.textContent = expanded ? '适应' : '1:1';
+    ui(zoom, expanded ? '适应' : '1:1');
     stage.scrollLeft = photo.offsetWidth * x - stage.clientWidth / 2;
     stage.scrollTop = photo.offsetHeight * y - stage.clientHeight / 2;
   }
@@ -43,9 +44,9 @@ function preview(thumb, list) {
   function show(offset) {
     index = (index + offset + images.length) % images.length;
     const image = images[index];
-    photo.alt = image.alt;
+    ui(photo, original(image, 'alt'), 'alt');
     photo.src = image.src;
-    status.textContent = '图片 ' + (index + 1) + ' / ' + images.length;
+    ui(status, '图片 ' + (index + 1) + ' / ' + images.length);
     setZoom(false);
   }
   function updateFit() {
@@ -122,7 +123,7 @@ export function activate({ signal, imageInput }) {
     dialog?.close();
     dialog = null;
     for (const img of list.querySelectorAll('img')) {
-      const trigger = button('预览' + img.alt, 'image-preview');
+      const trigger = button('预览' + original(img, 'alt'), 'image-preview');
       trigger.setAttribute('aria-haspopup', 'dialog');
       trigger.onclick = () => { dialog = preview(img, list); };
       img.after(trigger);
