@@ -21,9 +21,9 @@ Running several coding agents at once means juggling several terminals, and ever
 ## Features
 
 - **Native terminals, not reimplementations.** Keyboard, paste, resize and interrupt bytes go straight to the harness through herdr-core's attach streams. Closing the page detaches; the process keeps running.
-- **Smart routing.** A global input box asks a local OpenAI-compatible model which session a message belongs to. Continuations are delivered in place, switches play a transition and deliver in the background, and standalone questions open a new session.
+- **Smart routing.** A global input box asks a configured GPT or OpenAI-compatible model which session a message belongs to. Continuations are delivered in place, switches play a transition and deliver in the background, and standalone questions open a new session.
 - **Conversation, activity and terminal.** Compatible Codex sessions open in chat. The activity tab summarizes the available turn statuses, durations and tool categories. Commands, arguments, tool output and reasoning are excluded from this summary. Terminal-only sessions go directly to xterm.js. SuperA uses the native App Server; no hooks, no prompt rewriting.
-- **Automatic naming and grouping.** Sessions get a background title from the router model, and are filed into collapsible task folders based on the project they touch. Manual names always win.
+- **Automatic naming and grouping.** With a local router, sessions get a background title from the model, and are filed into collapsible task folders based on the project they touch. Manual names always win.
 - **Image input.** Paste PNG/JPEG/WebP into the global box. Codex receives native images, Claude Code gets file references, Pi gets paths typed into the terminal.
 - **Archive, resume, reattach.** Archive sessions out of the routing candidates, restore them later, and reattach to still-running terminals after restarting SuperA.
 - **Works on a phone.** The same page is a first-class mobile workspace: a swipeable session drawer, session search, terminal find, and an input box that keeps clear of the on-screen keyboard. Add it to the home screen and it opens full screen.
@@ -76,11 +76,16 @@ Open <http://127.0.0.1:4317> and pick a harness. New sessions start in the curre
 | `SUPERA_HC` | `hc` from `PATH` | Absolute path to herdr-core |
 | `SUPERA_CODEX` | `codex` from `PATH` | Absolute path to the Codex CLI, for machines with several versions |
 | `SUPERA_HOME` | `${XDG_STATE_HOME:-~/.local/state}/supera` | State directory (sessions, sockets, config) |
+| `SUPERA_ROUTE_PROVIDER` | — | Set to `codex` to use the signed-in Codex CLI for routing |
 | `SUPERA_ROUTE_BASE_URL` | — | OpenAI-compatible base URL for the routing model |
-| `SUPERA_ROUTE_MODEL` | `qwen4-35b-a3b` | Routing model name |
+| `SUPERA_ROUTE_MODEL` | `gpt-6.2-astra` for Codex, `qwen4-35b-a3b` for HTTP | Routing model name |
 | `SUPERA_ROUTE_API_KEY` | — | API key, when the endpoint requires one |
 
-Example with a local Qwen4:
+Run `npm run start:gpt` with a signed-in Codex CLI (tested with 0.174.0). The optional classifier uses [non-interactive Codex](https://developers.openai.com/codex/noninteractive/) in an ephemeral read-only directory. It sends the message text, candidate session metadata and short summaries to GPT. Images, local recaps and project descriptions are excluded. Routing uses your account quota and may be cancelled before dispatch. The selected conversation model is independent.
+
+Use the composer's **仅当前会话** option to skip classification for a specific session in this tab. The Codex model menu also provides this switch, quick model and reasoning level changes, and access to the full catalog.
+
+To use local Qwen4, run
 
 ```sh
 SUPERA_ROUTE_BASE_URL=http://127.0.0.1:8000/v1 \
@@ -96,7 +101,7 @@ Browser (xterm.js + chat UI)
         ▼
    SuperA server  ──►  herdr-core  ──►  PTY  ──►  Codex / Claude Code / Pi / Shell
         │
-        └──►  routing model (OpenAI-compatible Chat Completions)
+        └──►  routing model (Codex CLI or OpenAI-compatible Chat Completions)
 ```
 
 - The page binds to loopback only; session creation and WebSocket attach require the same local page.

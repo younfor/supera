@@ -32,6 +32,8 @@ const activeModelName = byId('active-model-name');
 const activeModelSource = byId('active-model-source');
 const activeModelToggle = byId('active-model-toggle');
 const modelPicker = byId('model-picker');
+const quickModels = byId('quick-models');
+const currentOnly = new Set();
 const modelPickerStatus = byId('model-picker-status');
 const modelPickerOptions = byId('model-picker-options');
 const modelPickerCurrent = byId('model-picker-current');
@@ -91,6 +93,7 @@ const routeTarget = byId('route-target');
 const routeReason = byId('route-reason');
 const routeHandoff = byId('route-handoff');
 const routeOriginal = byId('route-original');
+const routeResume = byId('route-resume');
 const routeCopy = byId('route-copy');
 const routeOpenTerminal = byId('route-takeover');
 const routeFill = byId('route-fill');
@@ -107,6 +110,7 @@ const engineIndicator = document.querySelector('.engine');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const modes = new Map([['chat', chatTab], ['trace', traceTab], ['terminal', terminalTab]]);
 const chatSnapshots = new Map();
+const chatPositions = new Map();
 const chatLabels = {
   ready: '会话就绪',
   starting: '正在启动聊天',
@@ -125,7 +129,7 @@ const maxModelScopes = 12;
 const maxModelFavorites = 24;
 const maxRecentModels = 12;
 const effortLabels = new Map([
-  ['none', '无'], ['minimal', '最低'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '超高'], ['max', '最高'],
+  ['none', '无'], ['minimal', '最低'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '极高'], ['max', '最高'], ['ultra', '超高'],
 ]);
 const routeImageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const maxRouteImages = 4;
@@ -167,6 +171,8 @@ let attachment = null;
 let mode = 'terminal';
 let viewRevision = 0;
 let routeBusy = false;
+let planning = null;
+const routeCancel = byId('route-cancel');
 let routeComposing = false;
 let routeResizeDrag = null;
 let routeTargetResult = null;
@@ -249,10 +255,8 @@ function renderToolOptions(harnesses) {
   harnessPicker.replaceChildren(...options);
   const first = harnesses.find(item => item.available);
   harnessPicker.value = tools.get(previous)?.available ? previous : first?.id ?? '';
-  const chosenHarness = routeHarness.value;
   const routeTools = harnesses.filter(item => item.available && ['codex', 'claude', 'pi'].includes(item.id));
-  routeHarness.replaceChildren(new Option('自动选择', ''), ...routeTools.map(item => new Option(item.label, item.id)));
-  routeHarness.value = routeTools.some(item => item.id === chosenHarness) ? chosenHarness : '';
+  routeHarness.replaceChildren(new Option('自动选择', ''), new Option('仅当前会话', 'current'), ...routeTools.map(item => new Option(item.label, item.id)));
   byId('new-project').disabled = !first;
   byId('new-session').disabled = !first;
   byId('empty-message').textContent = first ? '直接输入任务，或选择工具新建会话。' : '当前没有可用工具。';
@@ -363,8 +367,23 @@ function renderSessions(force = false) {
   const unarchived = sessions.filter(session => !session.archived);
   const hasArchives = unarchived.length < sessions.length;
   const visible = visibleSessions();
-  const fingerprint = JSON.stringify([selected?.id, showArchives, sessionSearch, sessionFilter, Math.floor(Date.now() / 60000), sessions, [...tools.values()].map(item => [item.id, item.label])]);
-  if (!force && fingerprint === listFingerprint) return;
+  const fingerprint = JSON.stringify([showArchives, sessionSearch, sessionFilter, sessionSearch && visible.map(item => item.id), Math.floor(Date.now() / 60000), sessions, [...tools.values()].map(item => [item.id, item.label])]);
+  const activeKey = sessionFolderKey(selected);
+  const activeSession = selected ? JSON.stringify([selected.id, activeKey]) : '';
+  const reveal = activeSession !== revealedSession;
+  revealedSession = activeSession;
+  if (!force && fingerprint === listFingerprint) {
+    if (reveal) {
+      list.querySelector('.session-row[aria-current="true"]')?.setAttribute('aria-current', 'false');
+      const row = selected && findSessionRow(selected.id);
+      if (row) {
+        row.setAttribute('aria-current', 'true');
+        row.closest('details').open = true;
+        row.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      }
+    }
+    return;
+  }
   listFingerprint = fingerprint;
   byId('session-count').textContent = visible.length;
   byId('session-count').hidden = false;
@@ -377,10 +396,6 @@ function renderSessions(force = false) {
     folder.items.push(session);
     sessionFolders.set(key, folder);
   }
-  const activeKey = sessionFolderKey(selected);
-  const activeSession = selected ? JSON.stringify([selected.id, activeKey]) : '';
-  const reveal = activeSession !== revealedSession;
-  revealedSession = activeSession;
   const folders = [];
   const order = [...sessionFolders.keys()].filter(key => key.startsWith('category:'));
   order.sort((a, b) => a.localeCompare(b, 'zh-CN'));
@@ -472,11 +487,12 @@ function renderActiveModel() {
     renderModelTrigger();
     return;
   }
-  const { model, recent } = activeModelState;
-  const text = model ?? (model === undefined ? '—' : '模型未知');
+  const { model, recent, effort } = activeModelState;
+  const text = model?.replace(/^gpt-(\d+\.\d+)-(astra|sol|luna|terra)$/i, (_, number, family) =>
+    'GPT-' + number + ' ' + family[0].toUpperCase() + family.slice(1)) ?? (model === undefined ? '—' : '模型未知');
   const label = model ? (recent ? '终端最近使用的模型 ' : '当前会话模型 ') + model
     : model === undefined ? '正在读取当前会话模型' : '当前会话模型未知';
-  const source = model && recent ? '最近使用' : '';
+  const source = model && recent ? '最近使用' : (effortLabels.get(effort) || effort || '');
   activeModel.dataset.known = String(Boolean(model));
   if (activeModelName.textContent !== text) activeModelName.textContent = text;
   if (activeModelSource.textContent !== source) activeModelSource.textContent = source;
@@ -504,13 +520,15 @@ async function refreshActiveModel() {
   const pending = new AbortController();
   state.pending = pending;
   try {
-    const { model, source } = await request('/api/sessions/' + encodeURIComponent(id) + '/model', { signal: pending.signal }, 6000);
+    const { model, source, effort } = await request('/api/sessions/' + encodeURIComponent(id) + '/model', { signal: pending.signal }, 6000);
     if (state.pending !== pending) return;
     state.model = typeof model === 'string' ? model.trim() || null : null;
     state.recent = source === 'recent';
+    state.effort = validModelValue(effort) ? effort : null;
   } catch {
     if (state.pending !== pending) return;
     state.model = null;
+    state.effort = null;
     state.recent = false;
   } finally {
     if (state.pending === pending) {
@@ -543,11 +561,14 @@ function renderModelTrigger() {
 function placeModelPicker() {
   if (!modelPicker.open) return;
   const anchor = activeModelToggle.getBoundingClientRect();
-  const popup = modelPicker.getBoundingClientRect();
+  const popup = { width: modelPicker.offsetWidth, height: modelPicker.offsetHeight };
+  const viewport = window.visualViewport;
+  const bottom = viewport ? viewport.offsetTop + viewport.height : innerHeight;
+  const left = modelPickerView?.page === 'full' ? anchor.left : anchor.right - popup.width;
   const below = anchor.bottom + 5;
-  const top = below + popup.height <= innerHeight - 8 ? below : anchor.top - 5 - popup.height;
-  modelPicker.style.top = Math.max(8, top) + 'px';
-  modelPicker.style.left = Math.max(8, Math.min(anchor.left, innerWidth - popup.width - 8)) + 'px';
+  const top = below + popup.height <= bottom - 8 ? below : anchor.top - 5 - popup.height;
+  modelPicker.style.top = Math.max((viewport?.offsetTop || 0) + 8, top) + 'px';
+  modelPicker.style.left = Math.max(8, Math.min(left, innerWidth - popup.width - 8)) + 'px';
 }
 
 function setModelPickerStatus(message, error = false) {
@@ -684,7 +705,104 @@ function renderModelPickerActions(view, choice, busy) {
     : '';
 }
 
+function quickModelPage(view, page, focusKey) {
+  view.page = page;
+  renderModelPicker(view);
+  modelPicker.scrollTop = 0;
+  const target = page === 'full' ? modelPickerSearch
+    : quickModels.querySelector(focusKey ? '[data-key="' + focusKey + '"]' : '[aria-current="true"]') ||
+      quickModels.querySelector('button:enabled');
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: 'nearest' });
+}
+
+function renderQuickModels(view, busy) {
+  const focused = quickModels.contains(document.activeElement) ? document.activeElement.dataset.key : '';
+  const rows = [];
+  function row(key, title, action, disabled = busy) {
+    const button = element('button', 'quick-row');
+    button.type = 'button';
+    button.dataset.key = key;
+    button.disabled = disabled;
+    button.append(element('span', 'quick-label', title));
+    button.addEventListener('click', () => {
+      if (modelPickerOwns(view)) action(button);
+    });
+    rows.push(button);
+    return button;
+  }
+  const current = view.models.find(option => option.id === view.model);
+  if (view.page === 'home') {
+    const link = (key, title, value, disabled) => {
+      const button = row(key, title, () => quickModelPage(view, key), disabled);
+      button.append(element('span', 'quick-value', value), element('span', 'quick-chevron'));
+      button.title = title + ' · ' + value;
+    };
+    link('model', '模型', current?.label || view.model || (view.read ? '读取中…' : '管理模型'), busy);
+    link('effort', '推理等级', effortLabels.get(view.effort) || view.effort || (view.read ? '…' : current?.efforts.length ? '默认' : '不可用'),
+      busy || !current?.efforts.length);
+    if (!busy && !current?.efforts.length) {
+      rows.at(-1).title = 'Codex 暂未提供此模型的可选推理等级。';
+      if (view.effort) rows.at(-1).lastChild.remove();
+    }
+    const toggle = row('direct', '仅发当前会话', button => {
+      setCurrentOnly(!currentOnly.has(view.id));
+      button.setAttribute('aria-checked', String(currentOnly.has(view.id)));
+    }, Boolean(modelAction));
+    toggle.setAttribute('role', 'switch');
+    toggle.setAttribute('aria-checked', String(currentOnly.has(view.id)));
+    toggle.title = '开启后跳过自动归线，消息只发给此会话。仅对本页的当前会话生效。';
+    toggle.append(element('span', 'quick-info', 'i'), element('span', 'quick-switch'));
+    for (const icon of toggle.children) if (!icon.classList.contains('quick-label')) icon.setAttribute('aria-hidden', 'true');
+  } else {
+    const models = view.page === 'model';
+    const back = row('back', models ? '模型' : '推理等级', () => quickModelPage(view, 'home', view.page));
+    back.prepend(element('span', 'quick-chevron'));
+    const options = models ? view.models : current.efforts.map(id => ({ id, label: effortLabels.get(id) || id }));
+    for (const [index, option] of options.entries()) {
+      const active = option.id === (models ? view.model : view.effort);
+      const button = row('option-' + index, option.label, trigger => {
+        if (active) return closeModelPicker();
+        const body = models ? { model: option.id } : { model: view.model, effort: option.id };
+        void applyManagedModel(view, body, trigger);
+      });
+      button.setAttribute('aria-current', String(active));
+      if (active) button.append(element('span', 'quick-check', '✓'));
+      button.title = option.label;
+    }
+    if (models) row('more', '管理模型…', () => quickModelPage(view, 'full'));
+  }
+  quickModels.replaceChildren(...rows);
+  if (focused) rows.find(item => item.dataset.key === focused)?.focus({ preventScroll: true });
+  placeModelPicker();
+}
+
+modelPicker.addEventListener('keydown', event => {
+  const view = modelPickerView;
+  if (!view || view.page === 'full' || modelAction) return;
+  if (event.key === 'ArrowLeft' && view.page !== 'home') {
+    event.preventDefault();
+    quickModelPage(view, 'home', view.page);
+  } else if (event.key === 'ArrowRight' && ['model', 'effort'].includes(event.target.dataset.key)) {
+    event.preventDefault();
+    event.target.click();
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    const buttons = [...quickModels.querySelectorAll('button:enabled')];
+    if (!buttons.length) return;
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    buttons[(buttons.indexOf(event.target) + step + buttons.length) % buttons.length].focus();
+  }
+});
+
+
 function renderModelPicker(view) {
+  const quick = view.page !== 'full';
+  modelPicker.dataset.quick = String(quick);
+  quickModels.hidden = !quick;
+  modelPickerManaged.hidden = quick || view.kind !== 'managed';
+  modelPickerNative.hidden = view.kind !== 'native';
+  if (quick) return renderQuickModels(view, Boolean(view.read || modelAction));
   const busy = Boolean(view.read || modelAction);
   modelPickerCurrent.textContent = view.model ? [
     view.recent ? '最近使用' : '当前模型', view.model,
@@ -727,7 +845,7 @@ async function readModelCatalog(view) {
   const pending = new AbortController();
   view.read = pending;
   renderModelPicker(view);
-  setModelPickerStatus('正在读取可用模型…');
+  if (view.page === 'full') setModelPickerStatus('正在读取可用模型…');
   let errorMessage = '';
   try {
     const data = await request('/api/sessions/' + encodeURIComponent(view.id) + '/models', { signal: pending.signal }, 10000);
@@ -749,6 +867,13 @@ async function readModelCatalog(view) {
     view.defaultEffort = validModelValue(data.defaultEffort) ? data.defaultEffort : null;
     view.models = [...catalog.values()];
     view.catalogReady = true;
+    if (activeModelState?.id === view.id && view.model) {
+      activeModelState.pending?.abort();
+      activeModelState.pending = null;
+      activeModelState.model = view.model;
+      activeModelState.effort = view.effort;
+      renderActiveModel();
+    }
     if (!catalog.has(view.choice)) {
       view.choice = null;
       view.chosenEffort = null;
@@ -763,7 +888,10 @@ async function readModelCatalog(view) {
     if (modelPickerOwns(view)) {
       setModelPickerStatus(errorMessage, Boolean(errorMessage));
       renderModelPicker(view);
-      if (document.activeElement === document.body) modelPickerSearch.focus({ preventScroll: true });
+      if (document.activeElement === document.body || document.activeElement === modelPicker) {
+        const focusTarget = view.page === 'full' ? modelPickerSearch : quickModels.querySelector('button:enabled');
+        focusTarget?.focus({ preventScroll: true });
+      }
     }
   }
 }
@@ -772,20 +900,20 @@ function openModelPicker(kind) {
   const state = activeModelState;
   const view = {
     id: selected.id, harness: selected.harness, revision: ++viewRevision, kind,
-    read: null, model: state?.model ?? null, recent: state?.recent ?? false, effort: null,
+    read: null, model: state?.model ?? null, recent: state?.recent ?? false, effort: state?.effort ?? null,
+    page: kind === 'managed' ? 'home' : 'full',
     tab: 'available', provider: null, models: [], catalogReady: false,
     choice: null, chosenEffort: null, defaultModel: null, defaultEffort: null,
   };
   modelPickerView = view;
-  modelPickerManaged.hidden = kind !== 'managed';
-  modelPickerNative.hidden = kind !== 'native';
+  renderModelPicker(view);
   if (kind === 'native') modelPickerNativeNote.textContent = view.harness === 'claude'
     ? '按 s 可只切换当前会话。' : '确认后也会更新 Pi 新会话的默认模型。';
   modelPickerSearch.value = '';
   setModelPickerStatus('');
   activeModelToggle.focus({ preventScroll: true });
   modelPicker.showModal();
-  renderModelPicker(view);
+  placeModelPicker();
   renderModelTrigger();
   if (kind === 'managed') void readModelCatalog(view);
   else modelPickerNativeOpen.focus({ preventScroll: true });
@@ -814,6 +942,7 @@ async function applyManagedModel(view, body, trigger) {
     saveModelPickerHistory({ ...history, recent: [result.model, ...history.recent.filter(id => id !== result.model)].slice(0, maxRecentModels) });
     if (isCurrentModelView(view) && activeModelState === state) {
       state.model = result.model;
+      state.effort = validModelValue(result.effort) ? result.effort : null;
       state.recent = false;
       renderActiveModel();
     }
@@ -945,7 +1074,8 @@ function cancelSwitchMotion() {
 function playSwitchMotion() {
   const frame = mode === 'chat' ? chatPanel : mode === 'trace' ? tracePanel : surface;
   if (reducedMotion.matches || typeof frame.animate !== 'function') return;
-  const animation = frame.animate([{ opacity: .88 }, { opacity: 1 }], { duration: 140, easing: 'ease-out' });
+  const animation = frame.animate([{ opacity: .76, transform: 'translateY(3px)' }, { opacity: 1, transform: 'translateY(0)' }],
+    { duration: 150, easing: 'cubic-bezier(.2,.7,.25,1)' });
   switchMotion = animation;
   animation.finished.then(() => {
     if (switchMotion === animation) switchMotion = null;
@@ -965,7 +1095,7 @@ function clearSessionSelection() {
   renderDirectRouteInput();
 }
 
-function openSession(session, source, { animate = false } = {}) {
+function openSession(session, source, { animate = true } = {}) {
   if (sessionIsArchived(session)) return;
   ++viewRevision;
   closeModelPicker(false);
@@ -987,7 +1117,7 @@ function openSession(session, source, { animate = false } = {}) {
   if (mode !== 'terminal') startChat();
   else attachTerminal(session);
   if (animate) playSwitchMotion();
-  routeInput.focus({ preventScroll: true });
+  if (!compactQuery.matches) routeInput.focus({ preventScroll: true });
 }
 
 function renderTerminalInput() {
@@ -1158,6 +1288,7 @@ function switchMode(next, moveFocus = true) {
     if (moveFocus) routeInput.focus({ preventScroll: true });
     return;
   }
+  rememberChatPosition();
   ++viewRevision;
   mode = next;
   cancelSwitchMotion();
@@ -1165,13 +1296,14 @@ function switchMode(next, moveFocus = true) {
   if (mode !== 'terminal') {
     if (!terminalSearch.hidden) setTerminalSearch(false);
     if (!activeChat) startChat();
-    else if (mode === 'chat') syncChatJump();
+    else if (mode === 'chat') restoreChatPosition(activeChat);
   } else {
     stopChat();
     if (attachment) fitTerminal(attachment);
     else attachTerminal(selected);
   }
-  if (moveFocus) routeInput.focus({ preventScroll: true });
+  playSwitchMotion();
+  if (moveFocus && !compactQuery.matches) routeInput.focus({ preventScroll: true });
 }
 
 function renderRouter(router) {
@@ -1182,7 +1314,30 @@ function renderRouter(router) {
   renderDirectRouteInput();
 }
 
+let newSessionHarness = '';
+function setCurrentOnly(enabled) {
+  if (!selected) return;
+  if (enabled) currentOnly.add(selected.id);
+  else currentOnly.delete(selected.id);
+  renderDirectRouteInput();
+}
+
+routeHarness.addEventListener('change', () => {
+  const direct = routeHarness.value === 'current';
+  if (!direct) newSessionHarness = routeHarness.value;
+  setCurrentOnly(direct);
+});
+
 function renderDirectRouteInput() {
+  const option = routeHarness.querySelector('option[value="current"]');
+  const canSend = selected && selected.harness !== 'shell' && !selected.archived && selected.state !== 'finished';
+  // A closed pinned session must not silently revert to cloud routing.
+  const direct = selected && currentOnly.has(selected.id);
+  if (option) option.disabled = option.hidden = !canSend && !direct;
+  routeHarness.value = direct ? 'current' : tools.get(newSessionHarness)?.available ? newSessionHarness : '';
+  routeHarness.parentElement.dataset.direct = String(Boolean(direct));
+  routeHarness.parentElement.title = direct ? '跳过归线，直接发送到 ' + selected.title : '发送方式与新会话工具';
+  routeInput.placeholder = direct ? '发送到当前会话' : '发消息或创建任务';
   byId('route-direct').hidden = routeModel.dataset.configured !== 'false' || !selected || selected.state === 'finished';
 }
 
@@ -1266,9 +1421,12 @@ function endRouteResize(event) {
 }
 
 function renderRouteControls() {
+  routeCancel.hidden = !planning;
+  routeSend.hidden = Boolean(planning);
   routeSend.disabled = routeBusy || routeComposing || Boolean(routePrefill?.sent) || routeImages.some(image => !image.url) ||
     (!routeInput.value.trim() && routeImages.length === 0);
   routeOriginal.hidden = routeInput.value === routeOriginal.textContent;
+  renderResumeAction();
 }
 
 function showRouteImageStatus(message) {
@@ -1420,9 +1578,9 @@ function pasteRouteImages(event) {
   renderRouteImages();
 }
 
-async function routeRequest(endpoint, body) {
+async function routeRequest(endpoint, body, signal) {
   return request('/api/route/' + endpoint, {
-    method: 'POST',
+    method: 'POST', signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   }, 28000);
@@ -1464,7 +1622,18 @@ function pasteTarget() {
   return view;
 }
 
+function renderResumeAction() {
+  // A new Codex thread may need a native prompt first. Only offer to
+  // resubmit the unchanged draft once this same session reports ready.
+  routeResume.hidden = !routeDraftSession?.chat || routeDraftSession.id !== selected?.id ||
+    activeChat?.sessionId !== selected.id || !activeChat.verified || activeChat.snapshot?.status !== 'ready' ||
+    routeOriginal.textContent !== routeInput.value || routeImages.length !== routeDraftImages.length ||
+    routeImages.some((image, index) => image !== routeDraftImages[index]);
+  routeResume.disabled = routeSend.disabled;
+}
+
 function renderDraftActions() {
+  renderResumeAction();
   const canFill = Boolean(pasteTarget());
   const archived = routeDraftSession && sessionIsArchived(routeDraftSession);
   const original = routeMessageText(routeOriginal.textContent, routeDraftImages.length);
@@ -1616,6 +1785,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     const session = existing?.archived ? existing : deliveredSession;
     sessions = existing ? sessions.map(item => item.id === session.id ? session : item) : [session, ...sessions];
     if (delivery === 'sent') {
+      if (activeChat?.sessionId === session.id) refreshChat();
       rememberInput(routeInputHistory, session.id, text, { delivery, queued: result.queued });
       if (routeInput.value === text && editorRevision === routeEditorRevision && !routeComposing) routeInput.value = '';
       clearRouteOriginal(text, session.id, images);
@@ -1648,10 +1818,10 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
   }
 }
 
-async function planRoute() {
+async function planRoute(resume = false) {
   const text = routeInput.value;
   renderRouteControls();
-  if (routeSend.disabled) return;
+  if (routeSend.disabled || (resume && routeResume.hidden)) return;
   noteRoutePrefillActivity();
   const images = routeImages.slice();
   const revision = viewRevision;
@@ -1660,13 +1830,23 @@ async function planRoute() {
   routeBusy = true;
   renderRouteControls();
   routeInput.focus({ preventScroll: true });
-  showRouteFeedback('正在判断消息去向…');
+  const direct = resume || routeHarness.value === 'current';
+  showRouteFeedback(direct ? '正在投递…' : '正在判断消息去向…');
   const body = { text: routeMessageText(text, images.length) };
   if (images.length) body.imageCount = images.length;
   if (selected) body.currentSessionId = selected.id;
-  if (routeHarness.value) body.defaultHarness = routeHarness.value;
+  if (direct) body.currentOnly = true;
+  else if (routeHarness.value) body.defaultHarness = routeHarness.value;
+  const classifier = new AbortController();
+  if (!direct) {
+    planning = classifier;
+    renderRouteControls();
+  }
   try {
-    const plan = await routeRequest('plan', body);
+    const plan = await routeRequest('plan', body, classifier.signal);
+    classifier.signal.throwIfAborted();
+    planning = null;
+    renderRouteControls();
     if (!plan.routeId) throw new Error('服务未返回可用的路由计划。');
     if (plan.mode !== 'model' || !['continue', 'create'].includes(plan.action)) {
       throw new Error(plan.reason || '路由模型暂未给出可用结果。');
@@ -1674,11 +1854,30 @@ async function planRoute() {
     await dispatchRoute(plan, text, revision, images, activity, editorRevision);
   } catch (error) {
     if (routeInput.value !== text) saveRouteOriginal(text, '本次归线的原文', null, images);
-    showRouteFeedback('自动归线暂不可用，原文已保留。', 'error', null, error.message);
+    if (classifier.signal.aborted) showRouteFeedback('已取消归线，消息未发送。', 'notice');
+    else showRouteFeedback(direct ? '当前会话无法接收消息，原文已保留。' : '自动归线暂不可用，原文已保留。', 'error', null, error.message);
   } finally {
+    planning = null;
     routeBusy = false;
     renderRouteControls();
   }
+}
+
+// Keep reading position independent per native thread, including across
+// terminal/trace tabs. A conversation left at the end follows new replies.
+function rememberChatPosition() {
+  if (!activeChat?.snapshot || mode !== 'chat' || chatPanel.hidden) return;
+  chatPositions.set(activeChat.sessionId, {
+    thread: activeChat.snapshot.threadId, top: chatScroll.scrollTop, follow: atChatEnd(chatScroll, 40),
+  });
+}
+
+function restoreChatPosition(view) {
+  if (mode !== 'chat' || !view.snapshot) return;
+  const saved = chatPositions.get(view.sessionId);
+  view.follow = !saved || saved.thread !== view.snapshot.threadId || saved.follow;
+  chatScroll.scrollTop = view.follow ? chatScroll.scrollHeight : saved.top;
+  syncChatJump();
 }
 
 function startChat() {
@@ -1687,6 +1886,7 @@ function startChat() {
     path: '/api/sessions/' + encodeURIComponent(selected.id) + '/chat',
     author: toolLabel(selected.harness),
     snapshot: chatSnapshots.get(selected.id),
+    follow: true,
     verified: false,
     readError: '',
     read: null,
@@ -1698,10 +1898,12 @@ function startChat() {
   byId('trace-list').replaceChildren();
   tracePanel.scrollTop = 0;
   renderChat(view);
+  restoreChatPosition(view);
   void readChat(view);
 }
 
 function stopChat() {
+  rememberChatPosition();
   const view = activeChat;
   activeChat = null;
   chatCount.textContent = '';
@@ -1711,13 +1913,31 @@ function stopChat() {
   view.read?.abort();
 }
 
+function refreshChat() {
+  if (!activeChat || document.hidden) return;
+  clearTimeout(activeChat.timer);
+  if (activeChat.read) activeChat.refreshPending = true;
+  else void readChat(activeChat);
+}
+
+document.addEventListener('visibilitychange', refreshChat);
+
 async function readChat(view) {
-  if (activeChat !== view || view.read) return;
+  if (activeChat !== view || view.read || document.hidden) return;
+  let changed = true;
   const read = new AbortController();
   view.read = read;
   try {
     const snapshot = await request(view.path, { signal: read.signal });
     if (activeChat !== view || view.read !== read) return;
+    const signature = JSON.stringify(snapshot);
+    changed = !view.verified || view.signature !== signature;
+    if (!changed) return;
+    if (snapshot.threadId !== view.snapshot?.threadId) {
+      view.follow = true;
+      chatPositions.delete(view.sessionId);
+    }
+    view.signature = signature;
     view.snapshot = snapshot;
     chatSnapshots.set(view.sessionId, snapshot);
     view.verified = true;
@@ -1729,8 +1949,10 @@ async function readChat(view) {
   } finally {
     if (activeChat === view && view.read === read) {
       view.read = null;
-      renderChat(view);
-      view.timer = setTimeout(() => void readChat(view), 1500);
+      if (changed) renderChat(view);
+      const delay = view.refreshPending ? 0 : view.snapshot?.status === 'busy' ? 850 : 1500;
+      view.refreshPending = false;
+      view.timer = setTimeout(() => void readChat(view), delay);
     }
   }
 }
@@ -1846,6 +2068,8 @@ function renderTurnNav(view, prompts) {
   const signature = JSON.stringify([...prompts]);
   if (signature === view.navSignature) return;
   view.navSignature = signature;
+  view.promptRows = [...prompts.keys()].map(id => view.messages.get(id));
+  view.activeMark = null;
   const nav = byId('turn-nav');
   nav.hidden = prompts.size < 2;
   nav.replaceChildren(...[...prompts].map(([id, title]) => {
@@ -1868,7 +2092,7 @@ function renderChat(view) {
     if (turn.promptId) turnsByMessage.set(turn.promptId, turn);
     if (turn.answerId) turnsByMessage.set(turn.answerId, turn);
   }
-  const pinned = atChatEnd(chatScroll, 45);
+  const pinned = view.follow;
   const current = new Map();
   const prompts = new Map();
   for (const [index, message] of records.entries()) {
@@ -1926,10 +2150,12 @@ function renderChat(view) {
   renderTrace(view, turns, prompts);
   renderTurnNav(view, prompts);
   const steps = turns.flatMap(turn => turn.steps).reduce((total, step) => total + step.count, 0);
-  chatCount.textContent = turns.length ? turns.length + ' 轮' + (steps ? ' ' + steps + ' 步' : '') : '';
+  const count = turns.length ? turns.length + ' 轮' + (steps ? ' ' + steps + ' 步' : '') : '';
+  if (chatCount.textContent !== count) chatCount.textContent = count;
   chatCount.hidden = !chatCount.textContent;
-  byId('chat-empty').hidden = records.length > 0 || !view.verified;
+  byId('chat-empty').hidden = records.length > 0 || !view.verified || view.snapshot?.status !== 'ready';
   renderChatStatus(view);
+  renderResumeAction();
   if (pinned && mode === 'chat') chatScroll.scrollTop = chatScroll.scrollHeight;
   syncChatJump();
 }
@@ -1941,7 +2167,9 @@ function renderChatStatus(view) {
   const phase = view.readError ? 'unavailable' : snapshot?.status || 'starting';
   const label = !view.verified && !view.readError ? '读取聊天状态' : chatLabels[phase] || chatLabels.unavailable;
   const detail = snapshot?.message;
-  const text = detail && detail !== label ? label + ' · ' + detail : label;
+  const text = phase === 'busy' && detail === 'Codex 正在处理当前消息。' ? '正在回复…'
+    : detail && detail !== label ? label + ' · ' + detail : label;
+  byId('chat-check-terminal').hidden = !view.verified || !['starting', 'approval', 'unavailable'].includes(phase);
   status.hidden = phase === 'ready' && !detail;
   status.dataset.state = phase;
   if (status.textContent !== text) status.textContent = text;
@@ -2261,6 +2489,9 @@ form.addEventListener('submit', async event => {
 dialog.addEventListener('cancel', event => {
   if (creating) event.preventDefault();
 });
+byId('chat-check-terminal').addEventListener('click', () => {
+  if (selected) focusNativeTerminal(selected);
+});
 for (const [name, tab] of modes) tab.addEventListener('click', () => switchMode(name));
 byId('mode-tabs').addEventListener('keydown', event => {
   if (!selected || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -2280,6 +2511,7 @@ for (const type of ['pointerdown', 'keydown', 'paste', 'wheel']) {
 }
 routeInput.addEventListener('input', () => {
   ++routeEditorRevision;
+  if (!routeBusy && !routeTargetResult && routeFeedback.dataset.tone === 'ok') showRouteFeedback('');
   noteRoutePrefillActivity();
   renderRouteControls();
 });
@@ -2348,6 +2580,11 @@ routeInput.addEventListener('keydown', event => {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing || routeComposing || event.keyCode === 229) return;
   event.preventDefault();
   routeForm.requestSubmit();
+});
+routeResume.addEventListener('click', () => void planRoute(true));
+routeCancel.addEventListener('click', () => {
+  planning?.abort();
+  routeInput.focus({ preventScroll: true });
 });
 routeForm.addEventListener('submit', event => {
   event.preventDefault();
@@ -2471,6 +2708,7 @@ modelPicker.addEventListener('click', event => {
   }
 });
 window.addEventListener('resize', placeModelPicker);
+window.visualViewport?.addEventListener('resize', placeModelPicker);
 byId('open-settings').addEventListener('click', () => settingsDialog.showModal());
 let savedAppearanceTheme;
 try { savedAppearanceTheme = localStorage.getItem(appearanceThemeKey); } catch { /* The default still applies. */ }
@@ -2778,18 +3016,40 @@ terminalQuery.addEventListener('keydown', event => {
 // 聊天回到底部
 function syncChatJump() {
   if (mode !== 'chat' || !activeChat) return;
-  const end = atChatEnd(chatScroll, 60);
-  byId('chat-jump').hidden = end;
+  const end = atChatEnd(chatScroll, 40);
+  const jump = byId('chat-jump');
+  if (jump.hidden !== end) jump.hidden = end;
   const marks = byId('turn-nav').children;
   if (marks.length < 2) return;
-  const prompts = chatHistory.querySelectorAll('.user');
+  const prompts = activeChat.promptRows;
+  let low = 0;
+  let high = prompts.length - 1;
+  if (end) low = high;
   const edge = chatScroll.getBoundingClientRect().top + 48;
-  let index = prompts.length - 1;
-  while (!end && index > 0 && prompts[index].getBoundingClientRect().top > edge) index--;
-  for (let i = 0; i < marks.length; i++) marks[i].setAttribute('aria-current', String(i === index));
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (prompts[mid].getBoundingClientRect().top <= edge) low = mid;
+    else high = mid - 1;
+  }
+  if (activeChat.activeMark === marks[low]) return;
+  activeChat.activeMark?.removeAttribute('aria-current');
+  activeChat.activeMark = marks[low];
+  activeChat.activeMark.setAttribute('aria-current', 'true');
 }
-new ResizeObserver(syncChatJump).observe(chatScroll);
-chatScroll.addEventListener('scroll', syncChatJump, { passive: true });
+
+new ResizeObserver(() => {
+  if (mode === 'chat' && activeChat?.follow) chatScroll.scrollTop = chatScroll.scrollHeight;
+  syncChatJump();
+}).observe(chatScroll);
+let chatFrame = 0;
+chatScroll.addEventListener('scroll', () => {
+  if (mode !== 'chat' || !activeChat) return;
+  activeChat.follow = atChatEnd(chatScroll, 40);
+  if (!chatFrame) chatFrame = requestAnimationFrame(() => {
+    chatFrame = 0;
+    syncChatJump();
+  });
+}, { passive: true });
 byId('chat-jump').addEventListener('click', () => {
   chatScroll.scrollTo({ top: chatScroll.scrollHeight, behavior: reducedMotion.matches ? 'auto' : 'smooth' });
 });
