@@ -42,6 +42,7 @@ const execute = promisify(execFile);
 const assets = new Map([
   ['/extensions.css', ['public/extensions.css', 'text/css; charset=utf-8']],
   ['/extensions.mjs', ['public/extensions.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/suggestions.mjs', ['public/extensions/suggestions.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/code.mjs', ['public/extensions/code.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/quote.mjs', ['public/extensions/quote.mjs', 'text/javascript; charset=utf-8']],
   ['/handoff-ui.mjs', ['public/handoff-ui.mjs', 'text/javascript; charset=utf-8']],
