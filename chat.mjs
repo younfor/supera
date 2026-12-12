@@ -69,21 +69,58 @@ const activityKinds = new Map([
 ]);
 const publicStates = new Set(['completed', 'inProgress', 'failed', 'interrupted', 'declined']);
 
+function activitySteps(turn) {
+  const steps = [];
+  for (const item of turn.items || []) {
+    const kind = activityKinds.get(item.type);
+    if (!kind) continue;
+    const status = publicStates.has(item.status) ? item.status : null;
+    const previous = steps.at(-1);
+    if (previous?.kind === kind && previous.status === status) previous.count++;
+    else steps.push({ kind, status, count: 1 });
+  }
+  return steps;
+}
+
+// The unified feed groups replies by native turn. File entries are names
+// from completed patches only. Never read file contents or expose raw diffs.
+function inboxHistory(turns) {
+  const timeline = [];
+  for (const turn of turns) {
+    if (!turn.id) continue;
+    const files = [];
+    for (const item of turn.items || []) {
+      if (item.type !== 'fileChange' || item.status !== 'completed' || !Array.isArray(item.changes)) continue;
+      for (const change of item.changes) {
+        if (files.length >= 40) break;
+        const path = change?.kind?.move_path || change?.path;
+        const kind = change?.kind?.type;
+        if (typeof path !== 'string' || !['add', 'update', 'delete'].includes(kind)) continue;
+        const name = path.split(/[\\/]/).at(-1);
+        if (!name || name.length > 255 || /\p{C}/u.test(name) || name === '.' || name === '..') continue;
+        files.push({ name, kind });
+      }
+    }
+    const messages = displayMessages(turn);
+    if (!messages.length && !files.length) continue;
+    timeline.push({
+      id: turn.id, messages, files, steps: activitySteps(turn),
+      startedAt: Number.isFinite(turn.startedAt) && turn.startedAt > 0 && turn.startedAt < 1e11
+        ? Math.floor(turn.startedAt * 1000) : null,
+      durationMs: Number.isSafeInteger(turn.durationMs) && turn.durationMs >= 0 ? turn.durationMs : null,
+      status: publicStates.has(turn.status) ? turn.status : null,
+    });
+  }
+  return { timeline };
+}
+
 function displayHistory(turns) {
   const messages = [];
   const trace = [];
   for (const turn of turns) {
     const visible = displayMessages(turn);
     messages.push(...visible);
-    const steps = [];
-    for (const item of turn.items || []) {
-      const kind = activityKinds.get(item.type);
-      if (!kind) continue;
-      const status = publicStates.has(item.status) ? item.status : null;
-      const previous = steps.at(-1);
-      if (previous?.kind === kind && previous.status === status) previous.count++;
-      else steps.push({ kind, status, count: 1 });
-    }
+    const steps = activitySteps(turn);
     const status = publicStates.has(turn.status) ? turn.status : null;
     const durationMs = Number.isSafeInteger(turn.durationMs) && turn.durationMs >= 0 ? turn.durationMs : null;
     const startedAt = Number.isFinite(turn.startedAt) && turn.startedAt > 0 && turn.startedAt < 1e11
@@ -96,20 +133,20 @@ function displayHistory(turns) {
   return trace.length ? { messages, trace } : { messages };
 }
 
-async function recentHistory(rpc, threadId, limit) {
+async function recentHistory(rpc, threadId, limit, display = displayHistory) {
   const result = await rpc.request('thread/turns/list', { threadId, limit, itemsView: 'full', sortDirection: 'desc' });
-  return displayHistory((result.data || []).slice().reverse());
+  return display((result.data || []).slice().reverse());
 }
 
-async function history(rpc, thread) {
+async function history(rpc, thread, display) {
   try {
-    return await recentHistory(rpc, thread.id, 24);
+    return await recentHistory(rpc, thread.id, display === inboxHistory ? 12 : 24, display);
   } catch (error) {
     if (error.reason === 'unmaterialized') return { messages: [] };
     if (error.code !== -32601 && error.code !== -32602) throw error;
     try {
       const result = await rpc.request('thread/read', { threadId: thread.id, includeTurns: true });
-      return displayHistory((result.thread.turns || []).slice(-24));
+      return display((result.thread.turns || []).slice(display === inboxHistory ? -12 : -24));
     } catch (legacyError) {
       // Codex may not have stored anything on a new thread until its first turn.
       if (legacyError.reason === 'unmaterialized') return { messages: [] };
@@ -252,7 +289,7 @@ export function createChat({ open = openCodex } = {}) {
       close();
     }
   }
-  async function submit(socket, threadId, text, images = []) {
+  async function submit(socket, threadId, text, images = [], receipt = false) {
     if ((threadId !== null && !uuid.test(threadId || '')) || typeof text !== 'string' || text.length > 60_000 || (!text.trim() && images.length === 0)) {
       throw Object.assign(new Error('聊天内容或会话标识无效。'), { status: 400 });
     }
@@ -267,19 +304,17 @@ export function createChat({ open = openCodex } = {}) {
       const { thread, view } = await identifyThread(rpc);
       if (!thread || (threadId !== null && thread.id !== threadId) || view.status !== 'ready') {
         const error = Object.assign(new Error(view.message || 'Codex 已切换会话，请检查当前会话再发送。'), { status: 409 });
-        if (images.length && view.status === 'starting') error.starting = true;
+        if (view.status === 'starting') error.starting = true;
         throw error;
       }
       const input = text.trim() ? [{ type: 'text', text }] : [];
       for (const { type, data } of images) input.push({ type: 'image', url: `data:${type};base64,${data}` });
       turnRequestStarted = true;
-      await rpc.request('turn/start', { threadId: thread.id, input });
-      return { accepted: true };
+      const { turn } = await rpc.request('turn/start', { threadId: thread.id, input });
+      return { accepted: true, ...(receipt && turn?.id && { turnId: turn.id }) };
     } catch (error) {
-      if (images.length) {
-        if (turnRequestStarted) error.turnRequestStarted = true;
-        else if (!rpc && error.code === 'CODEX_SOCKET_UNAVAILABLE') error.starting = true;
-      }
+      if (turnRequestStarted) error.turnRequestStarted = true;
+      else if (!rpc && error.code === 'CODEX_SOCKET_UNAVAILABLE') error.starting = true;
       throw error;
     } finally {
       try { rpc?.close(); } finally { mutating.delete(socket); }
@@ -367,6 +402,46 @@ export function createChat({ open = openCodex } = {}) {
   return {
     archive,
     unarchive,
+    // Observe only a currently running primary thread. The browser supplies a
+    // turn receipt, never a thread ID to resume or any session configuration.
+    async watchTurn(socket, turnId, signal, emit) {
+      if (!socket || !uuid.test(turnId) || signal.aborted) return;
+      let threadId;
+      let rpc;
+      const seen = new Set();
+      const end = Promise.withResolvers();
+      const finish = () => end.resolve();
+      signal.addEventListener('abort', finish, { once: true });
+      function onNotification(method, params) {
+        if (!threadId || signal.aborted || params?.threadId !== threadId) return;
+        if (method === 'turn/completed' && params.turn?.id === turnId) return finish();
+        if (params.turnId !== turnId) return;
+        const item = params.item;
+        // A connection may start mid-paragraph. Wait for an authoritative
+        // completed message if the beginning of that item was missed.
+        if (method === 'item/started' && item?.type === 'agentMessage' && typeof item.id === 'string') {
+          seen.add(item.id);
+        } else if (method === 'item/agentMessage/delta' && seen.has(params.itemId) && typeof params.delta === 'string') {
+          emit({ id: params.itemId, delta: params.delta });
+        } else if (method === 'item/completed' && item?.type === 'agentMessage' &&
+            typeof item.id === 'string' && typeof item.text === 'string') {
+          seen.delete(item.id);
+          emit({ id: item.id, text: item.text });
+        }
+      }
+      try {
+        rpc = await open(socket, { onNotification, onDisconnect: finish });
+        if (signal.aborted) return;
+        const { thread, view } = await identifyThread(rpc);
+        if (signal.aborted || view.status !== 'busy' || !thread) return;
+        threadId = thread.id;
+        const response = await rpc.request('thread/resume', { threadId, excludeTurns: true });
+        if (response.thread?.id === threadId) await end.promise;
+      } finally {
+        signal.removeEventListener('abort', finish);
+        rpc?.close();
+      }
+    },
     async readModel(socket, { signal, includeEffort = false } = {}) {
       if (!socket || signal?.aborted) return null;
       let rpc;
@@ -501,7 +576,8 @@ export function createChat({ open = openCodex } = {}) {
         close();
       }
     },
-    async read(socket) {
+    async read(socket, { inbox = false } = {}) {
+      const display = inbox ? inboxHistory : displayHistory;
       if (!socket) return blocked('unavailable', '此终端使用原生输入。新建支持聊天的 Codex 会话即可切换视图。');
       let rpc;
       try {
@@ -517,7 +593,7 @@ export function createChat({ open = openCodex } = {}) {
         if (limitedHistories.get(socket) !== thread.id) {
           limitedHistories.delete(socket);
           try {
-            return { ...snapshot, ...await history(rpc, thread) };
+            return { ...snapshot, ...await history(rpc, thread, display) };
           } catch (error) {
             if (error.code !== 'CODEX_RPC_OVERSIZE') throw error;
           }
@@ -533,7 +609,7 @@ export function createChat({ open = openCodex } = {}) {
         let latest = { messages: [] };
         let hint = '聊天中仅显示最近一轮，可在终端查看完整记录。';
         try {
-          latest = await recentHistory(rpc, thread.id, 1);
+          latest = await recentHistory(rpc, thread.id, 1, display);
         } catch (error) {
           if (error.reason !== 'unmaterialized' && !['CODEX_RPC_OVERSIZE', -32601, -32602].includes(error.code)) throw error;
           hint = '请在终端查看聊天记录。';
@@ -544,6 +620,6 @@ export function createChat({ open = openCodex } = {}) {
       }
     },
     send: (socket, threadId, text) => submit(socket, threadId ?? '', text),
-    sendCurrent: (socket, text, images = []) => submit(socket, null, text, images),
+    sendCurrent: (socket, text, images = [], receipt) => submit(socket, null, text, images, receipt),
   };
 }
