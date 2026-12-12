@@ -8,7 +8,7 @@ import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, resizablePanels, taskDirectory } from './controls.mjs';
-import { createInbox, categoryColor, readChatSnapshot, readReplyStream, recentChats } from './inbox.mjs';
+import { createInbox, categoryColor, readChatSnapshot, readReplyStream, recentChats, sameSession } from './inbox.mjs';
 
 const byId = id => document.getElementById(id);
 const toolMarks = { codex: '⌘', claude: '✳', pi: 'π', trae: 'T', gemini: '✦', shell: '›_' };
@@ -383,8 +383,9 @@ function renderSessionFolder(key, label, items, reveal) {
   }
   const rows = element('div', 'folder-sessions');
   for (const item of items) {
-    rows.append(sessionRow(item));
-    if (conversation.subtasks && item.subtasks?.length) rows.append(conversation.subtasks.group(item));
+    const entry = sessionRow(item);
+    rows.append(entry);
+    if (conversation.subtasks && item.subtasks?.length) rows.append(conversation.subtasks.group(item, entry));
   }
   folder.append(summary, rows);
   folder.addEventListener('toggle', () => {
@@ -417,7 +418,7 @@ function renderSessions(force = false) {
   revealedSession = activeSession;
   if (!force && fingerprint === listFingerprint) {
     if (reveal) {
-      list.querySelector('.session-row[aria-current="true"]')?.setAttribute('aria-current', 'false');
+      list.querySelector('[data-session-id][aria-current="true"]')?.setAttribute('aria-current', 'false');
       const row = highlighted && findSessionRow(highlighted.id);
       if (row) {
         row.setAttribute('aria-current', 'true');
@@ -1361,17 +1362,7 @@ function applyAppearanceTheme(value) {
   if (attachment) attachment.terminal.options.theme = terminalTheme();
 }
 
-function attachTerminal(session) {
-  if (session.state === 'finished') {
-    setConnection('closed', '进程已退出。');
-    return;
-  }
-  setConnection('connecting');
-
-  if (typeof globalThis.Terminal !== 'function' || typeof globalThis.FitAddon?.FitAddon !== 'function') {
-    setConnection('error', '终端组件加载失败，刷新页面后重试。');
-    return;
-  }
+function makeTerminal() {
   const terminal = new globalThis.Terminal({
     fontFamily: 'SFMono-Regular, Cascadia Code, Consolas, Liberation Mono, monospace',
     fontSize: matchMedia(compactWorkspaceQuery).matches ? 12 : 13,
@@ -1383,6 +1374,21 @@ function attachTerminal(session) {
   });
   const fit = new globalThis.FitAddon.FitAddon();
   terminal.loadAddon(fit);
+  return { terminal, fit };
+}
+
+function attachTerminal(session) {
+  if (session.state === 'finished') {
+    setConnection('closed', '进程已退出。');
+    return;
+  }
+  setConnection('connecting');
+
+  if (typeof globalThis.Terminal !== 'function' || typeof globalThis.FitAddon?.FitAddon !== 'function') {
+    setConnection('error', '终端组件加载失败，刷新页面后重试。');
+    return;
+  }
+  const { terminal, fit } = makeTerminal();
   const search = typeof globalThis.SearchAddon?.SearchAddon === 'function' ? new globalThis.SearchAddon.SearchAddon() : null;
   if (search) terminal.loadAddon(search);
   search?.onDidChangeResults?.(({ resultIndex, resultCount }) => {
@@ -1796,7 +1802,7 @@ function pasteRouteImages(event) {
 }
 
 async function routeRequest(endpoint, body, signal) {
-  if (endpoint === 'plan' && body.currentSessionId) {
+  if (endpoint === 'plan' && body.currentSessionId && body.currentRevision === undefined) {
     const source = sessions.find(item => item.id === body.currentSessionId);
     if (source) body = { ...body, currentRevision: source.revision || '' };
   }
@@ -1832,9 +1838,12 @@ function clearRouteOriginal(text, sessionId, images = []) {
   routeHandoff.hidden = true;
 }
 
+function availableTarget(target) {
+  return !target.stale && sessions.some(s => sameSession(target, s) && !s.archived && s.state !== 'finished');
+}
+
 function draftToolChanged() {
-  return routeDraftSession && (handoffUI.pending ||
-    sessions.find(s => s.id === routeDraftSession.id)?.revision !== routeDraftSession.revision);
+  return routeDraftSession && (handoffUI.pending || !availableTarget(routeDraftSession));
 }
 
 function pasteTarget() {
@@ -2017,9 +2026,26 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     const { session: deliveredSession, delivery } = result;
     if (!deliveredSession?.id || (plan.action === 'continue' && deliveredSession.id !== plan.sessionId) ||
         !['sent', 'draft'].includes(delivery)) throw new Error('服务未确认投递结果。');
-    ++listRequest;
     const existing = sessions.find(item => item.id === deliveredSession.id);
-    const session = existing?.archived ? existing : deliveredSession;
+    // A later inventory may already refer to another native thread. A late
+    // acknowledgment must never replace it or start a stream on that thread.
+    if ((existing && (existing.archived || existing.state === 'finished' || !sameSession(existing, deliveredSession))) ||
+        (!existing && plannedSession)) {
+      if (unified) inbox.cancel();
+      if (delivery === 'sent') {
+        if (routeInput.value === text && editorRevision === routeEditorRevision && !routeComposing) routeInput.value = '';
+        if (images.length) removeRouteImages(images);
+        showRouteFeedback('消息已送达原会话，当前会话已变化。', 'notice');
+      } else {
+        restorePendingText(text, editorRevision);
+        if (routeInput.value !== text) saveRouteOriginal(text, '原会话的草稿', deliveredSession, images);
+        showRouteFeedback('会话已变化，原文未发送。请重新选择会话。', 'notice');
+      }
+      void refreshSessions();
+      return;
+    }
+    ++listRequest;
+    const session = deliveredSession;
     sessions = existing ? sessions.map(item => item.id === session.id ? session : item) : [session, ...sessions];
     if (delivery === 'sent') {
       recentTask = session.id;
@@ -2096,8 +2122,7 @@ function routeChoices(targets, choose, pending, text = '', reason = '') {
   function chooseVisible(target) {
     endWait();
     const current = sessions.find(s => s.id === target.id);
-    if (!current || current.archived || current.state === 'finished' ||
-        current.revision !== target.revision || current.harness !== target.harness || current.cwd !== target.cwd) {
+    if (!sameSession(target, current) || current.archived || current.state === 'finished') {
       const reason = '会话已变化，请重新选择。草稿已保留。';
       if (pending) planning?.abort(reason);
       else showRouteFeedback(reason, 'notice');
@@ -2212,6 +2237,13 @@ async function planRoute(resume = false, chosenId) {
     clearSessionSelection();
     inbox.useContext(previous);
   }
+  const fresh = composingNew;
+  const unified = !fresh && !selected && !followsTask();
+  const replyTarget = unified && !resume && !chosenId && inbox.replyTarget();
+  if (replyTarget && !availableTarget(replyTarget)) {
+    showRouteFeedback('会话已变化，原文未发送。请重新点击「追问」或取消追问。', 'notice');
+    return;
+  }
   const images = routeImages.slice();
   const revision = viewRevision;
   const activity = routePrefillActivity;
@@ -2220,9 +2252,6 @@ async function planRoute(resume = false, chosenId) {
   routeBusy = true;
   renderRouteControls();
   routeInput.focus({ preventScroll: true });
-  const fresh = composingNew;
-  const unified = !fresh && !selected && !followsTask();
-  const replyTarget = unified && !resume && inbox.replyTarget();
   const direct = fresh || Boolean(chosenId) || resume || Boolean(replyTarget) || routeHarness.value === 'current';
   showRouteFeedback('');
   if (!unified) showProgress(direct ? '正在投递…' : '正在匹配 · ' + (text.trim().slice(0, 80) || '图片'));
@@ -2251,7 +2280,11 @@ async function planRoute(resume = false, chosenId) {
   } else if (direct) body.currentOnly = true;
   else if (newSessionHarness) body.defaultHarness = newSessionHarness;
   if (unified) {
-    body.currentSessionId = chosenId || (resume ? routeDraftSession.id : replyTarget || inbox.context());
+    body.currentSessionId = chosenId || (resume ? routeDraftSession.id : replyTarget?.id || inbox.context());
+    if (replyTarget) {
+      body.currentRevision = replyTarget.revision || '';
+      body.cwd = replyTarget.cwd;
+    }
     inbox.begin(body.text, images.length, body);
   } else body.currentSessionId = chosenId || selected?.id;
   // Free the text editor immediately, even for direct sends. The submitted
@@ -2300,6 +2333,9 @@ async function planRoute(resume = false, chosenId) {
         }
       }
       throw new Error(plan.reason || '路由模型暂未给出可用结果。');
+    }
+    if (replyTarget && (!availableTarget(replyTarget) || plan.action !== 'continue' || plan.sessionId !== replyTarget.id)) {
+      throw new Error('会话已变化，请重新选择追问。');
     }
     await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified);
     if (!direct && !override) inbox.report(plan);
@@ -2480,6 +2516,11 @@ function chatMessageBody(text, user) {
     markdown(body, text);
     return body;
   }
+  const relay = conversation.relay?.(text);
+  if (relay) {
+    body.append(relay);
+    return body;
+  }
   for (const block of chatBlocks(text)) {
     if (block.kind === 'code') {
       const pre = element('pre', 'chat-code');
@@ -2549,6 +2590,8 @@ function renderTurnNav(view, prompts) {
 }
 
 function renderChat(view) {
+  const relayChanged = view.relay !== conversation.relay;
+  view.relay = conversation.relay;
   const source = view.snapshot?.messages ?? [];
   const records = !source.some(m => m.handoff) ? source : source.flatMap(m => m.handoff
     ? [{ role: 'handoff', id: m.handoff.stamp, info: m.handoff }, m] : [m]);
@@ -2585,10 +2628,12 @@ function renderChat(view) {
       if (append && pinned && !reducedMotion.matches) row.classList.add('turn-enter');
     }
     const body = row.querySelector(':scope > .chat-message-body');
-    if (body.dataset.source !== message.text) {
+    if (body.dataset.source !== message.text || (user && relayChanged)) {
       body.dataset.source = message.text;
-      if (user) body.replaceChildren(...chatMessageBody(message.text, true).childNodes);
-      else markdown(body, message.text);
+      if (user) {
+        body.replaceChildren(...chatMessageBody(message.text, true).childNodes);
+        row.setAttribute('aria-label', body.querySelector('.relay-card') ? '跨会话消息' : '你');
+      } else markdown(body, message.text);
     }
     // A prompt with an answer only owns its timestamp. Keep trace data
     // out of DOM attributes and render a turn's details once, on demand.
@@ -2720,7 +2765,8 @@ function renderChatStatus(view) {
 }
 
 document.addEventListener('conversation-settings', () => {
-  if (activeChat) renderChatStatus(activeChat);
+  if (activeChat && activeChat.relay !== conversation.relay) renderChat(activeChat);
+  else if (activeChat) renderChatStatus(activeChat);
   renderSessions(true);
   syncSubtasks();
 });
@@ -2876,9 +2922,9 @@ directoryDialog.addEventListener('close', () => {
   directoryRequest = null;
 });
 
-function showRename(session, fromHeader, category) {
+function showRename(session, fromHeader, category, saveChild) {
   if (renameTarget) return;
-  renameTarget = { id: session.id, fromHeader, category };
+  renameTarget = { id: session.id, fromHeader, category, saveChild };
   byId('rename-heading').textContent = category ? '重命名分类' : '重命名会话';
   renameDialog.querySelector('label').textContent = category ? '分类名称' : '会话标题';
   const note = byId('rename-note');
@@ -2922,7 +2968,7 @@ renameDialog.addEventListener('cancel', event => {
 renameDialog.addEventListener('close', () => {
   const target = renameTarget;
   renameTarget = null;
-  if (!target) return;
+  if (!target || target.saveChild) return;
   if (target.category) {
     const folder = [...list.querySelectorAll('[data-folder]')].find(el => el.dataset.folder === 'category:' + target.category);
     (folder?.querySelector('summary') || routeInput).focus({ preventScroll: true });
@@ -2957,6 +3003,11 @@ byId('rename-form').addEventListener('submit', async event => {
   renameError.hidden = true;
   renameError.textContent = '';
   try {
+    if (renameTarget.saveChild) {
+      await renameTarget.saveChild(title);
+      renameDialog.close();
+      return;
+    }
     if (category) {
       if (category === title) return renameDialog.close();
       const result = await request('/api/categories', {
@@ -3694,9 +3745,14 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
   categoryHost: { sessions: () => sessions, model: () => inbox.categoryModel(), refresh: refreshSessions },
   request, activeSession: () => selected || sessions.find(item => item.id === inbox.selectedId()),
   subtaskHost: {
+    chatMessageBody, messageActions, activityView, sessionAge, makeTerminal, terminalTheme, fitGrid,
+    rename(task, save) { showRename(task, false, null, save); },
     open(id) { setDrawer(false); inbox.showSubtasks(id); },
     close() { inbox.hideSubtasks(); },
-    focus() { return selected?.id || inbox.selectedId(); },
+    focus() {
+      if (composingNew || (selected && mode === 'terminal')) return null;
+      return selected?.id || inbox.selectedId() || (!followsTask() && inbox.context());
+    },
     refresh() { if (!document.hidden && !creating) void refreshSessions(); },
   },
   imageInput: { available: () => !routeBusy && canAddImages(), add: addImages },

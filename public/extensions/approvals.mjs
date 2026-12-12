@@ -14,26 +14,44 @@ function button(label, run, style = 'subtle') {
 }
 
 export function activate({ register, invoke, signal }) {
-  const busy = new Set();
+  // An uncertain response may have reached Codex. Never replay a submitted
+  // decision from this UI, even if another pane still has the old prompt.
+  const attempted = new Set();
 
   async function render(slot, session, terminal, refresh) {
+    const id = session.id;
     const revision = session.revision || '';
     const link = button('查看终端 ↗', terminal);
     const status = el('span', '正在读取确认请求…');
     status.setAttribute('role', 'status');
     const fallback = el('div', '', 'approval-fallback');
+    let displayed = fallback;
+    const current = () => !signal.aborted && slot.isConnected && slot.firstElementChild === displayed &&
+      session.id === id && (session.revision || '') === revision;
+    const reread = button('重新读取', () => {
+      if (!current() || reread.disabled) return;
+      reread.disabled = true;
+      return render(slot, session, terminal, refresh);
+    });
+    function unavailable(message) {
+      status.textContent = message;
+      reread.disabled = false;
+      displayed = fallback;
+      fallback.replaceChildren(status, reread, link);
+      slot.replaceChildren(fallback);
+    }
     fallback.append(status, link);
     slot.replaceChildren(fallback);
-    const current = () => !signal.aborted && slot.isConnected;
     let approval;
     try {
       ({ approval } = await invoke(session, { action: 'inspect', revision }, signal));
-    } catch { /* An older or unavailable server leaves the native prompt intact. */ }
-    if (!current()) return;
-    if (!approval) {
-      status.textContent = '需要在终端中确认';
+    } catch {
+      if (current()) unavailable('未能读取确认请求');
       return;
     }
+    if (!current()) return;
+    if (!approval) return unavailable('暂无可用的确认卡片');
+    if (attempted.has(approval.token)) return unavailable('已提交过此请求，请先查看终端');
 
     const { token, reason, command, cwd, decisions } = approval;
     const card = el('section', '', 'command-card');
@@ -49,19 +67,21 @@ export function activate({ register, invoke, signal }) {
     code.tabIndex = 0;
     const actions = el('div', '', 'command-choices');
     status.textContent = '';
-    actions.append(status);
+    actions.append(status, reread);
     for (const [choice, label] of [['cancel', '取消本轮'], ['decline', '拒绝'], ['accept', '仅允许这次']]) {
       if (decisions.includes(choice)) actions.append(button(label, () => decide(choice), choice === 'accept' ? 'primary' : 'subtle'));
     }
     card.append(path, code, actions);
     const scroll = slot.closest('#chat-scroll, #hub-scroll, #hub-thread');
     const pinned = scroll && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 48;
+    displayed = card;
     slot.replaceChildren(card);
     if (pinned) scroll.scrollTop = scroll.scrollHeight;
 
     async function decide(decision) {
-      if (!current() || busy.has(token)) return;
-      busy.add(token);
+      if (!current() || attempted.has(token)) return;
+      attempted.add(token);
+      if (attempted.size > 128) attempted.delete(attempted.values().next().value);
       for (const control of actions.querySelectorAll('button')) control.disabled = true;
       status.textContent = '正在提交…';
       try {
@@ -72,15 +92,11 @@ export function activate({ register, invoke, signal }) {
         actions.replaceChildren(status);
         // A second command can immediately follow the first without any
         // intervening busy snapshot. Always obtain its own fresh token.
-        setTimeout(() => { if (current() && card.isConnected) void render(slot, session, terminal, refresh); }, 650);
+        setTimeout(() => { if (current()) void render(slot, session, terminal, refresh); }, 650);
       } catch {
-        if (current()) {
-          status.textContent = '请求已变化或结果未确认，请查看终端。';
-          actions.replaceChildren(status);
-        }
+        if (current()) unavailable('请求已变化或结果未确认');
       } finally {
-        busy.delete(token);
-        if (!signal.aborted) refresh();
+        if (current()) refresh();
       }
     }
   }

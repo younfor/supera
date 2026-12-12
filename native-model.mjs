@@ -58,20 +58,31 @@ export async function readClaudeSession(pid, cwd, { claudeHome = process.env.CLA
   if (typeof claudeHome !== 'string' || !isAbsolute(claudeHome)) return null;
   try {
     const sessions = join(claudeHome, 'sessions');
-    const projects = join(claudeHome, 'projects');
-    const project = join(projects, cwd.replace(/[^a-zA-Z0-9-]/g, '-'));
-    if (!await localDirectory(sessions) || !await localDirectory(projects) || !await localDirectory(project)) return null;
+    if (!await localDirectory(sessions)) return null;
     const current = JSON.parse(await readBounded(join(sessions, `${pid}.json`), MAX_REGISTRY_BYTES));
     if (current?.pid !== pid || current.cwd !== cwd || typeof current.sessionId !== 'string' || !SESSION_ID.test(current.sessionId)) return null;
-    const view = await readBounded(join(project, current.sessionId + '.jsonl'), MAX_TRANSCRIPT_BYTES, true);
+    return await readClaudeTranscript(current.sessionId, cwd, { claudeHome });
+  } catch {
+    return null;
+  }
+}
+
+export async function readClaudeTranscript(id, cwd, { claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude') } = {}) {
+  if (typeof id !== 'string' || !SESSION_ID.test(id) || typeof cwd !== 'string' || !isAbsolute(cwd) || cwd.includes('\0') ||
+      typeof claudeHome !== 'string' || !isAbsolute(claudeHome)) return null;
+  try {
+    const projects = join(claudeHome, 'projects');
+    const project = join(projects, cwd.replace(/[^a-zA-Z0-9-]/g, '-'));
+    if (!await localDirectory(projects) || !await localDirectory(project)) return null;
+    const view = await readBounded(join(project, id + '.jsonl'), MAX_TRANSCRIPT_BYTES, true);
     if (!view) return null;
     const entries = [];
     for (const line of view.trimEnd().split('\n')) {
       let entry;
       try { entry = JSON.parse(line); } catch { continue; }
-      if (entry?.sessionId === current.sessionId && !entry.isSidechain) entries.push(entry);
+      if (entry?.sessionId === id && !entry.isSidechain) entries.push(entry);
     }
-    return { id: current.sessionId, entries };
+    return { id, entries };
   } catch {
     // Some versions or configurations don't expose a current registry or transcript.
     return null;
