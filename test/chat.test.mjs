@@ -640,6 +640,10 @@ test('live replies expose only new assistant text from the verified active turn'
         onNotification('item/reasoning/summaryTextDelta', { ...meta, turnId: threadId, summaryIndex: 0, delta: 'private' });
         onNotification('item/reasoning/summaryTextDelta', { ...meta, itemId: 'r', summaryIndex: 0, delta: '检查结果' });
         onNotification('item/commandExecution/outputDelta', { ...meta, delta: 'private' });
+        const update = { id: 'update', type: 'agentMessage', phase: 'commentary' };
+        onNotification('item/started', { ...meta, item: update });
+        delta({ itemId: 'update', delta: '准备' });
+        onNotification('item/completed', { ...meta, item: { ...update, text: '准备好了' } });
         delta({ delta: '你' });
         onNotification('item/completed', { ...meta, item: { type: 'agentMessage', id: 'answer', text: '你好' } });
         onNotification('turn/completed', { threadId, turn: { id: turnId } });
@@ -648,7 +652,9 @@ test('live replies expose only new assistant text from the verified active turn'
     };
   } });
   await chat.watchTurn('/managed.sock', otherId, AbortSignal.timeout(1500), event => output.push(event));
-  assert.deepEqual(output, [{ summary: true, id: 'r/0', delta: '检查结果' }, { id: 'answer', delta: '你' }, { id: 'answer', text: '你好' }]);
+  assert.deepEqual(output, [{ summary: true, id: 'r/0', delta: '检查结果' },
+    { id: 'update', delta: '准备', commentary: true }, { id: 'update', text: '准备好了', commentary: true },
+    { id: 'answer', delta: '你' }, { id: 'answer', text: '你好' }]);
   assert.equal(closed, true);
 });
 
@@ -732,4 +738,28 @@ test('the independent task panel uses full session depth without increasing othe
   await chat.read('/thread', { inbox: true, detail: true });
   await chat.read('/thread');
   assert.deepEqual(calls.filter(c => c.method === 'thread/turns/list').map(c => c.params.limit), [12, 24, 24]);
+});
+
+test('published updates stay with their operations, separate from the answer in both views', async () => {
+  const command = { type: 'commandExecution', status: 'completed' };
+  const { chat } = fixture({ turns: [{ id: 'turn', status: 'completed', items: [
+    { id: 'u', type: 'userMessage', content: [{ type: 'text', text: '运行测试' }] },
+    { id: 'p', type: 'agentMessage', phase: 'commentary', text: '先检查环境' },
+    command, command,
+    { id: 'q', type: 'agentMessage', phase: 'commentary', text: '开始测试' },
+    command,
+    { id: 'r', type: 'reasoning', summary: ['检查用例'], content: ['private'] },
+    { id: 'a', type: 'agentMessage', phase: 'final_answer', text: '全部通过' },
+  ] }] });
+  const chatView = await chat.read('/managed.sock');
+  const inbox = (await chat.read('/managed.sock', { inbox: true })).timeline[0];
+  for (const turn of [chatView.trace[0], inbox]) {
+    assert.deepEqual(turn.progress, [{ id: 'p', text: '先检查环境', after: 0 }, { id: 'q', text: '开始测试', after: 1 }]);
+    assert.deepEqual(turn.steps.map(({ count }) => count), [2, 1]);
+    assert.equal(turn.summary, '检查用例');
+    assert.ok(!JSON.stringify(turn).includes('private'));
+  }
+  assert.equal(chatView.trace[0].answerId, 'a');
+  assert.deepEqual(chatView.messages, inbox.messages);
+  assert.deepEqual(inbox.messages.map(m => m.text), ['运行测试', '全部通过']);
 });

@@ -22,6 +22,10 @@ export function stepCountLabel(steps) {
 
 export function turnSummary(turn) {
   const time = durationLabel(turn.durationMs);
+  if (turn.progress?.length) {
+    const state = ['failed', 'interrupted', 'declined'].includes(turn.status) && activityStates[turn.status];
+    return ['处理过程', state, time].filter(Boolean).join(' · ');
+  }
   return [activityStates[turn.status], time && '用时 ' + time].filter(Boolean).join('，') + stepCountLabel(turn.steps);
 }
 
@@ -36,9 +40,29 @@ export function sameSteps(a, b) {
     s.kind === b[i].kind && s.detail === b[i].detail && s.status === b[i].status && s.count === b[i].count));
 }
 
+function sameProgress(a, b) {
+  return a === b || (a?.length === b?.length && (a || []).every((p, i) =>
+    p.id === b[i].id && p.after === b[i].after && p.text === b[i].text));
+}
+
+// Offsets count visible rows, not tool calls. Keep unannounced work and
+// consecutive updates, including a final update with no subsequent tools.
+export function processGroups(steps = [], updates = []) {
+  const groups = [];
+  let start = 0;
+  let update;
+  for (const next of updates) {
+    if (update || next.after > start) groups.push({ update, steps: steps.slice(start, next.after) });
+    update = next;
+    start = next.after;
+  }
+  if (update || start < steps.length) groups.push({ update, steps: steps.slice(start) });
+  return groups;
+}
+
 export function sameTrace(a, b) {
   return a === b || (a != null && b != null && a.startedAt === b.startedAt && a.durationMs === b.durationMs &&
-    a.answerId === b.answerId && a.status === b.status && a.summary === b.summary && sameSteps(a.steps, b.steps));
+    a.answerId === b.answerId && a.status === b.status && a.summary === b.summary && sameProgress(a.progress, b.progress) && sameSteps(a.steps, b.steps));
 }
 
 function stepState(list) {
@@ -122,9 +146,43 @@ export function createActivityView({ element, markdown }) {
       return body;
     });
   }
-  function history(steps, label, expanded, previous) {
-    const state = stepState(previous);
-    return disclosure('turn-details', label, expanded, () => stepList(steps, state));
+  function capture(root) {
+    if (!root) return;
+    const groups = new Map();
+    for (const group of root.querySelectorAll('.progress-stage')) {
+      groups.set(group.dataset.update, { open: group.querySelector('details')?.open, list: stepState(group.querySelector('.steps')) });
+    }
+    return { groups, list: groups.size ? null : stepState(root.matches('.steps') ? root : root.querySelector('.steps')) };
+  }
+
+  function timeline(steps, updates, state) {
+    if (!updates?.length) return stepList(steps, state?.list);
+    const stages = element('div', 'progress-stages');
+    for (const { update, steps: actions } of processGroups(steps, updates)) {
+      const stage = element('div', 'progress-stage');
+      stage.dataset.update = update?.id || '';
+      const saved = state?.groups.get(stage.dataset.update);
+      if (update) {
+        const body = element('div', 'chat-message-body');
+        markdown(body, update.text);
+        stage.append(body);
+      }
+      if (actions.length > 2) {
+        const last = actions.at(-1);
+        const count = actions.reduce((n, s) => n + s.count, 0);
+        const toggle = disclosure('stage-actions', count + ' 项操作', saved?.open, () => stepList(actions, saved?.list));
+        const preview = [activityNames[last.kind], last.detail].filter(Boolean).join(' ');
+        toggle.firstChild.append(element('span', 'stage-last', preview));
+        stage.append(toggle);
+      } else if (actions.length) stage.append(stepList(actions, saved?.list));
+      stages.append(stage);
+    }
+    return stages;
+  }
+
+  function history(steps, label, expanded, previous, updates) {
+    const state = capture(previous);
+    return disclosure('turn-details', label, expanded, () => timeline(steps, updates, state));
   }
 
   // Polls and stream fragments arrive independently. While the disclosure
@@ -132,8 +190,23 @@ export function createActivityView({ element, markdown }) {
   const live = new WeakMap();
   function paint(details) {
     const data = live.get(details);
-    if (!details.open || !data) return;
-    const { content, steps, text } = data;
+    if (!data) return;
+    const { content, steps, text, updates, latest } = data;
+    const preview = latest?.text || updates?.at(-1)?.text || '';
+    if (preview !== data.previewText) {
+      if (preview) {
+        if (!data.preview) {
+          data.preview = element('div', 'progress-preview');
+          details.before(data.preview);
+        }
+        markdown(data.preview, preview);
+      } else {
+        data.preview?.remove();
+        data.preview = null;
+      }
+      data.previewText = preview;
+    }
+    if (!details.open) return;
     if (text !== data.paintedText) {
       if (text) {
         if (!data.body) {
@@ -147,14 +220,21 @@ export function createActivityView({ element, markdown }) {
       }
       data.paintedText = text;
     }
-    if (!sameSteps(data.paintedSteps, steps)) {
-      const state = stepState(data.list) || data.state;
+    if (!sameSteps(data.paintedSteps, steps) || !sameProgress(data.paintedUpdates, updates)) {
+      const state = capture(data.list) || data.state;
       data.list?.remove();
-      data.list = steps?.length ? stepList(steps, state) : null;
+      data.list = steps?.length || updates?.length ? timeline(steps, updates, state) : null;
       if (data.list) content.append(data.list);
+      data.paintedUpdates = updates;
+      data.paintedSteps = steps;
     }
-    data.paintedSteps = steps;
-    if (text || steps?.length) {
+    if (latest?.text && !updates?.some(update => update.id === latest.id)) {
+      if (!data.tail) data.tail = element('div', 'chat-message-body progress-tail');
+      if (data.tailText !== latest.text) markdown(data.tail, latest.text);
+      data.tailText = latest.text;
+      if (content.lastChild !== data.tail) content.append(data.tail);
+    } else data.tail?.remove();
+    if (text || steps?.length || updates?.length || latest?.text) {
       data.placeholder?.remove();
       data.placeholder = null;
     } else if (!data.placeholder) {
@@ -163,19 +243,22 @@ export function createActivityView({ element, markdown }) {
     }
   }
   function onToggle(event) { paint(event.currentTarget); }
-  function progress(details, steps, text, previous) {
+  function progress(details, steps, text, previous, updates, latest) {
     let data = live.get(details);
     if (!data) {
-      data = { content: details.querySelector('.live-content'), state: stepState(previous) };
+      data = { content: details.querySelector('.live-content'), state: capture(previous) };
       live.set(details, data);
       details.addEventListener('toggle', onToggle);
     }
+    data.updates = updates;
+    data.latest = latest;
     data.steps = steps;
     data.text = text;
     paint(details);
   }
   function reset(details) {
     details.removeEventListener('toggle', onToggle);
+    live.get(details)?.preview?.remove();
     live.delete(details);
     details.querySelector('.live-content').replaceChildren();
   }

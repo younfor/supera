@@ -73,7 +73,7 @@ function snapshot(rows) {
   const saved = [];
   let remaining = 96000;
   for (const row of rows.slice(-48).reverse()) {
-    const { summary, ...rest } = row;
+    const { summary, progress, ...rest } = row;
     const tail = { ...rest, messages: row.messages.slice(-12).map(m => ({ ...m, text: cut(m.text, 8000) })),
       steps: (row.steps || []).slice(-12), files: (row.files || []).slice(-10) };
     remaining -= JSON.stringify(tail).length;
