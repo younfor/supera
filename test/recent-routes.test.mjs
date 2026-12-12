@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createRecentIndex, retrieveRecent } from '../recent-routes.mjs';
-import { createRouteControl } from '../route-control.mjs';
+import { createRecentIndex, retrieveRecent } from '../src/routing/recent-routes.mjs';
+import { createRouteControl } from '../src/routing/route-control.mjs';
 
 const t1 = {updatedAt:Date.now() - 60_000,id:'t1',title:'旅行摄影',category:'旅行',summary:'西湖日落靠北山街效果不错',harness:'codex',cwd:'/travel'};
 const t2 = {updatedAt:Date.now() - 10_000,id:'t2',title:'冰拿铁',category:'饮品',summary:'晨雾咖啡豆',harness:'codex',cwd:'/drink'};

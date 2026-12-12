@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { childTimeline, collectSubtasks, readSubtask, verifySubtask } from '../native-subtasks.mjs';
+import { childTimeline, collectSubtasks, readSubtask, verifySubtask } from '../src/native/native-subtasks.mjs';
 
 const root = { address: 't1', created_ms: 5, labels: { 'supera.owner': 'native' }, state: 'live' };
 const task = { address: 't2', parent: 't1', created_ms: 6, name: 'check', state: 'live', status: { state: 'blocked' },

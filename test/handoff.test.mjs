@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHandoff, handoffExcerpt } from '../handoff.mjs';
-import { isClaudeProcess, hasEmptyClaudePrompt } from '../native-submit.mjs';
+import { createHandoff, handoffExcerpt } from '../src/sessions/handoff.mjs';
+import { isClaudeProcess, hasEmptyClaudePrompt } from '../src/native/native-submit.mjs';
 
 const turn = (id, text, reply) => ({
   id, status: 'completed', messages: [

@@ -14,9 +14,18 @@ SUPERA_HOME="$(mktemp -d)" SUPERA_PORT=0 npm start
 
 Open the address printed by the server. The temporary directory separates SuperA's workspace state from your usual sessions. Your installed agent CLIs can still use their own accounts and files. Use synthetic conversations, a test project and disposable credentials where necessary.
 
+## Find the right module
+
+- [`server.mjs`](server.mjs) starts the Node service and connects HTTP and WebSocket handlers to the modules below.
+- [`src/native/`](src/native/) contains the terminal transport, agent adapters, hooks, approvals and native chat readers. Keep the root `claude-hook.mjs` entry point stable. Existing Claude sessions invoke it by absolute path after an upgrade.
+- [`src/routing/`](src/routing/) selects sessions, retrieves recent context and connects to routing models. The optional Python worker lives beside its Node launcher.
+- [`src/sessions/`](src/sessions/) manages titles, category reviews and handoffs between agents.
+- [`src/workspace/`](src/workspace/) reads project context and hosts workspace extensions.
+- [`public/`](public/) contains the browser client. It has no build step.
+
 ## Make a change
 
-- The browser client lives in `public/`. The Node server and native adapters use ES modules at the repository root. The web client has no build step.
+- Use ES modules for server code. When adding a runtime asset, check both `package.json` and [`scripts/stage-runtime.sh`](scripts/stage-runtime.sh) so npm and desktop builds include it.
 - Preserve native session identity, terminal input and approval boundaries. Keep routing, handoffs and extension work out of the terminal byte stream.
 - Prefer [bundled extensions](docs/extensions.md) for optional features. Verify turning the feature off removes its controls and stops background work.
 - Explain new dependencies, update the relevant lockfile and include applicable licenses. Document any changed settings or setup steps.

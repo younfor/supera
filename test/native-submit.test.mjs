@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
-import { canSubmitClaude, hasEmptyClaudePrompt } from '../native-submit.mjs';
+import { canSubmitClaude, hasEmptyClaudePrompt } from '../src/native/native-submit.mjs';
 import { deliverNative, prefillNativeClaude, relayTerminal } from '../server.mjs';
 
 const terminal = {

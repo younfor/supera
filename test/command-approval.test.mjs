@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { commandApproval } from '../command-approval.mjs';
+import { commandApproval } from '../src/native/command-approval.mjs';
 
 const threadId = '00000000-0000-0000-1111-000000000000';
 function fixture() {

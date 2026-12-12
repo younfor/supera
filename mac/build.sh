@@ -67,7 +67,8 @@ cp "$work/core/LICENSE" "$resources/LICENSE-herdr-core"
 cp "$work/core/THIRD-PARTY-NOTICES" "$resources/NOTICES-herdr-core"
 write_bundle_info mac/Info.plist "$contents/Info.plist"
 cp mac/window.js "$resources/"
-cp ./*.mjs local-jev.py LICENSE THIRD_PARTY_NOTICES.md package.json package-lock.json "$app/"
+bash scripts/stage-runtime.sh "$app"
+cp LICENSE THIRD_PARTY_NOTICES.md "$app/"
 cp mac/desktop.mjs mac/lan.mjs mac/phone.mjs mac/android.mjs "$app/mac/"
 # A source build can opt in without requiring the Android SDK on this Mac.
 # Copy only the two validated public files. Never package the signing key.
@@ -83,7 +84,6 @@ await copyFile(join(source, 'manifest.json'), join(dest, 'manifest.json'));
 if (!await readAndroid(dest)) throw new Error('Invalid Android companion');
 JS
 fi
-cp -R public "$app/"
 npm ci --prefix "$app" --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund
 mkdir "$work/SuperA.iconset"
 for size in 16 32 128 256 512; do

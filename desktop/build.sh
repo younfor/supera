@@ -12,9 +12,8 @@ export COPYFILE_DISABLE=1
 app="$stage/SuperA/app"
 mkdir -p "$app/desktop"
 cd "$root"
-cp ./*.mjs package.json package-lock.json local-jev.py "$app/"
+bash scripts/stage-runtime.sh "$app"
 cp desktop/host.mjs "$app/desktop/"
-cp -R public "$app/"
 cp LICENSE THIRD_PARTY_NOTICES.md desktop/README.md "$stage/SuperA/"
 go_license="$(go env GOROOT)/LICENSE"
 if [[ ! -f "$go_license" ]]; then go_license="$(go env GOROOT)/../LICENSE"; fi

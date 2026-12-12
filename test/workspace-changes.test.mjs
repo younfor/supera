@@ -5,8 +5,8 @@ import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdtemp, mkdir, realpath, rm, writeFile, readFile, stat, symlink } from 'node:fs/promises';
-import { readChanges } from '../workspace-changes.mjs';
-import { workspaceExtensions } from '../workspace-extensions.mjs';
+import { readChanges } from '../src/workspace/workspace-changes.mjs';
+import { workspaceExtensions } from '../src/workspace/workspace-extensions.mjs';
 import { patchLines } from '../public/extensions/changes.mjs';
 
 const execute = promisify(execFile);
