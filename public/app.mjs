@@ -194,6 +194,7 @@ let routeDraftFillUnknown = false;
 let routePrefill = null;
 let routePrefillActivity = 0;
 let routeEditorRevision = 0;
+let submittedRevision;
 let routeImages = [];
 const routeImageRemovals = new Set();
 let activeChat = null;
@@ -1549,6 +1550,7 @@ function showRouteFeedback(text, tone = '', target = null, reason = '', preview 
   routeFeedback.hidden = !text;
   routeTargetResult = target;
   renderRouteTarget();
+  routeReason.querySelector('summary').textContent = tone === 'error' ? '查看详情' : '归线依据';
   routeReason.querySelector('p').textContent = reason;
   routeReason.open = false;
   routeReason.hidden = !reason;
@@ -1810,6 +1812,7 @@ function saveRouteOriginal(text, status, session = null, images = [], nativeInpu
     ? nativeInput : '';
   renderDraftActions();
   renderRouteControls();
+  routeHandoff.toggleAttribute('data-new-draft', composingNew);
   routeHandoff.hidden = false;
 }
 
@@ -2202,6 +2205,7 @@ async function planRoute(resume = false, chosenId) {
   const revision = viewRevision;
   const activity = routePrefillActivity;
   const editorRevision = routeEditorRevision;
+  submittedRevision = editorRevision;
   routeBusy = true;
   renderRouteControls();
   routeInput.focus({ preventScroll: true });
@@ -2239,7 +2243,9 @@ async function planRoute(resume = false, chosenId) {
     body.currentSessionId = chosenId || (resume ? routeDraftSession.id : replyTarget || inbox.context());
     inbox.begin(body.text, images.length, body);
   } else body.currentSessionId = chosenId || selected?.id;
-  if (!images.length && (unified || !direct)) routeInput.value = '';
+  // Free the text editor immediately, even for direct sends. The submitted
+  // revision is restored separately on failure without overwriting new typing.
+  if (!images.length) routeInput.value = '';
   let classifier = new AbortController();
   let override;
   if (!direct) {
@@ -2289,9 +2295,9 @@ async function planRoute(resume = false, chosenId) {
   } catch (error) {
     if (unified) inbox.cancel();
     restorePendingText(text, editorRevision);
-    if (routeInput.value !== text) saveRouteOriginal(text, '本次归线的原文', null, images);
+    if (routeInput.value !== text) saveRouteOriginal(text, fresh ? '未创建会话 · 上条原文' : '本次归线的原文', null, images);
     if (classifier.signal.aborted) showRouteFeedback('已取消归线，消息未发送。', 'notice');
-    else showRouteFeedback(fresh ? (error.message || '创建失败，原文已保留。') : direct ? '当前会话无法接收消息，原文已保留。' : '自动归线暂不可用，原文已保留。', 'error', null, error.message);
+    else showRouteFeedback(fresh ? (error.message || '创建失败，原文已保留。') : direct ? '当前会话无法接收消息，原文已保留。' : '自动归线暂不可用，原文已保留。', 'error', null, fresh ? '' : error.message);
   } finally {
     planning = null;
     showProgress('');
@@ -3086,6 +3092,7 @@ async function toggleArchive(target, undo = false) {
 
 function setNewView(open) {
   composingNew = open;
+  if (!open) routeHandoff.removeAttribute('data-new-draft');
   workspace.toggleAttribute('data-new', open);
   for (const id of ['new-heading', 'choose-directory', 'new-tool', 'new-intro']) byId(id).hidden = !open;
   routeHarness.parentElement.hidden = open;
@@ -3742,6 +3749,19 @@ if (compactQuery.matches) routeInput.rows = 1;
 
 const syncExtensions = mountExtensions(byId('extensions-settings'), {
   request, activeSession: () => selected || sessions.find(item => item.id === inbox.selectedId()),
+  draftState: {
+    detailKey: () => inbox.draftKey(),
+    blocked: () => routeBusy || creating || routeComposing || Boolean(routePrefill?.sent),
+    entries() {
+      const entries = inbox.unsentDrafts();
+      const submitting = routeBusy && (submittedRevision === routeEditorRevision || routeImages.length || handoffUI.pending);
+      if (!submitting && !creating && !routePrefill?.sent && !routeInput.readOnly) {
+        const text = routeInput.value.replace(routeImageMarker, (marker, number) => Number(number) <= routeImages.length ? '' : marker);
+        if (text.trim()) entries.unshift(['main', text]);
+      }
+      return entries;
+    },
+  },
 });
 resizablePanels(workspace);
 const inbox = createInbox({

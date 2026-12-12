@@ -46,6 +46,7 @@ const assets = new Map([
   ['/extensions/suggestions.mjs', ['public/extensions/suggestions.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.mjs', ['public/extensions/changes.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.css', ['public/extensions/changes.css', 'text/css; charset=utf-8']],
+  ['/extensions/drafts.mjs', ['public/extensions/drafts.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/code.mjs', ['public/extensions/code.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/quote.mjs', ['public/extensions/quote.mjs', 'text/javascript; charset=utf-8']],
   ['/handoff-ui.mjs', ['public/handoff-ui.mjs', 'text/javascript; charset=utf-8']],
