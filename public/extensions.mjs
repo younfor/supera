@@ -126,6 +126,11 @@ const catalog = [
     load: () => import('./extensions/code.mjs'),
   },
   {
+    id: 'shared-context', title: '汇总对话引用', apiVersion: 1, workspace: true, defaultOn: false,
+    note: '在汇总回复下点「引用」，把最近 30 分钟的一段问答带给同目录的另一条 Codex 会话。每次都先预览并确认。',
+    load: () => import('./extensions/shared-context.mjs'),
+  },
+  {
     id: 'quote', title: '选文引用', defaultOn: true,
     note: '选中回复中的文字，引用到同一栏的输入框。',
     load: () => import('./extensions/quote.mjs'),
@@ -197,6 +202,7 @@ export const chatImpact = Object.freeze({
   suggestions: ['路由结果', '仅在不确定时显示候选，不增加模型请求。'],
   code: ['消息渲染', '检查 Markdown 代码块并添加工具栏。'],
   quote: ['选择文字', '监听选区和滚动以定位引用按钮。'],
+  'shared-context': ['发送前', '只用已显示的问答，不调用额外模型。'],
 });
 
 const builtinKey = id => 'supera.builtin.' + id;
@@ -275,7 +281,8 @@ export function mountExtensions(container, { request, activeSession, draftState,
   for (const { entry, pinned } of bootPlan()) {
     // iPadOS may advertise MacIntel in desktop mode. Only a local Mac
     // browser should ever see a launcher for a process on this computer.
-    if (entry.id === 'desktop' && (!['127.0.0.1', 'localhost'].includes(location.hostname) ||
+    if (entry.id === 'desktop' && (document.querySelector('script[data-supera-ssh]') ||
+        !['127.0.0.1', 'localhost'].includes(location.hostname) ||
         !navigator.platform?.startsWith('Mac') || navigator.maxTouchPoints > 1)) continue;
     const key = 'supera.extension.' + entry.id;
     const block = document.createElement('div');
@@ -312,6 +319,11 @@ export function mountExtensions(container, { request, activeSession, draftState,
           }),
         }),
         ...(entry.id === 'category-review' && { host: categoryHost }),
+        ...(entry.id === 'shared-context' && {
+          register: api => install('shared', {
+            attach: guard(api.attach), review: guard(api.review, () => false), clear: guard(api.clear),
+          }, signal),
+        }),
         ...(entry.id === 'subtasks' && {
           host: subtaskHost,
           register: api => install('subtasks', {

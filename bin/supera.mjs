@@ -5,7 +5,10 @@ const [command, ...args] = process.argv.slice(2);
 if (command === '--version' || command === '-v') {
   console.log(JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).version);
 } else if (command === '--help' || command === '-h') {
-  console.log('supera [--port 4317]   Start a local workspace in this directory (requires hc).\nsupera share           Pair a device on trusted Wi-Fi.\nsupera --version');
+  console.log('supera [--port 4317]   Start a local workspace in this directory (requires hc).\nsupera share           Pair a device on trusted Wi-Fi.\nsupera ssh --help      Manage remote workspaces over SSH.\nsupera --version');
+} else if (command === 'ssh') {
+  const { main } = await import('../devices/ssh.mjs');
+  await main(args);
 } else if (command === 'share') {
   const { main } = await import('../devices/share.mjs');
   await main(args);

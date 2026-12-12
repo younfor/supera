@@ -36,7 +36,8 @@ javac -encoding UTF-8 --release 8 -cp "$PLATFORM:$JAR" -d "$OUT/classes" \
   "$OUT"/gen/com/supera/phone/R.java src/com/supera/phone/*.java
 jar cf "$OUT/app.jar" -C "$OUT/classes" .
 "$TOOLS/d8" --release --min-api 26 --lib "$PLATFORM" --output "$OUT/dex" "$OUT/app.jar" "$JAR"
-(cd "$OUT/dex" && zip -q ../raw.apk classes.dex)
+# Avoid packing the builder's UID, GID and local timestamp in the APK.
+(cd "$OUT/dex" && TZ=UTC touch -t 200001010000 classes.dex && TZ=UTC zip -q -X ../raw.apk classes.dex)
 "$TOOLS/zipalign" -f 4 "$OUT/raw.apk" "$OUT/aligned.apk"
 # Only the maintainer opts into an existing offline debug identity.
 key="${SUPERA_ANDROID_PREVIEW_KEY:-build/debug.p12}"

@@ -27,7 +27,7 @@ See [pairing a phone with your Mac](mac.md#phone-access) before enabling LAN acc
 
 Use the browser, [Android debug APK](../android/README.md) or [iOS Simulator app](../ios/README.md). The [LAN companion](../devices/README.md) connects to the host workspace. At 768px or below, the session list becomes a drawer, the input box pins to the bottom above the gesture bar, and the terminal refits when the keyboard opens or the phone rotates.
 
-The screenshots below show the previous mobile layout.
+The phone views below use sample projects and conversations.
 
 | | |
 | --- | --- |
@@ -35,7 +35,7 @@ The screenshots below show the previous mobile layout.
 | Session drawer | ![Session drawer](screenshots/mobile/02-drawer.png) |
 | Terminal | ![Terminal](screenshots/mobile/03-terminal.png) |
 | Mint | ![Mint](screenshots/mobile/04-mint.png) |
-| Herdr yellow | ![Herdr yellow](screenshots/mobile/05-herdr.png) |
+| Amber | ![Amber](screenshots/mobile/05-herdr.png) |
 | Landscape | ![Landscape](screenshots/mobile/06-landscape.png) |
 
 - **Drawer.** Tap the top-left button or swipe in from the left edge; swipe left or tap the backdrop to close. Session search sits at the top of the drawer.
