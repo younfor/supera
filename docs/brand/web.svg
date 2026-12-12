@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="111" height="36" viewBox="0 0 111 36" role="img" aria-label="Web · npm">
+  <rect x=".5" y=".5" width="110" height="35" rx="10" fill="#20232a" stroke="#373b45"/>
+  <g transform="translate(10 8)" stroke="#bbabfe" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" fill="none">
+    <circle cx="10" cy="10" r="8.4"/><ellipse cx="10" cy="10" rx="3.4" ry="8.4"/><path d="M2 10h16"/>
+  </g>
+  <text x="68.5" y="23" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#f4f6f9">Web · npm</text>
+</svg>
