@@ -19,6 +19,10 @@
   },
   "scripts": {
     "start": "node server.mjs",
+    "build:mac": "bash mac/build.sh",
+    "bench:mac": "node bench/mac.mjs",
+    "bench:native": "node bench/native.mjs",
+    "bench:web": "node bench/serve.mjs",
     "start:dsh": "SUPERA_ROUTE_PROVIDER=dsh node server.mjs",
     "start:deepseek": "SUPERA_ROUTE_PROVIDER=deepseek node server.mjs",
     "start:gpt": "SUPERA_ROUTE_PROVIDER=codex node server.mjs",

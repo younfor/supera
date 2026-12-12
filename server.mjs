@@ -14,6 +14,7 @@ import { workspaceExtensions } from './workspace-extensions.mjs';
 import { createHandoff } from './handoff.mjs';
 import { nativeHandoff } from './handoff-native.mjs';
 import { HerdrClient } from './herdr.mjs';
+import { terminalListReader } from './terminal-list.mjs';
 import { hookArgs, hookFile, readClaudeChat } from './claude-hook.mjs';
 import { chatSocket, createChat } from './chat.mjs';
 import { readPrivateCodexSocket } from './codex-rpc.mjs';
@@ -684,14 +685,17 @@ export async function createSuperA({
   const profiles = { ...process.env, SUPERA_DSH: installedDsh || process.env.SUPERA_DSH };
   const routes = createRouteProfiles({ environment: profiles, findExecutable: name => findExecutable(name, path) });
   const { router, alternatives } = routes;
-  await routes.refresh();
+  const [codexChat] = await Promise.all([
+    supportsCodexChat(harnesses.find(choice => choice.id === 'codex').executable),
+    routes.refresh(),
+  ]);
   const readProject = router.canGenerateTitle ? createProjectReader() : undefined;
-  const codexChat = await supportsCodexChat(harnesses.find(choice => choice.id === 'codex').executable);
   const nativeSubmitting = new Set();
   const archiving = new Set();
   const stageImages = createNativeImageFiles(env.XDG_RUNTIME_DIR);
 
   const newClient = () => new HerdrClient({ executable: hc, env, cwd: localCwd });
+  const lists = terminalListReader(newClient);
   async function withCore(run) {
     const client = newClient();
     try {
@@ -702,6 +706,7 @@ export async function createSuperA({
     }
   }
   function query(method, params, timeoutMs) {
+    if (method === 'terminal.list') return lists.list(params, timeoutMs);
     return withCore(request => request(method, params, timeoutMs));
   }
   async function launch({ harness, title, cwd, category }, { automaticTitle = false, separateCategory = false, parent } = {}) {
@@ -962,23 +967,21 @@ export async function createSuperA({
     router, alternatives, score, primaryProvider: routes.current().provider,
     harnesses,
     readProject: readProject && (cwd => readProject(cwd || localCwd)),
-    inventory({ currentSessionId, includeRecaps = false } = {}) {
-      return withCore(async request => {
-        const terminals = (await ownedTerminals(request)).filter(terminal => !archiveState(terminal) && !archiving.has(terminal.address));
-        const sessions = terminals.map(terminal => {
-          const session = sessionView(terminal);
-          const titles = terminal.link ? [] : [terminal.status?.title, terminal.title].filter(title =>
-            typeof title === 'string' && title && title !== session.title);
-          const summary = [...new Set(titles.map(title => title.trim().slice(0, 120))),
-            terminal.labels?.['supera.lastDelivered']].filter(Boolean).join(' · ');
-          return { ...session, summary };
-        });
-        if (!includeRecaps || !router.canGenerateTitle) return { sessions };
-        return { sessions, loadRecaps(ids) {
-          const candidates = terminals.filter(t => ids.has(t.address) && !archiving.has(t.address) && claudeRecapCandidate(t));
-          if (candidates.length) return withCore(check => readClaudeRoutingRecaps(candidates, currentSessionId, check));
-        } };
+    async inventory({ currentSessionId, includeRecaps = false } = {}) {
+      const terminals = (await ownedTerminals()).filter(terminal => !archiveState(terminal) && !archiving.has(terminal.address));
+      const sessions = terminals.map(terminal => {
+        const session = sessionView(terminal);
+        const titles = terminal.link ? [] : [terminal.status?.title, terminal.title].filter(title =>
+          typeof title === 'string' && title && title !== session.title);
+        const summary = [...new Set(titles.map(title => title.trim().slice(0, 120))),
+          terminal.labels?.['supera.lastDelivered']].filter(Boolean).join(' · ');
+        return { ...session, summary };
       });
+      if (!includeRecaps || !router.canGenerateTitle) return { sessions };
+      return { sessions, loadRecaps(ids) {
+        const candidates = terminals.filter(t => ids.has(t.address) && !archiving.has(t.address) && claudeRecapCandidate(t));
+        if (candidates.length) return withCore(check => readClaudeRoutingRecaps(candidates, currentSessionId, check));
+      } };
     },
     launch,
     prepareDraft: prepareImageDraft,
@@ -1395,7 +1398,9 @@ export async function createSuperA({
   });
   return {
     url: 'http://' + loopback + ':' + server.address().port,
+    warmup: lists.warmup,
     async close() {
+      lists.close();
       localModel.toggle(false);
       titles.close();
       subtaskEvents?.close();

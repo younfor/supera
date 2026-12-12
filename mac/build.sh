@@ -1,0 +1,74 @@
+#!/bin/bash
+# Run with npm run build:mac. Produce a self-contained app for the build Mac.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ "$(uname -s)" == Darwin ]] || { echo 'Build SuperA on macOS with the Xcode command line tools.' >&2; exit 1; }
+arch="$(uname -m)"
+case "$arch" in
+  arm64)
+    nodeArch=arm64
+    nodeHash=3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b
+    hcArch=aarch64
+    hcHash=42627cb9328d181b80aaa82f64e4f404fd7df12f9f8c723269d7208d5ea76d09 ;;
+  x86_64)
+    nodeArch=x64
+    nodeHash=c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741
+    hcArch=x86_64
+    hcHash=e0fb56a1ed6209bfff082ad78344e2b5847fbe3122db55df355d5bbb4c2a8e33 ;;
+  *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
+esac
+nodeVersion=v22.24.0
+hcVersion=0.1.23
+cache="${SUPERA_BUILD_CACHE:-$HOME/Library/Caches/dev.younfor.SuperA/build}"
+mkdir -p "$cache" dist
+work="$(mktemp -d "$PWD/dist/build.XXXXXXXX")"
+trap 'rm -rf "$work"' EXIT
+contents="$work/SuperA.app/Contents"
+helpers="$contents/Helpers"
+resources="$contents/Resources"
+app="$resources/app"
+mkdir -p "$contents/MacOS" "$app/mac" "$helpers" "$work/core"
+
+fetch() {
+  local url="$1" sha="$2" file="$cache/${1##*/}"
+  if [[ ! -f "$file" ]]; then
+    curl --proto '=https' --proto-redir '=https' --retry 3 --max-time 240 -fsSL "$url" -o "$work/download"
+    printf '%s  %s\n' "$sha" "$work/download" | shasum -a 256 -c -
+    mv "$work/download" "$file"
+  fi
+  printf '%s  %s\n' "$sha" "$file" | shasum -a 256 -c -
+}
+
+nodeDir="node-$nodeVersion-darwin-$nodeArch"
+hcFile="herdr-core-macos-$hcArch.tar.gz"
+fetch "https://nodejs.org/dist/$nodeVersion/$nodeDir.tar.gz" "$nodeHash"
+fetch "https://releases.herdr.dev/core/$hcVersion/$hcFile" "$hcHash"
+tar -xzf "$cache/$nodeDir.tar.gz" -C "$work" "$nodeDir/bin/node" "$nodeDir/LICENSE"
+tar -xzf "$cache/$hcFile" -C "$work/core" 'Herdr Core.app' LICENSE THIRD-PARTY-NOTICES
+cp "$work/$nodeDir/bin/node" "$helpers/node"
+cp -R "$work/core/Herdr Core.app" "$helpers/"
+ln -s 'Herdr Core.app/Contents/MacOS/herdr-core' "$helpers/hc"
+cp "$work/$nodeDir/LICENSE" "$resources/LICENSE-node"
+cp "$work/core/LICENSE" "$resources/LICENSE-herdr-core"
+cp "$work/core/THIRD-PARTY-NOTICES" "$resources/NOTICES-herdr-core"
+cp mac/Info.plist "$contents/"
+cp ./*.mjs local-jev.py LICENSE THIRD_PARTY_NOTICES.md package.json package-lock.json "$app/"
+cp mac/desktop.mjs mac/lan.mjs mac/phone.mjs "$app/mac/"
+cp -R public "$app/"
+npm ci --prefix "$app" --omit=dev --ignore-scripts --no-audit --no-fund
+mkdir "$work/SuperA.iconset"
+for size in 16 32 128 256 512; do
+  for scale in 1 2; do
+    suffix=""
+    if [[ $scale == 2 ]]; then suffix="@2x"; fi
+    sips -Z "$((size * scale))" public/icon-512.png --out "$work/SuperA.iconset/icon_${size}x${size}$suffix.png" >/dev/null
+  done
+done
+iconutil -c icns "$work/SuperA.iconset" -o "$resources/SuperA.icns"
+xcrun swiftc -O -target "$arch-apple-macosx14.0" mac/main.swift mac/Pairing.swift -o "$contents/MacOS/SuperA"
+codesign --force --sign - "$work/SuperA.app"
+codesign --verify --deep --strict "$work/SuperA.app"
+ditto -c -k --keepParent --norsrc "$work/SuperA.app" "$work/SuperA-$arch.zip"
+if [[ -e dist/SuperA.app ]]; then mv dist/SuperA.app "$work/previous.app"; fi
+mv "$work/SuperA.app" "$work/SuperA-$arch.zip" dist/
+echo "Built dist/SuperA.app and dist/SuperA-$arch.zip"

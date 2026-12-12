@@ -115,11 +115,17 @@
 .relay-open:hover { background: var(--hover); color: var(--ink); }
 .relay-open svg { color: inherit; }
 .child-group { margin-left: 21px; padding-left: 4px; border-left: 1px solid var(--line); min-width: 0; }
-.child-group .session-row { padding-left: 10px; font-size: 12.5px; min-height: 30px; }
+.child-group .session-row { padding-left: 10px; font-size: 12.5px; min-height: var(--touch, 30px); }
+.child-group .child-row:disabled { cursor: default; color: var(--muted); padding-inline-end: calc(2 * var(--row-action) + 6px); }
+.child-group .child-row:disabled ~ .session-archive { opacity: 1; pointer-events: auto; }
 .child-row[data-state=blocked] .row-age, .child-state[data-state=blocked] { color: var(--hub-accent); }
 .child-row[data-state=working] .row-age, .child-state[data-state=working] { color: var(--working); }
 .child-archive summary { color: var(--muted); font-size: 12px; padding: 7px 10px; cursor: pointer; }
 .child-disclosure { position: absolute; left: 5px; top: 50%; transform: translateY(-50%); width: 23px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--muted); border-radius: 6px; }
+@media (max-width: 768px) {
+  .child-disclosure { width: 32px; height: 40px; left: 0; }
+  .child-archive summary { display: list-item; padding-block: 12px; }
+}
 .child-disclosure:hover { color: var(--ink); background: var(--hover); }
 .child-disclosure svg, .child-back svg { width: 15px; height: 15px; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; fill: none; }
 .child-disclosure[aria-expanded=false] svg { transform: rotate(-90deg); }

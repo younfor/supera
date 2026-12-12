@@ -128,9 +128,68 @@ export function choiceControl(select, kind) {
   return sync;
 }
 
+// Some embedded WebKit versions expose dialogs but not Popover. Keep the
+// fallback local to our controls so terminal input and page globals are untouched.
+let dismissMenu;
+export function popoverOpen(menu) {
+  return menu.dataset.popup === 'open' || (menu.dataset.popup == null && menu.matches(':popover-open'));
+}
+
+export function preparePopover(menu, trigger, signal) {
+  if (typeof menu.showPopover === 'function') return;
+  menu.dataset.popup = 'closed';
+  let active;
+  function event(newState) {
+    const change = new Event('beforetoggle', { cancelable: newState === 'open' });
+    Object.defineProperty(change, 'newState', { value: newState });
+    return menu.dispatchEvent(change);
+  }
+  menu.hidePopover = () => {
+    if (!active) return;
+    active.abort();
+    active = null;
+    dismissMenu = null;
+    menu.dataset.popup = 'closed';
+    event('closed');
+  };
+  menu.showPopover = (anchor = trigger) => {
+    if (active || signal?.aborted) return;
+    dismissMenu?.();
+    if (!event('open')) return;
+    dismissMenu = menu.hidePopover;
+    active = new AbortController();
+    const options = { signal: active.signal, capture: true };
+    const dialog = anchor.closest('dialog');
+    const parent = dialog || document.body;
+    if (menu.parentElement !== parent) parent.append(menu);
+    menu.dataset.popup = 'open';
+    const dismiss = e => {
+      if (!menu.contains(e.target) && !anchor.contains(e.target)) menu.hidePopover();
+    };
+    document.addEventListener('pointerdown', dismiss, options);
+    document.addEventListener('focusin', dismiss, options);
+    dialog?.addEventListener('close', menu.hidePopover, options);
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      menu.hidePopover();
+      anchor.focus({ preventScroll: true });
+    }, options);
+  };
+  (trigger || document).addEventListener('click', e => {
+    const anchor = trigger || e.target.closest('[popovertarget="session-path"]');
+    if (!anchor) return;
+    if (active) menu.hidePopover();
+    else menu.showPopover(anchor);
+  }, { signal });
+  signal?.addEventListener('abort', menu.hidePopover, { once: true });
+}
+
 export function bindPopover(trigger, menu, kind, build = () => {}, signal) {
+  preparePopover(menu, trigger, signal);
   const group = trigger.parentElement;
-  const shown = () => menu.matches(':popover-open');
+  const shown = () => popoverOpen(menu);
   function position() {
     if (!shown()) return;
     if (!trigger.getClientRects().length) return menu.hidePopover();

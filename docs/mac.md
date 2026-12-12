@@ -1,0 +1,36 @@
+# SuperA for Mac
+
+[English overview](../README.md) · [中文介绍](../README.zh-CN.md)
+
+## Build
+
+Run `npm run build:mac` from the repository on a Mac with Node.js 22+ and Xcode Command Line Tools. This downloads pinned Node.js and herdr-core builds for the current CPU, checks SHA-256 digests, installs locked production packages in a staging directory and compiles the AppKit host. The app requires macOS 14 or later. Apple silicon has been tested locally. Intel builds require an Intel build environment.
+
+Open `dist/SuperA.app` or copy it to Applications. The ZIP next to it is a local development build with an ad hoc signature. It has no Developer ID signature or Apple notarization. Building from source is recommended.
+
+The app starts its own local service on 127.0.0.1 port 43180, with a system-assigned port if busy. It only opens the listener it started. Browser preferences are scoped to the app and port. By default the terminal workspace is shared with a web instance using the same `SUPERA_HOME`. Close unused windows to avoid concurrent edits. Quitting closes the local service and any phone connection. Running terminal sessions remain under herdr-core.
+
+The bundled runtime looks for agent CLIs in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and the inherited PATH. The app starts in your home directory. Click the folder in a new conversation to change it. The desktop host also accepts `SUPERA_WORKDIR`, `SUPERA_HOME` and `SUPERA_ROUTE_PROVIDER` via environment variables or macOS preferences under `dev.younfor.SuperA`. [Model configuration](guide.md#configuration)
+
+| Shortcut | Action |
+| --- | --- |
+| ⌘N | New conversation |
+| ⌘, | Settings |
+| ⌘1 / ⌘2 | Chat / terminal for the visible task |
+| ⌘F | Find in the active terminal |
+| ⌘+ / ⌘− / ⌘0 | Zoom in, out or reset |
+| ⇧⌘M | Phone access |
+
+[Run the renderer and native terminal benchmarks](../bench/README.md)
+
+## Phone access
+
+**仅在可信的同一局域网内使用。** 手机能查看工作区、操作终端和访问终端可访问的文件。局域网传输使用明文 HTTP。请勿在公共网络、端口转发或共享屏幕时开启。
+
+1. Mac 和手机连到同一个 Wi-Fi。点标题栏右侧的手机图标，或按 **⇧⌘M**。
+2. 确认网络，点「开启扫码」，用手机相机扫描。二维码 2 分钟内有效，只能兑换一次。连接时 Mac 需保持唤醒。
+3. 授权最长保留 1 小时。点手机图标再点「停止共享」，或关闭 Mac 主窗口，立即断开。Mac 睡眠时也会停止共享。再次访问需要新二维码。断线后页面会遮住工作区。已传到手机的数据无法远程收回，请在用完后关闭页面。
+
+如果连不上，检查两台设备是否在同一子网，以及 macOS 本地网络权限和 Wi-Fi 的设备隔离设置。部分手机浏览器在 HTTP 下会限制剪贴板和通知。
+
+**Use only on a trusted LAN.** Press **⇧⌘M**, choose the Mac's local address, click **开启扫码** and scan with the phone camera. The phone gets full workspace and terminal access over unencrypted HTTP. No cloud relay is involved. A code expires after two minutes or its first use. The paired browser is bound to the phone's IP for up to one hour. Click **停止共享** or close the main window to revoke access. Sleep also stops sharing. The page covers the workspace on disconnect. Close the tab after use, since revocation cannot erase data already sent to the phone. The mobile browser may restrict clipboard and notification features on HTTP.
