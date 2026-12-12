@@ -8,7 +8,7 @@ import { conversation, lifecycle, mountExtensions, needsSetup, suggestions } fro
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
-import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, resizablePanels, taskDirectory, trimChatRows } from './controls.mjs';
+import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows } from './controls.mjs';
 import { createInbox, categoryColor, deliveryNotice, directRoute, explainRoute, readChatSnapshot, readReplyStream, recentChats, sameSession, sessionKey } from './inbox.mjs';
 
 installLanguage();
@@ -2302,6 +2302,8 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     const session = deliveredSession;
     sessions = existing ? sessions.map(item => item.id === session.id ? session : item) : [session, ...sessions];
     if (delivery === 'sent') {
+      // A new send supersedes the old reading position, even on a cold read.
+      if (!unified) chatPositions.delete(session.id);
       recentTask = session.id;
       if (!result.queued) notificationWatcher?.sent(session);
       if (activeChat?.sessionId === session.id) refreshChat();
@@ -2655,17 +2657,26 @@ async function planRoute(resume = false, chosen) {
 // Keep reading position independent per native thread, including across
 // terminal and chat tabs. A conversation left at the end follows new replies.
 function rememberChatPosition() {
-  if (!activeChat?.snapshot || mode !== 'chat' || chatPanel.hidden) return;
-  chatPositions.set(activeChat.sessionId, {
-    thread: activeChat.snapshot.threadId, top: chatScroll.scrollTop, follow: atChatEnd(chatScroll, 40),
-  });
+  const view = activeChat;
+  if (!view?.snapshot || mode !== 'chat' || chatPanel.hidden || !chatScroll.clientHeight) return;
+  chatPositions.delete(view.sessionId);
+  if (atChatEnd(chatScroll, 40)) return;
+  const anchor = readingAnchor(chatScroll, view.messages);
+  if (anchor) {
+    chatPositions.set(view.sessionId, {
+      anchor, key: sessionKey(view.session), createdAt: view.session.createdAt, thread: view.snapshot.threadId,
+    });
+    if (chatPositions.size > 64) chatPositions.delete(chatPositions.keys().next().value);
+  }
 }
 
 function restoreChatPosition(view) {
   if (mode !== 'chat' || !view.snapshot) return;
   const saved = chatPositions.get(view.sessionId);
-  view.follow = !saved || saved.thread !== view.snapshot.threadId || saved.follow;
-  chatScroll.scrollTop = view.follow ? chatScroll.scrollHeight : saved.top;
+  view.follow = !saved || saved.key !== sessionKey(view.session) ||
+    saved.createdAt !== view.session.createdAt || saved.thread !== view.snapshot.threadId;
+  if (view.follow) chatScroll.scrollTop = chatScroll.scrollHeight;
+  else restoreReadingAnchor(chatScroll, view.messages, saved.anchor);
   syncChatJump();
 }
 
@@ -2767,7 +2778,7 @@ async function readChat(view) {
     if (activeChat !== view || view.read !== read) return;
     changed = !view.verified || view.snapshot !== snapshot;
     if (!changed) return;
-    if (snapshot.threadId !== view.snapshot?.threadId) {
+    if (view.snapshot && snapshot.threadId !== view.snapshot.threadId) {
       view.follow = true;
       chatPositions.delete(view.sessionId);
     }
@@ -2782,7 +2793,12 @@ async function readChat(view) {
   } finally {
     if (activeChat === view && view.read === read) {
       view.read = null;
-      if (changed) renderChat(view);
+      if (changed) {
+        const firstRead = !view.painted && view.verified;
+        renderChat(view);
+        // Large histories can outlive the in-memory snapshot cache.
+        if (firstRead && chatPositions.has(view.sessionId)) restoreChatPosition(view);
+      }
       if (view.animateOnRead && mode === 'chat') {
         view.animateOnRead = false;
         playSwitchMotion();

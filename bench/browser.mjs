@@ -120,6 +120,19 @@ export async function runBenchmark() {
       !query('#route-send').disabled, 'Draft lost input at character ' + expected.length);
   }
   check(inputs.length === 60 && count('#hub-log .hub-turn') === turns, 'Unexpected workload size');
+  // Outside the timed loop, open an older exchange in a closed detail
+  // pane. A resize callback must not pin the new pane back to the end.
+  query('#hub-side-close').click();
+  await nextFrame();
+  const key = 't3/turn3';
+  query('#hub-log [data-key="' + key + '"] .hub-target').click();
+  await nextFrame();
+  await nextFrame();
+  const thread = query('#hub-thread');
+  const linked = query('#hub-thread [data-key="' + key + '"]');
+  const offset = linked?.getBoundingClientRect().top - thread.getBoundingClientRect().top;
+  check(offset >= 0 && offset <= 19 && visible(query('#hub-detail-jump')), 'Lost linked exchange');
+  check(input.value === expected, 'Navigating to an exchange changed the draft');
   return {
     readyMs, switchMs: stats(switches), inputMs: stats(inputs), frameMs: stats(frames),
     fixture: { sessions: titles.length, turns },

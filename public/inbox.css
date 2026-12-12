@@ -1,5 +1,21 @@
 /* A single composer and timeline stay in place as the destination changes. */
-:root { --hub-accent: var(--accent-ink); }
+:root {
+  --hub-accent: var(--accent-ink);
+  --category-blue: #77b6ff;
+  --category-green: #72d5b3;
+  --category-violet: #b99afa;
+  --category-orange: #ffb675;
+  --category-rose: #f394af;
+  --category-cyan: #79d2ec;
+}
+html:is([data-theme="mint"], [data-theme="herdr-yellow"]) {
+  --category-blue: #17548e;
+  --category-green: #136048;
+  --category-violet: #68419e;
+  --category-orange: #8b490a;
+  --category-rose: #973655;
+  --category-cyan: #105b70;
+}
 html[data-theme="dsh"] {
   --shell: #17181b;
   --toolbar: var(--shell);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { trimChatRows } from '../public/controls.mjs';
+import { readingAnchor, restoreReadingAnchor, trimChatRows } from '../public/controls.mjs';
 
 const records = (...ids) => ids.map(id => ({ id }));
 
@@ -35,4 +35,39 @@ test('appending or staying pinned needs no layout reads while trimming history',
   assert.equal(expired, false);
   assert.equal(trimChatRows(rows, records('second', 'new'), null), undefined);
   assert.equal(expired, true);
+});
+
+test('a new width restores the same message even if earlier replies reflow', () => {
+  const scroll = { scrollTop: 163, getBoundingClientRect: () => ({ top: 44 }) };
+  const row = (start, height) => ({ getBoundingClientRect() {
+    const top = 44 + start - scroll.scrollTop;
+    return { top, bottom: top + height, height };
+  } });
+  const before = new Map([['first', row(0, 108)], ['reading', row(113, 200)], ['end', row(330, 800)]]);
+  const anchor = readingAnchor(scroll, before);
+  assert.deepEqual(anchor, { id: 'reading', offset: 50, height: 200 });
+  scroll.scrollTop = 870;
+  const after = new Map([['first', row(0, 360)], ['reading', row(365, 440)], ['end', row(809, 800)]]);
+  restoreReadingAnchor(scroll, after, anchor);
+  assert.equal(scroll.scrollTop, 475);
+  assert.equal(readingAnchor(scroll, after).id, 'reading');
+  after.delete('reading');
+  restoreReadingAnchor(scroll, after, anchor);
+  assert.equal(scroll.scrollTop, 0);
+});
+
+test('chat anchors preserve whitespace above the first visible row and use few geometry reads', () => {
+  const scroll = { scrollTop: 0, getBoundingClientRect: () => ({ top: 90 }) };
+  let reads = 0;
+  const messages = new Map(Array.from({ length: 128 }, (_, i) => [i, { getBoundingClientRect() {
+    reads++;
+    const top = (i - 64) * 82 + 102;
+    return { top, bottom: top + 70, height: 70 };
+  } }]));
+  const anchor = readingAnchor(scroll, messages);
+  assert.deepEqual(anchor, { id: 64, offset: -12, height: 70 });
+  assert.ok(reads <= 9);
+  restoreReadingAnchor(scroll, messages, anchor);
+  assert.equal(scroll.scrollTop, 0);
+  assert.equal(readingAnchor(scroll, new Map()), undefined);
 });
