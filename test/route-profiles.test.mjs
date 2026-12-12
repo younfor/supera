@@ -25,6 +25,8 @@ test('detect visible routing models again after login, with no probe or account 
   });
   const first = await profiles.refresh();
   assert.deepEqual(first.alternatives, []);
+  assert.ok(Number.isSafeInteger(first.detectedAt));
+  assert.equal(profiles.current().detectedAt, first.detectedAt);
   assert.ok(first.needsLogin.includes('Codex'));
   signedIn = true;
   const second = await profiles.refresh();
@@ -90,4 +92,23 @@ test('DeepSeek menu reads only the local catalog and falls back to the alias if 
   assert.equal(fallback.model, 'deepseek-flash');
   assert.equal(fallback.displayName, undefined);
   assert.deepEqual(fallback.alternatives, []);
+});
+
+test('overlapping detection reuses one set of native checks, manual rescan replaces the snapshot', async t => {
+  const home = await fixture(t);
+  let calls = 0;
+  const profiles = createRouteProfiles({
+    home, environment: { SUPERA_ROUTE_PROVIDER: 'codex', SUPERA_ROUTE_ALTERNATES: '' },
+    findExecutable: name => name, login: async () => ++calls === 1, fetchImpl: assert.fail,
+  });
+  const [one, two] = await Promise.all([profiles.refresh(), profiles.refresh()]);
+  assert.equal(one, two);
+  assert.equal(calls, 1);
+  assert.equal(one.configured, true);
+  assert.equal(profiles.current(), one);
+  const next = await profiles.refresh();
+  assert.equal(calls, 2);
+  assert.equal(next.configured, false);
+  assert.ok(next.detectedAt >= one.detectedAt);
+  assert.equal(profiles.current(), next);
 });

@@ -483,10 +483,10 @@ async function refreshSessions() {
     const changed = JSON.stringify([...tools.values()]) !== JSON.stringify(data.harnesses) || defaultCwd !== data.defaultCwd;
     defaultCwd = data.defaultCwd ?? '';
     if (changed) renderToolOptions(data.harnesses);
-    inbox.configure(data.router);
+    inbox.configure(data.router, engineIndicator.dataset.ready === 'false');
+    inbox.syncTransfer(data.localTransfer);
     inbox.update(sessions);
     if (initialView) {
-      if (data.localTransfer) inbox.resumeTransfer();
       initialView = false;
       if (followsTask() && !selected && !routeBusy && !viewRevision) showLatestTask(false);
     }
