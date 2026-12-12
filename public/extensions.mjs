@@ -7,6 +7,11 @@ const catalog = [
     load: () => import('./extensions/changes.mjs'),
   },
   {
+    id: 'drafts', title: '刷新后找回草稿', defaultOn: false,
+    note: '只在当前标签页临时保留未发文字，不保存图片。刷新后手动恢复，关闭即清除备份。',
+    load: () => import('./extensions/drafts.mjs'),
+  },
+  {
     id: 'suggestions', title: '会话建议', defaultOn: true,
     note: '匹配不明确时，按标题和分类排列候选会话。选择后才会发送。',
     load: () => import('./extensions/suggestions.mjs'),
@@ -49,7 +54,7 @@ export function lifecycle({ load, context, error }) {
   };
 }
 
-export function mountExtensions(container, { request, activeSession }) {
+export function mountExtensions(container, { request, activeSession, draftState }) {
   const shared = new Map();
   const controls = new Map();
   for (const entry of catalog) {
@@ -76,6 +81,7 @@ export function mountExtensions(container, { request, activeSession }) {
     const set = lifecycle({
       load: entry.load,
       context: {
+        ...(entry.id === 'drafts' && { draftState }),
         ...(entry.workspace && {
           activeSession,
           invoke(session, body, signal) {
