@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: read
-  security-events: write
   actions: read
 
 jobs:
@@ -37,3 +36,16 @@ jobs:
       - uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}
+          upload: never
+          output: reports
+      - name: Report local analysis results
+        run: |
+          set -euo pipefail
+          test -n "$(find reports -name '*.sarif' -print -quit)"
+          jq -r '.runs[] | "CodeQL findings: \(.results | length)"' reports/*.sarif >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: analysis-${{ matrix.language }}
+          path: reports/*.sarif
+          retention-days: 7
+          if-no-files-found: error

@@ -17,5 +17,10 @@ bin="$scratch/my prefix/bin/supera"
 test "$("$bin" --version)" = "$(node -p 'require("./package.json").version')"
 "$bin" --help
 "$bin" share --help
-node -e "import(require('node:url').pathToFileURL(process.argv[1]).href)" "$scratch/my prefix/lib/node_modules/@younfor/supera/server.mjs"
+# Keep argv[1] empty. Passing the entry file as an argument to node -e
+# would also start its main service in an environment without hc.
+MODULE="$scratch/my prefix/lib/node_modules/@younfor/supera/server.mjs" node --input-type=module -e '
+  import { pathToFileURL } from "node:url";
+  const server = await import(pathToFileURL(process.env.MODULE).href);
+  if (typeof server.createSuperA !== "function") process.exit(1);'
 mv "$scratch/$name" "$out/$name"
