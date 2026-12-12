@@ -4,13 +4,16 @@ import { atChatEnd, compactWorkspaceQuery } from './workspace.mjs';
 import { choiceControl, taskDirectory } from './controls.mjs';
 import { processLabel, stepCountLabel, turnSummary } from './activity-view.mjs';
 
+const historyPending = (receipt, now) => now - (receipt.lastActivityAt ?? receipt.startedAt) < 60000;
+
 // Use native turn IDs, never a text comparison, to reconcile pending sends
 // against the history reported asynchronously by several Codex processes.
-export function inboxRows(sessions, snapshots, receipts, pending) {
+export function inboxRows(sessions, snapshots, receipts, pending, now = Date.now()) {
   const rows = new Map();
   for (const session of sessions) {
     if (session.archived || session.state === 'finished') continue;
-    for (const turn of snapshots.get(session.id)?.timeline || []) {
+    const snapshot = snapshots.get(session.id);
+    for (const turn of snapshot?.timeline || []) {
       const key = session.id + '/' + turn.id;
       rows.set(key, { key, session, ...turn, startedAt: turn.startedAt ?? session.updatedAt ?? 0 });
     }
@@ -21,7 +24,11 @@ export function inboxRows(sessions, snapshots, receipts, pending) {
         row.reason = receipt.reason;
         row.startedAt = receipt.startedAt;
         if (!row.messages.some(m => m.role === 'user')) row.messages = [...receipt.messages, ...row.messages];
-      } else if (!receipt.seen) rows.set(receipt.key, { ...receipt, session });
+      } else if (!receipt.seen) {
+        const unconfirmed = session.chat && !historyPending(receipt, now) &&
+          snapshot?.status !== 'busy' && snapshot?.status !== 'approval';
+        rows.set(receipt.key, { ...receipt, session, status: unconfirmed ? 'unconfirmed' : receipt.status });
+      }
     }
   }
   const result = [...rows.values()].sort((a, b) => a.startedAt - b.startedAt || a.key.localeCompare(b.key));
@@ -37,7 +44,7 @@ export function categoryColor(label = '') {
 }
 
 const formatTime = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const statusNames = { inProgress: '正在回复', interrupted: '已中断', failed: '执行失败', declined: '未批准', native: '已送到终端' };
+const statusNames = { inProgress: '正在回复', unconfirmed: '状态待同步', interrupted: '已中断', failed: '执行失败', declined: '未批准', native: '已送到终端' };
 const fileNames = { add: '新增', update: '修改', delete: '删除' };
 const category = session => session?.category || '未分类';
 // A handoff can keep the sidebar ID while changing the native destination.
@@ -51,9 +58,9 @@ export function sameSession(target, current) {
 
 // "live" also describes idle PTYs. Only explicit task states bypass the
 // history window, including one final read when a task exits such a state.
-const waiting = new Set(['waiting', 'blocked', 'failed']);
-const running = new Set(['working', 'running']);
-const needsAttention = state => waiting.has(state) || running.has(state);
+const waitingStates = new Set(['waiting', 'blocked', 'failed']);
+const workingStates = new Set(['working', 'running']);
+const needsAttention = state => waitingStates.has(state) || workingStates.has(state);
 export function includesHistory(session, index, focus, before) {
   return session.chat && (index < 24 || session.id === focus ||
     needsAttention(session.state) || needsAttention(before?.state));
@@ -67,10 +74,22 @@ export function nextHistoryReads(queue, sessions, inflight, focus) {
     if (inflight.has(id)) continue;
     const session = sessions.get(id);
     if (!session?.chat) continue;
-    const rank = id === focus ? 0 : waiting.has(session.state) ? 1 : running.has(session.state) ? 2 : 3;
+    const rank = id === focus ? 0 : waitingStates.has(session.state) ? 1 : workingStates.has(session.state) ? 2 : 3;
     groups[rank].push(id);
   }
   return groups.flat().slice(0, free);
+}
+
+// Records from a cached snapshot share their message arrays. Compare only
+// displayed text on a fresh read, without serializing entire chat histories.
+export function sameTurnMessages(before, after, hideReply) {
+  if (before === after) return true;
+  if (hideReply) {
+    before = before.filter(m => m.role === 'user');
+    after = after.filter(m => m.role === 'user');
+  }
+  return before.length === after.length &&
+    before.every((m, i) => m.role === after[i].role && m.text === after[i].text);
 }
 
 const byId = id => document.getElementById(id);
@@ -136,6 +155,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   const views = new Map();
   const queue = new Set();
   const inflight = new Map();
+  const syncing = new Set();
   let allowed = new Map();
   let sessions = [];
   let active = false;
@@ -316,6 +336,17 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         node.append(slot);
         conversation.approval(slot, session, terminal, () => { queue.add(session.id); drain(); });
       } else node.append(action('等待确认 · 查看终端', 'hub-approval', terminal));
+    } else if (status === 'unconfirmed') {
+      const refresh = action(row.syncing ? '正在同步…' : '状态待同步 · 重新读取', 'hub-check', () => {
+        if (!sameSession(session, allowed.get(session.id)) || syncing.has(session.id)) return;
+        syncing.add(session.id);
+        if (!inflight.has(session.id)) queue.add(session.id);
+        schedule();
+        drain();
+      });
+      refresh.disabled = row.syncing;
+      refresh.title = '只读取最新状态，不会重新发送消息';
+      node.append(refresh);
     } else if (brief && running && !row.note) {
       node.append(action('子任务运行中  ›', 'hub-check status-active', () => inspect(session.id)));
     } else if (running && !row.note) {
@@ -348,7 +379,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
 
   function sideContent(rows) {
-    const notices = sessions.filter(s => ['blocked', 'waiting', 'failed'].includes(s.state) ||
+    const notices = sessions.filter(s => waitingStates.has(s.state) ||
       ['approval', 'starting', 'unavailable'].includes(snapshots.get(s.id)?.status));
     const recent = [...rows].reverse().filter(row => row.session);
     const signature = JSON.stringify([recent.map(row => [row.key, row.status, row.session.title, row.session.category,
@@ -400,14 +431,17 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const brief = !inDetail && conversation.compact;
     for (const [index, row] of rows.entries()) {
       row.approval = row.status === 'inProgress' && snapshots.get(row.session?.id)?.status === 'approval';
+      row.syncing = row.status === 'unconfirmed' && syncing.has(row.session.id);
       const running = row.status === 'inProgress' && !row.approval && !row.note;
+      const hideReply = brief && row.status === 'inProgress';
       const approvalInSide = row.approval && !inDetail && panel && detailId === row.session?.id && !detail.hidden && !terminalMode;
-      const signature = JSON.stringify([brief, Boolean(conversation.relay), row.status, row.handoff?.stamp, row.approval, approvalInSide, row.session?.revision,
-        row.approval && Boolean(conversation.approval), row.note, row.messages, row.session?.category,
-        row.session?.title, row.session?.cwd, row.durationMs, row.reason, row.startedAt, !brief && !running && row.summary, !brief && !running && row.steps, !brief && !running && row.progress]);
+      const signature = JSON.stringify([brief, Boolean(conversation.relay), row.status, row.syncing, row.handoff?.stamp, row.approval, approvalInSide, row.session?.revision,
+        row.approval && Boolean(conversation.approval), row.note, row.session?.harness, row.session?.category,
+        row.session?.title, row.session?.cwd, !hideReply && row.durationMs, row.reason, row.startedAt,
+        !brief && !running && row.summary, !brief && !running && row.steps, !brief && !running && row.progress]);
       let view = cache.get(row.key);
       let previousSteps;
-      if (view?.signature !== signature) {
+      if (view?.signature !== signature || !sameTurnMessages(view.messages, row.messages, hideReply)) {
         if (running) previousSteps = view?.node.querySelector('.live-process, .turn-details');
         const node = turnNode(row, inDetail, view?.node, brief, approvalInSide);
         for (const prev of view?.node.querySelectorAll(':scope > details, .hub-why') || []) {
@@ -418,6 +452,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         view = { node, signature };
         cache.set(row.key, view);
       }
+      view.messages = row.messages;
       if (running && !brief) {
         const live = view.node.querySelector('.live-process');
         const label = processLabel(row.steps) + (row.progress?.length ? '' : stepCountLabel(row.steps));
@@ -653,9 +688,10 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
 
   function recordReply(session, turnId, source) {
     const key = session.id + '/' + (turnId || source.key);
-    const receipt = { ...source, session, key, note: '', status: session.chat ? 'inProgress' : 'native' };
+    const receipt = { ...source, session, key, lastActivityAt: Date.now(), note: '', status: session.chat ? 'inProgress' : 'native' };
     if (session.chat && !turnId) recentNative.set(session.id, Date.now() + 12000);
     if (!session.chat || turnId) receipts.set(key, receipt);
+    if (session.chat && active && !document.hidden && !timer) timer = setTimeout(tick, 1050);
     if (session.chat && turnId && active && !document.hidden) void streamReply(receipt, turnId);
     if (receipts.size > 80) {
       const oldest = receipts.keys().next().value;
@@ -672,12 +708,25 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const parts = new Map();
     receipt.parts = parts;
     try {
-      await readReplyStream(session.id, turnId, controller, parts, () => scheduleStream(key), text => { receipt.liveSummary = text; },
+      await readReplyStream(session.id, turnId, controller, parts, () => {
+        if (controller.signal.aborted) return;
+        receipt.lastActivityAt = Date.now();
+        if (receipt.overdue) {
+          receipt.overdue = false;
+          schedule();
+          if (active && !timer) timer = setTimeout(tick, 1050);
+        }
+        scheduleStream(key);
+      }, text => { receipt.liveSummary = text; },
         update => { receipt.latestProgress = update; });
     }
     finally {
       if (streams.get(key) === controller) streams.delete(key);
-      if (receipts.get(key) === receipt && active && !document.hidden) { queue.add(session.id); drain(); }
+      // A completed history read already reconciled and stopped this stream.
+      if (receipts.get(key) === receipt && receipt.parts === parts && active && !document.hidden) {
+        queue.add(session.id);
+        drain();
+      }
     }
   }
 
@@ -714,7 +763,11 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
             snapshots.set(id, { ...snapshots.get(id), status: 'unavailable' });
             schedule();
           }
-        }).finally(() => { inflight.delete(id); drain(); });
+        }).finally(() => {
+          inflight.delete(id);
+          if (syncing.delete(id)) schedule();
+          drain();
+        });
     }
   }
 
@@ -732,10 +785,17 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       }
       else recentNative.delete(s.id);
     }
+    const now = Date.now();
     for (const r of receipts.values()) {
-      if (!r.seen && r.session.chat && Date.now() - r.startedAt < 60000) {
+      if (r.seen || !r.session.chat) continue;
+      if (historyPending(r, now)) {
         if (!inflight.has(r.session.id)) queue.add(r.session.id);
         pending = true;
+      } else if (!r.overdue) {
+        // Render the timeout even if the last read returned an unchanged
+        // snapshot. Leave the receipt in place for a later native match.
+        r.overdue = true;
+        schedule();
       }
     }
     drain();
@@ -759,6 +819,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       .sort((a, b) => b.updatedAt - a.updatedAt);
     allowed = new Map(sessions.map(s => [s.id, s]));
     for (const id of queue) if (!allowed.get(id)?.chat) queue.delete(id);
+    for (const id of syncing) if (!sameSession(prev.get(id), allowed.get(id))) syncing.delete(id);
     if (replyTo && !replyTo.stale && !sameSession(replyTo, allowed.get(replyTo.id))) {
       // Keep the chip and draft. Removing the chip would silently switch
       // the next Enter from a targeted reply to automatic routing.
@@ -789,8 +850,9 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         snapshots.delete(s.id);
         if (active && terminalMode && detailId === s.id) showDetailTerminal(s);
       }
-      if (active && includesHistory(s, index, detailId, before) &&
-          (snapshots.get(s.id)?.status !== 'ready' || before?.updatedAt !== s.updatedAt || before?.state !== s.state)) queue.add(s.id);
+      if (!active || !includesHistory(s, index, detailId, before)) continue;
+      const changed = switched || before?.updatedAt !== s.updatedAt || before?.state !== s.state;
+      if (changed || (!inflight.has(s.id) && snapshots.get(s.id)?.status !== 'ready')) queue.add(s.id);
     }
     tick();
     schedule();
@@ -1152,6 +1214,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       if (!active) {
         reply();
         queue.clear();
+        syncing.clear();
         clearTimeout(timer);
         timer = null;
         for (const read of inflight.values()) read.abort();
