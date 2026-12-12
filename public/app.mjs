@@ -1,8 +1,9 @@
 import {
-  compactWorkspaceQuery, visualFrame, drawerAction, atChatEnd, sessionTransitions,
+  compactWorkspaceQuery, chatReadDelay, visualFrame, drawerAction, atChatEnd, sessionTransitions,
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from './workspace.mjs';
 
+import { mountExtensions } from './extensions.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, resizablePanels } from './controls.mjs';
@@ -492,13 +493,17 @@ async function refreshSessions() {
     engineIndicator.dataset.ready = 'true';
     byId('list-error').hidden = true;
     if (selected) {
-      const before = selected.revision;
+      const before = selected;
       selected = sessions.find(item => item.id === selected.id) ?? selected;
       if (selected.archived) clearSessionSelection();
-      else if (before !== selected.revision && !handoffUI.pending?.sending) reopenTool(selected);
+      else if (before.revision !== selected.revision && !handoffUI.pending?.sending) reopenTool(selected);
       else {
         renderSessionHeader();
-        void refreshActiveModel();
+        const changed = selected.state !== before.state || selected.updatedAt !== before.updatedAt;
+        if (changed) refreshChat();
+        if (changed || mode === 'terminal' || !activeModelState?.checked || Date.now() - activeModelState.checked >= 30000) {
+          void refreshActiveModel();
+        }
         if (mode !== 'terminal' && !selected.chat) switchMode('terminal');
       }
     }
@@ -570,6 +575,7 @@ async function refreshActiveModel() {
   try {
     const { model, source, effort } = await request('/api/sessions/' + encodeURIComponent(id) + '/model', { signal: pending.signal }, 6000);
     if (state.pending !== pending) return;
+    state.checked = Date.now();
     state.model = typeof model === 'string' ? model.trim() || null : null;
     state.recent = source === 'recent';
     state.effort = validModelValue(effort) ? effort : null;
@@ -2335,6 +2341,7 @@ async function followReply(view, turnId) {
 function refreshChat() {
   if (!activeChat || document.hidden) return;
   clearTimeout(activeChat.timer);
+  activeChat.unchanged = 0;
   if (activeChat.read) activeChat.refreshPending = true;
   else void readChat(activeChat);
 }
@@ -2373,7 +2380,9 @@ async function readChat(view) {
         view.animateOnRead = false;
         playSwitchMotion();
       }
-      const delay = view.refreshPending ? 0 : view.snapshot?.status === 'busy' ? 850 : 1500;
+      view.unchanged = changed ? 0 : (view.unchanged || 0) + 1;
+      const delay = chatReadDelay({ pending: view.refreshPending, status: view.snapshot?.status,
+        unchanged: view.unchanged, failed: !view.verified });
       view.refreshPending = false;
       view.timer = setTimeout(() => void readChat(view), delay);
     }
@@ -2539,7 +2548,8 @@ function thinkingSummary(text, expanded = false) {
 }
 
 function renderChat(view) {
-  const records = (view.snapshot?.messages ?? []).flatMap(m => m.handoff
+  const source = view.snapshot?.messages ?? [];
+  const records = !source.some(m => m.handoff) ? source : source.flatMap(m => m.handoff
     ? [{ role: 'handoff', id: m.handoff.stamp, info: m.handoff }, m] : [m]);
   const turns = view.snapshot?.trace ?? [];
   const turnsByMessage = new Map();
@@ -3678,6 +3688,7 @@ compactQuery.addEventListener('change', syncVisualViewport);
 syncVisualViewport();
 if (compactQuery.matches) routeInput.rows = 1;
 
+mountExtensions(byId('extensions-settings'));
 resizablePanels(workspace);
 const inbox = createInbox({
   request, element, chatMessageBody, messageActions, durationLabel, stepList, stepCountLabel, markdown, renderDraft: renderResumeAction, renderRouter,
