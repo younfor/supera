@@ -38,6 +38,10 @@ const formatTime = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '
 const statusNames = { inProgress: '正在回复', interrupted: '已中断', failed: '执行失败', declined: '未批准', native: '已送到终端' };
 const fileNames = { add: '新增', update: '修改', delete: '删除' };
 const category = session => session?.category || '未分类';
+// A handoff can keep the sidebar ID while changing the native destination.
+export const detailDraftKey = session => session?.id &&
+  JSON.stringify([session.id, session.cwd, session.harness, session.revision]);
+
 const byId = id => document.getElementById(id);
 function action(label, className, onClick) {
   const button = document.createElement('button');
@@ -66,6 +70,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   const draft = byId('hub-draft');
   const send = byId('hub-send');
   const composeStatus = byId('hub-compose-status');
+  let displayedNotice;
   const terminalTab = byId('hub-terminal-tab');
   const chatTab = byId('hub-detail-tab');
   const terminalSlot = byId('hub-terminal');
@@ -138,6 +143,9 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   function inspect(id) {
     if (!active) return;
     detailId = id;
+    // The editor can receive keystrokes before the next animation frame.
+    const target = sessions.find(s => s.id === id);
+    syncDraft(!pending && target?.chat ? target : null);
     scrollToLatest = true;
     showDetails(true);
     panelState(true);
@@ -357,25 +365,36 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
 
   function syncDraft(session) {
-    const id = session?.id;
+    const id = detailDraftKey(session);
     compose.hidden = !id;
     if (id !== draftId) {
       if (document.activeElement === draft) draft.blur();
       draftId = id;
       draft.value = drafts.get(id)?.text || '';
+      draft.dispatchEvent(new Event('draft-context'));
     }
     const placeholder = id ? '回复「' + session.title + '」' : '';
     if (draft.placeholder !== placeholder) draft.placeholder = placeholder;
     const state = drafts.get(id);
     send.disabled = !id || !draft.value.trim() || Boolean(state?.sending);
+    if (displayedNotice?.key === id && displayedNotice?.notice === state?.notice &&
+        displayedNotice?.unsent === state?.unsent) return;
+    displayedNotice = { key: id, notice: state?.notice, unsent: state?.unsent };
     composeStatus.hidden = !state?.notice;
     composeStatus.textContent = state?.notice || '';
+    if (state?.unsent) {
+      const details = element('details', 'hub-unsent');
+      details.append(element('summary', '', '查看上条原文'), element('pre', '', state.unsent));
+      composeStatus.append(details);
+    }
   }
   draft.addEventListener('input', () => {
     if (!draftId) return;
-    drafts.set(draftId, { text: draft.value, sending: drafts.get(draftId)?.sending });
-    send.disabled = !draft.value.trim() || Boolean(drafts.get(draftId).sending);
-    composeStatus.hidden = true;
+    const state = drafts.get(draftId);
+    drafts.set(draftId, { text: draft.value, sending: state?.sending,
+      ...(state?.unsent && { notice: state.notice, unsent: state.unsent }) });
+    send.disabled = !draft.value.trim() || Boolean(state?.sending);
+    if (!state?.unsent) composeStatus.hidden = true;
   });
   draft.addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
@@ -384,13 +403,17 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   });
   compose.addEventListener('submit', async event => {
     event.preventDefault();
-    const id = draftId;
+    const id = detailId;
+    const key = draftId;
     const session = sessions.find(s => s.id === id);
-    if (!active || !panel || compose.hidden || !session || id !== detailId || pending || send.disabled) return;
+    if (!active || !panel || compose.hidden || !session || key !== detailDraftKey(session) ||
+        pending || send.disabled || draft.value.length > draft.maxLength) return;
     const text = draft.value;
     const startedAt = Date.now();
-    const state = { text, sending: true, notice: '正在发送…' };
-    drafts.set(id, state);
+    const state = { text: '', sending: true, notice: '正在发送…' };
+    drafts.set(key, state);
+    draft.value = '';
+    let delivered = false;
     syncDraft(session);
     try {
       const plan = await routeRequest('plan', { currentOnly: true, currentSessionId: id, text });
@@ -401,22 +424,24 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         state.notice = result.message || '未发送，请切到终端查看。';
         return;
       }
-      state.text = '';
+      delivered = true;
       state.notice = result.queued ? '已排队，等待处理。' : '';
       const receipt = { startedAt, messages: [{ role: 'user', text }] };
       recordReply(session, result.turnId, receipt);
-      if (draftId === id && drafts.get(id) === state) draft.value = '';
       if (detailId === id) scrollToLatest = true;
       if (sessions.some(s => s.id === id)) { queue.add(id); drain(); }
     } catch {
       state.notice = '未确认送达，请先查看终端。原文已保留。';
     } finally {
-      const current = drafts.get(id);
+      const current = drafts.get(key);
       if (current) {
         current.sending = false;
         current.notice = state.notice;
-        if (current !== state && state.text) current.text = text + '\n' + current.text;
-        if (draftId === id && current.text !== draft.value) draft.value = current.text;
+        if (!delivered) {
+          if (current.text) current.unsent = text;
+          else current.text = text;
+        }
+        if (draftId === key && current.text !== draft.value) draft.value = current.text;
       }
       schedule();
     }
@@ -966,6 +991,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     },
     inspect,
     restorePanel: schedule,
+    draftKey() { return draftId; },
+    unsentDrafts() {
+      return sessions.flatMap(session => {
+        const key = detailDraftKey(session);
+        const text = drafts.get(key)?.text;
+        return text?.trim() ? [[key, text]] : [];
+      });
+    },
     selectedId() { return active && panel ? detailId : null; },
     searchText(id) { return snapshots.get(id)?.timeline?.flatMap(turn => turn.messages.map(m => m.text)).join('\n'); },
     useContext(id) { if (sessions.some(s => s.id === id)) last = id; },

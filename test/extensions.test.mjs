@@ -80,3 +80,28 @@ test('conversation suggestions rank local labels, preserve ties and leave the in
   assert.deepEqual(rankChoices(list, '再试试'), list);
   assert.deepEqual(list, [one, two, three, four]);
 });
+
+test('draft recovery keeps only recent bounded text and the newest edit for a slot', async () => {
+  const { retainedDrafts } = await import('../public/extensions/drafts.mjs');
+  const now = Date.now();
+  const backup = retainedDrafts([
+    ['main', 'new', now, { token: 'discard' }], ['main', 'old', now - 1],
+    ['old', 'expired', now - 12 * 3600 * 1000], ['future', 'wrong clock', now + 1],
+    ['empty', '   ', now], ['large', 'x'.repeat(60001), now],
+    null, 'x', ['object', {}, now], ['third', 'independent', now - 1],
+  ], now);
+  assert.deepEqual([...backup.values()], [['main', 'new', now], ['third', 'independent', now - 1]]);
+  assert.equal(retainedDrafts({ bad: [] }).size, 0);
+  assert.equal(retainedDrafts(Array.from({ length: 12 }, (_, i) => [String(i), 'example', now])).size, 8);
+});
+
+test('third-pane drafts are isolated across workspace, task and native handoff changes', async () => {
+  const { detailDraftKey } = await import('../public/inbox.mjs');
+  const initial = { id: 't1', cwd: '/cwd', harness: 'codex' };
+  const key = detailDraftKey(initial);
+  assert.equal(detailDraftKey({ ...initial, title: 'Renamed' }), key);
+  for (const change of [{ id: 't2' }, { cwd: '/elsewhere' }, { harness: 'claude' }, { revision: 'next' }]) {
+    assert.notEqual(detailDraftKey({ ...initial, ...change }), key);
+  }
+  assert.equal(detailDraftKey(null), undefined);
+});
