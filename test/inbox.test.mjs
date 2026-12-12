@@ -116,3 +116,45 @@ test('both panes remain reachable at the drag limits and with the software keybo
     assert.equal(inlinePanelSize(height, max / height).size, max);
   }
 });
+
+test('history validators only reuse an exact in-memory snapshot and never mask request errors', async t => {
+  const { readChatSnapshot } = await import('../public/inbox.mjs');
+  const tag = '"chat-tag"';
+  let status = 200;
+  let message = 'one';
+  let expected;
+  let tagged = true;
+  const controller = new AbortController();
+  const read = (previous, view = 'inbox') =>
+    readChatSnapshot('/api/sessions/t1/chat?view=' + view, previous, controller.signal);
+  t.mock.method(globalThis, 'fetch', async (path, { cache, headers }) => {
+    assert.equal(cache, 'no-store');
+    assert.equal(headers['If-None-Match'], expected);
+    if (status === 304) return new Response(null, { status });
+    return Response.json(status === 200 ? { message } : { error: message }, {
+      status, headers: tagged ? { ETag: tag } : {},
+    });
+  });
+
+  const first = await read();
+  status = 304;
+  expected = tag;
+  assert.equal(await read(first), first);
+  status = 200;
+  expected = undefined;
+  assert.notEqual(await read(first, 'detail'), first);
+  assert.notEqual(await read({ ...first }), first);
+  status = 409;
+  expected = tag;
+  message = '会话已归档';
+  await assert.rejects(read(first), /已归档/);
+  status = 200;
+  message = 'two';
+  const updated = await read(first);
+  assert.equal(updated.message, 'two');
+  assert.notEqual(updated, first);
+  tagged = false;
+  expected = undefined;
+  const legacy = await read();
+  assert.equal(await read(legacy), legacy);
+});

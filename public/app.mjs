@@ -7,7 +7,7 @@ import { mountExtensions, suggestions } from './extensions.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, resizablePanels } from './controls.mjs';
-import { createInbox, categoryColor, readReplyStream } from './inbox.mjs';
+import { createInbox, categoryColor, readChatSnapshot, readReplyStream } from './inbox.mjs';
 
 const byId = id => document.getElementById(id);
 const toolMarks = { codex: '⌘', claude: '✳', pi: 'π', trae: 'T', gemini: '✦', shell: '›_' };
@@ -2408,16 +2408,14 @@ async function readChat(view) {
   const read = new AbortController();
   view.read = read;
   try {
-    const snapshot = await request(view.path, { signal: read.signal });
+    const snapshot = await readChatSnapshot(view.path, view.snapshot, read.signal);
     if (activeChat !== view || view.read !== read) return;
-    const signature = JSON.stringify(snapshot);
-    changed = !view.verified || view.signature !== signature;
+    changed = !view.verified || view.snapshot !== snapshot;
     if (!changed) return;
     if (snapshot.threadId !== view.snapshot?.threadId) {
       view.follow = true;
       chatPositions.delete(view.sessionId);
     }
-    view.signature = signature;
     view.snapshot = snapshot;
     chatSnapshots.set(view.sessionId, snapshot);
     view.verified = true;
