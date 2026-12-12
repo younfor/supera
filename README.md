@@ -1,66 +1,70 @@
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/banner-dark.svg">
-    <img src="docs/brand/banner-light.svg" alt="SuperA" width="860">
+    <img src="docs/brand/banner-light.svg" alt="SuperA" width="452">
   </picture>
-  <h2>One composer. A separate conversation for every task.</h2>
-  <p>SuperA for Mac routes each message to the right coding agent. Switch topics and keep every terminal and its history intact.</p>
+  <p><strong>One composer. Every task keeps its own native session.</strong><br>
+  Switch topics between Codex and Claude Code. SuperA brings the right conversation back.</p>
   <p>
-    <a href="https://github.com/younfor/supera/releases"><b>Get the preview</b></a>
-    &nbsp; · &nbsp; <a href="docs/guide.md">Guide</a>
-    &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/actions/workflows/ci.yml">Builds</a>
-    &nbsp; · &nbsp; <a href="README.zh-CN.md">简体中文</a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-arm64.dmg"><img alt="Mac · Apple Silicon" src="docs/brand/mac.svg" width="156"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-x86_64.dmg"><img alt="Mac · Intel" src="docs/brand/intel.svg" width="106"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-windows-amd64.zip"><img alt="Windows · WSL2" src="docs/brand/win.svg" width="146"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-linux-amd64.tar.gz"><img alt="Linux" src="docs/brand/linux.svg" width="80"></a>
+    <a href="#npm"><img alt="Web · npm" src="docs/brand/web.svg" width="105"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-debug.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
+    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-iOS-simulator.zip"><img alt="iOS Simulator" src="docs/brand/ios.svg" width="101"></a>
   </p>
-  <img src="docs/supera-follow.gif" width="860" alt="A shipping-rate follow-up returns to the checkout task after a detour into dark mode">
-  <br>
-  <sub>Sample session · Codex investigates checkout latency → Claude Code adjusts dark mode → “Cache those shipping rates” returns to Codex</sub>
+  <sub>English · <a href="README.zh-CN.md">简体中文</a> &nbsp; · &nbsp; <a href="#install">Setup & ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.56">Preview 56 · All downloads</a> &nbsp; · &nbsp; <a href="#features">Features</a></sub>
 </div>
 
-## Install with npm
+<a id="npm"></a>
 
-On macOS or Linux, install Node.js 22+, [hc](https://herdr.dev/core/) and your agent CLI. From a project folder run
+**Mac** · Open the DMG above and drag SuperA into Applications. **Web** · Run in your project with Node.js 22+ and [hc](https://herdr.dev/core/).
 
 ```sh
 npm install -g github:younfor/supera
 supera
 ```
 
-Open <http://127.0.0.1:4317>. For English, choose **设置 → 外观与偏好 → 界面语言 → English**. [Pinned packages and upgrades](docs/guide.md#quick-start)
+<div align="center">
+  <a href="https://raw.githubusercontent.com/younfor/supera/main/docs/tour/supera.mp4"><img src="docs/tour/preview.webp" width="100%" alt="Route checkout to Codex, fix dark mode with Claude Code, then return to shipping rates and run tests in the same terminal"></a>
+  <br>
+  <sub><a href="https://raw.githubusercontent.com/younfor/supera/main/docs/tour/supera.mp4"><b>▶ SuperA in 34 seconds · 1080p MP4</b></a> &nbsp; · &nbsp; Illustrated tour · EN / 中文 &nbsp; · &nbsp; <a href="docs/tour/">Video source</a></sub>
+</div>
 
-## Start on a Mac
+<a id="features"></a>
 
-Pick `SuperA-arm64.dmg` for Apple silicon or `SuperA-x86_64.dmg` for Intel from [Releases](https://github.com/younfor/supera/releases). Bring macOS 14+ and a signed-in agent CLI. The app bundles Node.js and [herdr-core](https://herdr.dev/core/).
+## Switch topics without switching tabs
 
-Previews use ad hoc signing without Apple notarization. Verify the DMG against the same release’s `SHA256SUMS`. If macOS cannot verify the developer, follow [Apple’s guidance](https://support.apple.com/102445) only if you trust the download, or [build locally](docs/mac.md).
+Ask Codex why checkout is slow. Ask Claude Code to fix dark mode. Then say **“Cache those shipping rates.”** SuperA can return to the checkout session with its files, terminal and previous answers intact.
 
-```sh
-git clone https://github.com/younfor/supera.git
-cd supera
-npm run build:mac
-open dist/SuperA.app
-```
+<img src="docs/brand/views.svg" alt="Follow opens one native conversation. Overview puts the selected conversation beside the results." width="100%">
 
-Pick a detected router under **设置 → 智能路由** and try the sample. To start a separate task, press **⌘N** and type. You can change the working directory up until the first send.
-
-## Keep the context with the work
-
-| When you want to… | How it works |
+| Follow | Overview |
 | --- | --- |
-| Pick up an earlier topic | **Follow** opens the session doing the work. The composer stays put. Each task keeps its own history. |
-| Track several tasks | **Overview** keeps questions, status and answers in the center. The side pane opens the task automatically so you can inspect steps, reply directly or use the terminal. |
-| Take over a running agent | **Chat and terminal** share a session. Codex exposes App Server events. Claude Code hooks identify the local transcript. Pi, TRAE, Gemini and Shell run in the terminal. |
-| Change agents mid-task | **Handoff** lets you review an excerpt before sending it to Codex or Claude Code. The original thread stays available. |
-| Organize the sidebar | **Grouping** has its own model setting. Review proposed moves before applying them or rename a folder yourself. |
+| The active task fills the workspace. Keep typing in the same place as the conversation changes. | See questions, status and final answers together. The side pane opens the task automatically. Reply there or switch to its terminal. |
 
-**Why can a follow-up skip a model call?** SuperA checks titles, short summaries and recent conversation snippets locally. Clear matches go straight back to the task. Ambiguous messages go to the selected router. Optional EdgeJev downloads only when enabled. A remote router receives message text and limited candidate data. [Routing and privacy](docs/guide.md#configuration)
+- **Auto-routing** looks at titles, summaries and recent turns. Clear matches stay local. For an ambiguous message, the selected router can receive the text and limited candidate context. [Routing & privacy](docs/guide.md#configuration)
+- **Automatic categories** use an independently selectable model. Rename groups or preview suggested moves before applying them.
+- **Native terminals** share a session with chat. Codex uses App Server events. Claude Code uses hooks and local transcripts. Pi, TRAE, Gemini and Shell are available in the terminal.
+- **Handoff** lets you review the context before switching agents. Keep the original session and continue in the new one.
+- **Optional extensions** add local retrieval, approval cards, subtask views and more. EdgeJev downloads only when enabled. [Extension guide](docs/extensions.md)
 
-## More ways to connect
+<a id="install"></a>
 
-| Platform | Getting started |
+## Choose a platform
+
+| Platform | Install and run |
 | --- | --- |
-| [Windows and Linux](desktop/README.md) | Desktop launchers for amd64 and arm64. Windows needs Node.js, `hc` and your agent CLIs inside WSL2. |
-| [Mobile web](devices/README.md) · [Android](android/README.md) · [iOS](ios/README.md) | Press **⇧⌘M** on Mac to pair over Wi-Fi. Select **下载安卓端** for a download-only QR code. Android checks for updates when connecting and offers optional GitHub checks. The iOS build targets the simulator. |
+| **macOS 14+** | [Apple silicon](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-arm64.dmg) · [Intel](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-x86_64.dmg). Includes Node.js and hc. Sign in to your agent CLI first. [Mac guide](docs/mac.md) |
+| **Web** | [Install with npm](#npm) on macOS or Linux and open <http://127.0.0.1:4317>. [Pinned version and upgrades](docs/guide.md#quick-start) |
+| **Windows** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-windows-amd64.zip) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-windows-arm64.zip). Install Node.js 22+, hc and agents inside WSL2. Extract and open `SuperA.exe`. |
+| **Linux** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-linux-amd64.tar.gz) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-linux-arm64.tar.gz). Install Node.js 22+, hc and agents. Extract and run `./SuperA.sh`. [Launcher guide](desktop/README.md) |
+| **Android 8+** | [APK](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-debug.apk) · [Pairing & updates](android/README.md). Connect to the Mac in your browser. GitHub update checks are optional. |
+| **iPhone & iPad** | [Pair in Safari](devices/README.md). The [iOS build](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SuperA-iOS-simulator.zip) is for [Xcode Simulator](ios/README.md) only. |
 
-Paired devices can control the terminal. Use a trusted network because pairing uses plain HTTP. [Stop sharing](docs/mac.md#phone-access)
+**First launch.** For English, choose **设置 → 外观与偏好 → 界面语言 → English**. Pick a routing model under Settings → Routing. Press **⌘N** to choose a project and start a separate task.
 
-[Extensions](docs/extensions.md) · [Benchmarks](bench/README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT](LICENSE)
+**Preview builds.** Compare the download with [SHA256SUMS](https://github.com/younfor/supera/releases/download/v0.2.0-preview.56/SHA256SUMS). Mac previews use an ad hoc signature without notarization. See [Apple’s instructions](https://support.apple.com/102445) or [build from source](docs/mac.md). For mobile access, press **⇧⌘M** on Mac. Pairing grants terminal access over plain HTTP, so use a trusted network.
+
+[Guide](docs/guide.md) · [Benchmarks](bench/README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT](LICENSE)
