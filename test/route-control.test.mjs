@@ -433,3 +433,11 @@ test('same model reuses its routing result, plus can classify with the primary w
   await state.api.dispatch(plus);
   assert.equal(calls, 1);
 });
+
+test('a routing plan cannot silently cross a native tool switch', async () => {
+  const state = fixture({ mode: 'model', action: 'continue', sessionId: claude.id, candidates: [] });
+  const { routeId } = await state.api.plan({ text: '继续上一轮', currentSessionId: claude.id });
+  state.entries[1] = { ...claude, harness: 'codex', revision: 'switched' };
+  await assert.rejects(state.api.dispatch({ routeId }), /切换工具/);
+  assert.equal(state.deliveries.length, 0);
+});

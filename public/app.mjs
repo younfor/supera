@@ -3,6 +3,7 @@ import {
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from './workspace.mjs';
 
+import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, resizablePanels } from './controls.mjs';
 import { createInbox, categoryColor, readReplyStream } from './inbox.mjs';
@@ -216,6 +217,16 @@ const routeInputHistory = new Map();
 let routeHistoryCursor = null;
 let drawerOpen = false;
 let drawerSwipe = null;
+
+const handoffUI = createHandoffUI({
+  request, selected: () => selected, busy: () => routeBusy || creating, feedback: showRouteFeedback,
+  start: startHandoff, cancelSetup: () => { if (selected) openSession(selected, null, { animate: false }); },
+  change() {
+    renderDirectRouteInput();
+    renderRouteControls();
+    if (modelPickerView?.kind === 'managed') renderModelPicker(modelPickerView);
+  },
+});
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -467,6 +478,7 @@ async function refreshSessions() {
     const data = await request('/api/sessions' + active);
     if (requestId !== listRequest) return;
     sessions = data.sessions;
+    handoffUI.configure(data);
     const changed = JSON.stringify([...tools.values()]) !== JSON.stringify(data.harnesses) || defaultCwd !== data.defaultCwd;
     defaultCwd = data.defaultCwd ?? '';
     if (changed) renderToolOptions(data.harnesses);
@@ -480,8 +492,10 @@ async function refreshSessions() {
     engineIndicator.dataset.ready = 'true';
     byId('list-error').hidden = true;
     if (selected) {
+      const before = selected.revision;
       selected = sessions.find(item => item.id === selected.id) ?? selected;
       if (selected.archived) clearSessionSelection();
+      else if (before !== selected.revision && !handoffUI.pending?.sending) reopenTool(selected);
       else {
         renderSessionHeader();
         void refreshActiveModel();
@@ -813,6 +827,10 @@ function renderQuickModels(view, busy) {
       fast.setAttribute('aria-checked', String(view.fast));
       fast.append(element('span', 'quick-value', '用量较高'), element('span', 'quick-switch'));
     }
+    if (handoffUI.target()) {
+      const transfer = row('switch-tool', '接续工具', startHandoff, Boolean(modelAction || routeBusy));
+      transfer.append(element('span', 'quick-value', toolLabel(handoffUI.target())), element('span', 'quick-chevron'));
+    }
     rows.push(element('div', 'quick-heading', '新建任务'));
     link('harness', '默认工具', tools.get(newSessionHarness)?.label || '自动选择', Boolean(modelAction));
   } else if (view.page === 'harness') {
@@ -1076,6 +1094,7 @@ async function openNativeModelPicker(view) {
 }
 
 function renderSessionHeader() {
+  handoffUI.render();
   byId('active-title').textContent = selected.title;
   byId('active-symbol').textContent = toolMarks[selected.harness] ?? '›_';
   byId('active-symbol').dataset.tool = selected.harness;
@@ -1146,7 +1165,7 @@ function input(view, data, binary = false) {
 // The full task and the summary panel are mutually exclusive hosts for one
 // xterm instance. Detaching only closes the socket, never the native process.
 function showDetailTerminal(session, focus = false) {
-  if (session?.id !== detailTerminal?.id) {
+  if (session?.id !== detailTerminal?.id || session?.revision !== detailTerminal?.revision) {
     if (detailTerminal) stopTerminal();
     if (session && !selected) {
       detailTerminal = session;
@@ -1231,6 +1250,7 @@ function showLatestTask(animate = true) {
 }
 
 function clearSessionSelection() {
+  handoffUI.reset();
   if (composingNew) setNewView(false);
   ++viewRevision;
   closeModelPicker(false);
@@ -1250,6 +1270,7 @@ function clearSessionSelection() {
 
 function openSession(session, source, { animate = true } = {}) {
   if (sessionIsArchived(session)) return;
+  handoffUI.reset();
   if (composingNew) setNewView(false);
   ++viewRevision;
   closeModelPicker(false);
@@ -1351,7 +1372,8 @@ function attachTerminal(session) {
 
   const url = new URL('/terminal', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  url.search = new URLSearchParams({ sessionId: session.id, cols, rows }).toString();
+  const setup = selected?.id === session.id && handoffUI.pending?.setup;
+  url.search = new URLSearchParams({ sessionId: session.id, cols, rows, ...(setup && { setup }) }).toString();
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
   const view = { sessionId: session.id, terminal, fit, search, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
@@ -1497,6 +1519,7 @@ function renderDirectRouteInput() {
   routeHarness.parentElement.dataset.direct = String(Boolean(direct));
   routeHarness.parentElement.title = direct ? '跳过归线，直接发送到 ' + selected.title : managed ? '自动匹配任务或仅发给当前会话' : '发送方式与新会话工具';
   routeInput.placeholder = composingNew ? (harnessPicker.value === 'shell' ? '打开终端后输入命令' : '描述你想做的事…') : direct ? '发送到当前会话' : '说说你想做的事，或直接追问…';
+  if (handoffUI.pending) routeInput.placeholder = '交给 ' + toolLabel(handoffUI.pending.to) + ' 继续…';
   byId('route-direct').hidden = routeModel.dataset.configured !== 'false' || !selected || selected.state === 'finished';
 }
 
@@ -1592,7 +1615,7 @@ function renderRouteControls() {
   byId('route-image-pick').hidden = shell;
   routeCancel.hidden = !planning;
   routeSend.hidden = Boolean(planning || shell || creating);
-  routeSend.disabled = busy || shell || routeComposing || Boolean(routePrefill?.sent) || routeImages.some(image => !image.url) ||
+  routeSend.disabled = busy || Boolean(handoffUI.pending && !handoffUI.pending.token) || shell || routeComposing || Boolean(routePrefill?.sent) || routeImages.some(image => !image.url) ||
     (!routeInput.value.trim() && routeImages.length === 0);
   routeOriginal.hidden = routeInput.value === routeOriginal.textContent;
   renderResumeAction();
@@ -2060,10 +2083,64 @@ function routeChoices(targets, choose, pending, text = '') {
   }, 500);
 }
 
+function startHandoff() {
+  sessionMenu.open = false;
+  closeModelPicker(false);
+  void handoffUI.prepare();
+}
+
+function reopenTool(session) {
+  chatSnapshots.delete(session.id);
+  activeModelState?.pending?.abort();
+  activeModelState = null;
+  openSession(session, null, { animate: false });
+}
+
+async function sendHandoff(text) {
+  const attempt = handoffUI.pending;
+  if (!text.trim() || routeImages.length) return showRouteFeedback('接续首条消息仅支持文字，请先移除图片。', 'notice');
+  const revision = routeEditorRevision;
+  routeBusy = true;
+  showRouteFeedback('');
+  showProgress('正在连接 ' + toolLabel(attempt.to) + '…');
+  renderRouteControls();
+  try {
+    const result = await handoffUI.send(text);
+    if (result.sent) {
+      ++listRequest;
+      if (revision === routeEditorRevision && routeInput.value === text && !routeComposing) routeInput.value = '';
+      rememberInput(routeInputHistory, attempt.id, text, { delivery: 'sent' });
+      clearRouteOriginal(text, attempt.id, []);
+      const { session } = result;
+      if (session) {
+        sessions = sessions.map(item => item.id === session.id ? session : item);
+        inbox.update(sessions);
+        if (handoffUI.pending === attempt) {
+          reopenTool(session);
+          if (result.turnId && activeChat?.sessionId === session.id) void followReply(activeChat, result.turnId);
+        }
+      }
+      void refreshSessions();
+    } else if (result.setup && handoffUI.pending === attempt) {
+      stopTerminal();
+      if (mode !== 'terminal') switchMode('terminal', false);
+      else attachTerminal(selected);
+      showRouteFeedback(result.message, 'notice');
+    }
+  } catch (error) {
+    if (handoffUI.pending === attempt) showRouteFeedback(error.message, 'error');
+  } finally {
+    routeBusy = false;
+    showProgress('');
+    renderRouteControls();
+  }
+}
+
 async function planRoute(resume = false, chosenId) {
   const text = routeInput.value;
   renderRouteControls();
   if (routeSend.disabled || (resume && routeResume.hidden)) return;
+  if (handoffUI.pending) return sendHandoff(text);
   noteRoutePrefillActivity();
   // An expanded task is a temporary inspection view in the combined feed.
   endWait();
@@ -2462,7 +2539,8 @@ function thinkingSummary(text, expanded = false) {
 }
 
 function renderChat(view) {
-  const records = view.snapshot?.messages ?? [];
+  const records = (view.snapshot?.messages ?? []).flatMap(m => m.handoff
+    ? [{ role: 'handoff', id: m.handoff.stamp, info: m.handoff }, m] : [m]);
   const turns = view.snapshot?.trace ?? [];
   const turnsByMessage = new Map();
   for (const turn of turns) {
@@ -2475,6 +2553,12 @@ function renderChat(view) {
   const current = new Map();
   const prompts = new Map();
   for (const [index, message] of records.entries()) {
+    if (message.role === 'handoff') {
+      const divider = view.messages.get(message.id) || handoffDivider(message.info);
+      if (chatHistory.children[index] !== divider) chatHistory.insertBefore(divider, chatHistory.children[index] || null);
+      current.set(message.id, divider);
+      continue;
+    }
     const user = message.role === 'user';
     const trace = turnsByMessage.get(message.id);
     // During execution, show one disclosure below the last visible message.
@@ -2960,6 +3044,7 @@ function setNewView(open) {
 
 function showCreate(harness) {
   if (routeBusy || creating) return;
+  handoffUI.reset();
   if (!composingNew) {
     const context = selected || sessions.find(s => s.id === inbox.selectedId());
     const preferred = [harness, newSessionHarness, context?.harness, 'codex']
@@ -3086,7 +3171,7 @@ routeResize.addEventListener('keydown', event => {
   saveRouteHeight();
 });
 const routeResizeObserver = new ResizeObserver(() => requestAnimationFrame(refreshRouteResize));
-for (const element of [routePanel.parentElement, sessionBar, routeAssist, routeToolbar, routeFeedback, routeImageList, routeImageStatus]) {
+for (const element of [byId('handoff-preview'), routePanel.parentElement, sessionBar, routeAssist, routeToolbar, routeFeedback, routeImageList, routeImageStatus]) {
   routeResizeObserver.observe(element);
 }
 refreshRouteResize();

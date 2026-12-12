@@ -1,5 +1,6 @@
 const CLAUDE_EXECUTABLES = new Set(['claude', 'claude.exe']);
 const CLAUDE_FOOTER_PREFIX = /^(?:⏵⏵? (?:bypass permissions on|accept edits on|plan mode on|auto mode on) \(shift\+tab to cycle\)|\? for shortcuts)/u;
+const CLAUDE_IDLE_HINT = /^(?: · ← for agents)?(?: {2,}[◐◑◒◓●○◔◕] [\w-]+ · \/effort)?$/u;
 const CLAUDE_CLIPBOARD_HINT = /^(?: {2,}Image in clipboard · ctrl\+v to paste)?$/u;
 const CLAUDE_WORKING_HINT = /^(?: · \/tasks to see subagents)?(?: · esc to interrupt)?(?: · ↓ to manage)?(?: {2,}Image in clipboard · ctrl\+v to paste)?$/u;
 const TERMINAL_CONTROLS_OR_LINE_BREAKS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
@@ -7,10 +8,19 @@ const CLAUDE_PREFILL_FOOTER = /^(?:(?:(?:⏵⏵?|⏸) (?:bypass permissions on|a
 const CLAUDE_DRAFT_PLACEHOLDER = /^(?:\[(?:Pasted text|Image) #\d+\b|Press up to edit queued messages$|[•●*]+$)/iu;
 const UNRELIABLE_DRAFT_CHARACTERS = /[\p{Cf}\p{Cs}\ufffc\ufffd]/u;
 
+export function isClaudeProcess(terminal) {
+  const fg = terminal?.foreground;
+  if (CLAUDE_EXECUTABLES.has(fg?.name)) return true;
+  // Some native builds set the process title to the version number.
+  return /^\d+\.\d+\.\d+$/.test(fg?.name) && terminal.status?.app === 'claude-code' &&
+    Number.isSafeInteger(terminal.pid) && terminal.pid > 0 && fg.pid === terminal.pid &&
+    Array.isArray(fg.argv) && /^\/.*\/claude$/.test(fg.argv[0]);
+}
+
 export function canSubmitClaude(terminal, text) {
   if (terminal?.state !== 'live' || terminal.labels?.['supera.harness'] !== 'claude' ||
       terminal.status?.app !== 'claude-code' || !['idle', 'working'].includes(terminal.status.state) ||
-      !CLAUDE_EXECUTABLES.has(terminal.foreground?.name)) return false;
+      !isClaudeProcess(terminal)) return false;
   if (typeof text !== 'string' || TERMINAL_CONTROLS_OR_LINE_BREAKS.test(text)) return false;
   const input = text.trimStart();
   return input !== '' && !input.startsWith('/') && !input.startsWith('!');
@@ -40,14 +50,14 @@ export function hasEmptyClaudePrompt(terminal, screen) {
   const suffix = prefix && hint.slice(prefix[0].length);
   return rule.length === terminal?.cols && /^─+$/.test(rule) && bottom.trimEnd() === rule &&
     prompt.trim() === '❯' && suffix !== null && (CLAUDE_CLIPBOARD_HINT.test(suffix) ||
-      (working && CLAUDE_WORKING_HINT.test(suffix)));
+      (!working && CLAUDE_IDLE_HINT.test(suffix)) || (working && CLAUDE_WORKING_HINT.test(suffix)));
 }
 
 function hasClaudePrefillTerminal(terminal) {
   return terminal?.state === 'live' && terminal.labels?.['supera.harness'] === 'claude' &&
     terminal.status?.app === 'claude-code' && terminal.status.state === 'done' &&
     Number.isSafeInteger(terminal.pid) && terminal.pid > 0 && terminal.foreground?.pid === terminal.pid &&
-    CLAUDE_EXECUTABLES.has(terminal.foreground.name) && Number.isSafeInteger(terminal.cols) && terminal.cols > 4;
+    isClaudeProcess(terminal) && Number.isSafeInteger(terminal.cols) && terminal.cols > 4;
 }
 
 export function canPrefillClaude(terminal, text) {
