@@ -7,7 +7,7 @@ import { conversation, lifecycle, mountExtensions, suggestions } from './extensi
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
-import { bindPopover, choiceControl, codexWheel, icon, resizablePanels, taskDirectory } from './controls.mjs';
+import { bindPopover, choiceControl, codexWheel, icon, matchingModels, resizablePanels, taskDirectory } from './controls.mjs';
 import { createInbox, categoryColor, directRoute, explainRoute, readChatSnapshot, readReplyStream, recentChats, sameSession, sessionKey } from './inbox.mjs';
 
 const byId = id => document.getElementById(id);
@@ -39,6 +39,12 @@ const activeModelSource = byId('active-model-source');
 const activeModelToggle = byId('active-model-toggle');
 const modelPicker = byId('model-picker');
 const quickModels = byId('quick-models');
+const quickCatalog = byId('quick-catalog');
+const quickSearch = byId('quick-search');
+const quickManage = byId('quick-manage');
+const quickOptions = byId('quick-options');
+const quickEmpty = byId('quick-empty');
+const modelPickerBack = byId('model-picker-back');
 const currentOnly = new Set();
 const modelPickerStatus = byId('model-picker-status');
 const modelPickerOptions = byId('model-picker-options');
@@ -714,8 +720,8 @@ function renderModelPickerRows(view, busy) {
   const catalog = new Map(view.models.map(model => [model.id, model]));
   const filtered = view.tab === 'available' ? view.models
     : (view.tab === 'favorites' ? favorites : recent).map(id => catalog.get(id)).filter(Boolean);
-  const query = modelPickerSearch.value.trim().toLowerCase();
-  const models = filtered.filter(({ id, label }) => id.toLowerCase().includes(query) || label.toLowerCase().includes(query));
+  const query = modelPickerSearch.value.trim();
+  const models = matchingModels(filtered, query);
   const focused = modelPickerOptions.contains(document.activeElement) ? document.activeElement : null;
   const scrollTop = modelPickerOptions.scrollTop;
   let nextFocus;
@@ -774,10 +780,16 @@ function renderModelPickerActions(view, choice, busy) {
 }
 
 function quickModelPage(view, page, focusKey) {
+  if (page === 'full') {
+    view.tab = 'available';
+    modelPickerSearch.value = quickSearch.value;
+    modelPickerOptions.scrollTop = 0;
+  }
   view.page = page;
   renderModelPicker(view);
   modelPicker.scrollTop = 0;
   const target = page === 'full' ? modelPickerSearch
+    : page === 'home' && !focusKey ? quickSearch
     : quickModels.querySelector(focusKey ? '[data-key="' + focusKey + '"]' : '[aria-current="true"]') ||
       quickModels.querySelector('button:enabled');
   target?.focus({ preventScroll: true });
@@ -810,6 +822,58 @@ async function applyPreference(view, setting) {
   }
 }
 
+function highlightQuickModel(option, scroll = true) {
+  if (option?.classList.contains('highlight')) return;
+  quickOptions.querySelector('.highlight')?.classList.remove('highlight');
+  if (!option) return quickSearch.removeAttribute('aria-activedescendant');
+  option.classList.add('highlight');
+  quickSearch.setAttribute('aria-activedescendant', option.id);
+  if (scroll) option.scrollIntoView({ block: 'nearest' });
+}
+
+function renderQuickCatalog(view) {
+  const { favorites, recent } = modelPickerHistory(view);
+  const matches = matchingModels(view.models, quickSearch.value, [view.model, ...favorites, ...recent]);
+  const labels = new Set(), duplicates = new Set();
+  for (const { label } of view.models) {
+    if (labels.has(label)) duplicates.add(label);
+    labels.add(label);
+  }
+  const options = matches.map(({ id, label }, index) => {
+    const current = id === view.model;
+    const option = element('div', 'quick-row');
+    option.id = 'quick-option-' + index;
+    option.title = label === id ? id : label + ' · ' + id;
+    option.setAttribute('role', 'option');
+    option.setAttribute('aria-selected', String(current));
+    option.append(element('span', 'quick-label', label));
+    if (duplicates.has(label)) option.append(element('span', 'quick-id', id));
+    if (current) option.append(element('span', 'quick-check', '✓'));
+    else if (favorites.includes(id)) option.append(element('span', 'quick-star', '★'));
+    else if (recent.includes(id)) option.append(element('span', 'quick-value', '最近'));
+    option.addEventListener('pointermove', event => {
+      if (event.pointerType === 'mouse') highlightQuickModel(option, false);
+    });
+    option.addEventListener('click', () => {
+      if (!modelPickerOwns(view) || view.page !== 'home' || modelAction || view.read) return;
+      if (current) return closeModelPicker();
+      void applyManagedModel(view, { model: id }, quickSearch);
+    });
+    return option;
+  });
+  quickManage.disabled = Boolean(modelAction);
+  quickSearch.placeholder = view.models.length ? '搜索 ' + view.models.length + ' 个模型' : '搜索模型或 ID';
+  quickSearch.title = ['Codex', view.provider, '搜索名称或模型 ID'].filter(Boolean).join(' · ');
+  quickSearch.disabled = Boolean(modelAction);
+  quickOptions.setAttribute('aria-busy', String(Boolean(view.read || modelAction)));
+  quickOptions.replaceChildren(...options);
+  quickOptions.scrollTop = 0;
+  quickEmpty.hidden = Boolean(matches.length);
+  if (!matches.length) quickEmpty.textContent = view.read ? '正在读取可用模型…'
+    : view.models.length ? '没有匹配的模型' : '暂无可用模型，可在管理中刷新';
+  highlightQuickModel(options[0], false);
+}
+
 function renderQuickModels(view, busy) {
   const focused = quickModels.contains(document.activeElement) ? document.activeElement.dataset.key : '';
   const rows = [];
@@ -832,8 +896,7 @@ function renderQuickModels(view, busy) {
       button.append(element('span', 'quick-value', value), element('span', 'quick-chevron'));
       button.title = title + ' · ' + value;
     };
-    rows.push(element('div', 'quick-heading', '当前会话 · Codex'));
-    link('model', '模型', current?.label || view.model || (view.read ? '读取中…' : '管理模型'), busy);
+    renderQuickCatalog(view);
     link('effort', '推理等级', effortLabels.get(view.effort) || view.effort || (view.read ? '…' : current?.efforts.length ? '默认' : '不可用'),
       busy || !current?.efforts.length);
     if (!busy && !current?.efforts.length) {
@@ -851,8 +914,7 @@ function renderQuickModels(view, busy) {
       const transfer = row('switch-tool', '接续工具', startHandoff, Boolean(modelAction || routeBusy));
       transfer.append(element('span', 'quick-value', toolLabel(handoffUI.target())), element('span', 'quick-chevron'));
     }
-    rows.push(element('div', 'quick-heading', '新建任务'));
-    link('harness', '默认工具', tools.get(newSessionHarness)?.label || '自动选择', Boolean(modelAction));
+    link('harness', '新任务默认工具', tools.get(newSessionHarness)?.label || '自动选择', Boolean(modelAction));
   } else if (view.page === 'harness') {
     row('back', '新任务工具', () => quickModelPage(view, 'home', 'harness')).prepend(element('span', 'quick-chevron'));
     rows.push(element('div', 'quick-hint', '只影响新建任务，追问沿用原会话的工具。'));
@@ -875,41 +937,69 @@ function renderQuickModels(view, busy) {
       if (view.approval === approval) button.append(element('span', 'quick-check', '✓'));
     }
   } else {
-    const models = view.page === 'model';
-    const back = row('back', models ? '模型' : '推理等级', () => quickModelPage(view, 'home', view.page));
+    const back = row('back', '推理等级', () => quickModelPage(view, 'home', view.page));
     back.prepend(element('span', 'quick-chevron'));
-    if (models && view.provider) rows.push(element('div', 'quick-heading', 'Codex · ' + view.provider));
-    const options = models ? view.models : current.efforts.map(id => ({ id, label: effortLabels.get(id) || id }));
-    for (const [index, option] of options.entries()) {
-      const active = option.id === (models ? view.model : view.effort);
-      const button = row('option-' + index, option.label, trigger => {
+    for (const [index, effort] of current.efforts.entries()) {
+      const active = effort === view.effort;
+      const button = row('option-' + index, effortLabels.get(effort) || effort, trigger => {
         if (active) return closeModelPicker();
-        const body = models ? { model: option.id } : { model: view.model, effort: option.id };
-        void applyManagedModel(view, body, trigger);
+        void applyManagedModel(view, { model: view.model, effort }, trigger);
       });
       button.setAttribute('aria-current', String(active));
       if (active) button.append(element('span', 'quick-check', '✓'));
-      button.title = option.label;
     }
-    if (models) row('more', '管理模型…', () => quickModelPage(view, 'full'));
   }
   quickModels.replaceChildren(...rows);
   if (focused) rows.find(item => item.dataset.key === focused)?.focus({ preventScroll: true });
   placeModelPicker();
 }
 
+quickSearch.addEventListener('input', () => {
+  const view = modelPickerView;
+  if (view?.page === 'home' && modelPickerOwns(view)) {
+    renderQuickCatalog(view);
+    placeModelPicker();
+  }
+});
+quickManage.addEventListener('click', () => {
+  if (modelPickerView?.page === 'home') quickModelPage(modelPickerView, 'full');
+});
+modelPickerBack.addEventListener('click', () => {
+  if (!modelPickerView || modelAction) return;
+  quickSearch.value = modelPickerSearch.value;
+  quickModelPage(modelPickerView, 'home');
+});
 modelPicker.addEventListener('keydown', event => {
   const view = modelPickerView;
-  if (!view || view.page === 'full' || modelAction) return;
+  if (!view || view.page === 'full' || modelAction || event.isComposing || event.keyCode === 229) return;
+  if (event.target === quickSearch) {
+    const selected = quickOptions.querySelector('.highlight');
+    if (event.key === 'Escape' && quickSearch.value) {
+      event.preventDefault();
+      quickSearch.value = '';
+      renderQuickCatalog(view);
+      placeModelPicker();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      selected?.click();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      highlightQuickModel(event.key === 'ArrowDown'
+        ? selected?.nextElementSibling || quickOptions.firstElementChild
+        : selected?.previousElementSibling || quickOptions.lastElementChild);
+    }
+    return;
+  }
   if (event.key === 'ArrowLeft' && view.page !== 'home') {
     event.preventDefault();
     quickModelPage(view, 'home', view.page);
-  } else if (event.key === 'ArrowRight' && ['model', 'effort', 'approval', 'harness'].includes(event.target.dataset.key)) {
+  } else if (event.key === 'ArrowRight' && ['effort', 'approval', 'harness'].includes(event.target.dataset.key)) {
     event.preventDefault();
     event.target.click();
   } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault();
     const buttons = [...quickModels.querySelectorAll('button:enabled')];
+    if (view.page === 'home') buttons.unshift(quickSearch, quickManage);
     if (!buttons.length) return;
     const step = event.key === 'ArrowDown' ? 1 : -1;
     buttons[(buttons.indexOf(event.target) + step + buttons.length) % buttons.length].focus();
@@ -920,6 +1010,9 @@ modelPicker.addEventListener('keydown', event => {
 function renderModelPicker(view) {
   const quick = view.page !== 'full';
   modelPicker.dataset.quick = String(quick);
+  quickCatalog.hidden = view.page !== 'home';
+  modelPickerBack.hidden = quick || view.kind !== 'managed';
+  modelPickerBack.disabled = Boolean(modelAction);
   quickModels.hidden = !quick;
   modelPickerManaged.hidden = quick || view.kind !== 'managed';
   modelPickerNative.hidden = view.kind !== 'native';
@@ -1012,7 +1105,8 @@ async function readModelCatalog(view) {
       setModelPickerStatus(errorMessage, Boolean(errorMessage));
       renderModelPicker(view);
       if (document.activeElement === document.body || document.activeElement === modelPicker) {
-        const focusTarget = view.page === 'full' ? modelPickerSearch : quickModels.querySelector('button:enabled');
+        const focusTarget = view.page === 'full' ? modelPickerSearch
+          : view.page === 'home' ? quickSearch : quickModels.querySelector('button:enabled');
         focusTarget?.focus({ preventScroll: true });
       }
     }
@@ -1029,6 +1123,10 @@ function openModelPicker(kind) {
     choice: null, chosenEffort: null, defaultModel: null, defaultEffort: null,
   };
   modelPickerView = view;
+  quickSearch.value = '';
+  // A tap should show the list before the phone's software keyboard.
+  quickManage.autofocus = kind === 'managed' && matchMedia('(pointer: coarse)').matches;
+  modelPicker.scrollTop = 0;
   renderModelPicker(view);
   if (kind === 'native') modelPickerNativeNote.textContent = view.harness === 'claude'
     ? '按 s 可只切换当前会话。' : '确认后也会更新 Pi 新会话的默认模型。';
@@ -1250,6 +1348,7 @@ function fitGrid(terminal, fit) {
 }
 
 function cancelSwitchMotion() {
+  conversation.flight?.cancel();
   switchMotion?.cancel();
   switchMotion = null;
 }
@@ -1300,7 +1399,7 @@ function clearSessionSelection() {
   renderDirectRouteInput();
 }
 
-function openSession(session, source, { animate = true } = {}) {
+function openSession(session, source, { animate = true, flight } = {}) {
   if (sessionIsArchived(session)) return;
   if (!routeBusy) endWait();
   handoffUI.reset();
@@ -1325,7 +1424,11 @@ function openSession(session, source, { animate = true } = {}) {
   byId('active-workspace').hidden = false;
   if (mode !== 'terminal') startChat();
   else attachTerminal(session);
-  if (animate) playSwitchMotion();
+  const flying = flight && conversation.flight?.play({
+    text: flight, title: session.title, input: routeInput, row: findSessionRow(session.id),
+    list, panel: mode === 'chat' ? chatPanel : surface,
+  });
+  if (animate && !flying) playSwitchMotion();
   if (!compactQuery.matches) routeInput.focus({ preventScroll: true });
 }
 
@@ -2028,13 +2131,16 @@ function restorePendingText(text, editorRevision) {
   if (!routeInput.value && editorRevision === routeEditorRevision && !routeComposing) routeInput.value = text;
 }
 
-async function dispatchRoute(plan, text, revision, images, activity, editorRevision, unified) {
+async function dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, automatic) {
+  // Capture only the submitted line, never a draft typed while the plan was pending.
+  const flight = automatic && !unified && followsTask() && selected &&
+    !compactQuery.matches && workspace.dataset.collapsed !== 'true' ? text : '';
   const plannedSession = plan.action === 'continue'
     ? sessions.find(session => session.id === plan.sessionId && !session.archived && session.state !== 'finished')
     : null;
   try {
     if (!unified && plannedSession && plannedSession.id !== selected?.id && revision === viewRevision && !settingsDialog.open) {
-      openRouteTarget(plannedSession, { animate: true });
+      openRouteTarget(plannedSession, { animate: true, flight });
       revision = viewRevision;
     }
     if (unified) inbox.planned(plan);
@@ -2090,7 +2196,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     }
     renderSessions();
     if (!alreadyActive && canNavigate) {
-      openRouteTarget(session, { animate: true });
+      openRouteTarget(session, { animate: true, flight });
     } else {
       if (alreadyActive) {
         selected = session;
@@ -2372,7 +2478,7 @@ async function planRoute(resume = false, chosen) {
     if (target && (!availableTarget(target) || plan.action !== 'continue' || plan.sessionId !== target.id)) {
       throw new Error('会话已变化，请重新选择追问。');
     }
-    await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified);
+    await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, !direct && !override);
     if (!direct && !override) inbox.report(plan);
   } catch (error) {
     if (unified) inbox.cancel();
@@ -3450,6 +3556,12 @@ byId('reconnect').addEventListener('click', () => {
     stopTerminal();
     attachTerminal(selected);
   } else if (selected) openSession(selected);
+});
+activeModelToggle.addEventListener('keydown', event => {
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    activeModelToggle.click();
+  }
 });
 activeModelToggle.addEventListener('click', () => {
   if (modelAction || modelPickerView) return;

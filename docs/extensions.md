@@ -1,6 +1,6 @@
 # Adding a bundled extension
 
-SuperA loads browser features from a fixed catalog. Add a file under `public/extensions/`, an explicit asset entry in `server.mjs`, and a record in `public/extensions.mjs`. Use a stable ID, a short user-facing title and description, a default and a literal dynamic import. Settings stores only an on/off preference per ID. Do not resolve modules from conversation content or user-supplied paths.
+SuperA loads browser features from a fixed catalog. Add a file under `public/extensions/`, an explicit asset entry in `server.mjs`, and a record in `public/extensions.mjs`. Use a stable ID, a short user-facing title and description, a default and a literal dynamic import. Each entry has a toggle and can be promoted with 内置. Promoted entries move to 外观与偏好 and come first in the next boot plan. Moving one back leaves its enablement unchanged. Compatibility and permission checks apply in both locations. Use chatImpact for features on the conversation path. It explains the phase and behavior without guessing the latency. Do not resolve modules from conversation content or user-supplied paths.
 
 ## Browser API v1
 

@@ -1,16 +1,26 @@
-# SuperA
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/banner-dark.svg">
+    <img src="docs/brand/banner-light.svg" alt="SuperA" width="860">
+  </picture>
+  <h2>One composer. A separate conversation for every task.</h2>
+  <p>SuperA for Mac routes each message to the right coding agent. Switch topics and keep every terminal and its history intact.</p>
+  <p>
+    <a href="https://github.com/younfor/supera/releases"><b>Get the preview</b></a>
+    &nbsp; · &nbsp; <a href="docs/guide.md">Guide</a>
+    &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/actions/workflows/ci.yml">Builds</a>
+    &nbsp; · &nbsp; <a href="README.zh-CN.md">简体中文</a>
+  </p>
+  <img src="docs/supera-follow.gif" width="860" alt="A shipping-rate follow-up returns to the checkout task after a detour into dark mode">
+  <br>
+  <sub>Sample session · Codex investigates checkout latency → Claude Code adjusts dark mode → “Cache those shipping rates” returns to Codex</sub>
+</div>
 
-**One input for all your coding agents on Mac.** Ask Codex about checkout, switch to a design question for Claude Code, then ask about checkout again. SuperA finds the right session and brings it back into view.
+## Start on a Mac
 
-[简体中文](README.zh-CN.md) · [Mac setup](docs/mac.md) · [User guide](docs/guide.md) · [Extensions](docs/extensions.md)
+Pick `SuperA-arm64.dmg` for Apple silicon or `SuperA-x86_64.dmg` for Intel from [Releases](https://github.com/younfor/supera/releases). Bring macOS 14+ and a signed-in agent CLI. The app bundles Node.js and [herdr-core](https://herdr.dev/core/).
 
-![The same composer follows a checkout task to a dark mode task and back](docs/supera-follow.gif)
-
-*Demo with sample conversations. The selected task changes while the composer stays in place.*
-
-## Run on Mac
-
-On macOS 14 or later, install Node.js 22+, Xcode Command Line Tools and the agent CLI you want to use.
+Preview builds are ad hoc signed and lack Apple notarization. If macOS blocks a download, [build locally](docs/mac.md) with Node.js 22+ and Xcode Command Line Tools.
 
 ```sh
 git clone https://github.com/younfor/supera.git
@@ -19,10 +29,28 @@ npm run build:mac
 open dist/SuperA.app
 ```
 
-The app bundles Node.js and [herdr-core](https://herdr.dev/core/). Sign into your agents as usual. Choose a router in **设置 → 智能路由**, or press **⌘N** to start a specific task. The interface is currently in Chinese.
+Pick a detected router under **设置 → 智能路由** and try the sample. To start a separate task, press **⌘N** and type. You can change the working directory up until the first send.
 
-- **Follow** shows the matched conversation. **Overview** keeps results in the center and opens a live task on the right.
-- **Chat or terminal** uses the same running session. Codex and Claude Code support chat. Pi, TRAE CLI, Gemini CLI and Shell run in the terminal.
-- **Phone access** is optional. Press **⇧⌘M** to pair over trusted Wi-Fi. The connection uses plain HTTP and grants terminal access. [Limits and controls](docs/mac.md#phone-access)
+## Keep the context with the work
 
-The workspace runs locally. A remote router receives message text and limited session context. [Routing and privacy](docs/guide.md#configuration) · [Browser setup for macOS and Linux](docs/guide.md#quick-start) · [MIT](LICENSE)
+| When you want to… | How it works |
+| --- | --- |
+| Pick up an earlier topic | **Follow** opens the session doing the work. The composer stays put. Each task keeps its own history. |
+| Track several tasks | **Overview** keeps questions, status and answers in the center. The side pane opens the task automatically so you can inspect steps, reply directly or use the terminal. |
+| Take over a running agent | **Chat and terminal** share a session. Codex exposes App Server events. Claude Code hooks identify the local transcript. Pi, TRAE, Gemini and Shell run in the terminal. |
+| Change agents mid-task | **Handoff** lets you review an excerpt before sending it to Codex or Claude Code. The original thread stays available. |
+| Organize the sidebar | **Grouping** has its own model setting. Review proposed moves before applying them or rename a folder yourself. |
+
+**Why can a follow-up skip a model call?** SuperA checks titles, short summaries and recent conversation snippets locally. Clear matches go straight back to the task. Ambiguous messages go to the selected router. Optional EdgeJev downloads only when enabled. A remote router receives message text and limited candidate data. [Routing and privacy](docs/guide.md#configuration)
+
+## More ways to connect
+
+| Platform | Getting started |
+| --- | --- |
+| [Browser and npm](docs/guide.md#requirements) | Install Node.js 22+ and `hc` on macOS or Linux. Download the release tarball, run `npm install -g ./younfor-supera-0.2.0.tgz`, then run `supera`. |
+| [Windows and Linux](desktop/README.md) | Desktop launchers for amd64 and arm64. Windows needs Node.js, `hc` and your agent CLIs inside WSL2. |
+| [Mobile web](devices/README.md) · [Android](android/README.md) · [iOS](ios/README.md) | Press **⇧⌘M** on Mac to pair over Wi-Fi. Android has a debug APK. The iOS build targets the simulator. |
+
+Paired devices can control the terminal. Use a trusted network because pairing uses plain HTTP. [Stop sharing](docs/mac.md#phone-access)
+
+[Extensions](docs/extensions.md) · [Benchmarks](bench/README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT](LICENSE)

@@ -48,6 +48,7 @@ export async function workspaceExtensions(home, defaults = {}) {
     },
     async invoke(id, session, body, signal) {
       const p = lookup(id);
+      if (typeof p.run !== 'function') reject('没有这个扩展操作。', 404);
       if (!p.enabled || p.saving) reject('请先在设置中开启此扩展。', 403);
       if (p.active.size >= 4) reject('正在读取工作区，请稍后刷新。', 429);
       const controller = new AbortController();

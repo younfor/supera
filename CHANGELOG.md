@@ -6,24 +6,19 @@ All notable changes to SuperA are documented here. The format follows [Keep a Ch
 
 ### Added
 
-- Mobile workspace below 768px: swipeable session drawer with backdrop, drawer search, and a mobile top bar that carries the active session title and a waiting badge.
-- Command palette (`⌘K` / `Ctrl K`) to search sessions by title, project or recently read chat content.
-- Terminal find bar backed by `@xterm/addon-search`, with next/previous and match highlighting.
-- Photo-library image input next to the send button (`<input type="file" accept="image/*">`), in addition to paste.
-- Input history per session: `↑` recalls the last delivered message, `↓` and `Esc` return to the draft.
-- Chat messages render code fences, inline code and links instead of one flat text block, plus a "back to latest" button when you scroll up.
-- Optional notifications when a session finishes or starts waiting, with a settings toggle.
-- Web app manifest, 180/192/512 icons, `theme-color` per theme, and `viewport-fit=cover` for home-screen installs.
+- Mac app with built-in terminal runtime, DMG packaging, optional update checks and QR pairing over a trusted LAN.
+- Android debug APK, iOS simulator app, Windows and Linux launchers, and an installable npm tarball.
+- Follow mode and a combined feed with a separate, interactive task pane. Native Codex and Claude Code sessions can hand off after an excerpt review.
+- Separate routing and classification preferences, classification previews and an optional local matcher for recent conversations.
+- Search, favorites and a persistent management shortcut in the Codex model menu.
+- Extension API v1 with compatibility checks, tear-down on disable and optional priority loading.
 
 ### Changed
 
-- New default theme: Codex-dark (near-black surfaces, one accent `#63a8f8`, 1px rules, opacity steps for secondary text). Tool marks are monochrome; the brand is a mono glyph instead of the coloured app icon.
-- Flatter chrome: smaller radii, no shadows on the rail, ghost buttons, compact tool chips in the empty state.
-- Liquid-glass layer: floating translucent sidebar, capsule composer and segmented control, specular top edges, and a soft gradient canvas behind them.
-
-- The composer, session header and tabs collapse to one compact row each on phones, freeing vertical space for the terminal.
-- Terminal font drops to 12px in the compact layout and refits on rotation.
-- Empty state copy now describes routing instead of asking you to pick a tool first.
+- Short follow-ups can use summaries and recent messages before calling a routing model. Diagnostics now distinguish automatic matching, EdgeJev and model-only tests.
+- The sidebar keeps a local filter and the running and archive views. Archiving offers undo.
+- Public progress updates and tool activity are separated from final Markdown replies.
+- CI checks native PTYs and cross-platform builds. Stable Mac releases require Developer ID signing and notarization.
 
 ### Fixed
 

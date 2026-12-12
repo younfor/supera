@@ -51,7 +51,7 @@ function routeImages(value, count) {
   return { images, key: hash.digest('hex') };
 }
 
-export function createRouteControl({ router, score, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, prepareDraft, remember, saveCategory, readProject }) {
+export function createRouteControl({ router, score, localReady, sampleRetrieval, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, prepareDraft, remember, saveCategory, readProject }) {
   const jobs = new Map();
   const allowedHarnesses = harnesses.filter(item => item.executable && item.id !== 'shell');
 
@@ -69,21 +69,39 @@ export function createRouteControl({ router, score, alternatives = new Map(), pr
 
   // Exercise the full decision validator with a synthetic topic switch.
   // No inventory access, persisted plan, terminal launch or message delivery.
-  async function probe({ provider }, signal) {
+  async function probe({ provider, mode = 'model' }, signal) {
+    if (!['model', 'auto', 'jev'].includes(mode)) throw routeError(400, '未知的测试方式。');
     signal?.throwIfAborted();
     const classifier = resolveRouter(provider);
-    const start = Date.now();
+    const start = performance.now();
+    const elapsed = () => Math.round(performance.now() - start);
+    const text = '刚才说的西湖日落，适合几点拍照？';
+    const sessions = [
+      { id: 't1', title: '西湖日落摄影', harness: 'codex', category: '旅行' },
+      { id: 't2', title: '冰拿铁配比', harness: 'codex', category: '咖啡' },
+    ];
+    if (mode === 'jev') {
+      // A model-only diagnostic cannot trigger first-time installation.
+      if (localReady?.() !== true || !score) return { matched: false, durationMs: 0, message: '请先开启本机语义匹配。' };
+      const matched = await score(text, sessions, signal) === 't1';
+      return { matched, source: 'jev', durationMs: elapsed(), message: matched ? '接回西湖日落' : '未可靠命中，实际路由会参考其他线索' };
+    }
+    if (mode === 'auto') {
+      // Exercise summary matching, leaving the title-only case for installations
+      // that have turned off retrieval. These fixtures never touch real sessions.
+      const examples = [{ ...sessions[0], title: '旅行摄影', summary: '西湖日落拍摄位置' }, sessions[1]];
+      const retrieval = sampleRetrieval?.(text, examples);
+      const result = await continuation({ text, sessions: retrieval ? examples : sessions,
+        foreground: sessions[1], score, signal, retrieval });
+      if (result) return { matched: result.id === 't1', source: result.source, durationMs: elapsed(), message: '接回西湖日落' };
+    }
     const decision = await classifier.decide({
       inbox: true, signal, harnesses: ['codex'], defaultHarness: 'codex',
-      currentSessionId: 't2', text: '刚才说的西湖日落，适合几点拍照？',
-      sessions: [
-        { id: 't1', title: '西湖日落摄影', harness: 'codex', category: '旅行' },
-        { id: 't2', title: '冰拿铁配比', harness: 'codex', category: '咖啡' },
-      ],
+      currentSessionId: 't2', text, sessions,
     });
     signal?.throwIfAborted();
     const matched = decision.action === 'continue' && decision.sessionId === 't1';
-    return { matched, durationMs: Date.now() - start,
+    return { matched, durationMs: elapsed(),
       message: matched ? '已从咖啡话题接回西湖日落' : decision.mode === 'manual' ? decision.reason : '模型未匹配到西湖日落' };
   }
 
@@ -128,9 +146,12 @@ export function createRouteControl({ router, score, alternatives = new Map(), pr
       // Measure the actual worker request. An installed but disabled or busy
       // worker returns immediately and does not count as a fallback.
       const timing = {};
+      const retrieval = inbox && typed && !createOnly && !currentOnly && !imageCount
+        ? source.retrieve?.(text, eligible) : undefined;
+      if (retrieval) timing.retrieved = retrieval.candidates;
       let localStart;
       const followup = inbox && typed && !createOnly && !currentOnly && !imageCount && await continuation({
-        text, sessions: eligible, foreground, defaultHarness, score: local === true ? score : null, signal,
+        text, sessions: eligible, foreground, defaultHarness, retrieval, score: local === true ? score : null, signal,
         onLocal(state) {
           if (state === 'started') localStart = Date.now();
           else timing.jevSkipped = state;
@@ -144,9 +165,10 @@ export function createRouteControl({ router, score, alternatives = new Map(), pr
       } else if (currentOnly || followup || (!typed && foreground)) {
         decision = { mode: 'model', action: 'continue', match: 'followup', sessionId: followup?.id || foreground.id,
           ...(followup && { source: followup.source }),
-          reason: followup ? ({ context: '承接上次发送的任务。', title: '追问与唯一任务标题匹配。', jev: '本机模型与任务标题匹配一致。' })[followup.source] : currentOnly ? '按你的选择直接发到当前会话。' : '图片会发到当前会话。', candidates: [] };
+          reason: followup ? ({ context: '承接上次发送的任务。', title: '追问与唯一任务标题匹配。', retrieval: '近期内容与追问匹配，已在本机接回。', jev: '本机模型与会话线索匹配一致。' })[followup.source] : currentOnly ? '按你的选择直接发到当前会话。' : '图片会发到当前会话。', candidates: [] };
       } else {
-        const sessions = [foreground, ...eligible.slice().reverse().filter(session => session.id !== foreground?.id)]
+        const ranked = retrieval?.ordered || eligible.slice().reverse().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        const sessions = [foreground, ...ranked.filter(session => session.id !== foreground?.id)]
           .filter(Boolean).slice(0, MAX_SESSIONS);
         // Cheap, unambiguous continuations never touch terminal scrollback.
         // Only enrich the final candidate set, alongside the project lookup.

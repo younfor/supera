@@ -281,9 +281,10 @@ html[data-theme="dsh"] .rail { background: var(--rail); }
 .detect-row { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
 #route-detect { margin-left: auto; font-size: 12px; color: var(--hub-accent); padding: 6px 0 6px 8px; }
 #route-detect:hover { background: transparent; text-decoration: underline; }
-.route-probe { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
-#route-probe, #enable-notifications { flex: none; font-size: 12px; color: var(--secondary); background: var(--muted-surface); padding: 5px 10px; border-radius: 8px; min-height: 29px; }
-#route-probe:hover:enabled, #enable-notifications:hover:enabled { color: var(--ink); background: var(--hover); }
+.route-probe { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+#route-probe-note { flex-basis: 100%; }
+.route-probe button, #enable-notifications { flex: none; font-size: 12px; color: var(--secondary); background: var(--muted-surface); padding: 5px 10px; border-radius: 8px; min-height: 29px; }
+.route-probe button:hover:enabled, #enable-notifications:hover:enabled { color: var(--ink); background: var(--hover); }
 #route-probe-note, #local-amount { font-size: 12px; color: var(--muted); line-height: 1.55; font-variant-numeric: tabular-nums; }
 #route-probe-note[data-matched="true"] { color: var(--success); }
 #route-probe-note[data-matched="false"], #local-activity { color: var(--hub-accent); }
@@ -635,3 +636,24 @@ html[data-theme="dsh"] .rail { background: var(--rail); }
 .stage-last { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .stage-last:not(:empty)::before { content: '·  '; }
 .stage-actions[open] .stage-last { display: none; }
+
+/* Route transition sits above the rail without taking focus or pointer input. */
+.route-flight {
+  position: fixed; inset: 0; z-index: 20; overflow: hidden;
+  pointer-events: none; user-select: none; contain: strict;
+}
+.route-flight > span {
+  position: absolute; top: 0; left: 0; opacity: 0; overflow: hidden; white-space: nowrap;
+  text-overflow: ellipsis; border: 1px solid var(--line-strong); padding: 7px 13px;
+  font-size: 13px; line-height: 18px; color: var(--ink); border-radius: 18px;
+  background: var(--composer); box-shadow: 0 5px 16px #0002;
+}
+.route-flight .flight-message {
+  background: color-mix(in srgb, var(--accent-ink) 16%, var(--composer));
+  border-color: color-mix(in srgb, var(--accent-ink) 38%, var(--composer));
+}
+.route-flight .flight-session { border-radius: 10px; font-weight: 550; }
+.route-flight .flight-session::before {
+  content: ''; display: inline-block; vertical-align: 2px; width: 7px; height: 7px;
+  border-radius: 50%; margin-right: 8px; background: var(--hub-accent);
+}

@@ -21,6 +21,18 @@ SUPERA_HC="$PWD/dist/SuperA.app/Contents/Helpers/Herdr Core.app/Contents/MacOS/h
 
 This benchmark starts an isolated daemon with three temporary shells, checks every result and stops the daemon on exit. `warmupMs` records the first handshake. It reports median and p95 for 45 fresh connections, 45 requests using one connection, and 45 loopback HTTP requests to the session list. No results are cached.
 
+## Recent-session routing
+
+Run with an absolute path to herdr-core, for example after a Mac build
+
+```sh
+SUPERA_HC="$PWD/dist/SuperA.app/Contents/Helpers/hc" node bench/retrieval.mjs
+```
+
+The same isolated workspace runs 4, then 28 temporary PTYs. The Codex executable is replaced with `/bin/cat` so no coding agent starts. Three synthetic topics appear only in the earliest sessions’ `supera.lastDelivered` summaries. The foreground is always an unrelated session. Each size runs 45 sequential requests to `POST /api/route/plan`, cycling through all three targets. A wrong destination, an unexpected fallback or an automatic match for missing, duplicate or removed evidence fails the run.
+
+`planMs` reports median and p95 wall time in milliseconds for successful matches after warmup, including loopback HTTP, native inventory, ranking and reading the response. Setup and ambiguity checks are untimed. No message is dispatched. The benchmark excludes model inference, conversation history reads and rendering. Its hit count checks these fixed cases only.
+
 ## Local reference
 
 One Apple M1 Pro, 1180 × 780, 2×, approximately 60 frame callbacks per second. Three runs per renderer with synthetic data. The ranges below are the smallest and largest observed values across runs. The browser ran headless and the WebKit window was visible.
