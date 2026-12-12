@@ -7,6 +7,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/dmg.sh"
 fail_signing() { printf 'Signing refused: %s\n' "$1" >&2; exit 1; }
 
 require_release_environment() {
+  [[ ${SUPERA_PREVIEW:-0} == 0 ]] || fail_signing 'a stable release cannot be marked as a preview'
   [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted &&
      ${RUNNER_OS:-} == macOS && ${GITHUB_REPOSITORY:-} == younfor/supera ]] ||
     fail_signing 'a GitHub-hosted macOS runner for younfor/supera is required'

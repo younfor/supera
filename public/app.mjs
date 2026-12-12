@@ -7,7 +7,7 @@ import { conversation, lifecycle, mountExtensions, suggestions } from './extensi
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
-import { bindPopover, choiceControl, codexWheel, icon, matchingModels, resizablePanels, taskDirectory } from './controls.mjs';
+import { bindPopover, choiceControl, codexWheel, icon, matchingModels, resizablePanels, taskDirectory, trimChatRows } from './controls.mjs';
 import { createInbox, categoryColor, directRoute, explainRoute, readChatSnapshot, readReplyStream, recentChats, sameSession, sessionKey } from './inbox.mjs';
 
 const byId = id => document.getElementById(id);
@@ -2721,19 +2721,30 @@ function renderTurnNav(view, prompts) {
   if (signature === view.navSignature) return;
   view.navSignature = signature;
   view.promptRows = [...prompts.keys()].map(id => view.messages.get(id));
-  view.activeMark = null;
   const nav = byId('turn-nav');
   nav.hidden = prompts.size < 2;
-  nav.replaceChildren(...[...prompts].map(([id, title]) => {
-    const button = element('button');
-    button.type = 'button';
+  // Preserve keyboard focus on a question that is still in the window.
+  const marks = view.marks ??= new Map();
+  for (const [id, mark] of marks) if (!prompts.has(id)) {
+    mark.remove();
+    marks.delete(id);
+  }
+  let index = 0;
+  for (const [id, title] of prompts) {
+    let button = marks.get(id);
+    if (!button) {
+      button = element('button');
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        view.messages.get(id)?.scrollIntoView({ block: 'start', behavior: reducedMotion.matches ? 'instant' : 'smooth' });
+      });
+      marks.set(id, button);
+    }
     button.title = title.slice(0, 120);
     button.setAttribute('aria-label', '跳到提问 ' + button.title);
-    button.addEventListener('click', () => {
-      view.messages.get(id)?.scrollIntoView({ block: 'start', behavior: reducedMotion.matches ? 'instant' : 'smooth' });
-    });
-    return button;
-  }));
+    if (nav.children[index] !== button) nav.insertBefore(button, nav.children[index] || null);
+    index++;
+  }
 }
 
 function renderChat(view) {
@@ -2750,6 +2761,7 @@ function renderChat(view) {
   }
   const pinned = view.follow;
   const append = view.painted && view.messages.size > 0 && records.some(m => view.messages.has(m.id));
+  const restoreAnchor = trimChatRows(view.messages, records, !pinned && mode === 'chat' ? chatScroll : null);
   view.painted = view.verified || records.length > 0;
   const current = new Map();
   const prompts = new Map();
@@ -2810,9 +2822,6 @@ function renderChat(view) {
     if (chatHistory.children[index] !== row) chatHistory.insertBefore(row, chatHistory.children[index] || null);
     current.set(message.id, row);
   }
-  for (const [id, row] of view.messages) {
-    if (!current.has(id)) row.remove();
-  }
   view.messages = current;
   if (view.partial) paintPartial(view);
   renderTurnNav(view, prompts);
@@ -2832,6 +2841,7 @@ function renderChat(view) {
   byId('chat-empty').hidden = records.length > 0 || !view.verified || view.snapshot?.status !== 'ready';
   renderChatStatus(view);
   renderResumeAction();
+  restoreAnchor?.();
   if (pinned && mode === 'chat') chatScroll.scrollTop = chatScroll.scrollHeight;
   syncChatJump();
 }
@@ -2941,9 +2951,14 @@ function showDirectoryStatus(text, error = false) {
   status.dataset.tone = error ? 'error' : '';
 }
 
+function directoryTarget() {
+  const input = directoryLocation.value;
+  return chosenPath || (conversation.folders ? conversation.folders.folderPath(input, directoryBase) : input);
+}
+
 function renderDirectoryControls() {
   const loading = Boolean(directoryRequest);
-  const path = chosenPath || directoryLocation.value;
+  const path = directoryTarget();
   directoryLocation.parentElement.querySelector('bdi').textContent = directoryLocation.value;
   directoryList.inert = loading;
   directoryList.setAttribute('aria-busy', String(loading));
@@ -3094,7 +3109,7 @@ directoryLocation.addEventListener('input', event => {
 });
 directoryLocation.addEventListener('compositionend', () => searchFolders());
 directoryLocation.addEventListener('keydown', event => {
-  if (event.isComposing || directoryRequest || event.metaKey || event.altKey || event.ctrlKey) return;
+  if (event.isComposing || event.keyCode === 229 || directoryRequest || event.metaKey || event.altKey || event.ctrlKey) return;
   const first = directoryList.querySelector('.directory-row');
   if (conversation.folders && first) {
     if (event.key === 'ArrowDown') {
@@ -3112,9 +3127,7 @@ directoryLocation.addEventListener('keydown', event => {
   }
   if (event.key !== 'Enter' || !directoryLocation.value) return;
   event.preventDefault();
-  const input = directoryLocation.value;
-  void browseDirectory(chosenPath || (conversation.folders && !input.startsWith('/') && !input.startsWith('~')
-    ? directoryBase + '/' + input : input));
+  void browseDirectory(directoryTarget());
 });
 directoryUp.addEventListener('click', () => void browseDirectory(directoryView.parent));
 directoryHome.addEventListener('click', () => void browseDirectory('~'));
@@ -3124,7 +3137,7 @@ directoryHidden.addEventListener('change', () => {
 });
 byId('directory-cancel').addEventListener('click', () => directoryDialog.close());
 directoryConfirm.addEventListener('click', () => {
-  if (!directoryRequest) void browseDirectory(chosenPath || directoryLocation.value, { confirm: true });
+  if (!directoryRequest) void browseDirectory(directoryTarget(), { confirm: true });
 });
 directoryDialog.addEventListener('close', () => {
   stopLookup();

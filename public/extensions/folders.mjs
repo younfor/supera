@@ -1,11 +1,18 @@
 export const apiVersion = 1;
 
+// Browsing, completing and accepting a typed path all use the same base.
+// Keep the text as entered; the server resolves symlinks, ~ and "..".
+export function folderPath(input, base) {
+  if (!input || input === '~' || input.startsWith('~/') || input.startsWith('/')) return input;
+  return (base || '~').replace(/\/+$/, '') + '/' + input;
+}
+
 // Only rank children of the requested parent. Never walk the filesystem.
 export function splitFolder(input, base) {
   if (input === '~') return { parent: '~', query: '' };
   const index = input.lastIndexOf('/');
   const prefix = input.slice(0, index + 1);
-  const path = prefix.startsWith('/') || prefix.startsWith('~/') ? prefix : (base || '~') + '/' + prefix;
+  const path = folderPath(prefix, base) || base || '~';
   return { parent: path.replace(/\/+$/, '') || '/', query: input.slice(index + 1) };
 }
 
@@ -36,4 +43,4 @@ export function matchFolders(entries, text) {
     a.entry.name.length - b.entry.name.length).map(m => m.entry);
 }
 
-export function activate({ register }) { register({ splitFolder, matchFolders }); }
+export function activate({ register }) { register({ splitFolder, matchFolders, folderPath }); }

@@ -212,6 +212,7 @@ function sessionView(terminal) {
     title: labels[MANUAL_TITLE] || labels['supera.title'] || terminal.name,
     harness: labels['supera.harness'],
     cwd: terminal.cwd,
+    createdAt: terminal.created_ms,
     updatedAt: terminal.status_ms ?? terminal.created_ms,
     state: terminal.state === 'finished' ? 'finished' : (terminal.status?.state || 'live'),
     archived: Boolean(archive),
@@ -270,6 +271,11 @@ async function restoreFromCodexHome(executable, home, runtime, restore) {
 
 function owned(terminal) {
   return terminal?.labels?.['supera.owner'] === ownerLabels['supera.owner'];
+}
+
+function sameDestination(terminal, session) {
+  return terminal.created_ms === session.createdAt && terminal.cwd === session.cwd &&
+    terminal.labels?.['supera.harness'] === session.harness && terminal.link?.info.stamp === session.revision;
 }
 
 function nativeModelShortcut(terminal) {
@@ -1004,7 +1010,7 @@ export async function createSuperA({
     prepareDraft: prepareImageDraft,
     async deliver(session, text, images = [], { created = false } = {}) {
       const terminal = await ownedSession(session.id);
-      if (handoff.busy(session.id) || terminal.link?.info.stamp !== session.revision) throw new RequestError(409, '会话正在切换工具，请稍后重新发送。');
+      if (handoff.busy(session.id) || !sameDestination(terminal, session)) throw new RequestError(409, '会话或工作目录已变化，请检查后重新发送。');
       if (!owned(terminal) || terminal.state === 'finished') throw new RequestError(409, '目标会话已经结束，请重新归线。');
       if (archiveState(terminal) || archiving.has(session.id)) throw new RequestError(409, '目标会话已归档或正在归档，请重新归线。');
       const socket = session.harness === 'codex' && session.chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
@@ -1407,7 +1413,7 @@ export async function createSuperA({
         relayTerminal(ws, newClient(), id, size, (route, ready, write) =>
           routing.prefill(route, (session, text) => withCore(async check => {
             const live = await ownedSession(id, check);
-            if (setup || handoff.busy(id) || live.address !== attached || live.link?.info.stamp !== session.revision) {
+            if (setup || handoff.busy(id) || live.address !== attached || !sameDestination(live, session)) {
               throw new RequestError(409, '会话已变化。');
             }
             return prefillNativeClaude(attached, text, check, ready, write, nativeSubmitting, () => archiving.has(id));
