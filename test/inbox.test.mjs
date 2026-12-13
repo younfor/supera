@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   detailSelection, directRoute, includesHistory, inboxRows, latestDelivery, nextHistoryReads, sameSession, sameTurnMessages,
-  deliveryNotice, explainRoute, turnPresentation,
+  deliveryNotice, explainRoute, routeIdentity, turnPresentation,
 } from '../public/inbox.mjs';
 import { inlinePanelSize } from '../public/controls.mjs';
 import { createRouteControl } from '../src/routing/route-control.mjs';
@@ -85,37 +85,47 @@ test('a handoff neither relabels a pending receipt nor merges it into a reused n
   assert.equal(inboxRows([renamed], snapshots, receipts)[0].messages.length, 2);
 });
 
-test('explicit targets pin the original revision and directory at plan and dispatch', async () => {
-  const original = { id: 't1', harness: 'codex', cwd: '/a', state: 'done' };
+test('explicit targets pin the terminal generation, tool, revision and directory before planning and dispatch', async () => {
+  const original = { id: 't1', harness: 'codex', createdAt: 100, cwd: '/a', state: 'done' };
   const request = { ...directRoute(original), inbox: true, text: '继续' };
-  assert.deepEqual(request, { currentOnly: true, currentSessionId: 't1', currentRevision: '', cwd: '/a', inbox: true, text: '继续' });
+  assert.deepEqual(request, { currentOnly: true, currentSessionId: 't1', currentRevision: '',
+    currentCreatedAt: 100, currentHarness: 'codex', cwd: '/a', inbox: true, text: '继续' });
   let current = original;
   const control = createRouteControl({
-    harnesses: [{ id: 'codex', executable: '/codex' }],
+    harnesses: [{ id: 'codex', executable: '/codex' }, { id: 'claude', executable: '/claude' }],
+    router: { decide: assert.fail },
     async inventory() { return { sessions: [current] }; },
     async deliver() { assert.fail('a changed destination must not receive the message'); },
   });
-  for (const change of [{ cwd: '/b' }, { revision: 'next' }]) {
+  for (const change of [{ cwd: '/b' }, { revision: 'next' }, { createdAt: 101 }, { harness: 'claude' }]) {
     current = original;
     const plan = await control.plan(request);
     current = { ...original, ...change };
     await assert.rejects(control.plan(request), { status: 409 });
     await assert.rejects(control.dispatch(plan), { status: 409 });
   }
+  current = { ...original, title: 'Renamed' };
+  assert.equal((await control.plan(request)).sessionId, original.id);
+  for (const missing of ['currentCreatedAt', 'currentHarness', 'currentRevision']) {
+    await assert.rejects(control.plan({ ...request, [missing]: undefined }), { status: 409 });
+  }
+  current = { ...original, createdAt: 101 };
+  await assert.rejects(control.plan({ ...routeIdentity(original), text: '继续', inbox: true }), { status: 409 });
 });
 
 test('a newer side-panel send sets the next continuation even if an older send finishes later', async () => {
   const a = { id: 't1', harness: 'codex', cwd: '/a', state: 'done' };
-  const b = { ...a, id: 't2', cwd: '/b', revision: 'next' };
+  const b = { ...a, id: 't2', cwd: '/b', revision: 'next', createdAt: 101 };
   const last = latestDelivery(latestDelivery(null, a, 1), b, 3);
   assert.equal(latestDelivery(last, a, 2), last);
   assert.equal(directRoute(last).currentRevision, 'next');
+  assert.equal(directRoute(last).currentCreatedAt, b.createdAt);
   assert.equal(directRoute(last).cwd, '/b');
   const control = createRouteControl({
     harnesses: [{ id: 'codex', executable: '/codex' }],
     async inventory() { return { sessions: [a, b] }; },
   });
-  const plan = await control.plan({ inbox: true, text: '继续', currentSessionId: last.id });
+  const plan = await control.plan({ inbox: true, text: '继续', ...routeIdentity(last) });
   assert.equal(plan.sessionId, b.id);
   assert.equal(plan.source, 'context');
 });

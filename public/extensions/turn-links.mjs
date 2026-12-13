@@ -1,5 +1,5 @@
 import { ui } from '../i18n.mjs';
-import { atChatEnd } from '../workspace.mjs';
+import { atChatEnd, cancelLatestJump, jumpToLatest } from '../workspace.mjs';
 
 export const apiVersion = 1;
 
@@ -46,10 +46,10 @@ export function activate({ signal, register }) {
   }
   button.addEventListener('click', () => {
     clear();
-    thread.focus({ preventScroll: true });
-    thread.scrollTo({ top: thread.scrollHeight, behavior: reduced.matches ? 'instant' : 'smooth' });
+    jumpToLatest(thread, reduced.matches);
   }, { signal });
   signal.addEventListener('abort', () => {
+    cancelLatestJump(thread);
     clear();
     button.remove();
   }, { once: true });

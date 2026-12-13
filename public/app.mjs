@@ -1,6 +1,7 @@
 import { installLanguage, ui, original, translateLabel } from './i18n.mjs';
 import {
   compactWorkspaceQuery, planImageInsert, pendingDraftState, chatReadDelay, visualFrame, drawerAction, atChatEnd,
+  cancelLatestJump, jumpToLatest,
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from './workspace.mjs';
 
@@ -10,7 +11,7 @@ import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows } from './controls.mjs';
-import { createInbox, categoryColor, deliveryNotice, directRoute, draftRecipient, explainRoute, readChatSnapshot, readReplyStream, recentChats, sameRecipient, sameSession, sessionKey } from './inbox.mjs';
+import { createInbox, categoryColor, deliveryNotice, directRoute, draftRecipient, explainRoute, readChatSnapshot, readReplyStream, recentChats, routeIdentity, sameRecipient, sameSession, sessionKey } from './inbox.mjs';
 
 installLanguage();
 
@@ -1985,7 +1986,8 @@ function pasteRouteImages(event) {
 async function routeRequest(endpoint, body, signal) {
   if (endpoint === 'plan' && body.currentSessionId && body.currentRevision === undefined) {
     const source = sessions.find(item => item.id === body.currentSessionId);
-    if (source) body = { ...body, currentRevision: source.revision || '' };
+    if (!source) throw new Error('会话已变化，请重新选择。草稿已保留。');
+    body = { ...body, ...routeIdentity(source) };
   }
   return request('/api/route/' + endpoint, {
     method: 'POST', signal,
@@ -2729,7 +2731,7 @@ async function planRoute(resume = false, chosen) {
       throw new Error('会话已变化，请重新选择追问。');
     }
     if (shared?.reference) {
-      if (!conversation.shared || !unified || revision !== viewRevision || !sameSession(shared.target, target)) {
+      if (!conversation.shared || !unified || revision !== viewRevision || !sameRecipient(shared.target, target)) {
         throw new Error('引用已失效，原文未发送。');
       }
       plan.reference = shared.reference;
@@ -2799,6 +2801,7 @@ function startChat() {
 }
 
 function stopChat() {
+  cancelLatestJump(chatScroll);
   rememberChatPosition();
   conversation.replies?.clear(chatScroll);
   showApproval(false);
@@ -2879,6 +2882,7 @@ async function readChat(view) {
     changed = !view.verified || view.snapshot !== snapshot;
     if (!changed) return;
     if (view.snapshot && snapshot.threadId !== view.snapshot.threadId) {
+      cancelLatestJump(chatScroll);
       view.follow = true;
       conversation.replies?.clear(chatScroll);
       chatPositions.delete(view.sessionId);
@@ -3016,6 +3020,7 @@ function renderTurnNav(view, prompts) {
       button = element('button');
       button.type = 'button';
       button.addEventListener('click', () => {
+        cancelLatestJump(chatScroll);
         view.messages.get(id)?.scrollIntoView({ block: 'start', behavior: reducedMotion.matches ? 'instant' : 'smooth' });
       });
       marks.set(id, button);
@@ -4212,8 +4217,11 @@ chatScroll.addEventListener('scroll', () => {
   });
 }, { passive: true });
 byId('chat-jump').addEventListener('click', () => {
-  chatScroll.focus({ preventScroll: true });
-  chatScroll.scrollTo({ top: chatScroll.scrollHeight, behavior: reducedMotion.matches ? 'auto' : 'smooth' });
+  const view = activeChat;
+  jumpToLatest(chatScroll, reducedMotion.matches, () => {
+    // A stream can append another block before the next scroll event.
+    if (view && view === activeChat) view.follow = true;
+  });
 });
 
 // 相册选图

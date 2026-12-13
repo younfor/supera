@@ -47,6 +47,23 @@ async function setup(t) {
   return { deps, engine, sent, root, target, terminals, views, preview, send, get reads() { return reads; } };
 }
 
+test('handoff preserves the typed request and rejects terminal controls before launching', async t => {
+  const s = await setup(t);
+  for (const text of ['继续\n', '\t继续', '\r继续', '继续\u2028']) {
+    await assert.rejects(s.send(text), /单行/);
+  }
+  await assert.rejects(s.send('   '), /接续消息/);
+  assert.equal(s.sent.length, 0);
+  assert.equal(s.terminals.length, 1);
+  const requests = ['  接着检查  ', '    return value\n\n'];
+  for (const request of requests) {
+    await s.send(request);
+    assert.ok(s.sent.at(-1).endsWith('【当前用户请求】' + request));
+  }
+  const history = await s.engine.history(s.engine.linkOf(s.root), s.views.t1, false);
+  assert.deepEqual(history.messages.filter(m => m.handoff).map(m => m.text), requests);
+});
+
 test('explicit handoff, return to original, and cold restore use native IDs, never transcript copies on disk', async t => {
   const s = await setup(t);
   const { engine, root, target, terminals, views, sent, deps } = s;

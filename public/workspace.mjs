@@ -68,6 +68,51 @@ export function atChatEnd({ scrollHeight, scrollTop, clientHeight }, tolerance =
   return scrollHeight - scrollTop - clientHeight <= tolerance;
 }
 
+const latestJumps = new WeakMap();
+
+export function cancelLatestJump(pane) {
+  latestJumps.get(pane)?.();
+}
+
+// A native smooth scroll keeps its original destination even as a stream
+// grows. Track the moving end only for the duration of this explicit jump.
+export function jumpToLatest(pane, reduced, onArrival) {
+  cancelLatestJump(pane);
+  pane.focus({ preventScroll: true });
+  if (reduced || atChatEnd(pane, 1)) {
+    pane.scrollTop = pane.scrollHeight;
+    onArrival?.();
+    return;
+  }
+  const controller = new AbortController();
+  const start = performance.now();
+  const from = pane.scrollTop;
+  let expected = from;
+  function cancel() {
+    controller.abort();
+    latestJumps.delete(pane);
+  }
+  latestJumps.set(pane, cancel);
+  for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
+    pane.addEventListener(type, cancel, { passive: true, signal: controller.signal });
+  }
+  function advance(now) {
+    if (controller.signal.aborted) return;
+    // Yield to scrollbar drags, other navigation and the regular follow logic.
+    if (!pane.clientHeight || Math.abs(pane.scrollTop - expected) > 1) return cancel();
+    const end = pane.scrollHeight - pane.clientHeight;
+    const t = Math.min(1, Math.max(0, now - start) / 260);
+    expected = end - (end - from) * (1 - t) ** 3;
+    pane.scrollTop = expected;
+    if (t < 1) requestAnimationFrame(advance);
+    else {
+      cancel();
+      onArrival?.();
+    }
+  }
+  requestAnimationFrame(advance);
+}
+
 // A prefill writes to the native composer only. Once the write has started,
 // an absent receipt must never expose a second write or a retry action.
 export function pendingDraftState({ writing, unknown, sending, available, unchanged, ready, canFill, inTerminal, blocked, reason, claudeIdle, connected }) {
@@ -165,6 +210,7 @@ export function streamPrefix(previous, tokens) {
   const references = JSON.stringify(tokens.links);
   let keep = 0;
   let tableRows = 0;
+  let listItems = 0;
   if (previous?.references === references) {
     while (keep < tokens.length && keep < previous.blocks.length) {
       const old = previous.blocks[keep];
@@ -177,13 +223,28 @@ export function streamPrefix(previous, tokens) {
           if (next.raw === base || next.raw.startsWith(base + '\n')) tableRows = old.rows;
           else if (next.raw.startsWith(old.raw)) tableRows = old.rows - 1;
         }
+        // A blank line can turn *every* list item into a paragraph. Only
+        // keep items when the parser still agrees on the surrounding list.
+        if (next.type === 'list' && old.ordered === next.ordered &&
+            old.start === next.start && old.loose === next.loose) {
+          while (listItems < old.items.length && listItems < next.items.length) {
+            const before = old.items[listItems];
+            const after = next.items[listItems];
+            if (before.text !== after.text ||
+                (before.raw !== after.raw && before.raw + '\n' !== after.raw)) break;
+            listItems++;
+          }
+        }
         break;
       }
       keep++;
     }
   }
-  const blocks = tokens.map(t => ({ type: t.type, raw: t.raw, rows: t.rows?.length, language: t.lang }));
-  return { references, blocks, keep, tableRows };
+  const blocks = tokens.map(t => t.type === 'list'
+    ? { type: t.type, raw: t.raw, ordered: t.ordered, start: t.start, loose: t.loose,
+      items: t.items.map(({ raw, text }) => ({ raw, text })) }
+    : { type: t.type, raw: t.raw, rows: t.rows?.length, language: t.lang });
+  return { references, blocks, keep, tableRows, listItems };
 }
 
 // Structure only; callers construct elements and assign textContent. Raw HTML is never interpreted.
