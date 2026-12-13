@@ -13,12 +13,25 @@ fi
 case "${1:-}" in ""|--unsigned|--release) ;; *) echo "Usage: $0 [--unsigned|--release]" >&2; exit 2 ;; esac
 mkdir -p build
 JAR=build/zxing-core-3.5.3.jar
+SHA=8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82
+verify_jar() { echo "$SHA  $1" | shasum -a 256 -c -; }
 if [[ ! -f "$JAR" ]]; then
-  curl -fsSL --proto '=https' --proto-redir '=https' \
-    https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar -o "$JAR.tmp"
-  mv "$JAR.tmp" "$JAR"
+  # Shared CI runners can hit Maven Central's rate limit. Check the pinned
+  # digest before making either download visible to this or another build.
+  partial=$(mktemp "$JAR.XXXXXX")
+  trap 'rm -f "$partial"' EXIT
+  for base in https://repo.maven.apache.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+    if curl -fsSL --connect-timeout 10 --max-time 45 --proto '=https' --proto-redir '=https' \
+        "$base/com/google/zxing/core/3.5.3/core-3.5.3.jar" -o "$partial" && verify_jar "$partial"; then
+      mv "$partial" "$JAR"
+      break
+    fi
+  done
+  [[ -f "$JAR" ]] || { echo "Cannot download a verified ZXing Core JAR" >&2; exit 1; }
+  rm -f "$partial"
+  trap - EXIT
 fi
-echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $JAR" | shasum -a 256 -c -
+verify_jar "$JAR"
 OUT=$(mktemp -d build/apk.XXXXXX)
 trap 'rm -rf "$OUT"' EXIT
 mkdir -p "$OUT"/{gen,classes,dex,test}
