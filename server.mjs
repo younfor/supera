@@ -55,6 +55,7 @@ const assets = new Map([
   ['/extensions/route-flight.mjs', ['public/extensions/route-flight.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/desktop.mjs', ['public/extensions/desktop.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/suggestions.mjs', ['public/extensions/suggestions.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/route-learning.mjs', ['public/extensions/route-learning.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.mjs', ['public/extensions/changes.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.css', ['public/extensions/changes.css', 'text/css; charset=utf-8']],
   ['/extensions/category-review.mjs', ['public/extensions/category-review.mjs', 'text/javascript; charset=utf-8']],
@@ -643,6 +644,7 @@ export async function createSuperA({
   const recentIndex = createRecentIndex();
   const extensions = await workspaceExtensions(home, {
     retrieval: null,
+    'workspace-routing': null,
     async 'category-review'(terminal, body, signal, read) {
       const { reviewCategory } = await import('./src/sessions/category-review.mjs');
       const options = {
@@ -758,10 +760,11 @@ export async function createSuperA({
     generation++;
     return true;
   }
-  async function launch({ harness, title, cwd, category }, { automaticTitle = false, separateCategory = false, parent } = {}) {
+  async function launch({ harness, title, cwd, category }, { automaticTitle = false, separateCategory = false, parent, verifyDirectory = false } = {}) {
     const choice = harnesses.find(item => item.id === harness);
     if (!choice?.executable) throw new RequestError(400, '找不到所选工具，请检查安装或选择其他工具。');
     const directory = await resolveWorkingDirectory(cwd ?? localCwd);
+    if (verifyDirectory && directory !== cwd) throw new RequestError(409, '工作区已变化，请重新选择。');
     const suppliedName = title == null ? undefined : cleanSessionTitle(title);
     const name = suppliedName || defaultSessionTitle(choice.label, directory);
     if (Array.from(name).length > 80) throw new RequestError(400, '会话名称最多 80 个字符。');
@@ -1047,6 +1050,7 @@ export async function createSuperA({
   const localModel = createLocalModel(resolve(home));
   const score = localScorer(localModel.infer);
   const routing = createRouteControl({
+    workspaceRouting: () => extensions.preferences()['workspace-routing'],
     canReference: () => extensions.preferences()['shared-context'],
     async readReference(source) {
       const current = async () => {

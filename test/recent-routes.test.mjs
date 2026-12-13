@@ -40,6 +40,48 @@ test('two tasks with the same keyword veto a title shortcut even when one is new
   assert.equal(calls.length,1);
 });
 
+test('a full distinctive title can resolve overlapping terms without a local or remote model', async () => {
+  for (const [a, b, text] of [
+    ['青空支付回调', '远山支付回调', '青空支付回调怎么改？'],
+    ['银杏水库钓鱼', '碧波水库钓鱼', '银杏水库钓鱼几月好？'],
+    ['SuperA 智能路由', 'SuperA 终端滚动', '上次的 ＳｕｐｅｒＡ   智能路由好了没？'],
+    ['zero-app OAuth', 'solo-app OAuth', 'zero-app OAuth 的进度？'],
+    ['Nginx timeout', 'Redis timeout', 'How is Nginx timeout?'],
+    ['Redis timeout', 'Nginx timeout', 'Please continue Redis timeout'],
+    ['晨雾冰拿铁', '暮色冰拿铁', '晨雾冰拿铁再浓一点'],
+  ]) {
+    const sessions = [{ ...t1, title: a }, { ...t2, title: b }];
+    const { ask, calls } = fixture(sessions, { score: assert.fail });
+    const plan = await ask(text);
+    assert.equal(plan.sessionId, t1.id, text);
+    assert.equal(plan.source, 'title', text);
+    assert.equal(calls.length, 0, text);
+  }
+});
+
+test('the exact-title shortcut needs recent retrieval, a compatible task and a single explicit topic', async () => {
+  const target = { ...t1, title: '青空支付回调' };
+  const peer = { ...t2, title: '远山支付回调' };
+  const text = '继续青空支付回调';
+  const options = { score: assert.fail };
+  const { ask } = fixture([target, peer], options);
+  assert.equal((await ask(text)).sessionId, t1.id);
+  for (const other of ['继续支付回调', '青空支付回调', '继续青空支付回调和远山支付回调',
+    '继续青空支付回调，给我订机票', '继续青空支付回调，先放一放', '继续青空支付回调，发给小王',
+    '继续青空支付回调的部署', '不是青空支付回调，是远山', '删除之前的青空支付回调']) {
+    assert.equal((await ask(other)).action, 'clarify', other);
+  }
+  assert.equal((await ask(text, { defaultHarness: 'claude' })).action, 'clarify');
+  for (const change of [{ category: undefined }, { updatedAt: Date.now() - 15 * 86400_000 },
+    { title: '购物清单', summary: target.title }]) {
+    assert.equal((await fixture([{ ...target, ...change }, peer], options).ask(text)).action, 'clarify');
+  }
+  const duplicate = { ...target, title: ' 青空支付回调 ', id: 't3', cwd: '/different' };
+  assert.equal((await fixture([target, peer, duplicate], options).ask(text)).action, 'clarify');
+  const disabled = fixture([target, peer], { ...options, inventory: async () => ({ sessions: [target, peer] }) });
+  assert.equal((await disabled.ask(text)).action, 'clarify');
+});
+
 test('rank the entire eligible set before capping candidates, keeping foreground and most recently updated', async () => {
   const many = Array.from({length:40},(_,i)=>({...t1,id:'t'+(i+3),title:'一般',summary:'',updatedAt:Date.now()-i*1000}));
   const { ask,calls } = fixture([t1,t2,...many]);

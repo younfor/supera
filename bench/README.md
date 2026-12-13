@@ -69,6 +69,8 @@ The same isolated workspace runs 4, then 28 temporary PTYs. The Codex executable
 
 `planMs` reports median and p95 wall time in milliseconds for successful matches after warmup, including loopback HTTP, native inventory, ranking and reading the response. A second set of 45 requests measures `planToDraftMs`, including the dispatch endpoint's fresh inventory and final target check. The idle PTYs have no chat transport, so every dispatch must yield an unsent draft. Setup and ambiguity checks are untimed. The benchmark excludes model inference, conversation history reads and rendering. Its hit count checks these fixed cases only.
 
+With the same `SUPERA_HC` environment variable, run `node bench/workspace-routing.mjs` for a seven-terminal fixture. It checks switching projects and disambiguating overlapping task titles, including a new checkout appearing after planning, stale dispatch rejection, manual selection, ambiguous prompts and both extension switches. Like the retrieval workload it uses idle PTYs. The dispatch timer ends at an unsent draft.
+
 ## Local reference
 
 One Apple M1 Pro, 1180 × 780, 2×, approximately 60 frame callbacks per second. Three runs per renderer with synthetic data. The ranges below are the smallest and largest observed values across runs. The browser ran headless and the WebKit window was visible.

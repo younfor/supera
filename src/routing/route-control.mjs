@@ -1,4 +1,4 @@
-import { continuation } from './continuation.mjs';
+import { bypassWorkspaceShortcut, continuation } from './continuation.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 
 const PLAN_LIFETIME_MS = 10 * 60_000;
@@ -51,7 +51,7 @@ function routeImages(value, count) {
   return { images, key: hash.digest('hex') };
 }
 
-export function createRouteControl({ router, score, localReady, sampleRetrieval, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, prepareDraft, remember, saveCategory, readProject, canReference, readReference }) {
+export function createRouteControl({ router, score, localReady, sampleRetrieval, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, prepareDraft, remember, saveCategory, readProject, canReference, readReference, workspaceRouting }) {
   const jobs = new Map();
   const allowedHarnesses = harnesses.filter(item => item.executable && item.id !== 'shell');
 
@@ -105,7 +105,9 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       message: matched ? '已从咖啡话题接回西湖日落' : decision.mode === 'manual' ? decision.reason : '模型未匹配到西湖日落' };
   }
 
-  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, createOnly = false, title, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, local = true }, signal) {
+  const liveAgent = s => !s.archived && s.state !== 'finished' && allowedHarnesses.some(h => h.id === s.harness);
+
+  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, createOnly = false, title, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, local = true, localOnly = false }, signal) {
     const start = Date.now();
     signal?.throwIfAborted();
     const classifier = resolveRouter(provider);
@@ -131,15 +133,14 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
     jobs.set(id, { inProgress: true });
     try {
       const typed = Boolean(text.trim());
-      const canCategorize = Boolean(inbox && !currentOnly && typed && !skipCategory && saveCategory && categoryModel.configured);
+      const canCategorize = Boolean(inbox && !currentOnly && typed && !skipCategory && !localOnly && saveCategory && categoryModel.configured);
       // An explicit new chat has no existing destination to validate. Only
       // its optional folder suggestion needs the current workspace inventory.
       const source = createOnly && !canCategorize ? { sessions: [] }
-        : await inventory({ currentSessionId, includeRecaps: typed && !createOnly && !currentOnly && classifier === router });
+        : await inventory({ currentSessionId, includeRecaps: typed && !createOnly && !currentOnly && !localOnly && classifier === router });
       signal?.throwIfAborted();
-      const eligible = source.sessions.filter(session =>
-        (!cwd || session.cwd === cwd) && session.state !== 'finished' && allowedHarnesses.some(harness => harness.id === session.harness));
-      const foreground = eligible.find(session => session.id === currentSessionId);
+      let eligible = source.sessions.filter(session => (!cwd || session.cwd === cwd) && liveAgent(session));
+      let foreground = eligible.find(session => session.id === currentSessionId);
       // A stale tab may be talking to a different workspace at the same
       // origin. Check the browser's binding before making a new snapshot or
       // asking any model. Older tabs cannot prove a native terminal's age.
@@ -153,6 +154,21 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
           throw routeError(409, '当前会话已切换工具，请检查后重新发送。');
         }
       }
+      // Validate the original foreground first. An explicit project can then
+      // remove it from consideration, including the classifier's context.
+      let workspace;
+      if (inbox && !cwd && !createOnly && !currentOnly && !imageCount && typed &&
+          eligible.length && workspaceRouting?.() && text.length <= 512 && !bypassWorkspaceShortcut(text)) {
+        const { matchWorkspace } = await import('./workspace-match.mjs');
+        signal?.throwIfAborted();
+        workspace = matchWorkspace(text, eligible);
+        if (workspace) {
+          const paths = new Set(workspace.paths);
+          eligible = eligible.filter(session => paths.has(session.cwd));
+          if (!paths.has(foreground?.cwd)) foreground = undefined;
+          if (paths.size === 1) cwd = workspace.paths[0];
+        }
+      }
       const harnessIds = allowedHarnesses.map(harness => harness.id);
       const preferred = harnessIds.includes(defaultHarness) ? defaultHarness : (foreground?.harness || harnessIds[0]);
       let decision;
@@ -163,11 +179,15 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       // title. Explicit tool requests still go to the router for interpretation.
       const first = inbox && !createOnly && !currentOnly && !currentSessionId && !eligible.length &&
         !/(?:codex|claude|gemini|trae|\bpi\b|克劳德|切换工具)/iu.test(text);
-      const retrieval = inbox && typed && !first && !createOnly && !currentOnly && !imageCount
+      const ambiguous = workspace?.paths.length > 1;
+      const only = workspace && eligible.length === 1 && eligible[0];
+      const byWorkspace = only && (!defaultHarness || only.harness === defaultHarness) &&
+        !/(?:codex|claude|gemini|trae|\bpi\b|克劳德|切换工具)/iu.test(text);
+      const retrieval = inbox && typed && !first && !createOnly && !currentOnly && !imageCount && !ambiguous && !byWorkspace
         ? source.retrieve?.(text, eligible) : undefined;
       if (retrieval) timing.retrieved = retrieval.candidates;
       let localStart;
-      const followup = inbox && typed && !first && !createOnly && !currentOnly && !imageCount && await continuation({
+      const followup = inbox && typed && !first && !createOnly && !currentOnly && !imageCount && !ambiguous && !byWorkspace && await continuation({
         text, sessions: eligible, foreground, defaultHarness, retrieval, score: local === true ? score : null, signal,
         onLocal(state) {
           if (state === 'started') localStart = Date.now();
@@ -175,7 +195,13 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         },
       });
       if (localStart !== undefined) timing.jevMs = Date.now() - localStart;
-      if (createOnly || first) {
+      if (ambiguous) {
+        decision = { mode: 'manual', action: 'clarify', ambiguous: true, reason: '找到同名工作区，选择要继续的会话。',
+          candidates: eligible.map(({ id, title, harness }) => ({ id, title, harness })) };
+      } else if (byWorkspace) {
+        decision = { mode: 'model', action: 'continue', match: 'topic', sessionId: only.id, source: 'workspace',
+          reason: '项目名匹配唯一的工作区和会话。', candidates: [] };
+      } else if (createOnly || first) {
         // The plus button always starts an independent thread, even for a short follow-up.
         decision = { mode: 'model', action: 'create', harness: preferred,
           ...(first && { source: 'first', reason: '没有可接续的会话，直接使用默认工具。' }),
@@ -184,6 +210,9 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         decision = { mode: 'model', action: 'continue', match: 'followup', sessionId: followup?.id || foreground.id,
           ...(followup && { source: followup.source }),
           reason: followup ? ({ context: '承接上次发送的任务。', title: '追问与唯一任务标题匹配。', retrieval: '近期内容与追问匹配，已在本机接回。', jev: '本机模型与会话线索匹配一致。' })[followup.source] : currentOnly ? '按你的选择直接发到当前会话。' : '图片会发到当前会话。', candidates: [] };
+      } else if (localOnly) {
+        decision = { mode: 'manual', action: 'clarify', reason: '路由未配置，选择会话直接发送',
+          candidates: eligible.map(({ id, title, harness }) => ({ id, title, harness })) };
       } else {
         const ranked = retrieval?.ordered || eligible.slice().reverse().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
         const sessions = [foreground, ...ranked.filter(session => session.id !== foreground?.id)]
@@ -239,10 +268,10 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       const targets = new Map(eligible.filter(s => ids.has(s.id)).map(s => [s.id, {
         cwd: s.cwd, harness: s.harness, createdAt: s.createdAt, revision: s.revision,
       }]));
-      jobs.set(id, { text, imageCount, inbox, currentOnly, decision, preferred, targets, scope: cwd, cwd: cwd || foreground?.cwd,
+      jobs.set(id, { text, imageCount, inbox, currentOnly, decision, preferred, targets, workspace, scope: cwd, cwd: cwd || foreground?.cwd,
         categorize, skipCategory, named: createOnly && Boolean(title?.trim()), expiresAt: Date.now() + PLAN_LIFETIME_MS });
-      return { routeId: id, ...decision, ...(inbox && { durationMs: Date.now() - start }),
-        ...(inbox && (followup || timing.modelMs !== undefined) && { timing }) };
+      return { routeId: id, ...decision, ...(workspace && { workspace: true }), ...(inbox && { durationMs: Date.now() - start }),
+        ...(inbox && (followup || byWorkspace || timing.modelMs !== undefined) && { timing }) };
     } catch (error) {
       jobs.delete(id);
       throw error;
@@ -288,11 +317,20 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
     // called, only the adapter knows whether it reached the write boundary.
     let submitting = false;
     job.result = (async () => {
-      const current = target.create ? [] : (await inventory()).sessions;
+      const current = target.create && !job.workspace ? [] : (await inventory()).sessions;
+      if (job.workspace) {
+        const { matchWorkspace } = await import('./workspace-match.mjs');
+        const match = workspaceRouting() && matchWorkspace(job.text, current.filter(liveAgent));
+        const directory = target.create ? job.scope : job.targets.get(target.sessionId)?.cwd;
+        if (!directory || !match?.paths?.includes(directory) || match.paths.length !== job.workspace.paths.length ||
+            (job.decision.source === 'workspace' && current.filter(s => liveAgent(s) && s.cwd === directory).length !== 1)) {
+          throw routeError(409, '工作区已变化，请重新选择。');
+        }
+      }
       const session = target.create
         ? await launch(
           { harness: target.harness, title: target.title, cwd: job.cwd, category: target.category },
-          { automaticTitle: !job.named, ...((job.categorize || job.skipCategory) && { separateCategory: true }) },
+          { automaticTitle: !job.named, ...(job.workspace && { verifyDirectory: true }), ...((job.categorize || job.skipCategory) && { separateCategory: true }) },
         )
         : current.find(item => item.id === target.sessionId && item.state !== 'finished');
       if (!session) throw routeError(409, '目标会话已经结束，请重新归线。');

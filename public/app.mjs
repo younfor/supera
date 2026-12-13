@@ -6,7 +6,7 @@ import {
 } from './workspace.mjs';
 
 import { conversation, lifecycle, mountExtensions, needsSetup, suggestions } from './extensions.mjs';
-import { choiceFolders } from './choice-folders.mjs';
+import { choiceFolders, workspaceFolders } from './choice-folders.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
@@ -1675,7 +1675,7 @@ function renderRouter(router) {
   const configured = router?.configured === true;
   routeModel.dataset.configured = String(configured);
   const name = router?.model === 'deepseek-flash' ? 'DeepSeek Flash' : router?.model;
-  const label = configured ? (name ? '路由 · ' + name : '路由已就绪') : '路由模型未配置';
+  const label = configured ? (name ? '路由 · ' + name : '路由已就绪') : router?.localOnly ? '仅在本机匹配' : '路由模型未配置';
   const english = configured && name ? translateLabel('路由') + ' · ' + name : undefined;
   ui(routeModel, label, '', english);
   ui(routeModel, configured ? '智能归线 · ' + label : '', 'title',
@@ -2417,6 +2417,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
       beginRoutePrefill(plan, result, text, images, activity, editorRevision);
     }
     void refreshSessions();
+    if (sent) return session;
   } catch (error) {
     // A view update failing after acknowledgment is not a failed write.
     if (sent) {
@@ -2447,7 +2448,7 @@ function endWait() {
 }
 
 // These are shortcuts to known tasks, never guesses displayed as confidence scores.
-function routeChoices(targets, choose, pending, text = '', reason = '') {
+function routeChoices(targets, choose, pending, text = '', reason = '', options = {}) {
   byId('wait-preview').textContent = pending ? text.slice(0, 80) : '';
   endWait();
   const started = performance.now();
@@ -2456,6 +2457,15 @@ function routeChoices(targets, choose, pending, text = '', reason = '') {
   waitBox.dataset.pending = String(pending);
   ui(elapsed, '');
   const candidates = targets.filter(s => s && !s.archived && s.state !== 'finished' && s.harness !== 'shell');
+  const previous = options.learning?.previous;
+  if (previous) {
+    // Stable suggestion ranking still puts better topic matches first.
+    const index = candidates.findIndex(item => item.id === previous);
+    if (index > 0) candidates.unshift(...candidates.splice(index, 1));
+  }
+  function markPrevious(button, session) {
+    if (previous === session.id) conversation.routeLearning?.mark(button);
+  }
   function chooseVisible(target) {
     endWait();
     const current = sessions.find(s => s.id === target.id);
@@ -2468,7 +2478,7 @@ function routeChoices(targets, choose, pending, text = '', reason = '') {
     choose(target);
   }
   const valid = candidates.slice(0, 2);
-  const folders = choiceFolders(pending ? valid : candidates);
+  const folders = options.workspace ? workspaceFolders(candidates) : choiceFolders(pending ? valid : candidates);
   if (valid.length) waitOptions.append(ui(element('span', ''), '直接发给'));
   for (const target of valid) {
     const folder = folders.get(target.id);
@@ -2478,6 +2488,7 @@ function routeChoices(targets, choose, pending, text = '', reason = '') {
     ui(button, folder ? label + ' · ' + (target.cwd || folder) : label, 'title');
     ui(button, folder ? label + ' · ' + folder : label, 'aria-label');
     button.style.setProperty('--task-hue', categoryColor(target.category));
+    markPrevious(button, target);
     button.addEventListener('click', () => {
       if (!waitOptions.contains(button)) return;
       chooseVisible(target);
@@ -2486,11 +2497,17 @@ function routeChoices(targets, choose, pending, text = '', reason = '') {
     waitOptions.append(button);
   }
   if (!pending) {
-    ui(title, '还没发送。选一个会话，或补充话题后重试。');
+    ui(title, options.workspace && reason || '还没发送。选一个会话，或补充话题后重试。');
     closeSuggestions = suggestions.render?.({
-      targets: candidates, folders, text, reason, title, container: waitOptions, categoryColor, toolLabel,
+      targets: candidates, folders, text, reason, title, container: waitOptions, categoryColor, toolLabel, markPrevious,
       choose: chooseVisible,
-      create() { endWait(); showCreate(); },
+      create() {
+        endWait();
+        showCreate();
+        if (options.workspace && candidates.length && candidates.every(s => s.cwd === candidates[0].cwd)) {
+          setWorkingDirectory(candidates[0].cwd);
+        }
+      },
     });
     waitBox.hidden = false;
     return;
@@ -2567,7 +2584,7 @@ async function sendHandoff(text) {
   }
 }
 
-async function planRoute(resume = false, chosen) {
+async function planRoute(resume = false, chosen, choiceTicket) {
   const text = routeInput.value;
   renderRouteControls();
   if (resume ? routeResume.hidden || routeResume.disabled : routeSend.disabled) return;
@@ -2639,7 +2656,8 @@ async function planRoute(resume = false, chosen) {
   const firstTool = !direct && !selected && !inbox.context() &&
     !sessions.some(s => !s.archived && s.state !== 'finished' && s.harness !== 'shell') &&
     (newSessionHarness || [...tools.values()].find(t => t.available && t.id !== 'shell')?.id);
-  if (!direct && !profile && !firstTool) {
+  const localOnly = !direct && !profile && !firstTool && byId('extension-workspace-routing')?.checked;
+  if (!direct && !profile && !firstTool && !localOnly) {
     showProgress('');
     routeBusy = false;
     renderRouteControls();
@@ -2652,6 +2670,7 @@ async function planRoute(resume = false, chosen) {
     return;
   }
   const body = { ...profile, inbox: true, text: routeMessageText(text, images.length) };
+  if (localOnly) Object.assign(body, { localOnly: true, skipCategory: true });
   if (images.length) body.imageCount = images.length;
   if (fresh) {
     body.createOnly = true;
@@ -2719,9 +2738,11 @@ async function planRoute(resume = false, chosen) {
         restorePendingText(text, editorRevision);
         const choices = plan.candidates.map(c => candidates.find(s => s.id === c.id)).filter(s => s && availableTarget(s));
         if (choices.length && routeInput.value === text) {
+          const learning = plan.mode === 'manual' && plan.action === 'clarify' && plan.ambiguous === true &&
+            choices.length === plan.candidates.length && conversation.routeLearning?.prepare(choices, text);
           routeChoices(choices, choice => {
-            if (editorRevision === routeEditorRevision && routeInput.value === text) void planRoute(false, choice);
-          }, false, text, plan.reason);
+            if (editorRevision === routeEditorRevision && routeInput.value === text) void planRoute(false, choice, learning);
+          }, false, text, plan.reason, { workspace: plan.workspace, learning });
           return;
         }
       }
@@ -2736,7 +2757,10 @@ async function planRoute(resume = false, chosen) {
       }
       plan.reference = shared.reference;
     }
-    await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, !direct && !override, recipient);
+    const delivered = await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, !direct && !override, recipient);
+    if (choiceTicket && delivered && sameRecipient(chosen, delivered)) {
+      conversation.routeLearning?.remember(choiceTicket, delivered, sessions);
+    }
     if (!direct && !override) inbox.report(plan);
   } catch (error) {
     if (unified) inbox.cancel();

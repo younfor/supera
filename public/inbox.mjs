@@ -25,7 +25,7 @@ function routeTime(ms) {
   if (ms < 1) return '<1 ms';
   return ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' 秒';
 }
-const shortcuts = { retrieval: '近期检索', title: '本机匹配', context: '本机续聊', jev: 'EdgeJev' };
+const shortcuts = { retrieval: '近期检索', title: '本机匹配', context: '本机续聊', jev: 'EdgeJev', workspace: '工作区匹配' };
 
 export function explainRoute({ timing, source, reason, durationMs }) {
   if (!timing || !Number.isFinite(durationMs)) return reason;
@@ -1316,21 +1316,25 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   function showRouter() {
     resetProbe();
     const configured = Boolean(selector.value);
+    const localOnly = !configured && byId('extension-workspace-routing')?.checked;
     const chosen = router.alternatives?.find(item => item.provider === selector.value) || router;
     const label = byId('hub-status');
     settings.value = selector.value;
+    if (!configured && selector.disabled && selector.options[0]) {
+      selector.options[0].textContent = localOnly ? '本机匹配' : '未配置';
+    }
     syncProvider();
     syncSettings();
-    label.dataset.ready = String(configured);
-    ui(label, configured ? '智能路由 · 自动分类' : '请选择路由模型');
+    label.dataset.ready = String(Boolean(configured || localOnly));
+    ui(label, configured ? '智能路由 · 自动分类' : localOnly ? '仅在本机匹配' : '请选择路由模型');
     ui(selector.parentElement, configured ? '路由模型 · ' + providerName(chosen.provider) + ' · ' + chosen.model : '请选择路由模型', 'title',
       configured ? translateLabel('路由模型') + ' · ' + translateLabel(providerName(chosen.provider)) + ' · ' + chosen.model : undefined);
     ui(byId('hub-intro'), configured
       ? (combined ? '新话题自动分类，追问接回原任务。所有回复都在这里。' : '直接提问，页面自动跟随任务。每个话题保留自己的上下文。')
-      : '请先在设置中选择路由模型，或直接启动原生工具。');
+      : localOnly ? '说出项目名，接回已有会话。匹配不明确时由你选择。' : '请先在设置中选择路由模型，或直接启动原生工具。');
     ui(byId('settings-routing-note'), configured
       ? '明确的追问在本机接回。无法确定时，' + providerName(chosen.provider) + ' 根据消息、候选标题和摘要决定续聊或新建。'
-      : '先选择一个模型。独立会话仍可直接发送。');
+      : localOnly ? '说出项目名，接回已有会话。匹配不明确时由你选择。' : '先选择一个模型。独立会话仍可直接发送。');
     const follow = categorySelect.querySelector('option[value=""]');
     if (follow) follow.textContent = configured ? '跟随路由 · ' + modelName(chosen) : '跟随路由';
     const unavailable = categoryChoice && categorySelect.value !== categoryChoice;
@@ -1343,8 +1347,11 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     ui(byId('category-background'), router.backgroundCategoryModel
       ? '读取列表时，本机服务 ' + router.backgroundCategoryModel + ' 会参考标题、任务摘要和项目简介，补分类或按项目调整。已用独立模型分类的新会话会跳过这一步。'
       : '当前未启用本机后台补分类。');
-    renderRouter({ ...chosen, model: modelName(chosen), configured });
+    renderRouter({ ...chosen, model: modelName(chosen), configured, localOnly });
   }
+  document.addEventListener('workspace-routing-change', () => {
+    if (!selector.value && selector.options.length) showRouter();
+  });
   for (const input of [selector, settings]) input.addEventListener('change', () => {
     selector.value = choice = input.value;
     try { localStorage.setItem(preference, choice); } catch { /* Session only. */ }
