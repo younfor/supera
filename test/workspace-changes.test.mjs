@@ -5,9 +5,9 @@ import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdtemp, mkdir, realpath, rm, writeFile, readFile, stat, symlink } from 'node:fs/promises';
-import { readChanges } from '../src/workspace/workspace-changes.mjs';
+import { readChanges, reviewChanges } from '../src/workspace/workspace-changes.mjs';
 import { workspaceExtensions } from '../src/workspace/workspace-extensions.mjs';
-import { patchLines } from '../public/extensions/changes.mjs';
+import { patchLines, visibleFiles } from '../public/extensions/changes.mjs';
 
 const execute = promisify(execFile);
 async function fixture(t) {
@@ -127,7 +127,11 @@ test('workspace opt-in persists, disable cancels pending requests and rejects st
   await init.configure('changes', true);
   const next = await workspaceExtensions(base);
   assert.equal(next.preferences().changes, true);
-  const data = await next.invoke('changes', async () => ({ cwd }), { cwd: base }, signal);
+  const terminal = { cwd, labels: { 'supera.harness': 'codex' }, created_ms: 120 };
+  const body = { cwd, harness: 'codex', createdAt: 120, revision: '' };
+  const invoke = data => next.invoke('changes', async () => terminal, data, signal);
+  await assert.rejects(invoke({ ...body, cwd: base }), { status: 409 });
+  const data = await invoke(body);
   assert.equal(data.directory, 'repo');
   const wait = Promise.withResolvers();
   const pending = next.invoke('changes', () => wait.promise, {}, signal);
@@ -136,6 +140,43 @@ test('workspace opt-in persists, disable cancels pending requests and rejects st
   await assert.rejects(pending, { name: 'AbortError' });
   await assert.rejects(next.invoke('changes', assert.fail, {}, signal), { status: 403 });
   assert.equal((await workspaceExtensions(base)).preferences().changes, false);
+});
+
+test('path filtering keeps duplicate filenames and staged versions separate in navigation order', () => {
+  const files = [
+    { name: 'src/Café.js', group: 'staged' }, { name: 'src/Café.js', group: 'working' },
+    { name: 'other/Café.js', group: 'working' }, { name: 'notes', group: 'untracked' },
+  ];
+  assert.deepEqual(visibleFiles(files, '  cafe\u0301.js '), [files[1], files[2], files[0]]);
+  assert.deepEqual(visibleFiles(files, 'src/'), [files[1], files[0]]);
+  assert.deepEqual(visibleFiles(files, '['), []);
+  assert.deepEqual(visibleFiles(files, ''), [files[1], files[2], files[0], files[3]]);
+});
+
+test('refresh binds the preview to the exact live session, working folder and index side', async t => {
+  const { cwd, git, write, commit } = await fixture(t);
+  const terminal = { cwd, labels: { 'supera.harness': 'codex' }, created_ms: 12, link: { info: { stamp: 'v2' } } };
+  const identity = { cwd, createdAt: 12, harness: 'codex', revision: 'v2' };
+  const inspect = body => reviewChanges(terminal, { ...identity, ...body });
+  await write('example', 'original\n');
+  await commit();
+  await write('example', 'staged\n');
+  await git('add', 'example');
+  await write('example', 'later\n');
+  const [staged, working] = (await inspect()).files;
+  for (const change of [{ revision: '' }, { createdAt: 11 }, { harness: 'claude' }, { cwd: '/' }]) {
+    await assert.rejects(inspect({ ...change, file: working.id }), { status: 409 });
+    await assert.rejects(inspect({ ...change, resume: working.id }), { status: 409 });
+  }
+  await assert.rejects(inspect({ resume: 'example' }), { status: 400 });
+  await assert.rejects(inspect({ file: staged.id, resume: working.id }), { status: 400 });
+  await write('example', 'newest\n');
+  assert.match((await inspect({ resume: working.id })).preview.patch, /-staged\n\+newest/);
+  assert.match((await inspect({ resume: staged.id })).preview.patch, /-original\n\+staged/);
+  await write('example', 'staged\n');
+  const updated = await inspect({ resume: working.id });
+  assert.equal(updated.preview, undefined);
+  assert.deepEqual(updated.files, [staged]);
 });
 
 test('patch gutter advances independent line counters across hunks and ignores header signs', () => {
