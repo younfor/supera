@@ -81,17 +81,17 @@ const catalog = [
     load: () => import('./extensions/compare.mjs'),
   },
   {
-    id: 'available-terminals', title: '连接已有终端', apiVersion: 1, workspace: true,
+    id: 'available-terminals', local: true, title: '连接已有终端', apiVersion: 1, workspace: true,
     note: '从侧栏分类菜单连接本工作区的独立终端。仅限本机，断开后进程继续运行。',
     load: () => import('./extensions/available-terminals.mjs'),
   },
   {
-    id: 'run-preview', title: '运行预览', apiVersion: 1, defaultOn: false,
+    id: 'run-preview', local: true, title: '运行预览', apiVersion: 1, defaultOn: false,
     note: '终端显示本机开发地址时，点标题栏的地址打开预览。',
     load: () => import('./extensions/run-preview.mjs'),
   },
   {
-    id: 'desks', title: '工作区快照', apiVersion: 1, defaultOn: false,
+    id: 'desks', local: true, title: '工作区快照', apiVersion: 1, defaultOn: false,
     note: '保存当前会话和分栏布局，稍后在本机恢复。聊天记录仍由原工具保管。',
     load: () => import('./extensions/desks.mjs'),
   },
@@ -160,9 +160,14 @@ const catalog = [
     load: () => import('./extensions/changes.mjs'),
   },
   {
-    id: 'project-files', title: '项目文件', apiVersion: 1, workspace: true, defaultOn: false,
+    id: 'project-files', local: true, title: '项目文件', apiVersion: 1, workspace: true, defaultOn: false,
     note: '从会话的工作目录浏览 Git 已跟踪的文本文件。仅本机，只读。',
     load: () => import('./extensions/project-files.mjs'),
+  },
+  {
+    id: 'worktrees', local: true, title: 'Git 工作树', workspace: true, apiVersion: 1, defaultOn: false,
+    note: '从会话菜单查看分支和已有工作树，切回会话或在对应目录开始新对话。',
+    load: () => import('./extensions/worktrees.mjs'),
   },
   {
     id: 'desktop', apiVersion: 1, title: '在 Mac 打开', defaultOn: true,
@@ -292,6 +297,7 @@ export const chatImpact = Object.freeze({
   'subtask-lifecycle': ['会话刷新', '按已有状态整理子任务，不增加请求。'],
   'available-terminals': ['按需', '打开时读取列表，选择后连接，不参与路由。'],
   'run-preview': ['按需', '只在当前终端有输出时检查可见行，不扫描端口。'],
+  worktrees: ['按需', '只在查看和选择时读取 Git，不切换分支。'],
   'project-files': ['按需', '点击目录或文件才读取，不参与聊天和路由。'],
   desks: ['按需', '仅在恢复时核对原会话，不启动终端或发送消息。'],
   'session-message': ['按需', '只在预览和发送时核对两个会话，不自动共享记录。'],
@@ -329,7 +335,7 @@ export function bootPlan(read = readPreference) {
 }
 
 export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, collaborationHost, pairedHost,
-  categoryHost, temporaryHost, messageHost, referenceRows, currentEditor, templateEditor, inspectDelivery, runPreviewHost, deskHost }) {
+  categoryHost, temporaryHost, messageHost, referenceRows, currentEditor, templateEditor, inspectDelivery, runPreviewHost, deskHost, worktreeHost }) {
   const shared = new Map();
   const controls = new Map();
   const builtins = document.getElementById('builtins');
@@ -387,10 +393,8 @@ export function mountExtensions(container, { request, activeSession, draftState,
   if (handoff) placement({ id: 'handoff', title: '跨工具接续', workspace: true },
     handoff.closest('.setting-block'), handoff, readPreference(builtinKey('handoff')) === 'on');
   for (const { entry, pinned } of bootPlan()) {
-    if (['run-preview', 'project-files', 'desks'].includes(entry.id) && (!['127.0.0.1', 'localhost'].includes(location.hostname) ||
+    if (entry.local && (!['127.0.0.1', 'localhost'].includes(location.hostname) ||
         document.querySelector('script[src="/_phone.mjs"], script[data-supera-ssh]'))) continue;
-    if (entry.id === 'available-terminals' && (!['127.0.0.1', 'localhost'].includes(location.hostname) ||
-        document.querySelector('script[src="/_phone.mjs"]'))) continue;
     // iPadOS may advertise MacIntel in desktop mode. Only a local Mac
     // browser should ever see a launcher for a process on this computer.
     if (entry.id === 'desktop' && (document.querySelector('script[data-supera-ssh]') ||
@@ -466,6 +470,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
           }, signal),
         }),
         ...(entry.id === 'available-terminals' && { host: subtaskHost }),
+        ...(entry.id === 'worktrees' && { host: worktreeHost }),
         ...(entry.id === 'desks' && {
           host: deskHost,
           inventory: signal => request('/api/sessions?view=desks', { signal, headers: { 'X-SuperA-Local': '1' } }),
@@ -512,7 +517,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
           invoke(session, body, signal) {
             return request('/api/sessions/' + encodeURIComponent(session.id) + '/extensions/' + entry.id, {
               method: 'POST', signal, headers: { 'Content-Type': 'application/json',
-                ...(entry.id === 'project-files' && { 'X-SuperA-Local': '1' }) }, body: JSON.stringify(body),
+                ...(entry.local && { 'X-SuperA-Local': '1' }) }, body: JSON.stringify(body),
             }, entry.timeout ?? 16000);
           },
         }),
@@ -582,7 +587,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
           const data = await request('/api/settings/extensions/' + entry.id, {
             method: 'PATCH', body: JSON.stringify({ enabled }),
             headers: { 'Content-Type': 'application/json',
-              ...(['available-terminals', 'project-files'].includes(entry.id) && { 'X-SuperA-Local': '1' }) },
+              ...(entry.local && { 'X-SuperA-Local': '1' }) },
           });
           apply(data[entry.id] ? 'on' : 'off');
         } catch (error) {

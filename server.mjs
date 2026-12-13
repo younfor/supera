@@ -61,6 +61,8 @@ const assets = new Map([
   ['/extensions/temporary.css', ['public/extensions/temporary.css', 'text/css; charset=utf-8']],
   ['/extensions/changes.mjs', ['public/extensions/changes.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.css', ['public/extensions/changes.css', 'text/css; charset=utf-8']],
+  ['/extensions/worktrees.mjs', ['public/extensions/worktrees.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/worktrees.css', ['public/extensions/worktrees.css', 'text/css; charset=utf-8']],
   ['/extensions/project-files.mjs', ['public/extensions/project-files.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/project-files.css', ['public/extensions/project-files.css', 'text/css; charset=utf-8']],
   ['/extensions/category-review.mjs', ['public/extensions/category-review.mjs', 'text/javascript; charset=utf-8']],
@@ -1254,6 +1256,7 @@ export async function createSuperA({
   });
 
   const attachedSessions = new WeakMap();
+  const localExtensions = new Set(['available-terminals', 'project-files', 'worktrees']);
   const localSockets = new Set();
   const localEnabled = () => extensions.preferences()['available-terminals'];
   const childSockets = new Set();
@@ -1347,7 +1350,7 @@ export async function createSuperA({
     if (request.method === 'PATCH' && preference) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       const { enabled } = await readJson(request);
-      if (['available-terminals', 'project-files'].includes(preference[1]) && request.headers['x-supera-local'] !== '1') {
+      if (localExtensions.has(preference[1]) && request.headers['x-supera-local'] !== '1') {
         throw new RequestError(403, '请从本机工作区操作。');
       }
       if (preference[1] === 'codex-http' && typeof enabled === 'boolean') {
@@ -1369,7 +1372,7 @@ export async function createSuperA({
     const extension = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/extensions\/([a-z-]+)$/);
     if (request.method === 'POST' && extension) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
-      if (extension[2] === 'project-files' && request.headers['x-supera-local'] !== '1') {
+      if (localExtensions.has(extension[2]) && request.headers['x-supera-local'] !== '1') {
         throw new RequestError(403, '请从本机工作区操作。');
       }
       const controller = new AbortController();
