@@ -1,0 +1,332 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { WebSocketServer } from 'ws';
+import { coreEnvironment, createSuperA } from '../server.mjs';
+import { HerdrClient } from '../src/native/herdr.mjs';
+import { directRoute } from '../public/inbox.mjs';
+
+// No real daemon, workspace, credentials or network model. Exercise HTTP and
+// the actual Codex RPC framing against a private, initially missing socket.
+async function fixture(t, { available = true } = {}) {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'supera-startup-')));
+  const saved = process.env;
+  process.env = {
+    HOME: home, PATH: home, XDG_CONFIG_HOME: home, SUPERA_HC: process.execPath,
+    SUPERA_DSH: 'missing', SUPERA_ROUTE_PROVIDER: 'http', SUPERA_ROUTE_ALTERNATES: '',
+  };
+  const env = await coreEnvironment(home);
+  const terminals = [], calls = [], turns = [];
+  const thread = { id: '01901234-1234-789a-8cde-123456789abc', cwd: home, status: { type: 'idle' } };
+  const state = { data: [], probes: 0, readyAfter: 0, legacyReads: 0 };
+  const server = createServer();
+  const ws = new WebSocketServer({ server });
+  let app;
+  t.after(async () => {
+    process.env = saved;
+    for (const client of ws.clients) client.terminate();
+    ws.close();
+    server.close();
+    await app?.close();
+    await rm(env.XDG_RUNTIME_DIR, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  });
+  ws.on('connection', client => client.on('message', payload => {
+    const { id, method, params } = JSON.parse(payload);
+    if (method === 'initialized') return;
+    let result;
+    if (method === 'initialize') result = {};
+    else if (method === 'thread/loaded/list') {
+      if (state.stalled) return;
+      result = { data: ++state.probes > state.readyAfter ? [thread.id] : [] };
+    } else if (method === 'thread/read' && params.includeTurns) {
+      state.legacyReads++;
+      if (state.legacyError) return client.send(JSON.stringify({ id, error: state.legacyError }));
+      result = { thread: { ...thread, ...state.legacy } };
+    } else if (method === 'thread/read') result = { thread };
+    else if (method === 'thread/turns/list') {
+      if (state.listError) return client.send(JSON.stringify({ id, error: { code: state.listError, message: 'unsupported' } }));
+      result = { data: state.data };
+    } else if (method === 'turn/start') {
+      turns.push(params);
+      if (state.loseReceipt) return client.terminate();
+      result = { turn: { id: 'turn-1' } };
+    } else assert.fail(method);
+    client.send(JSON.stringify({ id, result }));
+  }));
+  const connect = async () => {
+    server.listen(terminals[0].argv[3]);
+    await once(server, 'listening');
+  };
+  if (available) await writeFile(join(home, 'codex'), '#!/bin/sh\necho unix://PATH\n', { mode: 0o700 });
+  t.mock.method(HerdrClient.prototype, 'connect', async () => {});
+  t.mock.method(HerdrClient.prototype, 'request', async (method, params) => {
+    calls.push(method);
+    if (method === 'terminal.list') return { terminals: structuredClone(terminals) };
+    if (method === 'terminal.run') {
+      const index = terminals.length + 1;
+      const terminal = { ...params, state: 'live', pid: index + 10, address: 't' + index, created_ms: index, turn: 0 };
+      terminals.push(terminal);
+      if (state.onRun) await state.onRun(terminal);
+      return structuredClone(terminal);
+    }
+    const terminal = terminals.find(x => x.address === params.terminal);
+    if (method === 'terminal.label') {
+      if (state.onLabel) state.onLabel();
+      Object.assign(terminal.labels, params.labels);
+    } else assert.equal(method, 'terminal.get');
+    return structuredClone(terminal);
+  });
+  app = await createSuperA({ port: 0, home, defaultCwd: home });
+  async function request(path, body, headers = {}) {
+    const response = await fetch(app.url + '/api/' + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { Origin: app.url, 'Content-Type': 'application/json', 'X-SuperA-Local': '1', ...headers },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, ...await response.json() };
+  }
+  const warm = () => request('startup/codex', {});
+  const plan = (extra = {}) => request('route/plan', { text: '你好', inbox: true, ...extra });
+  const send = ({ routeId }) => request('route/dispatch', { routeId });
+  return { home, request, warm, plan, send, terminals, calls, connect, thread, turns, state };
+}
+
+test('preparation requires a local same-origin empty request, a compatible CLI and an empty workspace', async t => {
+  const { request, terminals, warm, home } = await fixture(t);
+  for (const headers of [{ Origin: 'https://elsewhere.invalid' }, { 'X-SuperA-Local': '0' }]) {
+    assert.equal((await request('startup/codex', {}, headers)).status, 403);
+  }
+  assert.equal((await request('startup/codex', { text: 'not a command' })).status, 400);
+  assert.equal((await request('sessions')).canPrepareCodex, true);
+  assert.equal(terminals.length, 0);
+  terminals.push({ address: 't3', cwd: home, labels: { 'supera.owner': 'native' }, state: 'live' });
+  assert.equal((await warm()).session, null);
+  assert.equal((await request('sessions')).canPrepareCodex, undefined);
+  terminals.length = 0;
+  assert.equal((await warm()).session, null);
+  assert.equal(terminals.length, 0);
+});
+
+test('missing Codex cannot warm, even if the endpoint is called explicitly', async t => {
+  const { request, warm, terminals } = await fixture(t, { available: false });
+  assert.equal((await request('sessions')).canPrepareCodex, undefined);
+  assert.equal((await warm()).session, null);
+  assert.equal(terminals.length, 0);
+});
+
+test('two tabs and a first dispatch share one launch, even before terminal.run returns', async t => {
+  const { state, warm, plan, send, terminals, calls, request } = await fixture(t);
+  const run = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  state.onRun = () => { run.resolve(); return release.promise; };
+  const tabs = Promise.all([warm(), warm()]);
+  await run.promise;
+  const first = await plan();
+  assert.equal(first.source, 'first');
+  assert.equal(first.action, 'create');
+  const dispatches = Promise.all([send(first), send(first)]);
+  release.resolve();
+  const prepared = await tabs;
+  const [result, duplicate] = await dispatches;
+  assert.equal(prepared[0].session.id, 't1');
+  assert.deepEqual(prepared[1].session, prepared[0].session);
+  assert.equal(result.session.id, 't1');
+  assert.equal(result.session.title, '你好');
+  assert.equal(result.delivery, 'draft');
+  assert.equal(result.starting, true);
+  assert.deepEqual(result, duplicate);
+  assert.equal(calls.filter(method => method === 'terminal.run').length, 1);
+  assert.equal(calls.includes('terminal.send'), false);
+  assert.equal(terminals[0].labels['supera.titleSource'], 'generated');
+  assert.equal((await request('sessions')).startupCodex, null);
+  assert.equal((await warm()).session, null);
+});
+
+test('an idle empty native session accepts only one turn and retains its current ID and workspace', async t => {
+  const { home, request, warm, plan, send, terminals, connect, thread, turns } = await fixture(t);
+  const { session } = await warm();
+  const listed = await request('sessions');
+  assert.deepEqual(listed.sessions, [session]);
+  assert.deepEqual(listed.startupCodex, { id: session.id, createdAt: session.createdAt });
+  assert.equal(session.cwd, home);
+  assert.equal(terminals[0].argv.length, 4);
+  assert.equal(terminals[0].argv[2], join(home, 'codex'));
+  assert.equal((await warm()).session.id, session.id);
+  await connect();
+  const first = await plan({ text: '检查启动速度' });
+  const [result, duplicate] = await Promise.all([send(first), send(first)]);
+  assert.deepEqual(duplicate, result);
+  assert.equal(result.delivery, 'sent');
+  assert.equal(result.turnId, 'turn-1');
+  assert.equal(terminals.length, 1);
+  assert.equal(terminals[0].labels['supera.lastDelivered'], '检查启动速度');
+  assert.deepEqual(turns, [{ threadId: thread.id, input: [{ type: 'text', text: '检查启动速度' }], summary: 'auto' }]);
+  assert.equal((await request('sessions')).startupCodex, null);
+});
+
+test('an unconfigured router still uses the warm CLI for a first message mentioning Codex', async t => {
+  const { warm, request, connect, plan, send, turns, terminals } = await fixture(t);
+  const { session } = await warm();
+  await connect();
+  assert.equal((await request('sessions')).router.configured, false);
+  const first = await plan({ text: '你好 Codex', defaultHarness: 'codex', skipCategory: true });
+  assert.equal(first.source, 'first');
+  const result = await send(first);
+  assert.equal(result.delivery, 'sent');
+  assert.equal(result.session.id, session.id);
+  assert.equal(terminals.length, 1);
+  assert.deepEqual(turns.map(turn => turn.input[0].text), ['你好 Codex']);
+});
+
+for (const code of [-32601, -32602]) {
+  test('legacy Codex rechecks empty history before submitting after ' + code, async t => {
+    const { warm, state, connect, plan, send, turns } = await fixture(t);
+    state.listError = code;
+    if (code === -32601) state.legacy = { turns: [] };
+    else state.legacyError = { code: -32600, message: 'thread is not yet materialized' };
+    await warm();
+    await connect();
+    const result = await send(await plan());
+    assert.equal(result.delivery, 'sent');
+    assert.equal(result.session.id, 't1');
+    assert.equal(state.legacyReads, 2);
+    assert.equal(turns.length, 1);
+  });
+}
+
+for (const [name, history] of [
+  ['missing', {}], ['nonempty', { turns: [{ id: 'external', items: [] }] }],
+  ['wrong thread', { turns: [], id: '01901234-1234-789a-8cde-987654321abc' }],
+]) {
+  test('legacy Codex refuses ' + name + ' history at the final check', async t => {
+    const { warm, state, connect, plan, send, turns } = await fixture(t);
+    state.listError = -32601;
+    state.legacy = { turns: [] };
+    state.onLabel = () => { state.legacy = history; };
+    await warm();
+    await connect();
+    const result = await send(await plan());
+    assert.equal(result.delivery, 'draft');
+    assert.equal(result.session.id, 't1');
+    assert.equal(state.legacyReads, 2);
+    assert.equal(turns.length, 0);
+  });
+}
+
+for (const prepared of [false, true]) {
+  test((prepared ? 'reserved' : 'cold') + ' startup polls the read-only thread list until ready, then sends once', async t => {
+    const { warm, state, connect, plan, send, turns, terminals } = await fixture(t);
+    state.readyAfter = 3;
+    state.onRun = connect;
+    if (prepared) await warm();
+    const result = await send(await plan());
+    assert.equal(result.delivery, 'sent');
+    assert.equal(result.session.id, 't1');
+    assert.equal(terminals.length, 1);
+    assert.equal(turns.length, 1);
+  });
+}
+
+test('a stalled readiness check returns a draft and never replays a cached dispatch', async t => {
+  const { warm, state, connect, plan, send, turns } = await fixture(t);
+  await warm();
+  await connect();
+  state.stalled = true;
+  const first = await plan();
+  const result = await send(first);
+  assert.equal(result.delivery, 'draft');
+  assert.equal(result.starting, true);
+  state.stalled = false;
+  assert.deepEqual(await send(first), result);
+  assert.equal(turns.length, 0);
+});
+
+test('a lost turn receipt is uncertain and is never retried', async t => {
+  const { warm, state, connect, plan, send, turns } = await fixture(t);
+  await warm();
+  await connect();
+  state.loseReceipt = true;
+  const first = await plan();
+  const result = await send(first);
+  assert.equal(result.status, 502);
+  assert.equal(result.delivery, 'unknown');
+  assert.equal(result.starting, undefined);
+  assert.deepEqual(await send(first), result);
+  assert.equal(turns.length, 1);
+});
+
+test('a login or trust prompt cannot receive a turn or raw input', async t => {
+  const { warm, plan, send, terminals, turns, calls } = await fixture(t);
+  await warm();
+  terminals[0].status = { state: 'blocked' };
+  const result = await send(await plan());
+  assert.equal(result.session.id, 't1');
+  assert.equal(result.delivery, 'draft');
+  assert.equal(result.starting, undefined);
+  assert.equal(turns.length, 0);
+  assert.equal(calls.includes('terminal.send'), false);
+});
+
+test('explicit new chats do not adopt a reserved CLI, direct routing consumes it', async t => {
+  const { warm, plan, send, request, connect, turns } = await fixture(t);
+  const { session } = await warm();
+  await connect();
+  const different = await send(await plan({ createOnly: true, defaultHarness: 'codex' }));
+  assert.equal(different.session.id, 't2');
+  assert.equal(different.starting, true);
+  assert.equal(turns.length, 0);
+  const direct = await send(await plan(directRoute(session)));
+  assert.equal(direct.session.id, 't1');
+  assert.equal(direct.delivery, 'sent');
+  assert.equal(turns.length, 1);
+  assert.equal((await request('sessions')).startupCodex, null);
+});
+
+test('external native use releases the reservation on inventory or chat observation', async t => {
+  const { request, warm, connect, state } = await fixture(t);
+  await warm();
+  await connect();
+  state.data = [{ id: 'outside', status: 'completed', items: [] }];
+  await request('sessions/t1/chat');
+  assert.equal((await request('sessions')).startupCodex, null);
+  assert.equal((await warm()).session, null);
+});
+
+for (const scenario of ['history', 'workspace', 'replaced', 'archive', 'turn', 'busy']) {
+  test('a reserved CLI with ' + scenario + ' is never silently reused', async t => {
+    const { warm, connect, plan, send, state, thread, terminals, turns, request } = await fixture(t);
+    const { session } = await warm();
+    await connect();
+    const first = await plan();
+    state.onRun = terminal => { terminal.status = { state: 'blocked' }; };
+    if (scenario === 'history') state.data = [{ id: 'tool', items: [] }];
+    if (scenario === 'workspace') thread.cwd = '/elsewhere';
+    if (scenario === 'replaced') terminals[0].created_ms++;
+    if (scenario === 'archive') terminals[0].labels['supera.archive'] = 'workspace';
+    if (scenario === 'turn') terminals[0].turn++;
+    if (scenario === 'busy') thread.status.type = 'active';
+    const result = await send(first);
+    assert.equal(result.session.id, 't2');
+    assert.equal(result.delivery, 'draft');
+    assert.equal(terminals[0].labels['supera.title'], session.title);
+    assert.equal(terminals[0].state, 'live');
+    assert.equal(turns.length, 0);
+    assert.equal((await request('sessions')).startupCodex, null);
+  });
+}
+
+test('an external turn between reservation and submission prevents the write', async t => {
+  const { warm, connect, plan, send, state, turns } = await fixture(t);
+  await warm();
+  await connect();
+  state.onLabel = () => { state.data = [{ id: 'external', items: [] }]; };
+  const result = await send(await plan());
+  assert.equal(result.delivery, 'draft');
+  assert.equal(result.starting, undefined);
+  assert.equal(turns.length, 0);
+});

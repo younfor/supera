@@ -129,22 +129,37 @@
       <section id="empty" class="hub" aria-label="智能对话">
         <div id="hub-scroll" tabindex="-1">
           <div id="hub-welcome">
-            <div class="hub-emblem" aria-hidden="true">
-              <svg width="160" height="86" viewBox="0 0 160 86" fill="none">
-                <g stroke="currentColor" stroke-width="1.5"><path d="M12 43h136" opacity=".34"/><path d="M12 43C46 43 43 13 73 13h75M12 43c34 0 31 30 61 30h75" opacity=".45"/></g>
-                <circle cx="12" cy="43" r="5" fill="currentColor"/><circle cx="147" cy="13" r="4" fill="#ac9cf8"/><circle cx="147" cy="43" r="4" fill="#75afff"/><circle cx="147" cy="73" r="4" fill="#62dabc"/>
-                <rect x="58" y="21" width="44" height="44" rx="14" fill="var(--composer)" stroke="var(--line-strong)"/><use href="#route-bird" x="64" y="30" width="32" height="26"/>
-              </svg>
-            </div>
+            <svg class="hub-emblem" aria-hidden="true" viewBox="0 0 320 96" fill="none" stroke-linecap="round">
+              <defs>
+                <linearGradient id="hub-trail">
+                  <stop stop-color="#efac25" stop-opacity="0"/>
+                  <stop offset="1" stop-color="#efac25" stop-opacity=".6"/>
+                </linearGradient>
+                <path id="hub-branch-up" pathLength="100" d="M205 41h18c30 0 29-31 60-31h23"/>
+                <path id="hub-branch-mid" pathLength="100" d="M205 41h18c30 0 32 7 60 7h23"/>
+                <path id="hub-branch-down" pathLength="100" d="M205 41h18c30 0 29 45 60 45h23"/>
+              </defs>
+              <path d="M11 48h60m20 0h18M45 32h64M29 64h68" stroke="url(#hub-trail)" stroke-width="1.5"/>
+              <path class="hub-spark" fill="#ffbc27" d="M81 39Q82 47 90 48Q82 49 81 57Q80 49 72 48Q80 47 81 39Z"/>
+              <circle cx="104" cy="64" r="2" fill="#ffbc27"/>
+              <use class="hub-bird" href="#route-bird" x="122" y="16" width="76" height="64"/>
+              <g class="hub-branch" color="var(--category-green)">
+                <use href="#hub-branch-up"/><use class="hub-pulse" href="#hub-branch-up"/>
+                <circle cx="306" cy="10" r="3"/>
+              </g>
+              <g class="hub-branch" color="var(--category-blue)">
+                <use href="#hub-branch-mid"/><use class="hub-pulse" href="#hub-branch-mid"/>
+                <circle cx="306" cy="48" r="3"/>
+              </g>
+              <g class="hub-branch" color="var(--category-violet)">
+                <use href="#hub-branch-down"/><use class="hub-pulse" href="#hub-branch-down"/>
+                <circle cx="306" cy="86" r="3"/>
+              </g>
+            </svg>
             <h2>想到什么，直接说。</h2>
-            <p id="hub-intro">新话题自动分类，追问接回原任务。所有回复都在这里。</p>
-            <div class="hub-examples" aria-label="点一下填入示例">
-              <button type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/></svg>排查登录超时</button>
-              <button type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19h16M6 15v-4m6 4V5m6 10V8"/></svg>分析本周数据</button>
-              <button type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Zm-5 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>规划周末旅行</button>
-            </div>
+            <div id="startupCheck" role="status"></div>
             <details class="hub-manual">
-              <summary>手动启动工具</summary>
+              <summary>手动启动工具<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
               <p id="empty-message"></p>
               <div id="session-presets" class="preset-grid" aria-label="选择工具"></div>
               <p id="empty-directory" class="empty-directory" hidden><code></code></p>

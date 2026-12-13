@@ -440,12 +440,6 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   });
   byId('hub-home').addEventListener('click', home);
   byId('hub-return').addEventListener('click', home);
-  for (const button of document.querySelectorAll('.hub-examples button')) button.addEventListener('click', () => {
-    const input = byId('route-draft');
-    input.setRangeText(button.textContent, input.selectionStart, input.selectionEnd, 'end');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.focus({ preventScroll: true });
-  });
 
   const follow = () => atChatEnd(scroll, 55);
   const motion = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
@@ -1415,9 +1409,6 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     ui(label, configured ? '智能路由 · 自动分类' : localOnly ? '仅在本机匹配' : '请选择路由模型');
     ui(selector.parentElement, configured ? '路由模型 · ' + providerName(chosen.provider) + ' · ' + chosen.model : '请选择路由模型', 'title',
       configured ? translateLabel('路由模型') + ' · ' + translateLabel(providerName(chosen.provider)) + ' · ' + chosen.model : undefined);
-    ui(byId('hub-intro'), configured
-      ? (combined ? '新话题自动分类，追问接回原任务。所有回复都在这里。' : '直接提问，页面自动跟随任务。每个话题保留自己的上下文。')
-      : localOnly ? '说出项目名，接回已有会话。匹配不明确时由你选择。' : '请先在设置中选择路由模型，或直接启动原生工具。');
     ui(byId('settings-routing-note'), configured
       ? '明确的追问在本机接回。无法确定时，' + providerName(chosen.provider) + ' 根据消息、候选标题和摘要决定续聊或新建。'
       : localOnly ? '说出项目名，接回已有会话。匹配不明确时由你选择。' : '先选择一个模型。独立会话仍可直接发送。');

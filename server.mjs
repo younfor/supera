@@ -134,6 +134,7 @@ const assets = new Map([
   ['/inbox.mjs', ['public/inbox.mjs', 'text/javascript; charset=utf-8']],
   ['/inbox.css', ['public/inbox.css', 'text/css; charset=utf-8']],
   ['/app.mjs', ['public/app.mjs', 'text/javascript; charset=utf-8']],
+  ['/codex-startup.mjs', ['public/codex-startup.mjs', 'text/javascript; charset=utf-8']],
   ['/i18n.mjs', ['public/i18n.mjs', 'text/javascript; charset=utf-8']],
   ['/english.mjs', ['public/english.mjs', 'text/javascript; charset=utf-8']],
   ['/workspace.mjs', ['public/workspace.mjs', 'text/javascript; charset=utf-8']],
@@ -833,7 +834,8 @@ export async function createSuperA({
     return true;
   }
   const canCreateTemporary = () => extensions.preferences().temporary;
-  async function launch({ harness, title, cwd, category, temporary = false, reference }, { automaticTitle = false, separateCategory = false, parent, verifyDirectory = false } = {}) {
+  async function launch({ harness, title, cwd, category, temporary = false, reference },
+    { automaticTitle = false, separateCategory = false, parent, verifyDirectory = false, startupToken, useStartup } = {}) {
     checkTemporaryCreation(temporary, canCreateTemporary, !parent);
     checkTemporaryReference(temporary, reference);
     const choice = harnesses.find(item => item.id === harness);
@@ -856,7 +858,14 @@ export async function createSuperA({
       const folder = categoryLabel(category);
       if (folder) labels['supera.category'] = folder;
     }
-    if (choice.id === 'codex' && codexChat) labels['supera.chat'] = randomUUID().replaceAll('-', '').slice(0, 20);
+    // Only internal launch options can reserve or adopt a terminal. Neither
+    // the agent arguments nor the reservation contain the user's message.
+    startupAttempted = true;
+    if (useStartup && !temporary && !parent && choice.id === 'codex' && directory === localCwd) {
+      const adopted = await adoptStartup(labels);
+      if (adopted) return adopted;
+    }
+    if (choice.id === 'codex' && codexChat) labels['supera.chat'] = startupToken || randomUUID().replaceAll('-', '').slice(0, 20);
     if (choice.id === 'claude' && process.env.SUPERA_CLAUDE_HOOKS !== '0') labels['supera.claude'] = randomUUID();
     const socket = chatSocket(env.XDG_RUNTIME_DIR, labels);
     const hook = hookFile(env.XDG_RUNTIME_DIR, labels);
@@ -908,7 +917,7 @@ export async function createSuperA({
       }
       throw new RequestError(502, `未能确认 ${choice.label} 会话是否已创建，请先查看会话列表。`);
     });
-    return parent ? result : sessionView(result);
+    return parent || startupToken ? result : sessionView(result);
   }
 
   const handoffAvailable = Boolean(codexChat && process.env.SUPERA_CLAUDE_HOOKS !== '0' &&
@@ -936,6 +945,85 @@ export async function createSuperA({
     });
     if (!owned(terminal)) throw new RequestError(404, '找不到会话。');
     return terminal;
+  }
+
+  // One optional reservation per server lifetime. The CLI belongs to the
+  // user even if this page goes away. Discard only the reservation, never
+  // terminate or archive the actual session.
+  let startupAttempted = false;
+  let startup;
+  const adoptedSessions = new WeakMap();
+  function eligibleStartup(slot, t) {
+    return slot === startup && owned(t) && t.labels['supera.chat'] === slot.token &&
+      t.labels['supera.harness'] === 'codex' && !t.link && !handoff.busy(t.address) &&
+      t.cwd === localCwd && !isTemporary(t) && availableModelSession(t) &&
+      !t.labels['supera.lastDelivered'] && !t.labels[MANUAL_TITLE] && !t.labels[MANUAL_CATEGORY] &&
+      !t.turn && !['working', 'done', 'error'].includes(t.status?.state) &&
+      slot.httpRevision === httpRevision && (!slot.terminal ||
+        (t.address === slot.terminal.address && t.created_ms === slot.terminal.created_ms && t.pid === slot.terminal.pid));
+  }
+  function startupIdentity(terminals) {
+    if (terminals.length) startupAttempted = true;
+    if (!startup) return null;
+    const terminal = terminals.find(t => t.labels?.['supera.chat'] === startup.token);
+    if (!terminal) return null; // May be a list taken before terminal.run.
+    if (!eligibleStartup(startup, terminal)) {
+      startup = null;
+      return null;
+    }
+    return { id: terminal.address, createdAt: terminal.created_ms };
+  }
+  async function prepareStartup() {
+    if (!codexChat || startup?.claimed) return null;
+    if (!startup) {
+      if (startupAttempted) return null;
+      startupAttempted = true;
+      const slot = startup = { token: randomUUID().replaceAll('-', '').slice(0, 20), httpRevision };
+      slot.pending = (async () => {
+        if ((await ownedTerminals()).length) return null;
+        slot.terminal = await launch({ harness: 'codex' }, { startupToken: slot.token });
+        return slot.terminal;
+      })().finally(() => {
+        if (startup === slot && !slot.terminal) startup = null;
+      });
+    }
+    const slot = startup;
+    const existing = slot.terminal && await ownedTerminals();
+    if (existing && existing.length !== 1) return null;
+    const terminal = existing ? existing[0] : await slot.pending;
+    if (!eligibleStartup(slot, terminal)) return null;
+    return sessionView(terminal);
+  }
+  async function adoptStartup(labels) {
+    const slot = startup;
+    if (!slot || slot.claimed) return null;
+    slot.claimed = true;
+    try {
+      const initial = await slot.pending;
+      if (!initial) return null;
+      const read = () => ownedSession(initial.address).catch(error => {
+        if (error.status !== 404) throw error;
+        return null;
+      });
+      const live = await read();
+      if (!eligibleStartup(slot, live)) return null;
+      const socket = chatSocket(env.XDG_RUNTIME_DIR, initial.labels);
+      const state = live.status?.state === 'blocked' ? { blocked: true } : await chat.inspectStartup(socket, localCwd);
+      if (!state || (slot.threadId && state.threadId && state.threadId !== slot.threadId) || !eligibleStartup(slot, await read())) return null;
+      const terminal = await query('terminal.label', { terminal: initial.address, labels });
+      if (!eligibleStartup(slot, terminal)) return null;
+      const session = sessionView(terminal);
+      adoptedSessions.set(session, { ...state, socket, cwd: localCwd, pid: terminal.pid });
+      return session;
+    } finally {
+      if (startup === slot) startup = null;
+    }
+  }
+  function releaseStartup(terminal) {
+    if (startup && terminal.labels?.['supera.chat'] === startup.token) {
+      if (startup.claimed) throw notSent(409, '目标终端已有消息正在提交。原文已保留。');
+      startup = null;
+    }
   }
 
   function availableModelSession(terminal) {
@@ -1155,8 +1243,11 @@ export async function createSuperA({
     router, alternatives, score, primaryProvider: routes.current().provider,
     harnesses,
     readProject: readProject && (cwd => readProject(cwd || localCwd)),
-    async inventory({ currentSessionId, includeRecaps = false } = {}) {
-      const terminals = (await ownedTerminals()).filter(terminal => {
+    async inventory({ currentSessionId, currentOnly, includeRecaps = false } = {}) {
+      const inventory = await ownedTerminals();
+      const reserved = startupIdentity(inventory);
+      const terminals = inventory.filter(terminal => {
+        if (reserved?.id === terminal.address && !(currentOnly && currentSessionId === terminal.address)) return false;
         if (!archiveState(terminal) && !archiving.has(terminal.address)) return true;
         // Even a stale tab with only the last ID must not fall back to a
         // regular route while a temporary conversation is being archived.
@@ -1199,6 +1290,11 @@ export async function createSuperA({
       if (reference && (!socket || !extensions.preferences()['shared-context'])) {
         throw notSent(409, '引用已失效，原文未发送。');
       }
+      const adopted = adoptedSessions.get(session);
+      if (adopted && (socket !== adopted.socket || terminal.pid !== adopted.pid || terminal.turn ||
+          ['working', 'done', 'error'].includes(terminal.status?.state))) {
+        throw notSent(409, '会话已变化，请重新选择。草稿已保留。');
+      }
       if (!socket) {
         if (!images.length) return deliverNative(terminal, text, query, nativeSubmitting);
         const draft = await prepareImageDraft(session, text, images).catch(error => {
@@ -1211,27 +1307,40 @@ export async function createSuperA({
         const result = await deliverNative(terminal, draft.nativeInput, query, nativeSubmitting);
         return result.delivery === 'draft' ? { ...result, ...draft } : result;
       }
-      if (terminal.status?.state === 'blocked') {
+      const prepared = startup && terminal.labels['supera.chat'] === startup.token && startup;
+      if (prepared) releaseStartup(terminal);
+      if (terminal.status?.state === 'blocked' || adopted?.blocked) {
         return { delivery: 'draft', message: '目标终端在等待确认。原文已保留。' };
       }
-      const startupDeadline = Date.now() + 9500;
-      for (;;) {
-        try {
-          const { turnId } = reference
-            ? await chat.sendReference(socket, text, images, reference)
-            : await chat.sendCurrent(socket, text, images, true);
-          return { delivery: 'sent', ...(turnId && { turnId }) };
-        } catch (error) {
-          if (!error.turnRequestStarted && created && error.starting && Date.now() < startupDeadline) {
-            await delay(200);
-            continue;
+      const starting = { delivery: 'draft', starting: true, message: '目标 Codex 尚未启动完成，原文已保留。' };
+      try {
+        let first = adopted;
+        if (!first && (created || prepared)) {
+          first = await chat.inspectStartup(socket, terminal.cwd);
+          const now = await ownedSession(session.id);
+          if (!first || !sameDestination(now, session) || !availableModelSession(now) || handoff.busy(session.id) ||
+              now.pid !== terminal.pid || now.labels['supera.chat'] !== terminal.labels['supera.chat'] || now.turn ||
+              ['working', 'done', 'error'].includes(now.status?.state) ||
+              (prepared?.threadId && first.threadId && prepared.threadId !== first.threadId) ||
+              (reference && first.threadId !== reference.threadId)) {
+            return { delivery: 'draft', message: '会话已变化，请重新选择。草稿已保留。' };
           }
-          if (!error.turnRequestStarted && (error.status === 409 || error.code === 'CODEX_SOCKET_UNAVAILABLE')) {
-            return { delivery: 'draft', message: error.status === 409 ? error.message : '目标 Codex 尚未启动完成，原文已保留。' };
-          }
-          if (!error.turnRequestStarted) throw notSent(502, '暂时无法连接 Codex，请检查目标会话。');
-          throw new RequestError(502, 'Codex 未确认投递结果。请检查目标会话，原文已保留。');
+          if (now.status?.state === 'blocked') return { delivery: 'draft', message: '目标终端在等待确认。原文已保留。' };
+          first.cwd = terminal.cwd;
         }
+        if (first?.starting) return starting;
+        const { turnId } = first
+          ? await chat.sendStartup(socket, reference ? text + '\n\n' + reference.block : text, images, first)
+          : reference ? await chat.sendReference(socket, text, images, reference)
+          : await chat.sendCurrent(socket, text, images, true);
+        return { delivery: 'sent', ...(turnId && { turnId }) };
+      } catch (error) {
+        if (!error.turnRequestStarted && (created || prepared) && error.starting) return starting;
+        if (!error.turnRequestStarted && (error.status === 409 || error.code === 'CODEX_SOCKET_UNAVAILABLE')) {
+          return { delivery: 'draft', message: error.status === 409 ? error.message : starting.message };
+        }
+        if (!error.turnRequestStarted) throw notSent(502, '暂时无法连接 Codex，请检查目标会话。');
+        throw new RequestError(502, 'Codex 未确认投递结果。请检查目标会话，原文已保留。');
       }
     },
     async saveCategory(terminal, suggestion) {
@@ -1313,6 +1422,13 @@ export async function createSuperA({
         throw new RequestError(503, '无法读取本机设备列表。');
       }
     }
+    if (request.method === 'POST' && pathname === '/api/startup/codex') {
+      if (request.headers.origin !== origin || request.headers['x-supera-local'] !== '1') {
+        throw new RequestError(403, '请从本机工作区操作。');
+      }
+      if (Object.keys(await readJson(request, 256)).length) throw new RequestError(400, '仅能打开当前工作区。');
+      return sendJson(response, 200, { session: await prepareStartup() });
+    }
     if (request.method === 'GET' && pathname === '/api/sessions') {
       if (searchParams.get('view') === 'desks') {
         if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
@@ -1346,8 +1462,11 @@ export async function createSuperA({
         const tasks = collectSubtasks(all, parents);
         for (const session of sessions) if (tasks.has(session.id)) session.subtasks = tasks.get(session.id);
       }
+      const startupCodex = startupIdentity(terminals);
       sendJson(response, 200, {
-        sessions,
+        sessions, startupCodex,
+        ...(codexChat && (!startupAttempted || (startup && !startup.claimed &&
+          terminals.every(t => t.address === startupCodex?.id))) && { canPrepareCodex: true }),
         ...(desktopWindow && { desktopWindow: true }),
         handoffEnabled: handoff.enabled, handoffAvailable,
         extensions: extensionSettings(),
@@ -1356,7 +1475,7 @@ export async function createSuperA({
         ...(['install', 'download', 'verify', 'loading', 'error'].includes(localModel.status().state) && { localTransfer: true }),
         router: routes.current(),
       });
-      titles.observe(terminals.filter(t => !t.link && !isTemporary(t)), searchParams.get('active'));
+      titles.observe(terminals.filter(t => !t.link && !isTemporary(t) && t.address !== startupCodex?.id), searchParams.get('active'));
       return;
     }
     if (desktopWindow && request.method === 'POST' && pathname === '/api/desktop/open') {
@@ -1542,6 +1661,12 @@ export async function createSuperA({
       if (archiveState(terminal) || archiving.has(chatRoute[1])) throw new RequestError(409, '请先恢复已归档的会话。');
       const view = searchParams.get('view');
       function observe(snapshot, tag) {
+        if (startup && terminal.labels['supera.chat'] === startup.token) {
+          if (snapshot.messages?.length || snapshot.timeline?.length || snapshot.trace?.length ||
+              ['busy', 'approval'].includes(snapshot.status) || (startup.threadId && snapshot.threadId && startup.threadId !== snapshot.threadId)) {
+            startup = null;
+          } else if (snapshot.threadId) startup.threadId = snapshot.threadId;
+        }
         if (!isTemporary(terminal) && extensions.preferences().retrieval) recentIndex.observe(terminal, snapshot, tag);
       }
       const historyOptions = { inbox: view === 'inbox' || view === 'detail', detail: view === 'detail' };
@@ -1574,6 +1699,7 @@ export async function createSuperA({
         }
       } else {
         const { threadId, text } = await readJson(request, 256 * 1024);
+        releaseStartup(terminal);
         sendJson(response, 200, await chat.send(socket, threadId, text));
       }
       return;

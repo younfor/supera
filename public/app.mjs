@@ -1,3 +1,4 @@
+import { monitorCodex } from './codex-startup.mjs';
 import { installLanguage, ui, original, translateLabel } from './i18n.mjs';
 import {
   compactWorkspaceQuery, planImageInsert, pendingDraftState, chatReadDelay, visualFrame, drawerAction, atChatEnd,
@@ -541,7 +542,7 @@ async function refreshSessions() {
     const active = selected ? '?active=' + encodeURIComponent(selected.id) : '';
     const data = await request('/api/sessions' + active);
     if (requestId !== listRequest) return;
-    sessions = data.sessions;
+    sessions = startup.sync(data, newSessionHarness, startupLocal, selected, !composingNew && !routeBusy && !routeDraftSession);
     chatSnapshots.retain(sessions);
     handoffUI.configure(data);
     syncExtensions(data.extensions, data.desktopWindow, needsSetup(data.harnesses, sessions));
@@ -1556,6 +1557,8 @@ function makeTerminal() {
     cursorBlink: !reducedMotion.matches,
     disableStdin: true,
     scrollback: 2500,
+    // Some native onboarding prompts use literal white, even on a light terminal.
+    minimumContrastRatio: 4.5,
     theme: terminalTheme(),
   });
   const fit = new globalThis.FitAddon.FitAddon();
@@ -2104,6 +2107,7 @@ function saveRouteOriginal(text, session, images, nativeInput, reason, recipient
 function clearRouteOriginal(text, sessionId, images = []) {
   if (!routeDraftSession || routeOriginal.textContent !== text || routeDraftSession.id !== sessionId ||
       routeDraftImages.length !== images.length || routeDraftImages.some((image, index) => image !== images[index])) return;
+  if (routeDraftSession.harness === 'codex') startup.stop();
   routeDraftSession = null;
   routeDraftRecipient = null;
   routeDraftImages = [];
@@ -2485,11 +2489,16 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     } else if (!unified || delivery === 'draft') showRouteFeedback('');
     if (delivery === 'draft') {
       restorePendingText(text, editorRevision, recipient);
-      const reason = plan.action === 'create' && (!images.length || result.nativeInput) ? '' : result.message;
+      const reason = result.starting ? '请先在终端完成 Codex 启动设置，草稿已保留。'
+        : session.harness !== 'codex' && plan.action === 'create' && (!images.length || result.nativeInput) ? '' : result.message;
       saveRouteOriginal(text, session, images, result.nativeInput, reason, recipient);
     }
     renderSessions();
-    if (!alreadyActive && canNavigate) {
+    const needsSetup = delivery === 'draft' && session.harness === 'codex' && session.chat &&
+      (result.starting === true || session.state === 'blocked') && revision === viewRevision &&
+      !settingsDialog.open && editorRevision === routeEditorRevision && !routeComposing;
+    const openedSetup = startup.committed(session, needsSetup);
+    if (!alreadyActive && canNavigate && !openedSetup) {
       openRouteTarget(session, { animate: true, flight, created: plan.action === 'create' });
     } else {
       if (alreadyActive) {
@@ -2775,7 +2784,8 @@ async function planRoute(resume = false, chosen, choiceTicket) {
     if (composingTemporary) body.temporary = true;
     else if (!profile) Object.assign(body, inbox.categoryProfile());
   } else if (firstTool && !profile) {
-    Object.assign(body, inbox.categoryProfile(), { createOnly: true, defaultHarness: firstTool });
+    Object.assign(body, inbox.categoryProfile(), { defaultHarness: firstTool });
+    if (firstTool !== 'codex') body.createOnly = true;
   } else if (target) Object.assign(body, directRoute(target));
   else {
     body.currentSessionId = unified ? inbox.context() : selected?.id;
@@ -4603,6 +4613,60 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
       }
       return entries;
     },
+  },
+});
+const startupLocal = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) &&
+  !document.querySelector('script[src="/_phone.mjs"], script[data-supera-ssh]');
+const startup = monitorCodex({
+  request,
+  indicate(phase, open) {
+    const slot = byId('startupCheck');
+    slot.replaceChildren();
+    if (!phase) return;
+    const hint = document.createElement(open ? 'button' : 'span');
+    if (open) {
+      hint.type = 'button';
+      hint.addEventListener('click', open);
+    }
+    ui(hint, open ? '打开 Codex 完成设置 ↗' : '正在准备 Codex…');
+    slot.append(hint);
+  },
+  active({ session, opened, pending, view }) {
+    // Focusing xterm increments viewRevision, including the first focus after
+    // attachment. Keep watching this exact terminal until it is replaced.
+    if (opened) return attachment === view && mode === 'terminal' && sameRecipient(selected, session) &&
+      availableTarget(session) && (!pending || sameRecipient(routeDraftSession, session));
+    return !selected && !routeBusy && !composingNew && !routeDraftSession &&
+      (!newSessionHarness || newSessionHarness === 'codex') && defaultCwd === session.cwd;
+  },
+  show(session, pending, manual) {
+    if (settingsDialog.open || creating || (composingNew && !pending) || document.hidden) return;
+    if (pending) {
+      if (!sameRecipient(routeDraftSession, session) || !availableTarget(session)) return;
+    } else {
+      if (selected || routeBusy || routeDraftSession || routeComposing ||
+          (!manual && (routeInput.value || routeImages.length || document.querySelector('dialog[open], .hub-manual[open]'))) ||
+          (newSessionHarness && newSessionHarness !== 'codex') || defaultCwd !== session.cwd || sessions.length) return;
+      sessions = [session];
+    }
+    openSession(session, null, { terminal: true, created: pending });
+    if (sameRecipient(selected, session) && mode === 'terminal') {
+      if (manual) focusSessionInput(true);
+      return attachment;
+    }
+  },
+  done({ pending, session }, result) {
+    if (routeBusy || routeComposing || document.querySelector('dialog[open]') ||
+        result.messages?.length || result.timeline?.length || result.trace?.length) return;
+    if (pending) {
+      // Approval was handled in Codex. Show the original text for explicit
+      // submission; a login is never permission to replay the draft.
+      switchMode('chat', false);
+    } else if (!routeDraftSession && sessions.length === 1 && sameRecipient(sessions[0], session)) {
+      sessions = [];
+      clearSessionSelection();
+      void refreshSessions();
+    }
   },
 });
 const panelSizes = resizablePanels(workspace);
