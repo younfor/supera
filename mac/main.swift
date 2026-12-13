@@ -83,6 +83,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     private var phoneState = "off"
     // Closing the workspace or sleeping shouldn't create an unused panel.
     private var pairing: Pairing?
+    private var preview: RunPreview?
     private let sharedWorkspace = Array(CommandLine.arguments.dropFirst()) == ["--shared-workspace"]
     private let process = Process()
     private let commands = Pipe()
@@ -128,6 +129,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
            let source = try? String(contentsOf: file, encoding: .utf8) {
             let controller = web.configuration.userContentController
             controller.add(self, contentWorld: .defaultClient, name: "dragWindow")
+            controller.add(self, contentWorld: .defaultClient, name: "runPreview")
             controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentEnd,
                                                   forMainFrameOnly: true, in: .defaultClient))
         }
@@ -155,6 +157,15 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         guard WorkspaceBridge.allows(message, web: web, origin: origin) else { return }
         switch message.name {
         case "dragWindow": window.dragTitle()
+        case "runPreview":
+            if message.body is NSNull { preview?.window.close(); return }
+            guard let raw = message.body as? String, let port = origin?.port,
+                  let url = RunPreview.address(raw, excluding: port) else { return }
+            if preview?.address != url {
+                preview?.window.close()
+                preview = RunPreview(url, language: language) { [weak self] in self?.preview = nil }
+            }
+            preview?.window.makeKeyAndOrderFront(nil)
         case "language":
             guard let raw = message.body as? String, let next = AppLanguage(rawValue: raw),
                   next != language else { return }
@@ -163,6 +174,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             UserDefaults.standard.set(next.rawValue, forKey: AppLanguage.preference)
             updater.language = next
             pairing?.language = next
+            preview?.language = next
             setupMenu()
             if !sharedWorkspace { updatePhone(phoneState, force: true) }
         default: break
@@ -184,15 +196,17 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     }
 
     func windowWillClose(_ notification: Notification) {
-        guard notification.object as? NSWindow === window, let pairing else { return }
-        pairing.panel.close()
-        pairing.stop()
+        guard notification.object as? NSWindow === window else { return }
+        preview?.window.close()
+        pairing?.panel.close()
+        pairing?.stop()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         quitting = true
         waiting?.cancel()
-        for name in ["dragWindow", "language"] {
+        preview?.window.close()
+        for name in ["dragWindow", "language", "runPreview"] {
             web.configuration.userContentController.removeScriptMessageHandler(forName: name, contentWorld: .defaultClient)
         }
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -345,6 +359,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         guard !failed, !quitting else { return }
         guard launched else { initialEvent = ["type": "fatal"]; return }
         failed = true
+        preview?.window.close()
         let disconnected = origin != nil
         origin = nil
         phone.isEnabled = false
@@ -450,12 +465,26 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        guard webView === web, frame.isMainFrame, let origin, frame.securityOrigin.protocol == origin.scheme,
+              frame.securityOrigin.host == origin.host, frame.securityOrigin.port == origin.port else {
+            return completionHandler(nil)
+        }
+        // WKOpenPanelParameters omits the input's accept attribute.
+        let check = "!!document.querySelector('dialog.template-dialog[open] input[type=file][accept=\".md\"]')"
+        webView.evaluateJavaScript(check) { [weak self] value, error in
+            guard let self, error == nil, self.origin == origin, self.window.isVisible else { return completionHandler(nil) }
+            let picker = self.filePicker(template: value as? Bool == true, multiple: parameters.allowsMultipleSelection)
+            picker.beginSheetModal(for: self.window) { completionHandler($0 == .OK ? picker.urls : nil) }
+        }
+    }
+
+    func filePicker(template: Bool, multiple: Bool) -> NSOpenPanel {
         let picker = NSOpenPanel()
-        picker.title = language("选择图片", "Choose Images")
+        picker.title = template ? language("导入 Markdown 模板", "Import Markdown Template") : language("选择图片", "Choose Images")
         picker.prompt = language("打开", "Open")
-        picker.allowedContentTypes = [.png, .jpeg, .webP]
-        picker.allowsMultipleSelection = parameters.allowsMultipleSelection
-        picker.beginSheetModal(for: window) { completionHandler($0 == .OK ? picker.urls : nil) }
+        picker.allowedContentTypes = template ? [UTType(filenameExtension: "md") ?? .plainText] : [.png, .jpeg, .webP]
+        picker.allowsMultipleSelection = !template && multiple
+        return picker
     }
 
     @objc func clickControl(_ item: NSMenuItem) {

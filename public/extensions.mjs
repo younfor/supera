@@ -86,6 +86,11 @@ const catalog = [
     load: () => import('./extensions/available-terminals.mjs'),
   },
   {
+    id: 'run-preview', title: '运行预览', apiVersion: 1, defaultOn: false,
+    note: '终端显示本机开发地址时，点标题栏的地址打开预览。',
+    load: () => import('./extensions/run-preview.mjs'),
+  },
+  {
     id: 'session-message', title: '跨会话发送', workspace: true, apiVersion: 1, defaultOn: false,
     note: '在最新答复下点「发给…」，预览后发给同目录的空闲会话。可选附上答复。',
     load: () => import('./extensions/session-message.mjs'),
@@ -276,6 +281,7 @@ export const chatImpact = Object.freeze({
   subtasks: ['会话刷新', '会话列表包含子任务，并订阅任务变化。'],
   'subtask-lifecycle': ['会话刷新', '按已有状态整理子任务，不增加请求。'],
   'available-terminals': ['按需', '打开时读取列表，选择后连接，不参与路由。'],
+  'run-preview': ['按需', '只在当前终端有输出时检查可见行，不扫描端口。'],
   'session-message': ['按需', '只在预览和发送时核对两个会话，不自动共享记录。'],
   collaboration: ['按需', '只在打开概览时整理已有任务和页面上的消息标记。'],
   'relay-notes': ['消息收发', '处理跨会话消息来源和回执。'],
@@ -311,7 +317,7 @@ export function bootPlan(read = readPreference) {
 }
 
 export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, collaborationHost, pairedHost,
-  categoryHost, temporaryHost, messageHost, referenceRows, currentEditor, templateEditor, inspectDelivery }) {
+  categoryHost, temporaryHost, messageHost, referenceRows, currentEditor, templateEditor, inspectDelivery, runPreviewHost }) {
   const shared = new Map();
   const controls = new Map();
   const builtins = document.getElementById('builtins');
@@ -369,6 +375,8 @@ export function mountExtensions(container, { request, activeSession, draftState,
   if (handoff) placement({ id: 'handoff', title: '跨工具接续', workspace: true },
     handoff.closest('.setting-block'), handoff, readPreference(builtinKey('handoff')) === 'on');
   for (const { entry, pinned } of bootPlan()) {
+    if (entry.id === 'run-preview' && (!['127.0.0.1', 'localhost'].includes(location.hostname) ||
+        document.querySelector('script[src="/_phone.mjs"], script[data-supera-ssh]'))) continue;
     if (entry.id === 'available-terminals' && (!['127.0.0.1', 'localhost'].includes(location.hostname) ||
         document.querySelector('script[src="/_phone.mjs"]'))) continue;
     // iPadOS may advertise MacIntel in desktop mode. Only a local Mac
@@ -446,6 +454,10 @@ export function mountExtensions(container, { request, activeSession, draftState,
           }, signal),
         }),
         ...(entry.id === 'available-terminals' && { host: subtaskHost }),
+        ...(entry.id === 'run-preview' && {
+          host: runPreviewHost,
+          register: api => install('runPreview', { update: guard(api.update) }, signal),
+        }),
         ...(entry.id === 'compare' && {
           host: { current: messageHost.current, paired: messageHost.paired },
           register: render => install('compare', guard(render), signal),
