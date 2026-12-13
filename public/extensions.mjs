@@ -112,7 +112,7 @@ const catalog = [
   },
   {
     id: 'drafts', title: '刷新后找回草稿', defaultOn: false,
-    note: '当前标签页只暂存文字。关闭开关会清除备份。',
+    note: '在当前标签页暂存未发文字，恢复追问时核对原会话。关闭后清除备份。',
     load: () => import('./extensions/drafts.mjs'),
   },
   {
@@ -215,7 +215,7 @@ export const chatImpact = Object.freeze({
   compact: ['消息渲染', '精简汇总内容，减少主栏渲染。'],
   permissions: ['会话切换', '为当前会话加载权限选项。'],
   approvals: ['等待批准', '仅在检测到待确认请求时读取终端。'],
-  drafts: ['输入时', '在当前标签页保存草稿。'],
+  drafts: ['刷新时', '仅在本标签页保存草稿，恢复时不会发送。'],
   images: ['拖放图片', '仅处理拖入的图片和预览。'],
   suggestions: ['路由结果', '仅在不确定时显示候选，不增加模型请求。'],
   code: ['消息渲染', '检查 Markdown 代码块并添加工具栏。'],
