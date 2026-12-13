@@ -56,8 +56,15 @@ struct SuperARelease: Sendable {
     static func parse(_ data: Data, current: String, preview: Bool = false, arch: String = architecture) throws -> SuperARelease? {
         guard data.count <= 2_000_000, ["arm64", "x86_64"].contains(arch),
               let release = try? JSONDecoder().decode(Release.self, from: data),
-              !release.draft, !release.prerelease, release.tag_name.first == "v",
+              !release.draft, !release.prerelease,
               release.html_url == "\(repository)/tag/\(release.tag_name)" else { throw UpdateFailure.invalidRelease }
+        // GitHub can select a standalone Android release when no stable Mac build exists.
+        let android = "android-v"
+        if release.tag_name.hasPrefix(android) {
+            _ = try components(String(release.tag_name.dropFirst(android.count)))
+            throw UpdateFailure.noPublicRelease
+        }
+        guard release.tag_name.first == "v" else { throw UpdateFailure.invalidRelease }
         let version = String(release.tag_name.dropFirst())
         let newer = try components(current).lexicographicallyPrecedes(components(version))
         guard newer || (preview && current == version) else { return nil }
@@ -272,9 +279,9 @@ final class SuperAUpdater: NSObject {
                 }
             } catch UpdateFailure.noPublicRelease {
                 guard checkState == .manual, !Task.isCancelled else { return }
-                let note = language("当前版本为 SuperA \(label)。仓库可能是私有的，或目前只提供预览版。请在浏览器中登录有访问权限的 GitHub 账号查看发布页。",
-                    "You’re running SuperA \(label). The repository may be private or only offer previews. To view releases, sign in to GitHub with an account that has access.")
-                if prompt(language("暂无公开可查的稳定版", "No Public Stable Release Found"),
+                let note = language("当前版本为 SuperA \(label)。目前没有可供这台 Mac 更新的公开稳定版。你可以在发布页查看各平台的下载。",
+                    "You’re running SuperA \(label). No public stable Mac update is available. Open the releases page to see downloads for each platform.")
+                if prompt(language("暂无公开的 Mac 稳定版", "No Public Stable Mac Release Found"),
                           note, action: language("查看发布页", "View Releases")) {
                     NSWorkspace.shared.open(URL(string: SuperARelease.repository)!)
                 }
