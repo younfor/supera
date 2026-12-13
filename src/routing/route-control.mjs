@@ -139,7 +139,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       // An explicit new chat has no existing destination to validate. Only
       // its optional folder suggestion needs the current workspace inventory.
       const source = createOnly && !canCategorize ? { sessions: [] }
-        : await inventory({ currentSessionId, includeRecaps: typed && !createOnly && !currentOnly && !localOnly && classifier === router });
+        : await inventory({ currentSessionId, ...(currentOnly && { currentOnly }), includeRecaps: typed && !createOnly && !currentOnly && !localOnly && classifier === router });
       signal?.throwIfAborted();
       let eligible = source.sessions.filter(session => routeVisible(session, currentSessionId, currentOnly) &&
         (!cwd || session.cwd === cwd) && liveAgent(session));
@@ -183,7 +183,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       // With no destination to choose, avoid a round trip just to generate a
       // title. Explicit tool requests still go to the router for interpretation.
       const first = inbox && !createOnly && !currentOnly && !currentSessionId && !eligible.length &&
-        !/(?:codex|claude|gemini|trae|\bpi\b|克劳德|切换工具)/iu.test(text);
+        (classifier.configured === false || !/(?:codex|claude|gemini|trae|\bpi\b|克劳德|切换工具)/iu.test(text));
       const ambiguous = workspace?.paths.length > 1;
       const only = workspace && eligible.length === 1 && eligible[0];
       const byWorkspace = only && (!defaultHarness || only.harness === defaultHarness) &&
@@ -273,7 +273,9 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       const targets = new Map(eligible.filter(s => ids.has(s.id)).map(s => [s.id, {
         cwd: s.cwd, harness: s.harness, createdAt: s.createdAt, revision: s.revision,
       }]));
-      jobs.set(id, { text, imageCount, inbox, currentOnly, decision, preferred, targets, workspace, scope: cwd, cwd: cwd || foreground?.cwd,
+      const useStartup = inbox && !createOnly && !currentOnly && !temporaryTarget && !workspace && !currentSessionId &&
+        decision.action === 'create' && decision.mode === 'model' && decision.harness === 'codex';
+      jobs.set(id, { text, imageCount, inbox, currentOnly, useStartup, decision, preferred, targets, workspace, scope: cwd, cwd: cwd || foreground?.cwd,
         temporary: temporaryTarget,
         categorize, skipCategory, named: createOnly && Boolean(title?.trim()), expiresAt: Date.now() + PLAN_LIFETIME_MS });
       return { routeId: id, ...decision, ...(workspace && { workspace: true }), ...(inbox && { durationMs: Date.now() - start }),
@@ -325,7 +327,8 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
     let submitting = false;
     job.result = (async () => {
       if (target.create) checkTemporaryCreation(job.temporary, canCreateTemporary);
-      const current = target.create && !job.workspace ? [] : (await inventory()).sessions;
+      const selected = job.currentOnly ? { currentSessionId: target.sessionId, currentOnly: true } : undefined;
+      const current = target.create && !job.workspace ? [] : (await inventory(selected)).sessions;
       if (job.workspace) {
         const { matchWorkspace } = await import('./workspace-match.mjs');
         const candidates = current.filter(s => !s.temporary && liveAgent(s));
@@ -339,7 +342,8 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       const session = target.create
         ? await launch(
           { harness: target.harness, title: target.title, cwd: job.cwd, category: target.category, ...(job.temporary && { temporary: true }) },
-          { automaticTitle: !job.named && !job.temporary, ...(job.workspace && { verifyDirectory: true }), ...((job.categorize || job.skipCategory) && { separateCategory: true }) },
+          { automaticTitle: !job.named && !job.temporary, ...(job.useStartup && { useStartup: true }),
+            ...(job.workspace && { verifyDirectory: true }), ...((job.categorize || job.skipCategory) && { separateCategory: true }) },
         )
         : current.find(item => item.id === target.sessionId && item.state !== 'finished');
       if (!session) throw routeError(409, '目标会话已经结束，请重新归线。');

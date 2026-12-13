@@ -1,4 +1,5 @@
 import { isAbsolute, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { artifactName, codexActivity } from './activity.mjs';
 import { openCodex } from './codex-rpc.mjs';
 
@@ -43,6 +44,35 @@ export async function identifyThread(rpc) {
   if (thread.status?.type !== 'idle') return { thread, view: blocked('unavailable', '当前 Codex 会话还不能接收聊天消息。') };
   const hasActiveSubagent = threads.some(item => item?.source?.subAgent && !item.ephemeral && item.status?.type === 'active');
   return { thread, hasActiveSubagent, view: { status: 'ready', messages: [] } };
+}
+
+// A prestarted TUI may have been used outside SuperA. Check the raw turn
+// count, including tool-only turns which don't appear in a rendered history.
+async function unusedThread(rpc, current, cwd) {
+  const { thread, view, hasActiveSubagent } = current;
+  if (view.status !== 'ready' || hasActiveSubagent || thread.cwd !== cwd || thread.status.activeFlags?.length) return false;
+  try {
+    const turns = await rpc.request('thread/turns/list', {
+      threadId: thread.id, limit: 1, itemsView: 'full', sortDirection: 'desc',
+    });
+    return Array.isArray(turns.data) && !turns.data.length && !turns.nextCursor;
+  } catch (error) {
+    // A fresh CLI thread is not persisted until the first user message.
+    if (error.reason === 'unmaterialized') return true;
+    if (error.code !== -32601 && error.code !== -32602) throw error;
+    // Older app servers can return history only through thread/read. Unlike
+    // the display projection, a missing turns field cannot prove emptiness.
+    try {
+      const { thread: full } = await rpc.request('thread/read', { threadId: thread.id, includeTurns: true });
+      return full?.id === thread.id && full.cwd === cwd && full.status?.type === 'idle' &&
+        !full.status.activeFlags?.length && !full.ephemeral && !full.source?.subAgent &&
+        (full.threadSource == null || full.threadSource === 'user') &&
+        Array.isArray(full.turns) && !full.turns.length && !full.nextCursor;
+    } catch (legacyError) {
+      if (legacyError.reason === 'unmaterialized') return true;
+      throw legacyError;
+    }
+  }
 }
 
 // A confirmed reference is visible in native history, but must not become a
@@ -325,7 +355,7 @@ export function createChat({ open = openCodex } = {}) {
       close();
     }
   }
-  async function submit(socket, threadId, text, images = [], receipt = false) {
+  async function submit(socket, threadId, text, images = [], receipt = false, startup) {
     if ((threadId !== null && !uuid.test(threadId || '')) || typeof text !== 'string' || text.length > 60_000 || (!text.trim() && images.length === 0)) {
       throw Object.assign(new Error('聊天内容或会话标识无效。'), { status: 400 });
     }
@@ -337,7 +367,11 @@ export function createChat({ open = openCodex } = {}) {
     let turnRequestStarted = false;
     try {
       rpc = await open(socket);
-      const { thread, view } = await identifyThread(rpc);
+      const current = await identifyThread(rpc);
+      const { thread, view } = current;
+      if (startup && (thread?.id !== startup.threadId || !await unusedThread(rpc, current, startup.cwd))) {
+        throw Object.assign(new Error('会话已变化，请重新选择。草稿已保留。'), { status: 409 });
+      }
       if (!thread || (threadId !== null && thread.id !== threadId) || view.status !== 'ready') {
         const error = Object.assign(new Error(view.message || 'Codex 已切换会话，请检查当前会话再发送。'), { status: 409 });
         if (view.status === 'starting') error.starting = true;
@@ -716,6 +750,41 @@ export function createChat({ open = openCodex } = {}) {
         rpc?.close();
       }
     },
+    async inspectStartup(socket, cwd) {
+      // Only race a read. Once a turn is submitted it must have exactly one
+      // receipt; a late connection cannot outlive this probe and send input.
+      const signal = AbortSignal.timeout(1200);
+      const expired = Promise.withResolvers();
+      let rpc;
+      const close = () => { expired.resolve({ starting: true }); rpc?.close(); };
+      signal.addEventListener('abort', close, { once: true });
+      async function poll() {
+        while (!signal.aborted) {
+          if (!rpc) {
+            try { rpc = await open(socket); }
+            catch (error) {
+              if (error.code !== 'CODEX_SOCKET_UNAVAILABLE') throw error;
+            }
+            if (signal.aborted) { rpc?.close(); return; }
+          }
+          if (rpc) {
+            const current = await identifyThread(rpc);
+            if (current.view.status !== 'starting') {
+              if (await unusedThread(rpc, current, cwd)) return { threadId: current.thread.id };
+              return null;
+            }
+          }
+          await delay(120, undefined, { signal });
+        }
+      }
+      try {
+        return await Promise.race([poll(), expired.promise]);
+      } finally {
+        signal.removeEventListener('abort', close);
+        rpc?.close();
+      }
+    },
+    sendStartup: (socket, text, images, startup) => submit(socket, startup.threadId, text, images, true, startup),
     send: (socket, threadId, text) => submit(socket, threadId ?? '', text),
     sendHandoff: (socket, threadId, text) => submit(socket, threadId, text, [], true),
     sendReference: (socket, text, images, { threadId, block }) => submit(socket, threadId, text + '\n\n' + block, images, true),

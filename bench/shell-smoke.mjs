@@ -140,6 +140,12 @@ async function check(browser, url, mobile, assistant) {
   await page.locator('#new-session:enabled').waitFor({ state: 'attached' });
   if (assistant) {
     assert.equal(await page.locator('#start-shell').count(), 0);
+    const manual = page.locator('.hub-manual summary');
+    await manual.press('Enter');
+    assert.equal(await page.locator('#session-presets').isVisible(), true);
+    await manual.press('Space');
+    assert.equal(await page.locator('#session-presets').isVisible(), false);
+    assert.equal(created.length, 0, 'Browsing available tools started a process');
     await editor.fill(draft);
     await sidebar('#new-session');
     await click('#harness-button');
@@ -147,7 +153,7 @@ async function check(browser, url, mobile, assistant) {
   } else {
     await page.locator('#start-shell').waitFor();
     assert.equal(await editor.isVisible(), false);
-    assert.equal(await page.locator('.hub-examples').isVisible(), false);
+    assert.equal(await page.locator('.hub-manual').isVisible(), false);
     await click('#start-shell');
   }
   await page.locator('#launch').waitFor();
