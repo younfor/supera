@@ -9,7 +9,7 @@ import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows } from './controls.mjs';
-import { createInbox, categoryColor, deliveryNotice, directRoute, explainRoute, readChatSnapshot, readReplyStream, recentChats, sameSession, sessionKey } from './inbox.mjs';
+import { createInbox, categoryColor, deliveryNotice, directRoute, draftRecipient, explainRoute, readChatSnapshot, readReplyStream, recentChats, sameRecipient, sameSession, sessionKey } from './inbox.mjs';
 
 installLanguage();
 
@@ -196,6 +196,7 @@ let routeComposing = false;
 let routeResizeDrag = null;
 let routeTargetResult = null;
 let routeDraftSession = null;
+let routeDraftRecipient = null;
 let routeDraftImages = [];
 let routeDraftNativeInput = '';
 let routeDraftFillUnknown = false;
@@ -1679,7 +1680,7 @@ function renderRouter(router) {
 let newSessionHarness = '';
 let pinnedDraft;
 function trackPinnedDraft(retarget = false) {
-  if (!routeInput.value.trim() && !routeImages.length) pinnedDraft = null;
+  if (inbox.replyTarget() || (!routeInput.value.trim() && !routeImages.length)) pinnedDraft = null;
   else if (retarget || !pinnedDraft) pinnedDraft = routeHarness.value === 'current' ? selected : null;
 }
 
@@ -1721,6 +1722,7 @@ function renderDirectRouteInput() {
 
 function showRouteFeedback(text, tone = '', target = null, reason = '', preview = '') {
   routeFeedback.dataset.tone = tone;
+  delete routeFeedback.dataset.delivery;
   ui(routeFeedbackText, text);
   routePreview.textContent = preview;
   routePreview.hidden = !preview;
@@ -1985,11 +1987,12 @@ async function routeRequest(endpoint, body, signal) {
   }, 28000);
 }
 
-function saveRouteOriginal(text, session, images, nativeInput, reason = '') {
+function saveRouteOriginal(text, session, images, nativeInput, reason, recipient) {
   routeOriginal.textContent = text;
   ui(byId('route-copy-status'), '');
   routeDraftReason = reason;
   routeDraftSession = session;
+  routeDraftRecipient = recipient;
   routeDraftImages = images;
   routeDraftFillUnknown = false;
   routeDraftNativeInput = images.length && images.every(image => routeImages.includes(image)) && typeof nativeInput === 'string'
@@ -2003,6 +2006,7 @@ function clearRouteOriginal(text, sessionId, images = []) {
   if (!routeDraftSession || routeOriginal.textContent !== text || routeDraftSession.id !== sessionId ||
       routeDraftImages.length !== images.length || routeDraftImages.some((image, index) => image !== images[index])) return;
   routeDraftSession = null;
+  routeDraftRecipient = null;
   routeDraftImages = [];
   routeDraftNativeInput = '';
   routeDraftFillUnknown = false;
@@ -2020,14 +2024,40 @@ function sameEditorDraft(text, images) {
     images.every((image, index) => image === routeImages[index]);
 }
 
+function editorRecipient() {
+  return inbox.replyTarget() || pinnedDraft || null;
+}
+
+function restoreRecipient(recipient) {
+  const direct = recipient && routeHarness.value === 'current' && sameRecipient(recipient, selected) && availableTarget(recipient);
+  pinnedDraft = direct ? selected : null;
+  inbox.restoreReply(direct ? null : recipient);
+}
+
+function draftWarning(warning, label) {
+  showRouteFeedback(warning, warning ? 'error' : '');
+  if (warning) routeFeedback.dataset.delivery = label;
+}
+
 // If the user started a second message, preserve it verbatim. Switching
-// between drafts swaps the complete snapshots, including attachment markers.
+// between drafts swaps both recipients, including an unbound auto-route.
 // No model, terminal input, route token or external storage is involved.
-function keepDraft(text, images, label = '上次草稿') {
-  if (sameEditorDraft(text, images)) return;
+function keepDraft(text, images, recipient, label = '上次草稿', warning = '') {
+  if (sameEditorDraft(text, images) && sameRecipient(recipient, editorRecipient())) {
+    if (warning) draftWarning(warning, label);
+    return;
+  }
   const row = element('div', 'route-kept-row');
-  const preview = ui(element('span'), label);
+  const preview = element('span');
+  if (recipient?.title) {
+    preview.textContent = preview.title = routeSessionTitle(recipient);
+    preview.style.setProperty('--task-hue', categoryColor(recipient.category));
+  } else ui(preview, warning ? '上次草稿' : label);
   const sample = element('span', '', text.trim().slice(0, 90));
+  if (warning) {
+    sample.prepend(ui(element('span', 'draft-warning'), label), ' · ');
+    ui(row, warning, 'title');
+  }
   if (images.length) sample.append(' ', ui(element('span'), images.length + ' 张图片'));
   const restore = ui(element('button', 'button subtle'), '换回草稿');
   const discard = ui(element('button', 'button subtle icon-button', '×'), '丢弃上次草稿', 'aria-label');
@@ -2041,16 +2071,25 @@ function keepDraft(text, images, label = '上次草稿') {
   };
   discard.addEventListener('click', remove);
   restore.addEventListener('click', () => {
-    if (routeDraftSession || routeBusy || creating || routeComposing || routeInput.readOnly || routeImages.some(image => !image.url)) {
-      ui(preview, '请在输入框可用后恢复');
+    if (routeDraftSession || routeBusy || creating || routeComposing || handoffUI.pending || routeInput.readOnly || routeImages.some(image => !image.url)) {
+      showRouteFeedback('请在输入框可用后恢复', 'notice');
+      return;
+    }
+    if (!recipient && routeHarness.value === 'current') {
+      showRouteFeedback('请先切回自动路由，再恢复这条草稿。', 'notice');
       return;
     }
     const previous = routeInput.value;
     const attachments = routeImages;
+    const previousRecipient = draftRecipient(editorRecipient());
+    const previousState = routeFeedback.dataset.delivery;
+    const previousWarning = previousState ? original(routeFeedbackText) : '';
     remove();
     routeInput.value = text;
     routeImages = images.slice();
-    if (previous || attachments.length) keepDraft(previous, attachments);
+    restoreRecipient(recipient);
+    if (previous || attachments.length) keepDraft(previous, attachments, previousRecipient, previousState || '上次草稿', previousWarning);
+    draftWarning(warning, label);
     renderRouteImages();
     routeInput.dispatchEvent(new Event('input', { bubbles: true }));
     routeInput.focus({ preventScroll: true });
@@ -2062,55 +2101,60 @@ function dismissRouteDraft() {
   releaseRoutePrefill();
   const text = routeOriginal.textContent;
   const images = routeDraftImages;
+  const recipient = routeDraftRecipient;
   clearRouteOriginal(text, routeDraftSession.id, images);
-  keepDraft(text, images);
+  keepDraft(text, images, recipient);
   routeInput.focus({ preventScroll: true });
 }
 
 function availableTarget(target) {
-  return !target.stale && sessions.some(s => sameSession(target, s) && !s.archived && s.state !== 'finished');
+  return !target.stale && sessions.some(s => sameRecipient(target, s) && !s.archived && s.state !== 'finished');
 }
 
 function draftToolChanged() {
-  return routeDraftSession && (handoffUI.pending || !availableTarget(routeDraftSession) ||
-    sessions.find(s => s.id === routeDraftSession.id)?.createdAt !== routeDraftSession.createdAt);
+  return routeDraftSession && (handoffUI.pending || !availableTarget(routeDraftSession));
 }
 
+// Bracketed paste says nothing about whether the native prompt is empty.
+// Only an interrupted, not-yet-written prefill may be started manually.
+const prefillOffers = new WeakMap();
 function pasteTarget() {
-  const view = attachment;
-  if (view?.setup || draftToolChanged() || routeDraftFillUnknown || routePrefill?.sent || (routeDraftImages.length && !routeDraftNativeInput) ||
-      !sameSession(routeDraftSession, selected) ||
-      view?.sessionId !== selected.id) return null;
-  if (!['idle', 'ready', 'done'].includes(selected.state)) return null;
-  if (!view.attached || view.error || view.ws.readyState !== WebSocket.OPEN || !view.terminal.modes.bracketedPasteMode) return null;
-  // Control sequences can end a bracketed paste early. Keep these drafts available for manual handling.
-  if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(routeDraftNativeInput || routeOriginal.textContent)) return null;
-  return view;
+  const offer = prefillOffers.get(routeDraftSession);
+  if (!offer || routePrefill?.sent || routeDraftFillUnknown || draftToolChanged() ||
+      !sameSession(routeDraftSession, selected) || selected.state !== 'done' ||
+      mode !== 'terminal' || !canUseTerminal(attachment) || attachment.setup ||
+      attachment.sessionId !== selected.id || !attachment.terminal.modes.bracketedPasteMode ||
+      (routeDraftImages.length && !routeDraftNativeInput)) return null;
+  return offer;
 }
 
 function renderDraftActions() {
   const target = routeDraftSession;
   if (!target) return;
-  const here = sameSession(target, selected);
+  const here = sameRecipient(target, selected);
   byId('chat-state').parentElement.toggleAttribute('data-draft', here);
-  const session = sessions.find(s => sameSession(target, s));
+  const session = sessions.find(s => sameRecipient(target, s));
   const available = Boolean(session) && !draftToolChanged();
-  const unchanged = sameEditorDraft(routeOriginal.textContent, routeDraftImages);
+  const unchanged = sameEditorDraft(routeOriginal.textContent, routeDraftImages) &&
+    sameRecipient(routeDraftRecipient, editorRecipient());
   const inTerminal = here && mode === 'terminal';
   // Native Claude handles multi-line input and slash commands in the terminal.
   const terminalOnly = target.harness === 'claude' &&
     /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|^\s*[!/]/u.test(routeDraftNativeInput || routeOriginal.textContent);
-  const ready = !composingNew && (!selected || here) && (
-    target.harness === 'claude' ? session?.state === 'idle' && !terminalOnly :
-    target.harness === 'codex' && target.chat && (selected
-      ? sameSession(target, activeChat?.session) && activeChat.verified && activeChat.snapshot?.status === 'ready'
-      : inbox.ready(target.id)));
+  const canResume = !composingNew && (!selected || here);
+  const claudeIdle = canResume && target.harness === 'claude' && session?.state === 'idle' && !terminalOnly;
+  const ready = canResume && target.chat && (claudeIdle || target.harness === 'codex') && (selected
+    ? sameSession(target, activeChat?.session) && activeChat.verified && activeChat.snapshot?.status === 'ready'
+    : inbox.ready(target.id));
+  const sameState = target.state === session?.state && target.updatedAt === session?.updatedAt;
+  const reason = (sameState && !prefillOffers.has(target) && routeDraftReason) ||
+    (terminalOnly ? '请在终端中发送多行消息或命令。' : '');
   const blocked = ['blocked', 'waiting'].includes(session?.state) ||
     (here && activeChat?.verified && activeChat.snapshot?.status === 'approval');
   const { phase, title, hint } = pendingDraftState({
     writing: routePrefill?.sent, unknown: routeDraftFillUnknown, sending: routeBusy, available, unchanged,
-    ready, blocked, canFill: Boolean(pasteTarget()), inTerminal,
-    reason: routeDraftReason || (terminalOnly ? '请在终端中发送多行消息或命令。' : ''),
+    ready, blocked, canFill: Boolean(pasteTarget()), inTerminal, reason, claudeIdle,
+    connected: inTerminal && canUseTerminal(attachment) && !attachment.setup && attachment.sessionId === target.id,
   });
   const busy = routeBusy || creating || routeComposing || phase === 'writing';
   routeHandoff.dataset.phase = phase;
@@ -2122,7 +2166,7 @@ function renderDraftActions() {
   ui(routeDismiss, routeDraftFillUnknown ? '已核对' : '取消等待');
   ui(routeDismiss, routeDraftFillUnknown ? '已核对终端，保留草稿' : '取消等待，保留草稿', 'title');
   routeDismiss.disabled = busy;
-  routeResume.hidden = phase !== 'ready';
+  routeResume.hidden = phase !== 'ready' && phase !== 'review';
   routeResume.disabled = cannotSubmitDraft();
   routeSend.disabled = routeResume.hidden || routeResume.disabled;
   ui(routeSend, routeResume.hidden ? '发送' : '发送到此会话', 'title');
@@ -2159,6 +2203,7 @@ function completeRouteFill(original, images, clearInput) {
   if (clearInput && sameEditorDraft(original, images)) {
     routeInput.value = '';
     pinnedDraft = null;
+    if (inbox.replyTarget()) inbox.restoreReply(null);
     if (images.length) removeRouteImages(images);
   }
   showRouteFeedback('已填入终端 · 确认后按回车发送', 'ok');
@@ -2190,7 +2235,8 @@ function receiveRoutePrefill(view, message) {
   releaseRoutePrefill();
   if (!sameRoutePrefillDraft(pending)) return;
   if (message.status === 'filled') {
-    const unedited = pending.editorRevision === routeEditorRevision && !routeComposing;
+    const unedited = pending.editorRevision === routeEditorRevision && !routeComposing &&
+      sameRecipient(routeDraftRecipient, editorRecipient());
     const safeFocus = unedited && pending.activity === routePrefillActivity && pending.revision === viewRevision &&
       document.activeElement === routeInput && canUseTerminal(view);
     completeRouteFill(pending.text, pending.images, unedited);
@@ -2215,7 +2261,8 @@ function tryRoutePrefill(view) {
   const pending = routePrefill;
   if (pending?.view !== view || pending.sent) return;
   if (!sameRoutePrefillDraft(pending) || draftToolChanged() || !sameSession(routeDraftSession, selected) ||
-      !sameEditorDraft(pending.text, pending.images) || pending.revision !== viewRevision ||
+      !sameEditorDraft(pending.text, pending.images) || !sameRecipient(routeDraftRecipient, editorRecipient()) ||
+      pending.revision !== viewRevision || view.setup ||
       pending.activity !== routePrefillActivity || attachment !== view || mode !== 'terminal' ||
       selected?.id !== view.sessionId || sessionIsArchived(selected) ||
       (pending.images.length && (!routeDraftNativeInput || pending.images.some(image => !routeImages.includes(image))))) {
@@ -2224,6 +2271,7 @@ function tryRoutePrefill(view) {
   }
   if (!canUseTerminal(view) || !view.terminal.modes.bracketedPasteMode) return;
   clearTimeout(pending.timer);
+  prefillOffers.delete(routeDraftSession);
   pending.sent = true;
   pending.timer = setTimeout(() => stopRoutePrefill(view), 5000);
   renderRouteControls();
@@ -2235,6 +2283,9 @@ function tryRoutePrefill(view) {
 }
 
 function beginRoutePrefill(plan, result, text, images, activity, editorRevision) {
+  if (result.autoFill !== true || result.session !== routeDraftSession || result.session.harness !== 'claude' ||
+      routeDraftImages !== images || routeOriginal.textContent !== text || routeDraftFillUnknown || routePrefill?.sent) return;
+  prefillOffers.set(result.session, { plan, result });
   const view = attachment;
   if (!view || routePrefill || activity !== routePrefillActivity || mode !== 'terminal' ||
       selected?.id !== result.session.id || selected?.harness !== 'claude' ||
@@ -2252,17 +2303,21 @@ function showProgress(text) {
   ui(label, text);
 }
 
-function restorePendingText(text, editorRevision) {
-  if (!routeInput.value && editorRevision === routeEditorRevision && !routeComposing) routeInput.value = text;
+function restorePendingText(text, editorRevision, recipient) {
+  if (editorRevision !== routeEditorRevision || routeComposing ||
+      (editorRecipient() && !sameRecipient(editorRecipient(), recipient))) return;
+  if (!routeInput.value) routeInput.value = text;
+  if (recipient && !editorRecipient()) restoreRecipient(recipient);
 }
 
-async function dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, automatic, replyTarget) {
+async function dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, automatic, recipient) {
   // Capture only the submitted line, never a draft typed while the plan was pending.
   const flight = automatic && !unified && followsTask() && selected &&
     !compactQuery.matches && workspace.dataset.collapsed !== 'true' ? text : '';
   const plannedSession = plan.action === 'continue'
     ? sessions.find(session => session.id === plan.sessionId && !session.archived && session.state !== 'finished')
     : null;
+  let awaitingReceipt = false, sent = false;
   try {
     if (!unified && plannedSession && plannedSession.id !== selected?.id && revision === viewRevision && !settingsDialog.open) {
       openRouteTarget(plannedSession, { animate: true, flight });
@@ -2274,11 +2329,14 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     const body = { routeId: plan.routeId };
     if (plan.reference) body.reference = plan.reference;
     if (images.length) body.images = images.map(({ type, data }) => ({ type, data }));
+    awaitingReceipt = true;
     const result = await routeRequest('dispatch', body);
     const { session: deliveredSession, delivery } = result;
     if (!deliveredSession?.id || (plan.action === 'continue' && deliveredSession.id !== plan.sessionId) ||
         !['sent', 'draft'].includes(delivery)) throw new Error('服务未确认投递结果。');
-    if (delivery === 'sent') inbox.delivered(replyTarget, deliveredSession);
+    awaitingReceipt = false;
+    sent = delivery === 'sent';
+    if (sent) inbox.delivered(recipient, deliveredSession);
     const existing = sessions.find(item => item.id === deliveredSession.id);
     // A later inventory may already refer to another native thread. A late
     // acknowledgment must never replace it or start a stream on that thread.
@@ -2292,8 +2350,8 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
         if (images.length) removeRouteImages(images);
         showRouteFeedback('消息已送达原会话，当前会话已变化。', 'notice');
       } else {
-        restorePendingText(text, editorRevision);
-        keepDraft(text, images, '原会话的草稿');
+        restorePendingText(text, editorRevision, recipient);
+        keepDraft(text, images, recipient, '原会话的草稿');
         showRouteFeedback('会话已变化，原文未发送。请重新选择会话。', 'notice');
       }
       void refreshSessions();
@@ -2323,9 +2381,9 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
       showRouteResult(result, text, plan, target, images.length);
     } else if (!unified || delivery === 'draft') showRouteFeedback('');
     if (delivery === 'draft') {
-      restorePendingText(text, editorRevision);
+      restorePendingText(text, editorRevision, recipient);
       const reason = plan.action === 'create' && (!images.length || result.nativeInput) ? '' : result.message;
-      saveRouteOriginal(text, session, images, result.nativeInput, reason);
+      saveRouteOriginal(text, session, images, result.nativeInput, reason, recipient);
     }
     renderSessions();
     if (!alreadyActive && canNavigate) {
@@ -2347,11 +2405,19 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     }
     void refreshSessions();
   } catch (error) {
+    // A view update failing after acknowledgment is not a failed write.
+    if (sent) {
+      showRouteFeedback('消息已送达原会话，当前会话已变化。', 'notice');
+      void refreshSessions();
+      return;
+    }
+    if (awaitingReceipt && error.delivery !== 'not_sent') {
+      conversation.deliveryReview?.remember(text, recipient || plannedSession || { title: plan.title }, images);
+    }
     if (unified) inbox.cancel();
-    restorePendingText(text, editorRevision);
+    restorePendingText(text, editorRevision, recipient);
     clearRouteOriginal(text, plan.sessionId, images);
-    keepDraft(text, images, '本次投递的原文');
-    showRouteFeedback(deliveryNotice(error), 'error');
+    keepDraft(text, images, recipient, error.delivery === 'not_sent' ? '未发送' : '待核对', deliveryNotice(error));
   }
 }
 
@@ -2380,7 +2446,7 @@ function routeChoices(targets, choose, pending, text = '', reason = '') {
   function chooseVisible(target) {
     endWait();
     const current = sessions.find(s => s.id === target.id);
-    if (!sameSession(target, current) || current.archived || current.state === 'finished') {
+    if (!sameRecipient(target, current) || current.archived || current.state === 'finished') {
       const reason = '会话已变化，请重新选择。草稿已保留。';
       if (pending) planning?.abort(reason);
       else showRouteFeedback(reason, 'notice');
@@ -2489,10 +2555,16 @@ async function planRoute(resume = false, chosen) {
   const text = routeInput.value;
   renderRouteControls();
   if (resume ? routeResume.hidden || routeResume.disabled : routeSend.disabled) return;
+  // A fresh launcher or handoff has no "current session" selector. Carry
+  // the previous pin over as a visible, dismissible recipient instead.
+  if (pinnedDraft && !inbox.replyTarget() && (composingNew || handoffUI.pending)) {
+    inbox.restoreReply(pinnedDraft);
+    pinnedDraft = null;
+  }
   const replyTarget = inbox.replyTarget();
   if (replyTarget && (composingNew || handoffUI.pending ||
-      (resume && !sameSession(replyTarget, routeDraftSession)) || (chosen && !sameSession(replyTarget, chosen)) ||
-      (routeHarness.value === 'current' && !sameSession(replyTarget, selected)))) {
+      (resume && !sameRecipient(replyTarget, routeDraftSession)) || (chosen && !sameRecipient(replyTarget, chosen)) ||
+      (routeHarness.value === 'current' && !sameRecipient(replyTarget, selected)))) {
     showRouteFeedback('这条草稿已指定追问对象。要发到别处，请先取消追问。', 'notice');
     return;
   }
@@ -2521,6 +2593,7 @@ async function planRoute(resume = false, chosen) {
     return;
   }
   const images = routeImages.slice();
+  if (conversation.deliveryReview?.blocked(text, target, images)) return;
   const revision = viewRevision;
   const activity = routePrefillActivity;
   const editorRevision = routeEditorRevision;
@@ -2581,10 +2654,13 @@ async function planRoute(resume = false, chosen) {
   if (unified) inbox.begin(body.text, images.length, body);
   // Free the text editor immediately, even for direct sends. The submitted
   // revision is restored separately on failure without overwriting new typing.
-  const submittedPin = pinnedDraft;
+  let recipient = replyTarget || draftRecipient(target);
   if (!images.length) {
     routeInput.value = '';
     pinnedDraft = null;
+    // The explicit recipient applies to the submitted message only. Any
+    // typing while it is in flight starts a separate draft.
+    if (replyTarget) inbox.restoreReply(null);
   }
   let classifier = new AbortController();
   let override;
@@ -2614,6 +2690,7 @@ async function planRoute(resume = false, chosen) {
     }
     if (override) {
       target = override;
+      recipient = draftRecipient(target);
       if (!availableTarget(target)) throw new Error('目标会话已变化，请重新选择。');
       classifier = new AbortController();
       plan = await routeRequest('plan', { ...body, ...directRoute(target) }, classifier.signal);
@@ -2643,17 +2720,16 @@ async function planRoute(resume = false, chosen) {
       }
       plan.reference = shared.reference;
     }
-    await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, !direct && !override, replyTarget);
+    await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, !direct && !override, recipient);
     if (!direct && !override) inbox.report(plan);
   } catch (error) {
     if (unified) inbox.cancel();
-    restorePendingText(text, editorRevision);
-    if (!routeDraftSession) keepDraft(text, images, fresh ? '未创建会话 · 上条原文' : '本次归线的原文');
+    restorePendingText(text, editorRevision, recipient);
+    if (!routeDraftSession) keepDraft(text, images, recipient, fresh ? '未创建会话 · 上条原文' : '本次归线的原文');
     if (classifier.signal.aborted) showRouteFeedback(typeof classifier.signal.reason === 'string'
       ? classifier.signal.reason : '已取消归线，消息未发送。', 'notice');
     else showRouteFeedback(fresh ? (error.message || '创建失败，原文已保留。') : direct ? '当前会话无法接收消息，原文已保留。' : '自动归线暂不可用，原文已保留。', 'error', null, fresh ? '' : error.message);
   } finally {
-    if (editorRevision === routeEditorRevision && routeInput.value === text && submittedPin) pinnedDraft = submittedPin;
     planning = null;
     showProgress('');
     routeBusy = false;
@@ -3756,14 +3832,11 @@ function focusNativeTerminal(session) {
 routeFill.addEventListener('click', () => {
   renderDraftActions();
   if (routeFill.hidden || routeFill.disabled) return;
-  const view = pasteTarget();
-  if (!view) return;
-  switchMode('terminal', false);
-  if (!canUseTerminal(view) || pasteTarget() !== view) return;
-  const original = routeOriginal.textContent;
-  view.terminal.focus();
-  view.terminal.paste(routeDraftNativeInput || original);
-  completeRouteFill(original, routeDraftImages, true);
+  const offer = pasteTarget();
+  if (!offer) return;
+  releaseRoutePrefill();
+  beginRoutePrefill(offer.plan, offer.result, routeOriginal.textContent, routeDraftImages,
+    routePrefillActivity, routeEditorRevision);
 });
 byId('reconnect').addEventListener('click', () => {
   if (detailTerminal) {
@@ -4181,6 +4254,19 @@ syncVisualViewport();
 if (compactQuery.matches) routeInput.rows = 1;
 
 const syncExtensions = mountExtensions(byId('extensions-settings'), {
+  inspectDelivery({ id, revision, createdAt }) {
+    const find = () => sessions.find(s => s.id === id && s.revision === revision && s.createdAt === createdAt &&
+      !s.archived && s.state !== 'finished');
+    if (!find()) return;
+    return () => {
+      const session = find();
+      if (!session) return;
+      if (!selected && !composingNew && !followsTask()) inbox.inspect(id);
+      else if (!sameRecipient(session, selected)) openRouteTarget(session);
+      else if (session.chat) switchMode('chat', false);
+      else focusNativeTerminal(session);
+    };
+  },
   categoryHost: { sessions: () => sessions, model: () => inbox.categoryModel(), refresh: refreshSessions },
   request, activeSession: () => selected || sessions.find(item => item.id === inbox.selectedId()),
   subtaskHost: {

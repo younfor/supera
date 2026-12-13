@@ -103,8 +103,11 @@ function pairedClues(text, row) {
 // Recency breaks ties, never deciding where to send an ambiguous follow-up.
 export function retrieveRecent(text, sessions, lookup = () => null, now = Date.now()) {
   const query = terms(text.slice(0, 320));
-  const frequency = new Map();
   const ordered = sessions.slice().reverse().sort((a,b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  // With no searchable terms every session ties at zero. Preserve the same
+  // recency order and ambiguity checks without reading the recent index.
+  if (!query.size) return { ordered, winner: undefined, strong: false, named: false, conflict: false, candidates: 0 };
+  const frequency = new Map();
   const rows = ordered.map(session => {
     const memory = lookup(session);
     const title = terms((session.title || '').slice(0, 180));
