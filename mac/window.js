@@ -3,6 +3,18 @@
   const rail = document.querySelector('.rail-footer');
   if (!rail) return;
   document.documentElement.dataset.superaMac = 'true';
+  // The terminal extension checks that this exact address is still visible
+  // at the target. Listen during bubbling so a stale link can cancel first.
+  document.addEventListener('click', event => {
+    const link = event.target.closest?.('a.run-preview[data-supera-preview]');
+    if (!link || event.defaultPrevented) return;
+    event.preventDefault();
+    if (!event.isTrusted || event.button || !link.closest('#session-bar .session-actions, #hub-side > header')) return;
+    window.webkit.messageHandlers.runPreview.postMessage(link.getAttribute('href'));
+  });
+  const closePreview = () => window.webkit.messageHandlers.runPreview.postMessage(null);
+  document.addEventListener('supera:preview-off', closePreview);
+  window.addEventListener('pagehide', closePreview);
   const style = document.createElement('style');
   style.textContent = `
     :root { --mac-inset: 87px; --mac-head: 40px; }
