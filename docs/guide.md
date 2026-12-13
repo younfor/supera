@@ -4,6 +4,8 @@
 
 ## Workspace features
 
+- **Group related sessions.** Turn on **Related sessions** in **Settings → Extensions**. In a categorized session, open **… → Find related sessions**. Suggestions use titles in that folder, locally. Select the conversations you want to move. Their native histories and terminals stay separate.
+- **Share one exchange.** Enable **References in combined chat**. In the combined feed, click **Reference** under a reply or drag it into the composer. Dragging a session from the sidebar picks its latest eligible exchange. Preview the exact excerpt, select a different, idle Codex session in the same folder and confirm before sending. Only visible exchanges from the past 30 minutes are eligible. Remove the reference to keep writing without it.
 - **Temporary chats.** Enable **Settings → Extensions → Temporary chat**, then choose **+ → Temporary chat**. Each message goes directly to that session. It stays out of routing, automatic categories, references and the combined feed. Its draft stays in the current page only. Disabling the extension stops new temporary chats. You can still reopen existing ones in the sidebar. Archiving hides a chat without stopping its terminal. The native assistant may retain history.
 
 - **Native terminals.** Keyboard, paste, resize and interrupt bytes go straight to the harness through herdr-core's attach streams. Closing the page detaches; the process keeps running.
