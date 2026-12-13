@@ -95,6 +95,27 @@ async function check(page, width, language) {
   const open = page.locator('.session-message-open');
   await open.waitFor();
   assert.equal(await open.count(), 1);
+  // Exercise the actual session menu and source checks with the Mac reader
+  // capability. Native rendering and gestures have their own WebKit test.
+  if (width > 900) {
+    await page.locator('#open-settings').click();
+    await page.locator('#extensions-tab').click();
+    const reader = page.locator('#extension-session-window');
+    assert.ok(await reader.isHidden());
+    await page.evaluate(() => { document.documentElement.dataset.sessionWindow = 'true'; });
+    await reader.check();
+    const action = page.locator('#session-window-open');
+    await action.waitFor({ state: 'attached' });
+    await page.locator('#settings-close').click();
+    await page.locator('#session-menu summary').click();
+    await action.click();
+    const copy = await action.evaluate(button => JSON.parse(button.readSnapshot(button.dataset.readKey)));
+    assert.equal(copy.title, sessions[0].title);
+    assert.deepEqual(copy.entries.map(e => e.question).sort(), ['Test 1', 'Test 2']);
+    assert.deepEqual(sent, []);
+    await page.evaluate(() => { delete document.documentElement.dataset.sessionWindow; });
+    await action.waitFor({ state: 'detached' });
+  }
   // The main view retains the original session object while inventory
   // changes. A cached native snapshot alone must never keep the button alive.
   sessions[0].state = 'working';
