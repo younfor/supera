@@ -84,6 +84,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     // Closing the workspace or sleeping shouldn't create an unused panel.
     private var pairing: Pairing?
     private var preview: RunPreview?
+    private var tools: WorkspaceTools?
     private let sharedWorkspace = Array(CommandLine.arguments.dropFirst()) == ["--shared-workspace"]
     private let process = Process()
     private let commands = Pipe()
@@ -130,6 +131,19 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             let controller = web.configuration.userContentController
             controller.add(self, contentWorld: .defaultClient, name: "dragWindow")
             controller.add(self, contentWorld: .defaultClient, name: "runPreview")
+            if !sharedWorkspace {
+                tools = WorkspaceTools(web: web, language: language, ready: { [weak self] in
+                    guard let self, let url = self.web.url, let origin = self.origin else { return false }
+                    return !self.quitting && !self.failed && self.process.isRunning && self.notice == nil &&
+                        url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port
+                }, focus: { [weak self] in
+                    guard let self else { return }
+                    self.window.makeKeyAndOrderFront(nil)
+                    self.window.makeFirstResponder(self.web)
+                    NSApp.activate(ignoringOtherApps: true)
+                })
+                controller.add(self, contentWorld: .defaultClient, name: "desktopTools")
+            }
             controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentEnd,
                                                   forMainFrameOnly: true, in: .defaultClient))
         }
@@ -156,6 +170,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     @MainActor func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard WorkspaceBridge.allows(message, web: web, origin: origin) else { return }
         switch message.name {
+        case "desktopTools": tools?.receive(message.body)
         case "dragWindow": window.dragTitle()
         case "runPreview":
             if message.body is NSNull { preview?.window.close(); return }
@@ -175,6 +190,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             updater.language = next
             pairing?.language = next
             preview?.language = next
+            tools?.language = next
             setupMenu()
             if !sharedWorkspace { updatePhone(phoneState, force: true) }
         default: break
@@ -206,7 +222,8 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         quitting = true
         waiting?.cancel()
         preview?.window.close()
-        for name in ["dragWindow", "language", "runPreview"] {
+        tools?.shutdown()
+        for name in ["dragWindow", "language", "runPreview", "desktopTools"] {
             web.configuration.userContentController.removeScriptMessageHandler(forName: name, contentWorld: .defaultClient)
         }
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -360,6 +377,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         guard launched else { initialEvent = ["type": "fatal"]; return }
         failed = true
         preview?.window.close()
+        DispatchQueue.main.async { [weak self] in self?.tools?.resetCounts() }
         let disconnected = origin != nil
         origin = nil
         phone.isEnabled = false
@@ -458,6 +476,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        DispatchQueue.main.async { [weak self] in self?.tools?.resetCounts() }
         guard origin != nil, !failed, !quitting, notice != .loadFailed else { return }
         waitForWorkspace()
         loadWorkspace()

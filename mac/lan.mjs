@@ -326,7 +326,7 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
     const deny = () => res.writeHead(403, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' }).end('请在电脑上重新配对。');
     if (!sameOrigin(req, host, site) || closing || Date.now() >= expiresAt) return deny();
     const { pathname: path, searchParams } = new URL(site + req.url);
-    if (path === '/api/desktop/open' || path === '/_desktop/proof' || path === '/api/devices' ||
+    if (path === '/api/desktop/open' || path === '/_desktop/proof' || path === '/api/devices' || path === '/api/resources' ||
         (path === '/api/sessions' && searchParams.get('view') === 'desks') ||
         /\/extensions\/(?:available-terminals|project-files|worktrees)$/.test(path) ||
         path === '/local-terminal') return deny();

@@ -1,6 +1,14 @@
 # Adding a bundled extension
 
-SuperA loads browser features from a fixed catalog. Add a file under `public/extensions/`, an explicit asset entry in `server.mjs`, and a record in `public/extensions.mjs`. Use a stable ID, a short user-facing title and description, a default and a literal dynamic import. Each entry has a toggle and can be promoted with 内置. Promoted entries move to 外观与偏好 and come first in the next boot plan. Moving one back leaves its enablement unchanged. Compatibility and permission checks apply in both locations. Use chatImpact for features on the conversation path. It explains the phase and behavior without guessing the latency. Do not resolve modules from conversation content or user-supplied paths.
+SuperA loads browser features from a fixed catalog. Add a file under `public/extensions/`, an explicit asset entry in `server.mjs`, and a record in `public/extensions.mjs`. Use a stable ID, a short user-facing title and description, a default and a literal dynamic import. Use `chatImpact` for features on the conversation path. It explains the phase and behavior without guessing the latency. Do not resolve modules from conversation content or user-supplied paths.
+
+## Standard features and optional extensions
+
+Use an optional entry for a feature with its own switch. Users can choose **Pin** to move it to **Appearance & preferences** and prioritize it at the next startup. Moving it back preserves the switch. Both locations enforce compatibility and permission checks.
+
+Entries marked `core: true` provide [standard features](guide.md#standard-features). They have no switch or pin control. Old pins are ignored. An explicit `off` from a previous version still applies until the user restores these features in **Appearance & preferences**. The extension filter is always available and loads on the first visit to **Extensions**.
+
+[常用功能](guide.zh-CN.md#常用功能)在目录中标记为 `core: true`，默认可用，没有独立开关，旧版中点过「内置」的常用功能也不再单列。旧版明确关闭的功能保留原偏好，可在「外观与偏好」中一并恢复。「扩展筛选」始终可用，首次打开「扩展」时才加载。可选扩展仍有开关，点「内置」可移到「外观与偏好」并优先加载。
 
 ## Browser API v1
 
@@ -8,7 +16,7 @@ Set `apiVersion: 1` in the catalog and export `const apiVersion = 1` from new mo
 
 Export `activate({ apiVersion, signal, onMarkdown })`. Activation may be asynchronous. Register DOM listeners with `{ signal }`, clean up elements and timers on abort, and check `signal.aborted` after awaiting work. Disabling or restarting creates a clean boundary between activations.
 
-An incompatible module, failed import, rejected activation or failed host-registered rendering callback pauses that extension in the current tab. Settings keeps the saved preference and shows the reason. Toggle off and on to retry a transient failure. Update and reload for an incompatible API. If a server omits a workspace extension, the client disables its controls until support returns. Bundled modules share the page, so handle errors in independent DOM listeners, timers and background tasks inside the module.
+An incompatible module, failed import, rejected activation or failed host-registered rendering callback pauses that extension in the current tab. The saved preference stays intact. For an optional extension, Settings shows the reason. Toggle it off and on to retry a transient failure. For a standard feature, check the browser console and reload to retry. Update and reload for an incompatible API. If a server omits a workspace extension, the client disables its controls until support returns. Bundled modules share the page, so handle errors in independent DOM listeners, timers and background tasks inside the module.
 
 `onMarkdown(decorate, signal)` visits visible Markdown bodies on activation and runs when a new body is rendered. Keep decorators idempotent. Avoid subscribing to every DOM mutation or adding work to the terminal data stream. Keep user text as text nodes. The code block tools and the quote action show the two patterns.
 
@@ -16,23 +24,23 @@ A setting that controls server-side behavior needs a server-side check too. Cros
 
 For optional workspace readers, add an explicit loader to [`src/workspace/workspace-extensions.mjs`](../src/workspace/workspace-extensions.mjs) and set `workspace: true` in the browser catalog. The server persists a private preference per extension. Entries supplied in the server's defaults start enabled. Other entries start disabled. The browser receives `activeSession()` and `invoke(session, body, signal)`. The server validates the origin, switch and live session, supplies the working directory and cancels pending calls on disable or disconnect. Resolve paths from the session and validate selections against the current data. Keep responses bounded and avoid background reads. See [`workspace-changes.mjs`](../src/workspace/workspace-changes.mjs) for an example.
 
-Test on and off states, reload, fast re-enabling during an import, and a narrow viewport. Verify that disabling an extension removes its controls without changing message text or existing drafts.
+Test reload and a narrow viewport. For standard features, check defaults, migration of old preferences and restoration. For optional extensions, test both switch states and fast re-enabling during an import. Verify that disabling an extension removes its controls without changing message text or existing drafts.
 
 ## Jump to original exchange
 
-In the overview, click a task name or **Follow up** to see that question and answer in the detail pane. Select the down arrow in the task heading to jump to the newest message. **Settings → Extensions → Jump to original exchange** controls this behavior. The extension uses the loaded conversation. It doesn't fetch additional history or change the destination of a message.
+In the overview, click a task name or **Follow up** to see that question and answer in the detail pane. Select the down arrow in the task heading to jump to the newest message. This built-in shortcut uses the loaded conversation. It doesn't fetch additional history or change the destination of a message.
 
-汇总模式下，点任务名或「追问」，右栏会定位到对应问答。点任务标题旁的向下箭头可回到最新消息。在「设置 → 扩展 → 定位原对话」可关闭。它只使用已读取的会话内容，不额外请求历史，也不改变消息的发送目标。
+汇总模式下，点任务名或「追问」，右栏会定位到对应问答。点任务标题旁的向下箭头可回到最新消息。定位只使用已读取的会话内容，不额外请求历史，也不改变消息的发送目标。
 
 ## New reply indicator
 
 When you're reading earlier messages, a completed answer below the visible area can turn **Latest** into **New**. Select it to read from the first line of the new answer. Scroll down to the answer yourself and the indicator clears. Each pane works independently. In a narrow window, look for a dot on the down arrow.
 
-The indicator uses existing conversation updates and runs locally. Disable **Settings → Extensions → New reply indicator** to keep the regular jump to the latest message. The detail pane's arrow is provided by **Jump to original exchange**.
+The indicator uses existing conversation updates and runs locally. The detail pane's arrow is provided by **Jump to original exchange**.
 
 回看历史时，如果下方有新的完整答复，「最新」会变成「新回复」。点一下就能从这条回复的第一行开始读。自己往下滚到回复时，提示也会消失。各栏独立显示，窄窗口用向下箭头上的圆点提示。
 
-提示只使用已有的会话更新。在「设置 → 扩展」关闭「新回复提示」，箭头就始终回到最新消息。右栏箭头由「定位原对话」提供。
+提示只使用已有的会话更新。右栏箭头由「定位原对话」提供。
 
 ## Conversation references
 

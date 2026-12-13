@@ -1,0 +1,48 @@
+.extension-filter {
+  position: sticky; top: 0; z-index: 2; background: var(--panel);
+  display: flex; gap: 10px; padding: 12px 0 6px;
+}
+#extensions-settings:has(> .extension-filter) { scroll-padding-top: 64px; }
+.extension-filter-field {
+  display: flex; flex: 1; min-width: 0; align-items: center; gap: 7px;
+  padding-left: 9px; border: 1px solid transparent; border-radius: 9px;
+  color: var(--muted); background: var(--muted-surface);
+}
+.extension-filter-field:focus-within { border-color: var(--accent-ink); }
+.extension-filter-field svg { width: 16px; height: 16px; flex: none; }
+#extension-query {
+  min-width: 0; flex: 1; color: var(--ink); border: 0; padding: 0 4px 0 0;
+  background: none; font-size: 13px; outline: none;
+}
+.extension-filter button, .extension-filter-reset {
+  color: var(--secondary); border: 0; background: none; border-radius: 8px;
+  padding: 0 9px; min-height: 34px; font-size: 12px;
+}
+.extension-filter .extension-filter-clear { font-size: 17px; min-height: 30px; color: var(--muted); }
+.extension-filter .extension-filter-enabled { white-space: nowrap; border: 1px solid var(--line-strong); }
+.extension-filter button:hover, .extension-filter-reset:hover { color: var(--ink); background: var(--hover); }
+.extension-filter .extension-filter-enabled[aria-pressed=true] {
+  color: var(--accent-ink); border-color: currentColor; background: var(--accent-surface);
+}
+.extension-filter-empty { margin: 48px auto; text-align: center; color: var(--muted); font-size: 13px; }
+.extension-filter-empty p { margin-bottom: 6px; }
+.extension-filter-reset { color: var(--accent-ink); }
+
+/* The host owns hidden and checked. Follow them even on asynchronous rollbacks
+   and only filter rows while they belong to this tab. */
+#extensions-settings .extension-filter-out,
+#extensions-settings.extension-filter-only .setting-block:not(:has(input[role=switch]:checked)),
+#extensions-settings > [role=group]:not(:has(.setting-block:not([hidden], .extension-filter-out))),
+#extensions-settings.extension-filter-only > [role=group]:not(:has(.setting-block:not([hidden], .extension-filter-out) input[role=switch]:checked)),
+#extensions-settings:not(.extension-filter-only):has(.setting-block:not([hidden], .extension-filter-out)) .extension-filter-empty,
+#extensions-settings.extension-filter-only:has(.setting-block:not([hidden], .extension-filter-out) input[role=switch]:checked) .extension-filter-empty {
+  display: none;
+}
+@media (pointer: coarse) {
+  #extension-query { font-size: 16px; }
+}
+@media (max-width: 380px) {
+  .extension-filter { gap: 6px; }
+  .extension-filter .extension-filter-enabled { padding-inline: 6px; }
+  .extension-filter-field { gap: 5px; padding-left: 7px; }
+}

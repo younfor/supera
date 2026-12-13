@@ -9,9 +9,9 @@ test('startup prioritizes only registered builtins, preserving workspace and laz
   const prefs = new Map([['supera.builtin.quote', 'on'], ['supera.builtin.approvals', 'on'],
     ['supera.builtin.unknown', 'on'], ['supera.builtin.relay', 'off']]);
   const plan = bootPlan(k => prefs.get(k));
-  assert.deepEqual(plan.filter(p => p.pinned).map(p => p.entry.id), ['approvals', 'quote']);
+  assert.deepEqual(plan.filter(p => p.pinned).map(p => p.entry.id), ['approvals']);
   assert.equal(plan[0].entry.workspace, true);
-  assert.ok(plan.slice(2).every(p => !p.pinned));
+  assert.ok(plan.slice(1).every(p => !p.pinned));
   assert.equal(new Set(plan.map(p => p.entry.id)).size, plan.length);
   assert.equal(chatImpact.code[0], '消息渲染');
   prefs.clear();
