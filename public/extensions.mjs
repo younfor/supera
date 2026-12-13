@@ -91,6 +91,11 @@ const catalog = [
     load: () => import('./extensions/run-preview.mjs'),
   },
   {
+    id: 'services', local: true, title: '运行服务', apiVersion: 1, defaultOn: false,
+    note: '从侧栏分类菜单查看本页见过的开发地址，回到对应终端。',
+    load: () => import('./extensions/services.mjs'),
+  },
+  {
     id: 'desks', local: true, title: '工作区快照', apiVersion: 1, defaultOn: false,
     note: '保存当前会话和分栏布局，稍后在本机恢复。聊天记录仍由原工具保管。',
     load: () => import('./extensions/desks.mjs'),
@@ -297,6 +302,7 @@ export const chatImpact = Object.freeze({
   'subtask-lifecycle': ['会话刷新', '按已有状态整理子任务，不增加请求。'],
   'available-terminals': ['按需', '打开时读取列表，选择后连接，不参与路由。'],
   'run-preview': ['按需', '只在当前终端有输出时检查可见行，不扫描端口。'],
+  services: ['按需', '与运行预览共用终端输出检测，不探测服务状态。'],
   worktrees: ['按需', '只在查看和选择时读取 Git，不切换分支。'],
   'project-files': ['按需', '点击目录或文件才读取，不参与聊天和路由。'],
   desks: ['按需', '仅在恢复时核对原会话，不启动终端或发送消息。'],
@@ -335,7 +341,8 @@ export function bootPlan(read = readPreference) {
 }
 
 export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, collaborationHost, pairedHost,
-  categoryHost, temporaryHost, messageHost, referenceRows, currentEditor, templateEditor, inspectDelivery, runPreviewHost, deskHost, worktreeHost }) {
+  categoryHost, temporaryHost, messageHost, referenceRows, currentEditor, templateEditor, inspectDelivery,
+  runPreviewHost, servicesHost, deskHost, worktreeHost }) {
   const shared = new Map();
   const controls = new Map();
   const builtins = document.getElementById('builtins');
@@ -471,8 +478,12 @@ export function mountExtensions(container, { request, activeSession, draftState,
         }),
         ...(entry.id === 'available-terminals' && { host: subtaskHost }),
         ...(entry.id === 'worktrees' && { host: worktreeHost }),
-        ...(entry.id === 'desks' && {
-          host: deskHost,
+        ...(entry.id === 'desks' && { host: deskHost }),
+        ...(entry.id === 'services' && {
+          host: { ...servicesHost, current: runPreviewHost.current },
+          register: api => install('services', { update: guard(api.update) }, signal),
+        }),
+        ...(['desks', 'services'].includes(entry.id) && {
           inventory: signal => request('/api/sessions?view=desks', { signal, headers: { 'X-SuperA-Local': '1' } }),
         }),
         ...(entry.id === 'run-preview' && {
