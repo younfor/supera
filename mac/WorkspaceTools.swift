@@ -11,11 +11,14 @@ final class WorkspaceTools {
     private let focus: () -> Void
     private var quick: QuickDraft?
     private var status: TaskStatus?
+    private weak var edit: NSMenu?
+    private var selection: SelectionService?
+    private static let selectionKey = "SuperASelectionDraft"
     private var showCounts: Bool
     private static let quickKey = "SuperAQuickDraft"
     private static let statusKey = "SuperATaskStatus"
     var language: AppLanguage {
-        didSet { quick?.language = language; status?.language = language }
+        didSet { quick?.language = language; status?.language = language; selection?.language = language }
     }
 
     init(web: WKWebView, language: AppLanguage, defaults: UserDefaults = .standard,
@@ -26,6 +29,24 @@ final class WorkspaceTools {
         self.ready = ready
         self.focus = focus
         showCounts = defaults.bool(forKey: Self.statusKey)
+    }
+
+    func attach(to menu: NSMenu) {
+        edit = menu
+        selection?.attach(to: menu)
+    }
+
+    private func setSelection(_ enabled: Bool) {
+        if enabled && selection == nil {
+            let service = SelectionService(language: language) { [weak self] text, reply in
+                guard let self, self.selection?.enabled == true else { reply(false); return }
+                self.transfer(text, reply, selection: true)
+            }
+            if let edit { service.attach(to: edit) }
+            selection = service
+        }
+        selection?.enabled = enabled
+        if !enabled { selection = nil }
     }
 
     private func setQuick(_ enabled: Bool) {
@@ -44,6 +65,10 @@ final class WorkspaceTools {
         switch action {
         case "ready":
             if quick == nil && defaults.bool(forKey: Self.quickKey) { setQuick(true) }
+            if selection == nil && defaults.bool(forKey: Self.selectionKey) { setSelection(true) }
+        case "selection:on", "selection:off":
+            setSelection(action == "selection:on")
+            defaults.set(selection?.enabled == true, forKey: Self.selectionKey)
         case "quick:on", "quick:off":
             setQuick(action == "quick:on")
         case "status:on", "status:off":
@@ -70,7 +95,7 @@ final class WorkspaceTools {
             status?.update(running: counts[0], waiting: counts[1], failed: counts[2], attention: counts[3] == 1)
             return
         }
-        let settings = (quick?.enabled == true ? "1" : "0") + (showCounts ? "1" : "0")
+        let settings = (quick?.enabled == true ? "1" : "0") + (showCounts ? "1" : "0") + (selection?.enabled == true ? "1" : "0")
         web?.evaluateJavaScript("document.documentElement.dataset.macTools = '\(settings)'",
                                 in: nil, in: .defaultClient, completionHandler: nil)
     }
@@ -89,11 +114,12 @@ final class WorkspaceTools {
 
     func shutdown() {
         resetCounts()
+        setSelection(false)
         quick?.shutdown()
         quick = nil
     }
 
-    func transfer(_ text: String, _ reply: @escaping (Bool) -> Void) {
+    func transfer(_ text: String, _ reply: @escaping (Bool) -> Void, selection: Bool = false) {
         guard let web, ready(), !web.isLoading, !text.isEmpty, text.utf16.count <= 60000 else {
             reply(false)
             return
@@ -110,8 +136,9 @@ final class WorkspaceTools {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { finish(false) }
         web.callAsyncJavaScript("""
-            return Date.now() < deadline && window.superaInsertQuickDraft?.(text) === true
-            """, arguments: ["text": text, "deadline": deadline], in: nil, in: .page) { result in
+            if (Date.now() >= deadline) return false
+            return selection ? window.superaInsertSelectionDraft?.(text) === true : window.superaInsertQuickDraft?.(text) === true
+            """, arguments: ["text": text, "deadline": deadline, "selection": selection], in: nil, in: .page) { result in
             if case .success(let value) = result { finish(value as? Bool == true) }
             else { finish(false) }
         }

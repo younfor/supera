@@ -127,6 +127,17 @@ async function check(page, url, en) {
   assert.ok(await exit.isVisible());
   await click(menu);
   await click('#active-rename');
+  // Move focus before the queued close handler. It must not steal the next Esc.
+  assert.equal(await exit.evaluate(async button => {
+    const dialog = document.getElementById('rename-dialog');
+    const closed = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+    dialog.close();
+    button.focus();
+    await closed;
+    return document.activeElement === button;
+  }), true);
+  await click(menu);
+  await click('#active-rename');
   await page.keyboard.press('Escape');
   await page.locator('#rename-dialog').waitFor({ state: 'hidden' });
   assert.ok(await exit.isVisible());

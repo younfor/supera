@@ -85,6 +85,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     private var pairing: Pairing?
     private var preview: RunPreview?
     private var tools: WorkspaceTools?
+    private weak var editMenu: NSMenu?
     private let sharedWorkspace = Array(CommandLine.arguments.dropFirst()) == ["--shared-workspace"]
     private let process = Process()
     private let commands = Pipe()
@@ -142,6 +143,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
                     self.window.makeFirstResponder(self.web)
                     NSApp.activate(ignoringOtherApps: true)
                 })
+                if let editMenu { tools?.attach(to: editMenu) }
                 controller.add(self, contentWorld: .defaultClient, name: "desktopTools")
             }
             controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentEnd,
@@ -568,6 +570,8 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
                                (language("复制", "Copy"),"copy:","c"),(language("粘贴", "Paste"),"paste:","v"),(language("全选", "Select All"),"selectAll:","a")] {
             edit.addItem(withTitle: name, action: Selector(op), keyEquivalent: key)
         }
+        editMenu = edit
+        tools?.attach(to: edit)
         let view = menu(language("显示", "View"))
         control(view, language("对话", "Chat"), "1", "hub-detail-tab chat-tab")
         control(view, language("终端", "Terminal"), "2", "hub-terminal-tab terminal-tab")
