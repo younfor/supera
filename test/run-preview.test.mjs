@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import xterm from '@xterm/xterm';
-import { previewAddress, visiblePreview } from '../public/extensions/run-preview.mjs';
+import { previewAddress, visiblePreview } from '../public/extensions/dev-address.mjs';
 
 test('run preview accepts complete local dev server announcements and static paths', () => {
   const cases = [

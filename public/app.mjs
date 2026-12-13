@@ -458,6 +458,7 @@ function visibleSessions() {
 const paintSessionList = keepPressTarget(list, renderSessionList);
 
 function renderSessions(force = false) {
+  conversation.services?.update();
   conversation.permissions?.main(selected);
   conversation.paired?.update();
   paintSessionList(force);
@@ -1379,6 +1380,7 @@ function stopTerminal() {
   if (old) stopRoutePrefill(old);
   attachment = null;
   conversation.runPreview?.update();
+  conversation.services?.update();
   if (!old) return;
   old.resize.disconnect();
   cancelAnimationFrame(old.resizeFrame);
@@ -1505,6 +1507,7 @@ function focusSessionInput(terminal = selected?.harness === 'shell') {
 
 function renderTerminalInput() {
   conversation.runPreview?.update();
+  conversation.services?.update();
   const view = attachment;
   const enabled = canUseTerminal(view);
   if (view) view.terminal.options.disableStdin = !enabled;
@@ -4018,7 +4021,7 @@ byId('reconnect').addEventListener('click', () => {
   } else if (selected && handoffUI.pending?.setup) {
     stopTerminal();
     attachTerminal(selected);
-  } else if (selected) openSession(selected);
+  } else if (selected) openSession(selected, null, { terminal: mode === 'terminal' });
 });
 activeModelToggle.addEventListener('keydown', event => {
   if (event.key === 'ArrowDown') {
@@ -4533,6 +4536,17 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
       railCollapsed = collapsed;
       setDrawer(false);
       panelSizes.restore(panels);
+      return true;
+    },
+  },
+  servicesHost: {
+    sessions: () => sessions,
+    owner: () => detailTerminal || selected,
+    open(session) {
+      if (!canChangeWorkspace() || composingNew || session.temporary || session.revision || !availableTarget(session)) return false;
+      setDrawer(false);
+      if (selected && sameRecipient(selected, session)) focusNativeTerminal(session);
+      else openRouteTarget(session, { terminal: true });
       return true;
     },
   },
