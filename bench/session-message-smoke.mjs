@@ -108,6 +108,9 @@ async function check(page, width, language) {
     await action.waitFor({ state: 'attached' });
     await page.locator('#settings-close').click();
     await page.locator('#session-menu summary').click();
+    await action.waitFor();
+    assert.ok(await action.locator('svg').evaluate(icon =>
+      icon.clientHeight === 14 && icon.clientWidth === 14 && getComputedStyle(icon).fill === 'none'));
     await action.click();
     const copy = await action.evaluate(button => JSON.parse(button.readSnapshot(button.dataset.readKey)));
     assert.equal(copy.title, sessions[0].title);
