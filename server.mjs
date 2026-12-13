@@ -92,6 +92,10 @@ const assets = new Map([
   ['/extensions/services.css', ['public/extensions/services.css', 'text/css; charset=utf-8']],
   ['/extensions/deliverables.mjs', ['public/extensions/deliverables.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/deliverables.css', ['public/extensions/deliverables.css', 'text/css; charset=utf-8']],
+  ['/extensions/devices.mjs', ['public/extensions/devices.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/devices.css', ['public/extensions/devices.css', 'text/css; charset=utf-8']],
+  ['/extensions/handoff-scope.mjs', ['public/extensions/handoff-scope.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/handoff-scope.css', ['public/extensions/handoff-scope.css', 'text/css; charset=utf-8']],
   ['/extensions/desks.mjs', ['public/extensions/desks.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/desks.css', ['public/extensions/desks.css', 'text/css; charset=utf-8']],
   ['/extensions/collaboration.mjs', ['public/extensions/collaboration.mjs', 'text/javascript; charset=utf-8']],
@@ -1293,6 +1297,16 @@ export async function createSuperA({
       response.writeHead(200, { 'Content-Type': type });
       response.end(content);
       return;
+    }
+    if (request.method === 'GET' && pathname === '/api/devices') {
+      if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
+      const { listDevices } = await import('./src/workspace/ssh-devices.mjs');
+      try {
+        const devices = (await listDevices(home)).map(({ alias, port }) => ({ alias, port }));
+        return sendJson(response, 200, { devices });
+      } catch {
+        throw new RequestError(503, '无法读取本机设备列表。');
+      }
     }
     if (request.method === 'GET' && pathname === '/api/sessions') {
       if (searchParams.get('view') === 'desks') {
