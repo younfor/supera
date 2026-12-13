@@ -364,6 +364,7 @@ export function activate({ host, invoke, signal, register }) {
   }
 
   function busy() {
+    if (side.dataset.paired) return true;
     if (document.hidden || signal.aborted || document.querySelector('.command-card, dialog[open], [data-drawer-open="true"], #hub-terminal:not([hidden]) .xterm') ||
         document.activeElement?.closest('#hub-compose, .xterm') || byId('hub-draft').value || byId('route-draft').value) return true;
     if (!owner && !side.hidden) {

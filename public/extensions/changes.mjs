@@ -186,7 +186,7 @@ export function activate({ activeSession, invoke, signal }) {
     trigger.append(glyph);
     trigger.addEventListener('click', () => {
       if (dialog?.open) return;
-      const viewer = dialog = createViewer(activeSession(), invoke, signal);
+      const viewer = dialog = createViewer(activeSession(id === 'hub-side-close'), invoke, signal);
       viewer.addEventListener('close', () => {
         if (dialog === viewer) dialog = null;
       }, { once: true });

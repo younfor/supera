@@ -289,6 +289,11 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   let active = false;
   let combined = false;
   let panel = false;
+  // "active" belongs exclusively to the merged feed. A pinned task in
+  // follow mode must never start history reads or rendering for other tasks.
+  let paired;
+  const visible = () => active || Boolean(paired);
+  const watching = id => active || Boolean(paired && paired.id === id);
   let pending = null;
   let inspectedOrder;
   let last;
@@ -299,14 +304,50 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   let frame;
   let previousPosition;
 
-  function panelState(visible) {
-    if (!visible) {
+  function detailTerminal(session, focus = false) {
+    showDetailTerminal(paired ? null : session, focus);
+    if (paired) conversation.paired?.terminal(session, focus);
+  }
+
+  function stopReading() {
+    queue.clear();
+    syncing.clear();
+    clearTimeout(timer);
+    timer = null;
+    for (const read of inflight.values()) read.abort();
+    for (const stream of streams.values()) stream.abort();
+  }
+
+  function unpair() {
+    if (!paired) return;
+    saveDetailPosition();
+    conversation.paired?.terminal(null);
+    terminalMode = false;
+    delete side.dataset.paired;
+    syncDraft(null);
+    if (!active) {
+      stopReading();
+      arrivals.clear();
+      snapshots.delete(paired.id);
+      thread.replaceChildren();
+      detailViews.clear();
+      detailKey = undefined;
+    }
+    paired = undefined;
+  }
+
+  function panelState(opened) {
+    if (!opened) {
       cancelLatestJump(thread);
       saveDetailPosition();
       conversation.replies?.clear(thread);
     }
-    panel = (active || childPanel) && visible;
-    const parent = compact.matches ? (!active && childPanel ? byId('active-workspace') : byId('empty')) : root;
+    panel = (visible() || childPanel) && opened;
+    let parent = root;
+    if (compact.matches) {
+      // Keep each composer with its own conversation on stacked screens.
+      parent = paired ? byId('route-panel').parentElement : byId(!active && childPanel ? 'active-workspace' : 'empty');
+    }
     if (side.parentNode !== parent) parent.append(side);
     const separator = root.querySelector('.pane-split.bottom');
     if (compact.matches && separator && separator.parentNode !== parent) parent.append(separator);
@@ -314,7 +355,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     toggle.setAttribute('aria-expanded', String(panel));
     root.dataset.panel = String(panel && !compact.matches);
     root.dataset.inline = String(panel && compact.matches);
-    if (!panel) showDetailTerminal(null);
+    if (!panel) detailTerminal(null);
     schedule();
   }
 
@@ -326,7 +367,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       conversation.subtasks?.hide();
     }
     terminalMode = terminal;
-    if (!visible || !terminal) showDetailTerminal(null);
+    if (!visible || !terminal) detailTerminal(null);
     detail.hidden = !visible;
     byId('hub-activity').hidden = visible;
     chatTab.setAttribute('aria-pressed', String(visible && !terminal));
@@ -336,7 +377,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
 
   function selectedDetail() {
-    return detailSelection(allowed.get(detailId), pending, inspectedOrder);
+    return detailSelection(allowed.get(detailId), paired ? null : pending, inspectedOrder);
   }
 
   // Keep geometry only. A recycled session ID, workspace change or handoff
@@ -351,7 +392,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
 
   function inspect(id, manual = true, turnKey) {
-    if (!active) return;
+    if (!watching(id)) return;
+    if (paired && paired.id !== id) unpair();
     cancelLatestJump(thread);
     saveDetailPosition();
     conversation.replies?.clear(thread);
@@ -372,10 +414,13 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
 
   function closePanel() {
+    const wasPaired = paired;
+    unpair();
     if (childPanel) showDetails(true);
     panelState(false);
     renderSelection();
-    toggle.focus({ preventScroll: true });
+    if (!wasPaired || active) toggle.focus({ preventScroll: true });
+    else byId('session-menu').querySelector('summary').focus({ preventScroll: true });
   }
   compact.addEventListener('change', () => panelState(panel));
   toggle.addEventListener('keydown', event => { if (panel && event.key === 'Escape') closePanel(); });
@@ -426,7 +471,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     }
     const remember = () => {
       // Browser scroll anchoring can emit scroll before the resize callback.
-      if (!active || !pane.clientHeight || pane.clientHeight !== height || pane.clientWidth !== width ||
+      if (!visible() || !pane.clientHeight || pane.clientHeight !== height || pane.clientWidth !== width ||
           (pane === scroll && log.hidden)) return;
       pinned = atChatEnd(pane, 2);
       saved = pinned ? undefined : capture();
@@ -670,7 +715,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   function recoverDraft(key, entry, restore) {
     const session = allowed.get(detailId);
     const state = drafts.get(key);
-    if (!active || !panel || compose.hidden || detail.hidden || selectedDetail().pending ||
+    if (!visible() || !panel || compose.hidden || detail.hidden || selectedDetail().pending ||
         key !== draftId || key !== draftKeyFor(session) || state?.sending || !state?.unsent?.includes(entry)) return;
     state.unsent = state.unsent.filter(item => item !== entry);
     if (restore) {
@@ -742,12 +787,17 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const id = detailId;
     const key = draftId;
     const session = sessions.find(s => s.id === id);
-    if (!active || !panel || compose.hidden || !session || key !== draftKeyFor(session) ||
+    if (!visible() || !panel || compose.hidden || !session || key !== draftKeyFor(session) ||
         selectedDetail().pending || send.disabled || draft.value.length > draft.maxLength) return;
     const text = draft.value;
     if (conversation.deliveryReview?.blocked(text, session)) return;
     const startedAt = Date.now();
     const order = ++sequence;
+    const fromPair = Boolean(paired);
+    // Before the first main send, the overview infers its target from the
+    // latest native turn. A side reply must not become that inferred target.
+    const previous = fromPair && active && !allowed.has(last?.id)
+      ? inboxRows(sessions, snapshots, receipts).at(-1)?.session : null;
     const state = { text: '', sending: true, notice: '正在发送…', unsent: drafts.get(key)?.unsent };
     drafts.set(key, state);
     draft.value = '';
@@ -773,12 +823,15 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       if (!result.queued) submitted(result.session);
       state.notice = result.queued ? '已排队，等待处理。' : '';
       const receipt = { startedAt, order, messages: [{ role: 'user', text }] };
-      recordReply(session, result.turnId, receipt);
+      if (previous && !allowed.has(last?.id) && sameRecipient(previous, allowed.get(previous.id))) {
+        last = latestDelivery(null, previous, 0);
+      }
+      recordReply(session, result.turnId, receipt, !fromPair);
       if (detailId === id) {
         scrollToLatest = true;
-        previousPosition = 'end';
+        if (!fromPair) previousPosition = 'end';
       }
-      if (sessions.some(s => s.id === id)) { queue.add(id); drain(); }
+      if (watching(id)) { queue.add(id); drain(); }
     } catch (error) {
       if (dispatching && !delivered && error.delivery !== 'not_sent') conversation.deliveryReview?.remember(text, session);
       state.notice = dispatching ? deliveryNotice(error) : '消息未发送。暂时无法确认目标会话，原文已保留。';
@@ -814,7 +867,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       !snapshot || snapshot.status === 'starting' ? '正在连接…' :
       statusNames[current?.status] || (current ? '已完成' : '等待消息'));
     const box = byId('hub-process');
-    const signature = JSON.stringify([task?.id, task?.title, task?.cwd, task?.category, state, needsInput, busy, task?.chat]);
+    const signature = JSON.stringify([paired ? draftKeyFor(task) : task?.id, task?.title, task?.cwd, task?.category, state, needsInput, busy, task?.chat]);
     if (signature !== box.dataset.view) {
       box.dataset.view = signature;
       const status = ui(element('span', 'hub-stage'), state);
@@ -825,7 +878,9 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       line.append(status);
       const title = task?.title || '智能路由';
       if (task?.id) {
-        const expand = action(title + ' ↗', 'hub-expand', () => open(task.id, needsInput || !task.chat));
+        const expand = action(title + ' ↗', 'hub-expand', () => {
+          if (!paired || sameRecipient(task, paired)) open(task.id, needsInput || !task.chat);
+        });
         ui(expand, (needsInput || !task.chat ? '打开终端' : '打开独立会话') + ' · ' + title, 'title');
         box.replaceChildren(expand, line);
       } else box.replaceChildren(ui(element('strong', ''), title), line);
@@ -838,7 +893,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     thread.hidden = terminal;
     terminalSlot.hidden = !terminal;
     syncDraft(terminal || preview ? null : task);
-    showDetailTerminal(terminal ? task : null, focusTerminal);
+    detailTerminal(terminal ? task : null, focusTerminal);
     if (terminal) return;
     const key = !preview && snapshot?.threadId && JSON.stringify([sessionKey(task), task.createdAt, snapshot.threadId]);
     const resumed = key && returningTo === task.id && detailPositions.get(key);
@@ -862,7 +917,13 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
 
   function render() {
     frame = null;
-    if (!active) return;
+    if (!active) {
+      if (paired) {
+        taskProgress();
+        showArrivals();
+      }
+      return;
+    }
     const returning = previousPosition !== undefined;
     const position = previousPosition ?? (follow() || !log.children.length ? 'end' : overviewPosition.capture());
     previousPosition = undefined;
@@ -888,8 +949,12 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     else overviewPosition.restore(position);
     if (returning) overviewPosition.measure();
     else syncJump();
+    showArrivals();
+  }
+
+  function showArrivals() {
     for (const key of arrivals) {
-      conversation.replies?.mark(scroll, latest, () => views.get(key)?.node.querySelector('.hub-answer'));
+      if (active) conversation.replies?.mark(scroll, latest, () => views.get(key)?.node.querySelector('.hub-answer'));
       if (panel && !detail.hidden && !thread.hidden) {
         conversation.replies?.mark(thread, byId('hub-detail-jump'), () => detailViews.get(key)?.node.querySelector('.hub-answer'));
       }
@@ -898,7 +963,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
 
   function schedule() {
-    if (!frame && active) frame = requestAnimationFrame(render);
+    if (!frame && visible()) frame = requestAnimationFrame(render);
   }
 
 
@@ -906,24 +971,24 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   // already includes every fragment, so it takes precedence in the same frame.
   const dirtyStreams = new Set();
   function scheduleStream(key) {
-    if (!active || frame || dirtyStreams.has(key)) return;
+    if (!visible() || frame || dirtyStreams.has(key)) return;
     dirtyStreams.add(key);
     if (dirtyStreams.size > 1) return;
     requestAnimationFrame(() => {
-      if (active && !frame) {
-        const pinned = follow();
+      if (visible() && !frame) {
+        const pinned = active && follow();
         const inDetail = panel && !detail.hidden && !thread.hidden;
         const scrollDetail = inDetail && atChatEnd(thread, 48);
-        const mainAnchor = !pinned && overviewPosition.capture();
+        const mainAnchor = active && !pinned && overviewPosition.capture();
         const sideAnchor = inDetail && !scrollDetail && detailPosition.capture();
         for (const id of dirtyStreams) {
-          const main = views.get(id);
+          const main = active && views.get(id);
           const side = inDetail && detailViews.get(id);
           if (main?.live) paintStream(main.node, main.live);
           if (side?.live) paintStream(side.node, side.live);
         }
         if (pinned) scroll.scrollTop = scroll.scrollHeight;
-        else overviewPosition.restore(mainAnchor);
+        else if (active) overviewPosition.restore(mainAnchor);
         if (scrollDetail) thread.scrollTop = thread.scrollHeight;
         else if (inDetail) detailPosition.restore(sideAnchor);
         syncJump();
@@ -953,16 +1018,17 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     markdown(body, text);
   }
 
-  function recordReply(session, turnId, source) {
-    // Both composers advance the same context, in submission order. Merely
-    // inspecting a task or receiving a late acknowledgment cannot steal it.
-    last = latestDelivery(last, session, source.order);
+  function recordReply(session, turnId, source, advance = true) {
+    // A separately pinned conversation has no claim on the main router.
+    if (advance) last = latestDelivery(last, session, source.order);
     const key = session.id + '/' + (turnId || source.key);
     const receipt = { ...source, session, key, lastActivityAt: Date.now(), note: '', status: session.chat ? 'inProgress' : 'native' };
     if (session.chat && !turnId) recentNative.set(session.id, Date.now() + 12000);
     if (!session.chat || turnId) receipts.set(key, receipt);
-    if (session.chat && active && !document.hidden && !timer) timer = setTimeout(tick, 1050);
-    if (session.chat && turnId && active && !document.hidden) void streamReply(receipt, turnId);
+    if (session.chat && watching(session.id) && !document.hidden) {
+      if (!timer) timer = setTimeout(tick, 1050);
+      if (turnId) void streamReply(receipt, turnId);
+    }
     if (receipts.size > 80) {
       const oldest = receipts.keys().next().value;
       streams.get(oldest)?.abort();
@@ -984,7 +1050,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         if (receipt.overdue) {
           receipt.overdue = false;
           schedule();
-          if (active && !timer) timer = setTimeout(tick, 1050);
+          if (watching(session.id) && !timer) timer = setTimeout(tick, 1050);
         }
         scheduleStream(key);
       }, text => { receipt.liveSummary = text; },
@@ -993,7 +1059,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     finally {
       if (streams.get(key) === controller) streams.delete(key);
       // A completed history read already reconciled and stopped this stream.
-      if (receipts.get(key) === receipt && receipt.parts === parts && active && !document.hidden) {
+      if (receipts.get(key) === receipt && receipt.parts === parts && watching(session.id) && !document.hidden) {
         queue.add(session.id);
         drain();
       }
@@ -1003,9 +1069,10 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   const checks = historyChecks();
   // Limit concurrent socket reads when restoring the workspace.
   function drain() {
-    if (document.hidden || !active) return;
+    if (document.hidden || !visible()) return;
     for (const id of nextHistoryReads(queue, allowed, inflight, panel && detailId)) {
       queue.delete(id);
+      if (!watching(id)) continue;
       const controller = new AbortController();
       inflight.set(id, controller);
       const scope = panel && id === detailId ? 'detail' : 'inbox';
@@ -1026,11 +1093,11 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
           }
           snapshots.set(id, snapshot);
           checks.read(snapshot);
-          if (old !== snapshot && active) {
+          if (old !== snapshot && watching(id)) {
             const turn = conversation.replies?.completedReply(old, snapshot);
             if (turn) arrivals.add(id + '/' + turn);
           }
-          if (snapshot.status === 'busy' && active && !timer) timer = setTimeout(tick, 1050);
+          if (snapshot.status === 'busy' && watching(id) && !timer) timer = setTimeout(tick, 1050);
           if (old !== snapshot) schedule();
         })
         .catch(() => {
@@ -1049,10 +1116,10 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   function tick() {
     clearTimeout(timer);
     timer = null;
-    if (!active || document.hidden) return;
+    if (!visible() || document.hidden) return;
     let pending = false;
     for (const s of sessions) {
-      if (!s.chat) continue;
+      if (!s.chat || !watching(s.id)) continue;
       const snapshot = snapshots.get(s.id);
       if (snapshot?.status === 'busy' || recentNative.get(s.id) > Date.now()) {
         if (!inflight.has(s.id)) queue.add(s.id);
@@ -1062,7 +1129,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     }
     const now = Date.now();
     for (const r of receipts.values()) {
-      if (r.seen || !r.session.chat) continue;
+      if (r.seen || !r.session.chat || !watching(r.session.id)) continue;
       if (historyPending(r, now)) {
         if (!inflight.has(r.session.id)) queue.add(r.session.id);
         pending = true;
@@ -1079,14 +1146,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   function restoreHistory() {
     for (const [index, s] of sessions.entries()) {
       const read = inflight.get(s.id);
-      if ((!read || read.signal.aborted) && includesHistory(s, index, detailId) &&
+      if (watching(s.id) && (!read || read.signal.aborted) && includesHistory(s, index, detailId) &&
           checks.restore(s, snapshots.get(s.id), detailId)) queue.add(s.id);
     }
     tick();
   }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) for (const stream of streams.values()) stream.abort();
-    if (active && !document.hidden) restoreHistory();
+    if (visible() && !document.hidden) restoreHistory();
   });
 
   function update(next) {
@@ -1094,6 +1161,11 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     sessions = next.filter(s => !s.temporary && !s.archived && s.harness !== 'shell' && s.state !== 'finished')
       .sort((a, b) => b.updatedAt - a.updatedAt);
     allowed = new Map(sessions.map(s => [s.id, s]));
+    if (paired && !sameRecipient(paired, allowed.get(paired.id))) {
+      unpair();
+      panelState(false);
+      renderSelection();
+    }
     for (const id of queue) if (!allowed.get(id)?.chat) queue.delete(id);
     for (const id of syncing) if (!sameSession(prev.get(id), allowed.get(id))) syncing.delete(id);
     if (replyTo && !replyTo.stale && !sameRecipient(replyTo, allowed.get(replyTo.id))) {
@@ -1125,9 +1197,9 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         inflight.get(s.id)?.abort();
         recentNative.delete(s.id);
         snapshots.delete(s.id);
-        if (active && terminalMode && detailId === s.id) showDetailTerminal(s);
+        if (active && panel && terminalMode && detailId === s.id) detailTerminal(s);
       }
-      if (!active || !includesHistory(s, index, detailId, before)) continue;
+      if (!watching(s.id) || !includesHistory(s, index, detailId, before)) continue;
       const changed = switched || before?.updatedAt !== s.updatedAt || before?.state !== s.state;
       const snapshot = snapshots.get(s.id);
       if (changed || (!inflight.has(s.id) && (snapshot?.status !== 'ready' || checks.due(snapshot)))) queue.add(s.id);
@@ -1465,7 +1537,23 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       }
     },
     inspect,
+    pair(session) {
+      if (!conversation.paired || !session || !sameRecipient(session, allowed.get(session.id))) return;
+      if (paired) unpair();
+      paired = draftRecipient(session);
+      side.dataset.paired = paired.id;
+      inspect(session.id);
+    },
+    pairedId() { return paired?.id; },
+    unpair() {
+      if (!paired) return;
+      unpair();
+      panelState(false);
+      renderSelection();
+    },
+    detailSession() { return panel && !childPanel ? selectedDetail().session : null; },
     showSubtasks(id) {
+      unpair();
       if (active) detailId = id;
       childPanel = true;
       terminalMode = false;
@@ -1500,24 +1588,22 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       requestedTurn = null;
       if (childPanel) showDetails(true);
       if (active && !(home && merged)) previousPosition = follow() ? 'end' : overviewPosition.capture();
+      // Only ordinary main-task changes preserve a pin. Launchers, view
+      // changes and opening that very task in the main pane release it.
+      if (paired && (home || !id || active || paired.id === id)) unpair();
       combined = merged;
       active = home && combined;
       if (!active) {
         cancelLatestJump(scroll);
         arrivals.clear();
         conversation.replies?.clear(scroll);
-        conversation.replies?.clear(thread);
+        if (!paired) conversation.replies?.clear(thread);
         // The same composer survives a trip to another task or view. Its
         // explicit recipient must travel with the draft, even during a send.
         if (replyTo && !hasDraft()) reply();
         conversation.shared?.clear();
-        queue.clear();
-        syncing.clear();
-        clearTimeout(timer);
-        timer = null;
-        for (const read of inflight.values()) read.abort();
-        for (const stream of streams.values()) stream.abort();
-        if (!merged && (views.size || detailViews.size || snapshots.size)) {
+        if (!paired) stopReading();
+        if (!paired && !merged && (views.size || detailViews.size || snapshots.size)) {
           log.replaceChildren();
           thread.replaceChildren();
           views.clear();
@@ -1540,7 +1626,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         byId('hub-welcome').hidden = false;
       }
       if (home && router.provider) showRouter();
-      panelState(active);
+      panelState(visible());
       if (active) inspect(allowed.has(id) ? id : detailId, false);
       if (active) {
         restoreHistory();
@@ -1567,7 +1653,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       if (binding && binding === replyTo && sameRecipient(binding, session)) reply();
     },
     begin(text, imageCount, body) {
-      if (active) {
+      if (active && !paired) {
         returningTo = null;
         showDetails(true);
         panelState(true);
