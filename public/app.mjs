@@ -4493,6 +4493,25 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
   },
   request, activeSession: detail => detail && inbox.pairedId() ? inbox.detailSession() :
     selected || sessions.find(item => item.id === inbox.selectedId()),
+  worktreeHost: {
+    sessions: () => sessions,
+    open(session) {
+      if (!canChangeWorkspace() || composingNew || !availableTarget(session) || session.temporary) return false;
+      inbox.unpair();
+      openRouteTarget(session);
+      return sameRecipient(session, selected);
+    },
+    create(cwd) {
+      if (!canChangeWorkspace() || composingNew || !cwd) return false;
+      const from = selected || inbox.detailSession();
+      const assistant = [newSessionHarness, from?.harness, 'codex', ...tools.keys()]
+        .find(id => id && id !== 'shell' && tools.get(id)?.available);
+      showCreate(assistant);
+      if (!composingNew || composingTemporary) return false;
+      setWorkingDirectory(cwd);
+      return true;
+    },
+  },
   deskHost: {
     current() {
       if (composingNew || !selected || !ordinaryTask(selected) || !availableTarget(selected) ||

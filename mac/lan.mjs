@@ -328,8 +328,8 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
     const { pathname: path, searchParams } = new URL(site + req.url);
     if (path === '/api/desktop/open' || path === '/_desktop/proof' ||
         (path === '/api/sessions' && searchParams.get('view') === 'desks') ||
-        path.endsWith('/extensions/project-files') ||
-        path === '/api/settings/extensions/available-terminals' || path === '/local-terminal') return deny();
+        /\/extensions\/(?:available-terminals|project-files|worktrees)$/.test(path) ||
+        path === '/local-terminal') return deny();
     if (req.url.startsWith('/_android') || path.startsWith('/_android')) {
       const file = /^\/_android\/([a-f0-9]{64})\/(manifest\.json|SuperA\.apk)$/.exec(req.url);
       if (!code || !updateHash || req.method !== 'GET' || !file ||
