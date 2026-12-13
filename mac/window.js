@@ -8,11 +8,34 @@
   const tools = window.webkit.messageHandlers.desktopTools;
   if (tools) {
     const root = document.documentElement;
+    // Some WebKit versions can mark a label's forwarded click as trusted
+    // even when script clicked the label. Require the matching mouse or
+    // space-key gesture in this isolated world, and consume it only once.
+    const keyFor = input => input?.matches?.('input[type=checkbox][role=switch]') &&
+      (input.id === 'extension-quick-draft' ? 'quick' : input.id === 'extension-task-status' ? 'status' : null);
+    let gesture;
+    const arm = event => {
+      gesture = null;
+      if (!event.isTrusted || (event.type === 'mouseup' ? event.button !== 0 : event.key !== ' ')) return;
+      const input = keyFor(event.target) ? event.target : event.target.closest?.('label')?.control;
+      if (keyFor(input) && !input.disabled) gesture = { input, time: performance.now() };
+    };
+    document.addEventListener('mouseup', arm, true);
+    document.addEventListener('keyup', arm, true);
     document.addEventListener('click', event => {
-      if (!event.isTrusted || !event.target.matches?.('input[role=switch]')) return;
-      const key = event.target.id === 'extension-quick-draft' ? 'quick' :
-        event.target.id === 'extension-task-status' ? 'status' : null;
+      const key = keyFor(event.target);
+      if (!event.isTrusted && (key || keyFor(event.target.closest?.('label')?.control))) {
+        gesture = null;
+        event.preventDefault();
+        return;
+      }
       if (!key) return;
+      const last = gesture;
+      gesture = null;
+      if (!last || last.input !== event.target || performance.now() - last.time > 500 || event.target.disabled) {
+        event.preventDefault();
+        return;
+      }
       event.target.disabled = true;
       tools.postMessage(key + (event.target.checked ? ':on' : ':off'));
     }, true);
