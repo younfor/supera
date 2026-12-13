@@ -2,11 +2,12 @@
   "id": "/",
   "name": "SuperA",
   "short_name": "SuperA",
-  "description": "一个输入框，省心归线，原生照旧。",
+  "description": "连接电脑上的 SuperA 工作区，查看会话和终端。",
   "lang": "zh-CN",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "categories": ["productivity", "utilities"],
   "background_color": "#151517",
   "theme_color": "#151517",
   "icons": [
