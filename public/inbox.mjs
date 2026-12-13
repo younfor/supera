@@ -2,7 +2,7 @@ import { ui, original, translateLabel } from './i18n.mjs';
 import { conversation } from './extensions.mjs';
 import { handoffDivider } from './handoff-ui.mjs';
 import { atChatEnd, compactWorkspaceQuery } from './workspace.mjs';
-import { choiceControl, taskDirectory } from './controls.mjs';
+import { choiceControl, restoreRowOffset, taskDirectory, turnAnchor } from './controls.mjs';
 import { processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
 
 // Never append raw network or older server errors to the user's draft.
@@ -74,7 +74,9 @@ export function inboxRows(sessions, snapshots, receipts, pending, now = Date.now
       }
     }
   }
-  const result = [...rows.values()].sort((a, b) => a.startedAt - b.startedAt || a.key.localeCompare(b.key));
+  // Native turn IDs can be UUIDs. A stable tie keeps the actual order
+  // within a thread, including snapshots without per-turn timestamps.
+  const result = [...rows.values()].sort((a, b) => a.startedAt - b.startedAt || a.session.id.localeCompare(b.session.id));
   if (pending && !rows.has(pending.key)) result.push(pending);
   return result.slice(-80);
 }
@@ -201,7 +203,7 @@ function action(label, className, onClick) {
   return button;
 }
 
-export function createInbox({ request, element, chatMessageBody, messageActions, durationLabel, activityView, markdown, open, home, renderDraft, renderRouter, renderSelection, showDetailTerminal, routeRequest, submitted }) {
+export function createInbox({ request, element, chatMessageBody, messageActions, durationLabel, activityView, markdown, open, home, renderDraft, renderRouter, renderSelection, showDetailTerminal, routeRequest, submitted, hasDraft }) {
   const root = document.querySelector('.workspace');
   const scroll = byId('hub-scroll');
   const log = byId('hub-log');
@@ -226,13 +228,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   const terminalSlot = byId('hub-terminal');
   let scrollToLatest = true;
   let requestedTurn;
-  let rememberDetailPosition;
+  let detailKey, returningTo;
+  const detailPositions = new Map();
   const selector = byId('hub-provider');
   const replyChip = byId('hub-reply');
   const composer = byId('route-draft');
   let replyTo;
   function reply(session) {
-    replyTo = session && { id: session.id, harness: session.harness, cwd: session.cwd, revision: session.revision };
+    replyTo = session && { id: session.id, harness: session.harness, cwd: session.cwd, revision: session.revision, createdAt: session.createdAt };
     replyChip.hidden = !session;
     if (session) {
       ui(replyChip.querySelector('span'), '仅本条追问 · ' + session.title);
@@ -254,6 +257,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   const snapshots = new Map();
   const streams = new Map();
   const views = new Map();
+  const arrivals = new Set();
   const queue = new Set();
   const inflight = new Map();
   const syncing = new Set();
@@ -270,9 +274,13 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   let sequence = 0;
   let timer;
   let frame;
-  let previousTop = null;
+  let previousPosition;
 
   function panelState(visible) {
+    if (!visible) {
+      saveDetailPosition();
+      conversation.replies?.clear(thread);
+    }
     panel = (active || childPanel) && visible;
     const parent = compact.matches ? (!active && childPanel ? byId('active-workspace') : byId('empty')) : root;
     if (side.parentNode !== parent) parent.append(side);
@@ -306,11 +314,25 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     return detailSelection(allowed.get(detailId), pending, inspectedOrder);
   }
 
+  // Keep geometry only. A recycled session ID, workspace change or handoff
+  // must never carry an old position over to the replacement thread.
+  function saveDetailPosition() {
+    if (!detailKey || !thread.clientHeight) return;
+    detailPositions.delete(detailKey);
+    if (atChatEnd(thread, 48)) return;
+    const anchor = detailPosition.capture();
+    if (anchor) detailPositions.set(detailKey, anchor);
+    if (detailPositions.size > 24) detailPositions.delete(detailPositions.keys().next().value);
+  }
+
   function inspect(id, manual = true, turnKey) {
     if (!active) return;
+    saveDetailPosition();
+    conversation.replies?.clear(thread);
     detailId = id;
     // The editor can receive keystrokes before the next animation frame.
     const target = allowed.get(id);
+    returningTo = !turnKey && target?.id;
     requestedTurn = turnKey && target && conversation.turnLinks && {
       key: turnKey, session: target, thread: snapshots.get(id)?.threadId,
     };
@@ -363,19 +385,31 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
   // Resize the panes independently. Keep the latest reply visible only if the
   // reader was already at the bottom before the divider moved.
-  for (const pane of [scroll, thread]) {
+  function trackPosition(pane, container, cache) {
     let pinned = true;
-    let width, height;
+    let width, height, saved;
+    function capture() {
+      const current = pane.clientWidth;
+      if (saved && current !== width) return saved;
+      const anchor = turnAnchor(pane, container.children);
+      return anchor && { ...anchor, width: current };
+    }
+    function restore(anchor) {
+      const row = anchor && cache.get(anchor.id)?.node;
+      if (row) restoreRowOffset(pane, row, anchor, anchor.width !== pane.clientWidth);
+    }
     const remember = () => {
       // Browser scroll anchoring can emit scroll before the resize callback.
-      if (pane.clientHeight !== height || pane.clientWidth !== width) return;
+      if (!active || !pane.clientHeight || pane.clientHeight !== height || pane.clientWidth !== width ||
+          (pane === scroll && log.hidden)) return;
       pinned = atChatEnd(pane, 2);
+      saved = pinned ? undefined : capture();
       if (pane === scroll) syncJump();
       else conversation.turnLinks?.sync(pinned);
     };
     // A link can open a hidden panel and scroll it in one frame. Remember
     // the new geometry before ResizeObserver can pin it to the previous end.
-    if (pane === thread) rememberDetailPosition = () => {
+    const measure = () => {
       width = pane.clientWidth;
       height = pane.clientHeight;
       remember();
@@ -383,12 +417,14 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     pane.addEventListener('scroll', remember, { passive: true });
     new ResizeObserver(() => {
       if (!pane.clientHeight) return;
-      width = pane.clientWidth;
-      height = pane.clientHeight;
       if (pinned) pane.scrollTop = pane.scrollHeight;
-      remember();
+      else if (pane.clientWidth !== width) restore(saved);
+      measure();
     }).observe(pane);
+    return { capture, restore, measure };
   }
+  const overviewPosition = trackPosition(scroll, log, views);
+  const detailPosition = trackPosition(thread, thread, detailViews);
   latest.addEventListener('click', () => {
     scroll.focus({ preventScroll: true });
     scroll.scrollTo({ top: scroll.scrollHeight, behavior: motion() });
@@ -679,7 +715,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       recordReply(session, result.turnId, receipt);
       if (detailId === id) {
         scrollToLatest = true;
-        previousTop = -1;
+        previousPosition = 'end';
       }
       if (sessions.some(s => s.id === id)) { queue.add(id); drain(); }
     } catch (error) {
@@ -742,22 +778,32 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     syncDraft(terminal || preview ? null : task);
     showDetailTerminal(terminal ? task : null, focusTerminal);
     if (terminal) return;
-    const pinned = scrollToLatest || thread.scrollHeight - thread.clientHeight - thread.scrollTop < 48;
+    const key = !preview && snapshot?.threadId && JSON.stringify([sessionKey(task), task.createdAt, snapshot.threadId]);
+    const resumed = key && returningTo === task.id && detailPositions.get(key);
+    const pinned = scrollToLatest || key !== detailKey || atChatEnd(thread, 48);
+    detailKey = key;
+    returningTo = null;
+    const anchor = !pinned && detailPosition.capture();
     renderTurns(rows, thread, detailViews, true);
     const target = link && !preview && sameSession(link.session, task) &&
       link.thread === snapshot?.threadId && detailViews.get(link.key)?.node;
-    if (target && conversation.turnLinks?.locate(target)) rememberDetailPosition();
-    else if (pinned) {
+    if (target && conversation.turnLinks?.locate(target)) detailPosition.measure();
+    else if (resumed && detailViews.has(resumed.id)) {
+      detailPosition.restore(resumed);
+      detailPosition.measure();
+    } else if (pinned) {
       thread.scrollTop = thread.scrollHeight;
       conversation.turnLinks?.sync(true);
-    }
+    } else detailPosition.restore(anchor);
     scrollToLatest = false;
   }
 
   function render() {
     frame = null;
     if (!active) return;
-    const pinned = follow() || !log.children.length;
+    const returning = previousPosition !== undefined;
+    const position = previousPosition ?? (follow() || !log.children.length ? 'end' : overviewPosition.capture());
+    previousPosition = undefined;
     const rows = inboxRows(sessions, snapshots, receipts, pending);
     renderTurns(rows, log, views);
     byId('hub-welcome').hidden = Boolean(rows.length);
@@ -776,11 +822,17 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     }
     taskProgress();
     renderDraft();
-    if (previousTop !== null) {
-      scroll.scrollTop = previousTop === -1 ? scroll.scrollHeight : previousTop;
-      previousTop = null;
-    } else if (pinned) scroll.scrollTop = scroll.scrollHeight;
-    syncJump();
+    if (position === 'end') scroll.scrollTop = scroll.scrollHeight;
+    else overviewPosition.restore(position);
+    if (returning) overviewPosition.measure();
+    else syncJump();
+    for (const key of arrivals) {
+      conversation.replies?.mark(scroll, latest, () => views.get(key)?.node.querySelector('.hub-answer'));
+      if (panel && !detail.hidden && !thread.hidden) {
+        conversation.replies?.mark(thread, byId('hub-detail-jump'), () => detailViews.get(key)?.node.querySelector('.hub-answer'));
+      }
+    }
+    arrivals.clear();
   }
 
   function schedule() {
@@ -800,6 +852,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         const pinned = follow();
         const inDetail = panel && !detail.hidden && !thread.hidden;
         const scrollDetail = inDetail && atChatEnd(thread, 48);
+        const mainAnchor = !pinned && overviewPosition.capture();
+        const sideAnchor = inDetail && !scrollDetail && detailPosition.capture();
         for (const id of dirtyStreams) {
           const main = views.get(id);
           const side = inDetail && detailViews.get(id);
@@ -807,7 +861,9 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
           if (side?.live) paintStream(side.node, side.live);
         }
         if (pinned) scroll.scrollTop = scroll.scrollHeight;
+        else overviewPosition.restore(mainAnchor);
         if (scrollDetail) thread.scrollTop = thread.scrollHeight;
+        else if (inDetail) detailPosition.restore(sideAnchor);
         syncJump();
       }
       dirtyStreams.clear();
@@ -908,6 +964,10 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
           }
           snapshots.set(id, snapshot);
           checks.read(snapshot);
+          if (old !== snapshot && active) {
+            const turn = conversation.replies?.completedReply(old, snapshot);
+            if (turn) arrivals.add(id + '/' + turn);
+          }
           if (snapshot.status === 'busy' && active && !timer) timer = setTimeout(tick, 1050);
           if (old !== snapshot) schedule();
         })
@@ -974,7 +1034,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     allowed = new Map(sessions.map(s => [s.id, s]));
     for (const id of queue) if (!allowed.get(id)?.chat) queue.delete(id);
     for (const id of syncing) if (!sameSession(prev.get(id), allowed.get(id))) syncing.delete(id);
-    if (replyTo && !replyTo.stale && !sameSession(replyTo, allowed.get(replyTo.id))) {
+    if (replyTo && !replyTo.stale && (!sameSession(replyTo, allowed.get(replyTo.id)) ||
+        replyTo.createdAt !== allowed.get(replyTo.id).createdAt)) {
       // Keep the chip and draft. Removing the chip would silently switch
       // the next Enter from a targeted reply to automatic routing.
       replyTo.stale = true;
@@ -1370,11 +1431,16 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     setActive(home, merged, id) {
       requestedTurn = null;
       if (childPanel) showDetails(true);
-      if (active && !(home && merged)) previousTop = follow() ? -1 : scroll.scrollTop;
+      if (active && !(home && merged)) previousPosition = follow() ? 'end' : overviewPosition.capture();
       combined = merged;
       active = home && combined;
       if (!active) {
-        reply();
+        arrivals.clear();
+        conversation.replies?.clear(scroll);
+        conversation.replies?.clear(thread);
+        // The same composer survives a trip to another task or view. Its
+        // explicit recipient must travel with the draft, even during a send.
+        if (replyTo && !hasDraft()) reply();
         conversation.shared?.clear();
         queue.clear();
         syncing.clear();
@@ -1388,7 +1454,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
           views.clear();
           detailViews.clear();
           snapshots.clear();
-          previousTop = -1;
+          previousPosition = 'end';
         }
       }
       root.dataset.inbox = String(home);
@@ -1427,17 +1493,20 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         });
     },
     replyTarget() { return replyTo; },
+    delivered(binding, session) {
+      if (binding && binding === replyTo && sameSession(binding, session)) reply();
+    },
     begin(text, imageCount, body) {
       if (active) {
+        returningTo = null;
         showDetails(true);
         panelState(true);
         scrollToLatest = true;
       }
-      previousTop = -1;
+      previousPosition = 'end';
       pending = {
         key: 'sending-' + ++sequence, order: sequence, startedAt: Date.now(), note: body.currentOnly ? '正在投递…' : '正在匹配任务…',
         session: body.currentOnly ? sessions.find(s => s.id === body.currentSessionId) : null,
-        replyTarget: body.currentOnly ? replyTo : null,
         messages: [{ role: 'user', text: text || '[图片 ×' + imageCount + ']' }],
       };
       schedule();
@@ -1459,7 +1528,6 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         renderSelection();
       }
       if (result.delivery === 'sent' && pending) {
-        if (pending.replyTarget && pending.replyTarget === replyTo && sameSession(replyTo, session)) reply();
         recordReply(session, turnId, pending);
       }
       pending = null;

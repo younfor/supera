@@ -1,0 +1,102 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# Omit the executable entry point. The test owns an isolated NSApplication,
+# uses synthetic network events and never launches a service or opens a port.
+sed '/^let delegate = SuperA()$/,$d' main.swift > "$tmp/main.swift"
+cat >> "$tmp/main.swift" <<'SWIFT'
+private extension SuperA {
+    @MainActor func checkWindows() {
+        setupMenu()
+        let menu = phone.menu!
+        menu.update()
+        precondition(!phone.isEnabled)
+        showPhone()
+        let sleep = Notification(name: NSWorkspace.willSleepNotification)
+        let close = Notification(name: NSWindow.willCloseNotification, object: window)
+        stopSharingBeforeSleep(sleep)
+        windowWillClose(close)
+        precondition(pairing == nil, "An unused panel was created")
+
+        var actions: [[String: String]] = []
+        let link = Pairing(language: .english) { actions.append($0) }
+        pairing = link
+        let panel = link.panel
+        panel.alphaValue = 0
+        panel.ignoresMouseEvents = true
+        panel.isExcludedFromWindowsMenu = true
+        let views = panel.contentView!.subviews
+        let network = views.compactMap { $0 as? NSPopUpButton }.first!
+        let buttons = views.compactMap { $0 as? NSButton }.filter { $0 !== network }
+        let labels = views.compactMap { $0 as? NSTextField }
+        let wifi = ["name": "en0", "address": "192.168.1.2"]
+        let cable = ["name": "en1", "address": "10.0.0.2"]
+        let apk: [String: Any] = ["versionName": "1.0", "sha256": String(repeating: "a", count: 64), "size": 42]
+        let choices: [String: Any] = ["items": [wifi, cable], "android": apk]
+        link.show(window)
+        link.receive("choices", choices)
+        network.selectItem(at: 1)
+        link.show(window)
+        precondition(actions == [["action":"list"]], "Focusing an open panel refreshed the connection")
+        panel.close()
+        link.show(window)
+        precondition(network.isHidden && buttons.allSatisfy { !$0.isEnabled })
+        link.receive("choices", choices)
+        precondition(network.selectedItem?.representedObject as? String == cable["address"])
+        let start = buttons.first { $0.title == "Show QR Code" }!
+        start.performClick(nil)
+        precondition(actions.last == ["action":"start", "address":"10.0.0.2"])
+        stopSharingBeforeSleep(sleep)
+        precondition(actions.last == ["action":"stop"] && link.state == "off")
+        link.receive("paired", [:]) // Late acknowledgement of the previous request.
+        precondition(link.state == "off")
+        link.receive("off", [:])
+
+        // On wake the selected interface disappeared. No automatic reconnect
+        // or implicit fallback to a different network, even after an empty list.
+        let stopped = actions.count
+        link.receive("choices", ["items": [[String: String]]()])
+        link.receive("choices", ["items": [wifi], "android": apk])
+        precondition(network.selectedItem?.representedObject == nil && buttons.allSatisfy { !$0.isEnabled })
+        link.language = .chinese
+        precondition(network.title == "请选择网络地址")
+        link.language = .english
+        network.selectItem(at: 1)
+        network.sendAction(network.action, to: network.target)
+        precondition(start.isEnabled && actions.count == stopped)
+        start.performClick(nil)
+        precondition(actions.last == ["action":"start", "address":"192.168.1.2"])
+
+        let paired = ["expiresAt": (Date().timeIntervalSince1970 + 600) * 1000]
+        link.receive("paired", paired)
+        let timer = labels.first { $0.stringValue.hasPrefix("Disconnects in ") }!
+        panel.close()
+        let count = actions.count
+        let initial = timer.stringValue
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.1))
+        link.receive("paired", paired)
+        precondition(actions.count == count && link.state == "paired" && timer.stringValue == initial)
+        link.show(window)
+        precondition(timer.stringValue != initial && actions.last == ["action":"list"])
+        windowWillClose(Notification(name: NSWindow.willCloseNotification, object: panel))
+        precondition(link.state == "paired")
+        windowWillClose(close)
+        precondition(!panel.isVisible && link.state == "off" && actions.last == ["action":"stop"])
+        print("Window checks passed · offline menu, panel focus, reopen, sleep, hidden ticks and teardown")
+    }
+}
+@main struct WindowTest {
+    @MainActor static func main() {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let owner = SuperA()
+        owner.checkWindows()
+    }
+}
+SWIFT
+xcrun swiftc -parse-as-library -target "$(uname -m)-apple-macosx14.0" \
+    "$tmp/main.swift" WorkspaceWindow.swift Language.swift Pairing.swift Updater.swift -o "$tmp/window-check"
+ulimit -c 0
+"$tmp/window-check"

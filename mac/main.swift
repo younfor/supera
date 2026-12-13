@@ -72,7 +72,7 @@ private enum WorkspaceNotice {
     }
 }
 
-final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, NSMenuItemValidation {
     lazy var web = WKWebView(frame: .zero)
     lazy var window = WorkspaceWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -81,7 +81,8 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     private lazy var phone = NSMenuItem()
     @MainActor private lazy var updater = SuperAUpdater()
     private var phoneState = "off"
-    lazy var pairing = Pairing(language: language) { [weak self] in self?.send($0) }
+    // Closing the workspace or sleeping shouldn't create an unused panel.
+    private var pairing: Pairing?
     private let sharedWorkspace = Array(CommandLine.arguments.dropFirst()) == ["--shared-workspace"]
     private let process = Process()
     private let commands = Pipe()
@@ -146,7 +147,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
 
     // Wake may reconnect to a different LAN with the same private address.
     @objc private func stopSharingBeforeSleep(_ notification: Notification) {
-        pairing.stop()
+        pairing?.stop()
         updatePhone("off")
     }
 
@@ -161,7 +162,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             if let notice { showNotice(notice) }
             UserDefaults.standard.set(next.rawValue, forKey: AppLanguage.preference)
             updater.language = next
-            pairing.language = next
+            pairing?.language = next
             setupMenu()
             if !sharedWorkspace { updatePhone(phoneState, force: true) }
         default: break
@@ -183,6 +184,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     }
 
     func windowWillClose(_ notification: Notification) {
+        guard notification.object as? NSWindow === window, let pairing else { return }
         pairing.panel.close()
         pairing.stop()
     }
@@ -195,7 +197,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         }
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         if process.isRunning {
-            pairing.stop()
+            pairing?.stop()
             send(["action": "quit"])
             try? commands.fileHandleForWriting.close()
         }
@@ -274,14 +276,14 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             let saved = UserDefaults.standard.string(forKey: AppLanguage.preference)
             WorkspaceBridge.observeLanguage(on: web.configuration.userContentController, handler: self,
                                              preferred: saved.flatMap(AppLanguage.init(rawValue:)))
-            phone.isEnabled = !sharedWorkspace
+            phone.isEnabled = canPair
             loadWorkspace()
         } else if type == "focus" && sharedWorkspace {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         } else if type == "fatal" {
             offline()
-        } else {
+        } else if let pairing {
             pairing.receive(type, event)
             updatePhone(pairing.state)
         }
@@ -346,7 +348,8 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         let disconnected = origin != nil
         origin = nil
         phone.isEnabled = false
-        pairing.panel.close()
+        pairing?.panel.close()
+        pairing = nil
         web.stopLoading()
         finishOpening(disconnected ? .disconnected : .startFailed)
     }
@@ -372,10 +375,26 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         if let origin { NSWorkspace.shared.open(origin) }
     }
 
+    private var canPair: Bool {
+        !sharedWorkspace && !failed && !quitting && origin != nil && process.isRunning
+    }
+
+    // AppKit validates menu targets again whenever a menu opens, overriding a
+    // one-off isEnabled assignment made when the local service disconnected.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(showPhone): return canPair
+        case #selector(openBrowser): return origin != nil
+        case #selector(clickControl(_:)), #selector(zoom(_:)): return origin != nil && !web.isHidden
+        default: return true
+        }
+    }
+
     @objc func showPhone() {
-        guard phone.isEnabled else { return }
+        guard canPair else { return }
+        if pairing == nil { pairing = Pairing(language: language) { [weak self] in self?.send($0) } }
         window.makeKeyAndOrderFront(nil)
-        pairing.show(window)
+        pairing?.show(window)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -488,7 +507,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         phone.keyEquivalent = "m"
         phone.keyEquivalentModifierMask = [.command, .shift]
         phone.target = self
-        phone.isEnabled = origin != nil && !sharedWorkspace
+        phone.isEnabled = canPair
         if !sharedWorkspace { file.addItem(phone) }
         file.addItem(withTitle: language("在浏览器打开当前工作区", "Open Workspace in Browser"), action: #selector(openBrowser), keyEquivalent: "").target = self
         file.addItem(.separator())
