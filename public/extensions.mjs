@@ -101,6 +101,16 @@ const catalog = [
     load: () => import('./extensions/services.mjs'),
   },
   {
+    id: 'devices', local: true, title: 'SSH 设备', apiVersion: 1, defaultOn: false,
+    note: '从分类菜单查看本机登记的设备，复制连接命令。',
+    load: () => import('./extensions/devices.mjs'),
+  },
+  {
+    id: 'handoff-scope', title: '接续范围', apiVersion: 1, defaultOn: false,
+    note: '跨工具接续时，核对工作目录，选择带入最近一轮或近期对话。',
+    load: () => import('./extensions/handoff-scope.mjs'),
+  },
+  {
     id: 'desks', local: true, title: '工作区快照', apiVersion: 1, defaultOn: false,
     note: '保存当前会话和分栏布局，稍后在本机恢复。聊天记录仍由原工具保管。',
     load: () => import('./extensions/desks.mjs'),
@@ -309,6 +319,8 @@ export const chatImpact = Object.freeze({
   'run-preview': ['按需', '只在当前终端有输出时检查可见行，不扫描端口。'],
   deliverables: ['按需', '仅在打开时整理当前答复，不访问链接或读取文件。'],
   services: ['按需', '与运行预览共用终端输出检测，不探测服务状态。'],
+  devices: ['按需', '打开时只读本机设备列表，不自动连接。'],
+  'handoff-scope': ['按需', '仅切换工具和调整范围时更新预览。'],
   worktrees: ['按需', '只在查看和选择时读取 Git，不切换分支。'],
   'project-files': ['按需', '点击目录或文件才读取，不参与聊天和路由。'],
   desks: ['按需', '仅在恢复时核对原会话，不启动终端或发送消息。'],
@@ -484,6 +496,12 @@ export function mountExtensions(container, { request, activeSession, draftState,
         }),
         ...(entry.id === 'available-terminals' && { host: subtaskHost }),
         ...(entry.id === 'worktrees' && { host: worktreeHost }),
+        ...(entry.id === 'devices' && {
+          list: signal => request('/api/devices', { signal, headers: { 'X-SuperA-Local': '1' } }),
+        }),
+        ...(entry.id === 'handoff-scope' && {
+          register: render => install('handoffScope', guard(render), signal),
+        }),
         ...(entry.id === 'deliverables' && { current: messageHost.current }),
         ...(entry.id === 'desks' && { host: deskHost }),
         ...(entry.id === 'services' && {
