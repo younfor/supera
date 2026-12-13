@@ -570,6 +570,7 @@ async function refreshSessions() {
         const changed = selected.state !== before.state || selected.updatedAt !== before.updatedAt;
         if (changed) {
           conversation.sessionMessage?.(activeChat);
+          conversation.compare?.();
           refreshChat();
         }
         if (changed || mode === 'terminal' || !activeModelState?.checked || Date.now() - activeModelState.checked >= 30000) {
@@ -1669,6 +1670,7 @@ function renderMode() {
   chatCount.hidden = mode === 'terminal' || !chatCount.textContent;
   renderTerminalInput();
   renderDraftActions();
+  conversation.compare?.();
 }
 
 function switchMode(next, moveFocus = false) {
@@ -2979,6 +2981,7 @@ document.addEventListener('visibilitychange', refreshChat);
 
 async function readChat(view) {
   if (activeChat !== view || view.read || document.hidden) return;
+  const checking = selected;
   let changed = true;
   let arrival;
   const read = new AbortController();
@@ -2986,8 +2989,12 @@ async function readChat(view) {
   try {
     const snapshot = await readChatSnapshot(view.path, view.snapshot, read.signal);
     if (activeChat !== view || view.read !== read) return;
+    view.checked = checking;
     changed = !view.verified || view.snapshot !== snapshot;
-    if (!changed) return;
+    if (!changed) {
+      conversation.compare?.();
+      return;
+    }
     if (view.snapshot && snapshot.threadId !== view.snapshot.threadId) {
       cancelLatestJump(chatScroll);
       view.follow = true;
@@ -3005,6 +3012,7 @@ async function readChat(view) {
     if (activeChat !== view || view.read !== read) return;
     view.verified = false;
     conversation.sessionMessage?.(view);
+    conversation.compare?.();
     view.readError = error.message;
   } finally {
     if (activeChat === view && view.read === read) {
@@ -3220,6 +3228,7 @@ function renderChat(view) {
   }
   view.messages = current;
   conversation.sessionMessage?.(view);
+  conversation.compare?.();
   if (view.partial) paintPartial(view);
   renderTurnNav(view, prompts);
   const steps = turns.flatMap(turn => turn.steps).reduce((total, step) => total + step.count, 0);
@@ -3322,6 +3331,7 @@ document.addEventListener('conversation-settings', () => {
   if (activeChat && activeChat.relay !== conversation.relay) renderChat(activeChat);
   else if (activeChat) renderChatStatus(activeChat);
   conversation.sessionMessage?.(activeChat);
+  conversation.compare?.();
   renderSessions(true);
   syncSubtasks();
 });
@@ -4463,7 +4473,8 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
   messageHost: {
     current: () => mode === 'chat' && selected && ordinaryTask(selected) && activeChat?.verified &&
       sameRecipient(selected, activeChat.session) && availableTarget(selected)
-      ? { session: selected, snapshot: activeChat.snapshot } : null,
+      ? { session: selected, snapshot: activeChat.snapshot, rendered: activeChat.messages, checked: activeChat.checked } : null,
+    paired: () => inbox.pairedAnswers(),
     choices: () => sessions.filter(ordinaryTask).map(s => ({ ...s, threadId: chatSnapshots.get(s)?.threadId })),
     refresh: refreshSessions,
   },
