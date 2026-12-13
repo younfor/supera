@@ -201,6 +201,7 @@ test('rejects unknown IDs, duplicate candidates, unavailable harnesses and unkno
     const result = await router.decide(context);
     assert.equal(result.mode, 'manual');
     assert.equal(result.action, 'clarify');
+    assert.equal(result.ambiguous, undefined);
     assert.deepEqual(result.candidates.map(item => item.id), ['t2', 't1']);
     assert.equal(result.sessionId, undefined);
   }
@@ -582,6 +583,7 @@ test('inbox clarification names only validated candidates and never sends based 
   decision = { action: 'clarify', candidateIds: ['t3', 't1'] };
   const result = await router.decide(request);
   assert.equal(result.mode, 'manual');
+  assert.equal(result.ambiguous, true);
   assert.deepEqual(result.candidates.map(c => c.id), ['t3', 't1']);
   assert.doesNotMatch(JSON.stringify(result), /private|前两项|晚饭/);
   for (const evidence of ['Codex', '代码', '·', '登录']) {

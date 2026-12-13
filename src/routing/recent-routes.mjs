@@ -132,6 +132,7 @@ export function retrieveRecent(text, sessions, lookup = () => null, now = Date.n
       // An answer may mention unrelated tasks. It may veto a shortcut or
       // promote candidates, but never justifies sending on its own.
       if (count === 1 && field < 3) {
+        if (field === 0 && term.length >= 4) row.distinctTitle = true;
         if (term.length >= (field === 0 ? 3 : 4)) row.solid = true;
         if (term.length >= 3) row.named = true;
       }
@@ -153,6 +154,9 @@ export function retrieveRecent(text, sessions, lookup = () => null, now = Date.n
     ? top.session.id : undefined;
   return {
     ordered: rows.map(row => row.session), winner,
+    // Shared keywords remain ambiguous. Only a full, explicit mention can
+    // use this separate signal, and only if the title itself distinguishes it.
+    ...(fresh && top.distinctTitle && { titleCandidate: top.session.id }),
     strong: Boolean(winner && (top.solid || (!second?.score && text.length <= 160 && pairedClues(text, top)))),
     named: Boolean(winner && top.named), conflict,
     candidates: rows.filter(row => row.score > 0).length,

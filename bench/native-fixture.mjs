@@ -45,16 +45,16 @@ export async function nativeFixture(benchmark, { stubCodex = false } = {}) {
     env = await coreEnvironment(home);
     const client = () => new HerdrClient({ executable, env, cwd });
     app = await createSuperA({ port: 0, defaultCwd: cwd, home });
-    const request = async (path, body) => {
+    const request = async (path, body, { method = 'POST', status = body && path === 'sessions' ? 201 : 200 } = {}) => {
       abort.signal.throwIfAborted();
       const response = await fetch(app.url + '/api/' + path, {
         signal: abort.signal, redirect: 'error',
         ...(body && {
-          method: 'POST', headers: { Origin: app.url, 'Content-Type': 'application/json' },
+          method, headers: { Origin: app.url, 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         }),
       });
-      assert.equal(response.status, body && path === 'sessions' ? 201 : 200, path);
+      assert.equal(response.status, status, path);
       return response.json();
     };
     const start = performance.now();

@@ -48,6 +48,10 @@ const catalog = [
     note: '仅新建的 Codex 会话改用 HTTP，适合 WebSocket 连接反复超时的网络。使用独立的服务标识，原会话和配置文件不变。',
   },
   {
+    id: 'workspace-routing', title: '智能工作区路由', workspace: true, settingOnly: true,
+    note: '提到项目名时，在对应目录的会话里匹配。遇到同名目录会先让你选择。仅使用当前会话列表，不扫描磁盘。',
+  },
+  {
     id: 'retrieval', title: '近期会话检索', workspace: true, settingOnly: true,
     note: '从标题、任务摘要和已读问答匹配追问。问答关键词仅在本机保留 30 分钟，关闭即清空。',
   },
@@ -136,6 +140,11 @@ const catalog = [
     load: () => import('./extensions/suggestions.mjs'),
   },
   {
+    id: 'route-learning', title: '记住候选偏好', apiVersion: 1, defaultOn: false,
+    note: '同一话题再次出现相同候选时，标出上次选中并成功发送的会话。只在本页记住 15 分钟，仍需点选。',
+    load: () => import('./extensions/route-learning.mjs'),
+  },
+  {
     id: 'code', title: '代码块工具', defaultOn: true,
     note: '复制、换行或折叠长代码。',
     load: () => import('./extensions/code.mjs'),
@@ -209,6 +218,7 @@ export const chatImpact = Object.freeze({
   'route-flight': ['会话切换', '仅自动切换时播放，不等待动画结束再投递。'],
   'codex-http': ['新建会话', '启动前检查 Codex 配置，跳过 WebSocket 重试。'],
   retrieval: ['发送前', '本机检索，命中时跳过路由模型。'],
+  'workspace-routing': ['发送前', '本机比对项目名，唯一命中时跳过路由模型。'],
   subtasks: ['会话刷新', '会话列表包含子任务，并订阅任务变化。'],
   'relay-notes': ['消息收发', '处理跨会话消息来源和回执。'],
   relay: ['消息渲染', '识别并绘制跨会话卡片。'],
@@ -218,6 +228,7 @@ export const chatImpact = Object.freeze({
   drafts: ['刷新时', '仅在本标签页保存草稿，恢复时不会发送。'],
   images: ['拖放图片', '仅处理拖入的图片和预览。'],
   suggestions: ['路由结果', '仅在不确定时显示候选，不增加模型请求。'],
+  'route-learning': ['路由结果', '仅影响候选顺序，最多记住 16 组，不保存消息。关闭或刷新即清空。'],
   code: ['消息渲染', '检查 Markdown 代码块并添加工具栏。'],
   quote: ['选择文字', '监听选区和滚动以定位引用按钮。'],
   'shared-context': ['发送前', '只用已显示的问答，不调用额外模型。'],
@@ -341,6 +352,12 @@ export function mountExtensions(container, { request, activeSession, draftState,
         ...(entry.id === 'turn-links' && {
           register: api => install('turnLinks', { locate: guard(api.locate), sync: guard(api.sync) }, signal),
         }),
+        ...(entry.id === 'route-learning' && {
+          block,
+          register: api => install('routeLearning', {
+            prepare: guard(api.prepare), remember: guard(api.remember), mark: guard(api.mark),
+          }, signal),
+        }),
         ...(entry.id === 'route-flight' && {
           register: api => install('flight', { play: guard(api.play), cancel: guard(api.cancel) }, signal),
         }),
@@ -416,6 +433,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
     function apply(value) {
       toggle.checked = value === null ? entry.defaultOn : value === 'on';
       ui(note, entry.note);
+      if (entry.id === 'workspace-routing') document.dispatchEvent(new Event('workspace-routing-change'));
       if (!entry.settingOnly) void set(!block.hidden && toggle.checked);
     }
     if (entry.workspace) {
