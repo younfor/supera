@@ -1378,6 +1378,7 @@ function stopTerminal() {
   const old = attachment;
   if (old) stopRoutePrefill(old);
   attachment = null;
+  conversation.runPreview?.update();
   if (!old) return;
   old.resize.disconnect();
   cancelAnimationFrame(old.resizeFrame);
@@ -1503,6 +1504,7 @@ function focusSessionInput(terminal = selected?.harness === 'shell') {
 }
 
 function renderTerminalInput() {
+  conversation.runPreview?.update();
   const view = attachment;
   const enabled = canUseTerminal(view);
   if (view) view.terminal.options.disableStdin = !enabled;
@@ -1584,10 +1586,15 @@ function attachTerminal(session) {
 
   const url = new URL('/terminal', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  url.search = new URLSearchParams({ sessionId: session.id, cols, rows, revision: session.revision || '', ...(setup && { setup }) }).toString();
+  // A handoff's logical session can point at a different physical terminal.
+  // Only bind createdAt when it belongs to the terminal being attached.
+  const createdAt = !setup && !session.revision && !session.temporary && !session.archived &&
+    Number.isSafeInteger(session.createdAt) && session.createdAt > 0 ? session.createdAt : null;
+  url.search = new URLSearchParams({ sessionId: session.id, cols, rows, revision: session.revision || '',
+    ...(createdAt && { createdAt }), ...(setup && { setup }) }).toString();
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
-  const view = { sessionId: session.id, setup, terminal, fit, search, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
+  const view = { sessionId: session.id, createdAt, setup, terminal, fit, search, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
   attachment = view;
   renderTerminalInput();
 
@@ -4480,6 +4487,13 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
   },
   request, activeSession: detail => detail && inbox.pairedId() ? inbox.detailSession() :
     selected || sessions.find(item => item.id === inbox.selectedId()),
+  runPreviewHost: {
+    current() {
+      const view = attachment, owner = detailTerminal || selected;
+      return canUseTerminal(view) && !inlineApproval && !owner.temporary && !owner.archived &&
+        !owner.revision && view.createdAt && view.createdAt === owner.createdAt ? view.terminal : null;
+    },
+  },
   pairedHost: {
     makeTerminal, terminalTheme, fitGrid,
     mode: () => composingNew ? 'off' : selected ? (ordinaryTask(selected) ? 'main' : 'off') : followsTask() ? 'off' : 'feed',
