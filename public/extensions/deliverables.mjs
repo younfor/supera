@@ -1,0 +1,248 @@
+import { icon } from '../controls.mjs';
+import { ui } from '../i18n.mjs';
+import { draftKeyFor, sameRecipient } from '../inbox.mjs';
+import { cancelLatestJump } from '../workspace.mjs';
+
+export const apiVersion = 1;
+const controls = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/u;
+const secret = /(?:password|passwd|passphrase|credential|authorization|(?:api|private|access)[ _-]?key|secret|token|cookie|密钥|密码|令牌)["']?\s*[:=]|\bBearer\s+\S|-----BEGIN [\w ]*PRIVATE KEY|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]{8,}|\bAKIA[A-Z0-9]{16}\b|\beyJ[\w-]+\.[\w-]+\.[\w-]+|:\/\/[^/\s]*@/iu;
+const privateFile = /(?:^|[\/\s"'])(?:\.env(?:[.\s"']|$)|\.ssh\b|\.npmrc\b|\.netrc\b|id_(?:rsa|ed25519)\b|credentials?\b)|\.(?:pem|key|p12|pfx|keystore)\b/iu;
+
+// Keep only links whose entire target is suitable to display and copy. Never
+// put a hidden signed URL behind an innocuous title or copy a redacted URL.
+function publicLink(value) {
+  try {
+    const url = new URL(value);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return false;
+    const decoded = decodeURIComponent(url.href);
+    if (secret.test(decoded) || privateFile.test(decoded) || controls.test(decoded) || /[\r\n\t]/.test(decoded) ||
+        /%[\da-f]{2}|[?#&](?:token|key|sig|auth|code|session|jwt)\b|#.*[=&?]/iu.test(decoded)) return false;
+    // Long opaque values may be credentials. Public Git object identifiers
+    // are common in the path of a link to a commit or file.
+    if (/[\w-]{40,}/u.test(decoded.replace(/\/(?:commit|tree|blob)\/[a-f0-9]{40}(?=[/#?]|$)/gi, ''))) return false;
+    for (const [key, val] of url.searchParams) {
+      if (!/^(?:q|p|v|id|ref|page|lang|tab|query|version|sort|limit|offset|t|type)$/i.test(key) ||
+          /[=&#@?]|[\w-]{25,}/u.test(val) || secret.test(val)) return false;
+    }
+    return true;
+  } catch { return false; }
+}
+
+function filePath(value) {
+  const path = value.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)$/, '');
+  if (!/^(?:~\/)?[\p{L}\p{M}\p{N}_+.\- ()/]+$/u.test(path) || path.includes('//') ||
+      /(?:^|\/)\.\.(?:\/|$)/u.test(path) || /(?:^|\/)\s|\s(?:\/|$)/u.test(path)) return false;
+  if (/^(?:~\/|\.\/|\/).+\/[^/]+\/?$/u.test(path)) return true;
+  if (/^[^/]*\s/u.test(path)) return false;
+  // Ignore bare slash commands, package names, version strings and expressions.
+  return /(?:^|\/)(?:[\p{L}\p{N}_+()-][\p{L}\p{N}_+(). -]*\.[a-z][a-z0-9]{0,9}|Dockerfile|Makefile|LICENSE)$/iu.test(path) &&
+    !/^\d+(?:\.\d+)+$/u.test(path);
+}
+
+export function eligible(kind, value) {
+  if (typeof value !== 'string' || !value.trim() || value.length > (kind === 'code' ? 32768 : 2048) ||
+      controls.test(value) || secret.test(value) || privateFile.test(value)) return false;
+  if (kind === 'code') {
+    for (const match of value.matchAll(/https?:\/\/[^\s<>"'\x60]+/giu)) {
+      if (!publicLink(match[0])) return false;
+    }
+    return true;
+  }
+  if (value.trim() !== value || /[\r\n\t]/u.test(value)) return false;
+  return kind === 'link' ? publicLink(value) : kind === 'path' && filePath(value);
+}
+
+function identity(view) {
+  const s = view?.session;
+  if (!s?.chat || s.temporary || s.archived || s.stale || s.revision || s.state === 'finished' ||
+      !Number.isSafeInteger(s.createdAt) || !sameRecipient(s, view.checked) ||
+      !view.snapshot?.threadId || !['ready', 'busy', 'approval'].includes(view.snapshot.status)) return null;
+  return JSON.stringify([draftKeyFor(s), view.snapshot.threadId]);
+}
+
+// The trace ties a native turn to its final visible answer. Do not inspect
+// the other assistant messages, user text, tool output or collapsed summaries.
+export function finalAnswers(view) {
+  if (!identity(view)) return [];
+  const { messages, trace } = view.snapshot;
+  const index = new Map((messages || []).map(m => [m.id, m]));
+  const answers = [];
+  for (const turn of trace || []) {
+    if (turn.status !== 'completed' || turn.handoff || turn.approval) continue;
+    const prompt = index.get(turn.promptId), reply = index.get(turn.answerId);
+    if (prompt?.role !== 'user' || prompt.handoff || prompt.referenced ||
+        reply?.role !== 'assistant' || !reply.id || !reply.text || reply.handoff || reply.referenced ||
+        (reply.phase && reply.phase !== 'final_answer')) continue;
+    const row = view.rendered?.get(reply.id);
+    if (!row?.isConnected || row.parentNode?.id !== 'chat-history' || !row.matches('article.chat-message.assistant')) continue;
+    const body = row.querySelector(':scope > .chat-message-body.markdown');
+    if (body && body.dataset.source === reply.text) answers.push(body);
+  }
+  return answers.reverse();
+}
+
+function inspect(node) {
+  if (node.closest('del, blockquote, [hidden], [aria-hidden=true]')) return;
+  if (node.matches('a.chat-link')) {
+    const text = node.textContent.trim();
+    return { kind: 'link', value: node.href, title: text.length < 180 && !controls.test(text) &&
+      !secret.test(text) && !privateFile.test(text) && !text.includes('://') ? text : '' };
+  }
+  if (node.closest('a')) return;
+  if (node.matches('code.chat-code-inline')) {
+    return { kind: 'path', value: node.textContent, title: node.textContent.split('/').filter(Boolean).at(-1) };
+  }
+  if (node.matches('pre.chat-code > code')) {
+    return { kind: 'code', value: node.textContent, title: node.parentElement.dataset.language || '' };
+  }
+}
+
+export function collect(view) {
+  const items = [], seen = new Set();
+  let clipped = false, size = 0;
+  for (const body of finalAnswers(view)) {
+    for (const node of body.querySelectorAll('a.chat-link, code.chat-code-inline, pre.chat-code > code')) {
+      const item = inspect(node);
+      if (!item || !eligible(item.kind, item.value)) continue;
+      const key = item.kind + '\n' + item.value;
+      if (seen.has(key)) continue;
+      if (items.length >= 60 || size + item.value.length > 160000) { clipped = true; break; }
+      size += item.value.length;
+      seen.add(key);
+      items.push({ ...item, body, node });
+    }
+    if (clipped) break;
+  }
+  return { items, clipped };
+}
+
+function element(tag, cls, zh, en) {
+  const el = document.createElement(tag);
+  el.className = cls;
+  if (tag === 'button') el.type = 'button';
+  return zh ? ui(el, zh, '', en) : el;
+}
+
+function description(item) {
+  const details = element('details', 'output-description');
+  const summary = element('summary', '');
+  const title = element('bdi', '');
+  const line = element('small', '');
+  if (item.kind === 'code') {
+    const lines = item.value.split('\n').length;
+    ui(title, (item.title || '代码') + ' · ' + lines + ' 行',
+      '', (item.title || 'Code') + ' · ' + lines + (lines === 1 ? ' line' : ' lines'));
+  } else title.textContent = item.title || new URL(item.value).hostname;
+  line.textContent = item.value.trim().split('\n', 1)[0].slice(0, 160);
+  const text = element('span', '');
+  text.append(title, line);
+  summary.append(icon({ path: 'file', code: 'codex', link: 'open' }[item.kind]), text, icon('down'));
+  const full = element('pre', '');
+  full.textContent = item.value;
+  details.append(summary, full);
+  return details;
+}
+
+function reveal(node) {
+  const scroll = document.getElementById('chat-scroll');
+  cancelLatestJump(scroll);
+  const top = node.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+  scroll.scrollTop += top - Math.min(84, scroll.clientHeight / 4);
+  scroll.focus({ preventScroll: true });
+}
+
+export function activate({ current, signal }) {
+  const style = element('link', '');
+  style.rel = 'stylesheet';
+  style.href = '/extensions/deliverables.css';
+  document.head.append(style);
+  const menu = document.getElementById('session-menu');
+  const trigger = element('button', 'session-rename outputs-open');
+  trigger.append(icon('file'), element('span', '', '答复中的成果', 'Reply highlights'));
+  trigger.setAttribute('aria-haspopup', 'dialog');
+  document.getElementById('active-rename').before(trigger);
+  const sync = () => { trigger.hidden = !menu.open || !identity(current()); };
+  menu.addEventListener('toggle', sync, { signal });
+  sync();
+  let dialog, marked, timer;
+  function clear() {
+    clearTimeout(timer);
+    marked?.classList.remove('output-located');
+    marked = null;
+  }
+  trigger.onclick = () => {
+    const view = current(), key = identity(view);
+    if (!key) return sync();
+    menu.open = false;
+    const { items, clipped } = collect(view);
+    const panel = dialog = element('dialog', 'session-dialog reply-outputs');
+    panel.setAttribute('aria-labelledby', 'outputs-heading');
+    const header = element('header', '');
+    const heading = element('h2', '', '答复中的成果', 'Reply highlights');
+    heading.id = 'outputs-heading';
+    const close = element('button', 'button subtle', '关闭', 'Close');
+    close.onclick = () => panel.close();
+    header.append(heading, close);
+    const intro = element('p', '', '来自当前会话已显示的最终答复，未检查文件是否生成。',
+      'From final replies shown in this chat. Files have not been verified.');
+    const list = element('div', 'outputs-list');
+    const status = element('p', 'outputs-status');
+    status.role = 'status';
+    if (!items.length) ui(status, '暂无可展示的链接、文件路径或代码段。', '', 'No links, file paths or code snippets to show.');
+    else if (clipped) ui(status, '仅显示最近的部分内容。', '', 'Only the most recent items are shown.');
+    function fresh(item) {
+      const next = current();
+      const found = inspect(item.node);
+      if (panel.open && identity(next) === key && found?.kind === item.kind && found.value === item.value &&
+          item.body.contains(item.node) && finalAnswers(next).includes(item.body)) return true;
+      panel.close();
+      return false;
+    }
+    for (const item of items) {
+      const row = element('div', 'output-row');
+      const locate = element('button', 'button subtle output-locate', '定位', 'Show');
+      const copy = element('button', 'button subtle output-copy', '复制', 'Copy');
+      locate.onclick = () => {
+        if (!fresh(item)) return;
+        panel.close();
+        clear();
+        marked = item.kind === 'code' ? item.node.parentElement : item.node;
+        marked.classList.add('output-located');
+        reveal(marked);
+        timer = setTimeout(clear, 1800);
+      };
+      copy.onclick = async () => {
+        if (!fresh(item)) return;
+        try {
+          await navigator.clipboard.writeText(item.value);
+          ui(status, '已复制', '', 'Copied');
+        } catch {
+          row.querySelector('details').open = true;
+          ui(status, '请选中原文手动复制。', '', 'Select the text to copy it manually.');
+        }
+      };
+      row.append(description(item), locate, copy);
+      list.append(row);
+    }
+    panel.append(header, intro, list, status);
+    document.body.append(panel);
+    const observer = new MutationObserver(() => {
+      if (identity(current()) !== key || items.some(item => !item.node.isConnected)) panel.close();
+    });
+    observer.observe(document.getElementById('chat-history'), { childList: true, subtree: true });
+    observer.observe(document.getElementById('chat-panel'), { attributes: true, attributeFilter: ['hidden'] });
+    observer.observe(document.getElementById('active-workspace'), { attributes: true, attributeFilter: ['hidden'] });
+    panel.onclose = () => {
+      observer.disconnect();
+      panel.remove();
+      if (dialog === panel) dialog = null;
+    };
+    panel.showModal();
+  };
+  signal.addEventListener('abort', () => {
+    clear();
+    dialog?.close();
+    style.remove();
+    trigger.remove();
+  }, { once: true });
+}
