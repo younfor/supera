@@ -2,6 +2,10 @@
 export const english = {
   "临时": "Temporary",
   "临时会话": "Temporary chat",
+  "连接已有终端": "Connect to terminal",
+  "从侧栏分类菜单连接本工作区的独立终端。仅限本机，断开后进程继续运行。": "Connect to a standalone terminal in this workspace from the sidebar category menu. Local only. Disconnecting keeps it running.",
+  "打开时读取列表，选择后连接，不参与路由。": "Lists terminals on demand. Connects only on selection. Excluded from routing.",
+  "请从本机工作区操作。": "Use this workspace on the local computer.",
   "协作概览": "Collaboration",
   "从侧栏分类菜单查看各会话的子任务和消息方向。需要开启「原生子任务」。": "Open the sidebar category menu to see subtasks and message directions. Requires native subtasks.",
   "只在打开概览时整理已有任务和页面上的消息标记。": "Groups existing tasks and displayed message labels only while the overview is open.",

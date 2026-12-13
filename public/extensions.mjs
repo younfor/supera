@@ -76,6 +76,11 @@ const catalog = [
     load: () => import('./extensions/paired.mjs'),
   },
   {
+    id: 'available-terminals', title: '连接已有终端', apiVersion: 1, workspace: true,
+    note: '从侧栏分类菜单连接本工作区的独立终端。仅限本机，断开后进程继续运行。',
+    load: () => import('./extensions/available-terminals.mjs'),
+  },
+  {
     id: 'collaboration', title: '协作概览', apiVersion: 1, defaultOn: false,
     note: '从侧栏分类菜单查看各会话的子任务和消息方向。需要开启「原生子任务」。',
     load: () => import('./extensions/collaboration.mjs'),
@@ -248,6 +253,7 @@ export const chatImpact = Object.freeze({
   retrieval: ['发送前', '本机检索，命中时跳过路由模型。'],
   'workspace-routing': ['发送前', '本机比对项目名，唯一命中时跳过路由模型。'],
   subtasks: ['会话刷新', '会话列表包含子任务，并订阅任务变化。'],
+  'available-terminals': ['按需', '打开时读取列表，选择后连接，不参与路由。'],
   collaboration: ['按需', '只在打开概览时整理已有任务和页面上的消息标记。'],
   'relay-notes': ['消息收发', '处理跨会话消息来源和回执。'],
   relay: ['消息渲染', '识别并绘制跨会话卡片。'],
@@ -339,6 +345,8 @@ export function mountExtensions(container, { request, activeSession, draftState,
   if (handoff) placement({ id: 'handoff', title: '跨工具接续', workspace: true },
     handoff.closest('.setting-block'), handoff, readPreference(builtinKey('handoff')) === 'on');
   for (const { entry, pinned } of bootPlan()) {
+    if (entry.id === 'available-terminals' && (!['127.0.0.1', 'localhost'].includes(location.hostname) ||
+        document.querySelector('script[src="/_phone.mjs"]'))) continue;
     // iPadOS may advertise MacIntel in desktop mode. Only a local Mac
     // browser should ever see a launcher for a process on this computer.
     if (entry.id === 'desktop' && (document.querySelector('script[data-supera-ssh]') ||
@@ -413,6 +421,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
             attach: guard(api.attach), review: guard(api.review, () => false), clear: guard(api.clear),
           }, signal),
         }),
+        ...(entry.id === 'available-terminals' && { host: subtaskHost }),
         ...(entry.id === 'collaboration' && {
           host: collaborationHost,
           register: api => install('collaboration', { update: guard(api.update) }, signal),
@@ -505,7 +514,8 @@ export function mountExtensions(container, { request, activeSession, draftState,
         saving = toggle.disabled = true;
         try {
           const data = await request('/api/settings/extensions/' + entry.id, {
-            method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
+            method: 'PATCH', body: JSON.stringify({ enabled }),
+            headers: { 'Content-Type': 'application/json', ...(entry.id === 'available-terminals' && { 'X-SuperA-Local': '1' }) },
           });
           apply(data[entry.id] ? 'on' : 'off');
         } catch (error) {
