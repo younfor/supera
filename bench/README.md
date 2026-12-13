@@ -13,9 +13,9 @@ With Chrome and `playwright-core` available, run the following checks separately
 | Command | What it checks |
 | --- | --- |
 | `node bench/session-message-smoke.mjs` | Preview, confirmation, stale session rejection and preserving the main draft |
-| `node bench/native-templates-smoke.mjs` | Inserting a template into a draft without sending it |
+| `node bench/deliverables-smoke.mjs` | Separating tool receipts from reply references, locating and copying results, and opening Git changes on demand |
 | `node bench/subtask-lifecycle-smoke.mjs` | Waiting, idle and finished children, lazy history and keyboard focus |
-| `node bench/compare-smoke.mjs` | Comparing previously displayed replies without an extra request |
+| `node bench/devices-smoke.mjs` | Opening saved SSH devices in Settings and copying a command without starting SSH |
 | `node bench/changes-smoke.mjs` | Filtering files, jumping between hunks and refreshing a diff |
 
 - Run `node bench/changes-native.mjs` with `SUPERA_HC` set and Git installed to check the same preview endpoint in a temporary repository with a native terminal.

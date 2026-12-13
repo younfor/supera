@@ -98,3 +98,48 @@ test('one row per exact target, newest visible source wins, with bounded work', 
   assert.equal(limited.items.length, 60);
   assert.equal(limited.clipped, true);
 });
+
+test('completed native writes precede references without guessing paths from matching names', () => {
+  const view = fixture();
+  const [earlier, latest] = view.snapshot.trace;
+  earlier.files = [{ name: 'older.md', kind: 'update' }];
+  latest.files = [
+    { name: 'output.html', kind: 'add' }, { name: 'output.html', kind: 'add' },
+    { name: 'README', kind: 'write' }, { name: 'removed.js', kind: 'delete' },
+    { name: '../report.pdf', kind: 'update' }, { name: '.env.local', kind: 'add' },
+    { name: 'unsafe\u202e.txt', kind: 'write' }, { name: 'unknown', kind: 'maybe' },
+  ];
+  latest.steps = [
+    { kind: 'generate', status: 'completed', detail: 'never mine this' },
+    { kind: 'edit', status: 'completed', detail: 'possible-delete.txt' },
+    { kind: 'command', status: 'completed', detail: 'touch other.txt' },
+  ];
+  view.bodies[1].nodes = [{
+    textContent: 'docs/output.html', matches: selector => selector === 'code.chat-code-inline', closest: () => false,
+  }];
+  const rows = () => collect(view).items.map(({ kind, latest, value }) => [kind, latest, value]);
+  assert.deepEqual(rows(), [
+    ['file', true, 'output.html'], ['file', true, 'README'], ['image', true, ''],
+    ['path', true, 'docs/output.html'], ['file', false, 'older.md'],
+  ]);
+  latest.status = 'inProgress';
+  assert.deepEqual(rows(), [['file', false, 'older.md']]);
+  view.checked.createdAt++;
+  assert.deepEqual(rows(), []);
+});
+
+test('an image-only turn may use the visible prompt as a location but never as content', () => {
+  const view = fixture();
+  const turn = view.snapshot.trace.at(-1);
+  delete turn.answerId;
+  turn.steps = [{ kind: 'generate', status: 'completed' }];
+  const body = { dataset: { source: 'Request' }, querySelectorAll() { throw new Error('read prompt'); } };
+  assert.equal(collect(view).items.length, 0);
+  view.rendered.set(turn.promptId, {
+    isConnected: true, parentNode: { id: 'chat-history' }, matches: () => true, querySelector: () => body,
+  });
+  assert.deepEqual(collect(view).items.map(item => item.kind), ['image']);
+  assert.deepEqual(finalAnswers(view), [view.bodies[0]]);
+  turn.steps[0].status = 'failed';
+  assert.equal(collect(view).items.length, 0);
+});

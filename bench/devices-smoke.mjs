@@ -36,6 +36,8 @@ async function check(page, url, language, bridge) {
     } });
     const fake = window.fetch;
     window.fetch = (url, options) => {
+      // Opening Settings also starts the independent routing checks.
+      if (url === '/api/route/detect' || url === '/api/route/local') return Promise.resolve(Response.json({}));
       if (url !== '/api/devices') return fake(url, options);
       if (new Headers(options.headers).get('x-supera-local') !== '1' ||
           (options.method || 'GET') !== 'GET' || options.body) unexpected.push('Invalid device request');
@@ -61,11 +63,15 @@ async function check(page, url, language, bridge) {
   const panel = page.locator('.devices-dialog[open]');
   const rows = panel.locator('.devices-entry');
   const open = async () => {
-    const drawer = page.locator('#drawer-open');
-    if (await drawer.isVisible() && await drawer.getAttribute('aria-expanded') === 'false') await drawer.click();
-    await page.locator('#rail-view').click();
+    if (!await page.locator('#settings-dialog').isVisible()) {
+      const drawer = page.locator('#drawer-open');
+      if (await drawer.isVisible() && await drawer.getAttribute('aria-expanded') === 'false') await drawer.click();
+      await page.locator('#open-settings').click();
+      await page.locator('#extensions-tab').click();
+    }
+    assert.equal(await page.locator('#rail-choices #show-devices').count(), 0);
+    assert.equal(await page.locator('#extensions-devices #show-devices').count(), 1);
     await menu.waitFor();
-    await page.waitForFunction(() => document.activeElement?.closest('#rail-choices'));
     await menu.press('Enter');
     await panel.waitFor();
   };

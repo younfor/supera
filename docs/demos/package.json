@@ -1,0 +1,16 @@
+{
+  "name": "@younfor/supera-demos",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "capture": "node src/shot.mjs",
+    "render": "node src/render.mjs",
+    "gallery": "node src/gallery.mjs",
+    "check": "node src/check.mjs"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "0.1.80",
+    "playwright-core": "1.66.0"
+  }
+}

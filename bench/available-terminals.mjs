@@ -60,7 +60,7 @@ async function chrome(browser, url, id, language, verify) {
   }
   await toggle(true);
   assert.equal(streams.length, 0);
-  await click('#rail-view');
+  await click('#workspace-tools');
   await option.click();
   const button = dialog.locator('.available-row button');
   await button.waitFor();

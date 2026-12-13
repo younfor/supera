@@ -77,8 +77,6 @@ const assets = new Map([
   ['/extensions/child-terminal.mjs', ['public/extensions/child-terminal.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/paired.mjs', ['public/extensions/paired.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/paired.css', ['public/extensions/paired.css', 'text/css; charset=utf-8']],
-  ['/extensions/compare.mjs', ['public/extensions/compare.mjs', 'text/javascript; charset=utf-8']],
-  ['/extensions/compare.css', ['public/extensions/compare.css', 'text/css; charset=utf-8']],
   ['/extensions/session-message.mjs', ['public/extensions/session-message.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/session-message.css', ['public/extensions/session-message.css', 'text/css; charset=utf-8']],
   ['/extensions/subtasks.mjs', ['public/extensions/subtasks.mjs', 'text/javascript; charset=utf-8']],
@@ -89,31 +87,19 @@ const assets = new Map([
   ['/extensions/run-preview.mjs', ['public/extensions/run-preview.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/run-preview.css', ['public/extensions/run-preview.css', 'text/css; charset=utf-8']],
   ['/extensions/dev-address.mjs', ['public/extensions/dev-address.mjs', 'text/javascript; charset=utf-8']],
-  ['/extensions/services.mjs', ['public/extensions/services.mjs', 'text/javascript; charset=utf-8']],
-  ['/extensions/services.css', ['public/extensions/services.css', 'text/css; charset=utf-8']],
   ['/extensions/deliverables.mjs', ['public/extensions/deliverables.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/deliverables.css', ['public/extensions/deliverables.css', 'text/css; charset=utf-8']],
   ['/extensions/devices.mjs', ['public/extensions/devices.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/extension-filter.css', ['public/extensions/extension-filter.css', 'text/css; charset=utf-8']],
   ['/extensions/extension-filter.mjs', ['public/extensions/extension-filter.mjs', 'text/javascript; charset=utf-8']],
-  ['/extensions/task-status.mjs', ['public/extensions/task-status.mjs', 'text/javascript; charset=utf-8']],
-  ['/extensions/quick-draft.mjs', ['public/extensions/quick-draft.mjs', 'text/javascript; charset=utf-8']],
-  ['/extensions/insert-draft.mjs', ['public/extensions/insert-draft.mjs', 'text/javascript; charset=utf-8']],
-  ['/extensions/selection-service.mjs', ['public/extensions/selection-service.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/extension-timing.mjs', ['public/extensions/extension-timing.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/extension-timing.css', ['public/extensions/extension-timing.css', 'text/css; charset=utf-8']],
   ['/extensions/session-window.mjs', ['public/extensions/session-window.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/shortcuts.mjs', ['public/extensions/shortcuts.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/shortcuts.css', ['public/extensions/shortcuts.css', 'text/css; charset=utf-8']],
-  ['/extensions/focus-mode.mjs', ['public/extensions/focus-mode.mjs', 'text/javascript; charset=utf-8']],
-  ['/extensions/focus-mode.css', ['public/extensions/focus-mode.css', 'text/css; charset=utf-8']],
-  ['/extensions/resources.css', ['public/extensions/resources.css', 'text/css; charset=utf-8']],
-  ['/extensions/resources.mjs', ['public/extensions/resources.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/devices.css', ['public/extensions/devices.css', 'text/css; charset=utf-8']],
   ['/extensions/handoff-scope.mjs', ['public/extensions/handoff-scope.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/handoff-scope.css', ['public/extensions/handoff-scope.css', 'text/css; charset=utf-8']],
-  ['/extensions/resume-native.mjs', ['public/extensions/resume-native.mjs', 'text/javascript; charset=utf-8']],
-  ['/extensions/resume-native.css', ['public/extensions/resume-native.css', 'text/css; charset=utf-8']],
   ['/extensions/attention.mjs', ['public/extensions/attention.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/attention.css', ['public/extensions/attention.css', 'text/css; charset=utf-8']],
   ['/extensions/phone-approvals.mjs', ['public/extensions/phone-approvals.mjs', 'text/javascript; charset=utf-8']],
@@ -136,8 +122,6 @@ const assets = new Map([
   ['/extensions/quote.mjs', ['public/extensions/quote.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/text-import.mjs', ['public/extensions/text-import.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/text-import.css', ['public/extensions/text-import.css', 'text/css; charset=utf-8']],
-  ['/extensions/native-templates.mjs', ['public/extensions/native-templates.mjs', 'text/javascript; charset=utf-8']],
-  ['/extensions/native-templates.css', ['public/extensions/native-templates.css', 'text/css; charset=utf-8']],
   ['/handoff-ui.mjs', ['public/handoff-ui.mjs', 'text/javascript; charset=utf-8']],
   ['/handoff.css', ['public/handoff.css', 'text/css; charset=utf-8']],
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
@@ -1318,11 +1302,6 @@ export async function createSuperA({
       response.writeHead(200, { 'Content-Type': type });
       response.end(content);
       return;
-    }
-    if (request.method === 'GET' && pathname === '/api/resources') {
-      if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
-      const { resourceSnapshot } = await import('./src/resources.mjs');
-      return sendJson(response, 200, resourceSnapshot());
     }
     if (request.method === 'GET' && pathname === '/api/devices') {
       if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
