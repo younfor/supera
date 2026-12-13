@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="154" height="36" viewBox="0 0 154 36" role="img" aria-label="Windows · WSL2">
-  <rect x=".5" y=".5" width="153" height="35" rx="10" fill="#20232a" stroke="#373b45"/>
-  <g transform="translate(10 8)" stroke="#7cbcff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" fill="none">
-    <path d="M2 4l16-2v16L2 16zM9 3v14M2 10h16"/>
-  </g>
-  <text x="90" y="23" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#f4f6f9">Windows · WSL2</text>
-</svg>
