@@ -1276,6 +1276,7 @@ function renderSessionTool() {
 }
 
 function renderSessionHeader() {
+  conversation.resumeNative?.();
   handoffUI.render();
   byId('temporary-label').hidden = !selected.temporary || selected.title === '临时会话';
   renderTitle(byId('active-title'), selected);
@@ -1288,7 +1289,10 @@ function renderSessionHeader() {
     heading.querySelector('.task-directory')?.remove();
     if (selected.cwd) heading.append(taskDirectory(selected.cwd));
   }
-  if (selected.state === 'finished') byId('reconnect').hidden = true;
+  if (selected.state === 'finished') {
+    byId('reconnect').hidden = true;
+    if (!detailTerminal) ui(byId('connection'), '已退出');
+  }
   chatTab.hidden = !selected.chat;
   renderTerminalInput();
   renderDraftActions();
@@ -1297,7 +1301,8 @@ function renderSessionHeader() {
 
 function setConnection(state, error = '') {
   const label = byId('connection');
-  const labels = { connecting: '连接中', attached: '', closed: '已断开', error: '连接异常' };
+  const labels = { connecting: '连接中', attached: '',
+    closed: (detailTerminal || selected)?.state === 'finished' ? '已退出' : '已断开', error: '连接异常' };
   label.closest('.terminal-footer').hidden = state === 'attached';
   label.dataset.state = state;
   ui(label, labels[state]);
@@ -3339,6 +3344,7 @@ function renderChatStatus(view) {
 }
 
 document.addEventListener('conversation-settings', () => {
+  conversation.resumeNative?.();
   if (activeChat && activeChat.relay !== conversation.relay) renderChat(activeChat);
   else if (activeChat) renderChatStatus(activeChat);
   conversation.sessionMessage?.(activeChat);
@@ -4228,7 +4234,8 @@ function noteSessionActivity() {
   const dot = byId('mobile-alerts');
   dot.textContent = waiting.length ? String(waiting.length) : '';
   dot.hidden = waiting.length === 0;
-  badge.title = waiting.map(session => session.title).join('，');
+  badge.title = waiting.map(session => session.temporary ? translateLabel('临时会话') : session.title).join('，');
+  conversation.attention?.();
   notificationWatcher?.observe(sessions);
 }
 
@@ -4497,6 +4504,21 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
   },
   request, activeSession: detail => detail && inbox.pairedId() ? inbox.detailSession() :
     selected || sessions.find(item => item.id === inbox.selectedId()),
+  resumeSession: () => !handoffUI.pending && !composingNew && selected &&
+    sessions.find(s => sameRecipient(s, selected) && s.createdAt === selected.createdAt),
+  attentionHost: {
+    sessions: () => sessions,
+    label: session => toolLabel(session.harness),
+    canApprove: () => Boolean(conversation.approval),
+    open(session, terminal) {
+      const live = sessions.find(s => sameRecipient(s, session));
+      if (!live || live.archived || live.updatedAt !== session.updatedAt || live.state !== session.state ||
+          !['blocked', 'waiting', 'failed'].includes(live.state) || !canChangeWorkspace()) return false;
+      inbox.unpair();
+      openRouteTarget(live, { terminal });
+      return sameRecipient(selected, live);
+    },
+  },
   worktreeHost: {
     sessions: () => sessions,
     open(session) {
