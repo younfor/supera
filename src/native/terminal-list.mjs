@@ -4,6 +4,22 @@ export function terminalListReader(newClient, idleMs = 30_000) {
   let active;
   let closed = false;
   const borrowed = new Set();
+  const waiting = new Set();
+
+  // The inbox polls up to three sessions together. Give the other two
+  // reads a chance to borrow the warm connection in turn. A stalled RPC
+  // must not block them for its full timeout or share its transport.
+  function waitForIdle() {
+    return new Promise(resolve => {
+      function resume() {
+        clearTimeout(timer);
+        waiting.delete(resume);
+        resolve();
+      }
+      const timer = setTimeout(resume, 4);
+      waiting.add(resume);
+    });
+  }
 
   function release(slot) {
     if (!slot) return;
@@ -26,6 +42,10 @@ export function terminalListReader(newClient, idleMs = 30_000) {
   }
 
   async function use(method, params, timeoutMs, retry = true) {
+    if (method === 'terminal.get' && !active && borrowed.size === 1 && waiting.size < 2) {
+      const [busy] = borrowed;
+      if (busy.client.connected) await waitForIdle();
+    }
     if (closed) throw new Error('Terminal list reader is closed');
     if (active && !active.pending && !active.client.connected) release(active);
     const slot = acquire(method);
@@ -57,6 +77,10 @@ export function terminalListReader(newClient, idleMs = 30_000) {
       if (--slot.pending === 0 && slot === active) {
         slot.timer = setTimeout(() => release(slot), idleMs);
         slot.timer.unref();
+        if (waiting.size) {
+          const [next] = waiting;
+          next();
+        }
       }
     }
   }
@@ -67,6 +91,7 @@ export function terminalListReader(newClient, idleMs = 30_000) {
     warmup: () => use(null).catch(() => {}),
     close() {
       closed = true;
+      for (const resume of waiting) resume();
       release(active);
       for (const slot of borrowed) release(slot);
     },

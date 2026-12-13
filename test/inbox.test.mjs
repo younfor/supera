@@ -32,6 +32,18 @@ test('routing explanations identify the real fallback and never suggest disabled
   assert.equal(explainRoute({ source: 'jev', durationMs: 63, timing: { jevMs: 60 } }), 'EdgeJev · 共 63 ms');
 });
 
+test('native order determines the latest reply when timestamps are equal or missing', () => {
+  const sessions = [{ id: 't2' }, { id: 't1' }];
+  for (const startedAt of [undefined, 100]) {
+    const snapshots = new Map(sessions.map(s => [s.id, { timeline: [
+      { id: 'z', startedAt, status: 'completed' }, { id: 'a', startedAt, status: 'failed' },
+    ] }]));
+    const rows = inboxRows(sessions, snapshots, new Map());
+    assert.deepEqual(rows.map(r => r.key), ['t1/z', 't1/a', 't2/z', 't2/a']);
+    assert.equal(rows.at(-1).status, 'failed');
+  }
+});
+
 test('receipts merge by session and native turn ID, even with identical prompts and out-of-order replies', () => {
   const [a, b, archived] = [{ id: 't1' }, { id: 't2' }, { id: 't3', archived: true }];
   const user = { role: 'user', text: '继续' };
