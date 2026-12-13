@@ -126,6 +126,11 @@ const catalog = [
     load: () => import('./extensions/task-status.mjs'),
   },
   {
+    id: 'focus-mode', title: '专注模式', apiVersion: 1, defaultOn: false,
+    note: '在会话菜单放大当前会话，退出后恢复两侧布局。',
+    load: () => import('./extensions/focus-mode.mjs'),
+  },
+  {
     id: 'resources', local: true, title: '机器资源概览', apiVersion: 1, defaultOn: false,
     note: '从分类菜单查看本机负载、内存和工作区服务进程用量。',
     load: () => import('./extensions/resources.mjs'),
@@ -359,6 +364,7 @@ export const chatImpact = Object.freeze({
   'extension-filter': ['按需', '打开扩展设置后才加载。'],
   'quick-draft': ['按需', '开启后注册系统快捷键，仅在带回时编辑草稿。'],
   'task-status': ['会话状态', '复用已有会话更新，只同步数量。'],
+  'focus-mode': ['按需', '仅调整当前会话布局，保留两侧的连接。'],
   resources: ['按需', '仅在打开或手动刷新时读取，不扫描进程。'],
   'resume-native': ['按需', '点开时核对会话，不自动启动进程。'],
   attention: ['按需', '复用会话状态，不额外轮询。'],
