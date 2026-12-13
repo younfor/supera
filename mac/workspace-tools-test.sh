@@ -51,7 +51,7 @@ cat >> "$tmp/test.swift" <<'SWIFT'
         let page = """
         <html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"></head>
         <body><div class="rail-footer"><button id="open-settings"></button></div>
-        <input type="checkbox" role="switch" id="extension-quick-draft">
+        <label><input type="checkbox" role="switch" id="extension-quick-draft"><span>Quick</span></label>
         <input type="checkbox" role="switch" id="extension-task-status">
         <label for="extension-task-status" style="position:absolute; left:50px; top:30px; padding:20px; width:120px">Show status</label>
         </body></html>
@@ -73,15 +73,19 @@ cat >> "$tmp/test.swift" <<'SWIFT'
         tools.fixtureMessage(command, self)
     }
 
-    func wait(_ condition: () -> Bool) {
+    func wait(file: StaticString = #file, line: UInt = #line, _ condition: () -> Bool) {
         let deadline = Date().addingTimeInterval(8)
         while !condition() {
-            precondition(Date() < deadline, "WebKit timeout")
+            precondition(Date() < deadline, "WebKit timeout after \(messages)", file: file, line: line)
             RunLoop.current.run(until: Date().addingTimeInterval(0.01))
         }
     }
 
-    @discardableResult func js(_ script: String, in world: WKContentWorld = .page) -> Any? {
+    @discardableResult func js(_ script: String) -> Any? {
+        js(script, in: .page)
+    }
+
+    @discardableResult func js(_ script: String, in world: WKContentWorld) -> Any? {
         var value: Any?
         var done = false
         web.evaluateJavaScript(script, in: nil, in: world) { result in
@@ -106,17 +110,26 @@ cat >> "$tmp/test.swift" <<'SWIFT'
 
     // Send AppKit events directly to the off-screen web view only. Nothing
     // is posted to the operating system or another window's event queue.
-    func clickLabel() {
-        js("document.getElementById('extension-task-status').checked = false")
-        precondition(js("document.elementFromPoint(90,50).tagName") as? String == "LABEL")
-        let point = web.convert(NSPoint(x: 90, y: web.isFlipped ? 50 : web.bounds.height - 50), to: nil)
+    func click(_ selector: String, expect command: String) {
+        let center = js("""
+            (() => {
+              const target = document.querySelector('\(selector)')
+              const rect = target.getBoundingClientRect()
+              const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
+              if (document.elementFromPoint(x, y) !== target) throw Error('Wrong click target')
+              return [x, y]
+            })()
+            """) as! [Double]
+        let point = web.convert(NSPoint(x: center[0], y: web.isFlipped ? center[1] : web.bounds.height - center[1]), to: nil)
+        let before = messages.count
         for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
             if kind == .leftMouseDown { web.mouseDown(with: event) } else { web.mouseUp(with: event) }
         }
-        wait { self.messages.last == "status:on" }
+        wait { self.messages.count > before }
+        precondition(messages[before...] == [command])
     }
 
     func pressSpace() {
@@ -191,25 +204,32 @@ private extension WorkspaceTools {
         p.flags("00")
         precondition(p.js("document.documentElement.dataset.superaMac === 'true' && !!document.getElementById('mac-phone')") as? Bool == true)
         precondition(p.js("!!window.webkit?.messageHandlers?.desktopTools") as? Bool == false)
+        let before = p.messages.count
         p.js("""
-            for (const input of document.querySelectorAll('input')) {
-                input.dispatchEvent(new Event('change', { bubbles: true }))
-                input.click()
+            for (const target of document.querySelectorAll('input, label, label span')) {
+                target.dispatchEvent(new Event('change', { bubbles: true }))
+                target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+                target.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true }))
+                target.click()
+                if (target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))) {
+                    throw Error('Synthetic click was not cancelled')
+                }
             }
-            document.querySelector('label').click()
             document.documentElement.dataset.taskCounts = 'private text'
             """)
         p.send("ready")
-        precondition(p.messages == ["ready", "ready"], "Scripted changes reached the native tool switches")
+        precondition(p.messages[before...] == ["ready"], "Scripted changes reached the native tool switches: \(p.messages)")
+        precondition(p.binds == 0 && !defaults.bool(forKey: Self.statusKey))
+        precondition(p.js("!document.querySelector('input:disabled, input:checked')") as? Bool == true)
         p.flags("00")
         p.js("document.documentElement.dataset.taskCounts = '1,2,3,1'")
         p.wait { p.messages.last == "1,2,3,1" }
         precondition(status == nil && p.menus == 0)
 
-        p.send("quick:on")
+        p.click("#extension-quick-draft", expect: "quick:on")
         p.flags("10")
         precondition(p.binds == 1 && defaults.bool(forKey: Self.quickKey))
-        p.clickLabel()
+        p.click("label[for]", expect: "status:on")
         p.flags("11")
         precondition(defaults.bool(forKey: Self.statusKey))
         p.js("document.documentElement.dataset.taskCounts = '0,3,4,0'")
