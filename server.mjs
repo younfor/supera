@@ -73,6 +73,8 @@ const assets = new Map([
   ['/extensions/paired.mjs', ['public/extensions/paired.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/paired.css', ['public/extensions/paired.css', 'text/css; charset=utf-8']],
   ['/extensions/subtasks.mjs', ['public/extensions/subtasks.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/available-terminals.mjs', ['public/extensions/available-terminals.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/available-terminals.css', ['public/extensions/available-terminals.css', 'text/css; charset=utf-8']],
   ['/extensions/collaboration.mjs', ['public/extensions/collaboration.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/collaboration.css', ['public/extensions/collaboration.css', 'text/css; charset=utf-8']],
   ['/extensions/relay.mjs', ['public/extensions/relay.mjs', 'text/javascript; charset=utf-8']],
@@ -447,6 +449,15 @@ function grid(cols, rows) {
 }
 
 export function relayTerminal(ws, client, terminal, size, prefill, resolveTarget) {
+  return pipeTerminal(ws, client, terminal, size, prefill, async read => {
+    const result = resolveTarget ? await resolveTarget(read) : await read('terminal.get', { terminal });
+    if (!owned(result) || result.state === 'finished' || archiveState(result)) throw new Error('会话不可连接。');
+    return { address: result.address || terminal };
+  });
+}
+
+// Each entry point must authorize its own target before streaming bytes.
+function pipeTerminal(ws, client, terminal, size, prefill, authorize) {
   let stream;
   let closed = false;
   let outstanding = 0;
@@ -508,11 +519,9 @@ export function relayTerminal(ws, client, terminal, size, prefill, resolveTarget
   });
   void (async () => {
     await client.connect();
-    const result = resolveTarget ? await resolveTarget(client.request.bind(client))
-      : await client.request('terminal.get', { terminal });
-    if (!owned(result) || result.state === 'finished' || archiveState(result)) throw new Error('会话不可连接。');
-    const attachment = await client.attach(result.address || terminal, {
-      ...size,
+    const { address, verify } = await authorize(client.request.bind(client));
+    const attachment = await client.attach(address, {
+      ...size, verify,
       onData(data) {
         if (closed || ws.readyState !== WebSocket.OPEN) return;
         outstanding += data.length;
@@ -693,6 +702,7 @@ export async function createSuperA({
       });
     },
   }, {
+    'available-terminals': null,
     async related(terminal, body, signal, read) {
       const { reviewRelated } = await import('./src/sessions/related.mjs');
       return categoryAction(terminal, body, read, current => reviewRelated(current, body, signal, {
@@ -1223,6 +1233,8 @@ export async function createSuperA({
   });
 
   const attachedSessions = new WeakMap();
+  const localSockets = new Set();
+  const localEnabled = () => extensions.preferences()['available-terminals'];
   const childSockets = new Set();
   let subtaskEvents;
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024, perMessageDeflate: false });
@@ -1305,6 +1317,9 @@ export async function createSuperA({
     if (request.method === 'PATCH' && preference) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       const { enabled } = await readJson(request);
+      if (preference[1] === 'available-terminals' && request.headers['x-supera-local'] !== '1') {
+        throw new RequestError(403, '请从本机工作区操作。');
+      }
       if (preference[1] === 'codex-http' && typeof enabled === 'boolean') {
         const revision = ++httpRevision;
         if (enabled) await checkHttpMode(localCwd);
@@ -1312,6 +1327,7 @@ export async function createSuperA({
       }
       if (preference[1] === 'relay-notes') await notes.configure(enabled);
       else await extensions.configure(preference[1], enabled);
+      if (!localEnabled()) for (const ws of localSockets) ws.terminate();
       if (!extensions.preferences().retrieval) recentIndex.clear();
       if (!extensions.preferences().subtasks) {
         subtaskEvents?.close();
@@ -1521,6 +1537,17 @@ export async function createSuperA({
     try {
       const origin = expectedOrigin(request);
       const url = new URL(origin + request.url);
+      if (request.headers.origin === origin && request.url === '/local-terminal' && localEnabled() && localSockets.size < 4) {
+        sockets.handleUpgrade(request, socket, head, ws => {
+          localSockets.add(ws);
+          ws.once('close', () => localSockets.delete(ws));
+          ws.on('error', () => ws.terminate());
+          void import('./src/native/available-terminals.mjs').then(({ openAvailableTerminals }) =>
+            openAvailableTerminals(ws, newClient(), { enabled: localEnabled, grid, pipe: pipeTerminal })
+          ).catch(() => ws.terminate());
+        });
+        return;
+      }
       if (request.headers.origin === origin && url.pathname === '/subtask-events' && extensions.preferences().subtasks) {
         sockets.handleUpgrade(request, socket, head, ws => {
           void import('./src/native/native-subtasks.mjs').then(({ watchSubtasks }) => {
