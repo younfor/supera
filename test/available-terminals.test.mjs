@@ -130,6 +130,10 @@ for (const ssh of [false, true]) test((ssh ? 'SSH' : 'LAN') + ' pairing grants n
       body: JSON.stringify({ enabled: true }),
     });
     assert.equal(denied.status, 403);
+    const inventory = await fetch(origin + '/api/sessions?view=desks', {
+      headers: { Cookie: cookie, 'X-SuperA-Local': '1' },
+    });
+    assert.equal(inventory.status, 403);
     for (const [method, endpoint] of [['PATCH', '/api/settings/extensions/project-files'],
       ['POST', '/api/sessions/t7/extensions/project-files']]) {
       const result = await fetch(origin + endpoint, {
