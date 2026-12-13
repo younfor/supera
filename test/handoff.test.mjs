@@ -15,10 +15,10 @@ const turn = (id, text, reply) => ({
 async function setup(t) {
   const home = await mkdtemp(join(tmpdir(), 'handoff-test-'));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const root = { address: 't1', state: 'live', cwd: '/project', labels: {
+  const root = { address: 't1', state: 'live', cwd: '/project', created_ms: 1000, labels: {
     'supera.harness': 'codex', 'supera.chat': 'root-key', 'supera.title': 'title', 'supera.category': 'group',
   } };
-  const target = { address: 't2', state: 'live', cwd: '/project', labels: {
+  const target = { address: 't2', state: 'live', cwd: '/project', created_ms: 2000, labels: {
     'supera.harness': 'claude', 'supera.claude': 'child-key', 'supera.parent': 'root-key',
   } };
   const terminals = [root];
@@ -169,6 +169,125 @@ test('excerpt is bounded and marks omitted content, newest turns win', () => {
   assert.ok(value.partial);
   assert.match(value.excerpt, /问题24/);
   assert.doesNotMatch(value.excerpt, /问题0/);
+});
+
+const scopeRequest = { action: 'preview', from: 'codex', currentRevision: '', createdAt: 1000, cwd: '/project', scope: 'recent' };
+
+test('an explicit scope sends exactly the displayed excerpt and keeps unselected history local', async t => {
+  const { engine, views, sent, root, terminals, deps } = await setup(t);
+  const row = turn('second', '继续 @app', '第二段\u2028完成');
+  row.messages.splice(1, 0, { role: 'assistant', text: 'progress only' });
+  views.t1.timeline.push(row);
+  const recent = await engine.run('t1', scopeRequest);
+  const last = { ...scopeRequest, scope: 'last' };
+  const single = await engine.run('t1', last);
+  assert.equal(recent.count, 2);
+  assert.equal(single.count, 1);
+  assert.equal(single.scope, 'last');
+  assert.equal(single.cwd, '/project');
+  assert.equal(single.prepared, false);
+  assert.equal(single.resume, false);
+  assert.equal(single.excerpt, '用户 · 继续 @app\n回复 · 第二段 完成\n变更文件 · demo.js');
+  assert.equal(terminals.length, 1);
+  assert.deepEqual(await readdir(deps.home), []);
+  await engine.run('t1', { ...last, action: 'send', token: single.token, text: '只用最新的' });
+  assert.equal(sent.length, 1);
+  const encoded = sent[0].split('【当前用户请求】')[0].slice(sent[0].indexOf('"'));
+  assert.equal(JSON.parse(encoded), single.excerpt);
+  assert.doesNotMatch(sent[0], /progress only|private|第一段/);
+  const link = engine.linkOf(root);
+  const back = { ...last, from: 'claude', createdAt: 2000, currentRevision: link.info.stamp };
+  const preview = await engine.run('t1', back);
+  assert.equal(preview.resume, true);
+  assert.match(preview.excerpt, /只用最新的/);
+  assert.doesNotMatch(preview.excerpt, /第一段|第二段|SuperA/);
+  await engine.run('t1', { ...back, action: 'send', text: '再继续', token: preview.token });
+  assert.equal(terminals.length, 2);
+  const timeline = await engine.history(engine.linkOf(root), views.t1, true);
+  assert.deepEqual(timeline.timeline.map(r => r.id), ['first', 'second', 'turn1', 'turn2']);
+});
+
+test('last turn never silently falls back to an earlier answer, raw reference, or tool output', async t => {
+  const { engine, views, terminals } = await setup(t);
+  for (const modify of [
+    row => { row.status = 'interrupted'; },
+    row => { row.approval = true; },
+    row => { row.messages.pop(); },
+    row => { row.messages[0].referenced = true; },
+    row => { row.messages[0].text = '问题\n\n[SuperA · context]\n> reserved'; },
+    row => { row.messages[0].text = '【SuperA test】reserved'; },
+  ]) {
+    const row = turn('reserved', 'reserved', 'reserved');
+    modify(row);
+    views.t1.timeline[1] = row;
+    await assert.rejects(engine.run('t1', { ...scopeRequest, scope: 'last' }), /没有可交接/);
+    const recent = await engine.run('t1', scopeRequest);
+    assert.equal(recent.count, 1);
+    assert.equal(recent.partial, true);
+    assert.doesNotMatch(recent.excerpt, /reserved/);
+  }
+  assert.equal(terminals.length, 1);
+});
+
+test('scoped tokens bind the range, native recipient, workspace and displayed content', async t => {
+  const { engine, target, root, views, terminals, sent } = await setup(t);
+  const recent = await engine.run('t1', scopeRequest);
+  const send = { ...scopeRequest, action: 'send', token: recent.token, text: '继续' };
+  // Both ranges contain the exact same turn. They still require distinct tokens.
+  for (const changes of [{ scope: 'last' }, { scope: undefined }, { scope: 'all' }, { scope: null },
+    { currentRevision: 'changed' }, { cwd: '/other' }, { createdAt: 1001 }, { createdAt: undefined }]) {
+    await assert.rejects(engine.run('t1', { ...send, ...changes }));
+  }
+  root.cwd = '/other';
+  await assert.rejects(engine.run('t1', { ...send, cwd: root.cwd }));
+  root.cwd = '/project';
+  views.t1.timeline[0].messages[1].text = '新答复';
+  await assert.rejects(engine.run('t1', send));
+  views.t1.timeline[0].messages[1].text = '第一段';
+  views.t1.threadId = 'replaced';
+  await assert.rejects(engine.run('t1', send));
+  views.t1.threadId = 'original';
+  assert.equal(terminals.length, 1);
+  terminals.push(target);
+  await assert.rejects(engine.run('t1', send));
+  const prepared = await engine.run('t1', scopeRequest);
+  assert.ok(prepared.prepared);
+  target.created_ms++;
+  await assert.rejects(engine.run('t1', { ...send, token: prepared.token }));
+  target.cwd = '/other';
+  await assert.rejects(engine.run('t1', scopeRequest));
+  assert.equal(sent.length, 0);
+});
+
+test('a scoped setup retry is bound to the prepared terminal and unchanged excerpt', async t => {
+  const { deps, terminals, sent } = await setup(t);
+  let ready = false;
+  const engine = await createHandoff({ ...deps, send: (...args) => ready ? deps.send(...args) : { sent: false, message: 'login' } });
+  const first = await engine.run('t1', scopeRequest);
+  const body = { ...scopeRequest, action: 'send', token: first.token, text: '继续' };
+  const setupResult = await engine.run('t1', body);
+  assert.equal(setupResult.setup, 't2');
+  assert.ok(setupResult.preview.prepared);
+  assert.equal(setupResult.preview.excerpt, first.excerpt);
+  assert.notEqual(setupResult.preview.token, first.token);
+  assert.equal(sent.length, 0);
+  ready = true;
+  await assert.rejects(engine.run('t1', body));
+  await engine.run('t1', { ...body, token: setupResult.preview.token });
+  assert.equal(sent.length, 1);
+  assert.equal(terminals.length, 2);
+});
+
+test('changed source content during native setup blocks dispatch and mapping', async t => {
+  const { deps, views, sent } = await setup(t);
+  const engine = await createHandoff({ ...deps, launch: async () => {
+    views.t1.timeline.push(turn('late', 'new question', 'new answer'));
+    return deps.launch();
+  } });
+  const info = await engine.run('t1', scopeRequest);
+  await assert.rejects(engine.run('t1', { ...scopeRequest, token: info.token, action: 'send', text: '继续' }));
+  assert.deepEqual(await readdir(deps.home), []);
+  assert.equal(sent.length, 0);
 });
 
 test('version-titled Claude requires matching PID, argv and app, and an empty composer', () => {
