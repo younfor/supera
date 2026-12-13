@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { continuation, localScorer } from '../src/routing/continuation.mjs';
+import { bypassWorkspaceShortcut, continuation, localScorer } from '../src/routing/continuation.mjs';
 import { createRouteControl } from '../src/routing/route-control.mjs';
 
 const trip = { id: 't2', category: '旅行', title: '青舟 · 杭州西湖日落地点推荐', harness: 'codex', cwd: '/private', summary: 'private' };
@@ -14,6 +14,24 @@ test('a single explicit continuation can switch tasks before model routing', asy
   assert.deepEqual(await check('再短一点'), { id: drink.id, source: 'context' });
   assert.equal(await check('继续', { defaultHarness: 'claude' }), undefined);
   assert.equal(await check('刚才的西湖日落', { defaultHarness: 'claude' }), undefined);
+});
+
+test('workspace and topic shortcuts share the same compound, dismissal and external action checks', async () => {
+  for (const text of ['帮我看看 SuperA 的登录问题', '继续检查 SuperA', '上次的西湖日落好了没？',
+    'Review the SuperA login flow', 'Back to Redis timeout']) {
+    assert.equal(bypassWorkspaceShortcut(text), false, text);
+  }
+  for (const text of [
+    '上次西湖日落先放着，晚饭吃啥？', '西湖日落查完了，机票呢？', '西湖日落说完了，聊聊龙井',
+    '先暂停西湖日落，晚饭吃什么？', '先看 SuperA 再查机票', '切换到另一个项目', '新建 SuperA 项目',
+    '把上次西湖日落发给小王', '把上次西湖日落的修改直接合并吧', '之前的冰拿铁帮我下单',
+    '继续晨雾冰拿铁，给我订机票', '上次的冰拿铁，帮我查查天气', 'Back to Redis, find me a restaurant',
+    'Pause Redis timeout', 'Please forward the previous SuperA conversation',
+    'Back to SuperA, merge the changes', 'Forget SuperA and work on something else',
+  ]) {
+    assert.equal(bypassWorkspaceShortcut(text), true, text);
+    assert.equal(await check(text, { score: assert.fail }), undefined, text);
+  }
 });
 
 test('ambiguous, conflicting or unrelated messages never take the shortcut', async () => {

@@ -179,7 +179,10 @@ function specificTopic(evidence) {
 }
 
 function clarify(sessions) {
-  return { mode: 'manual', action: 'clarify', reason: '还没发送，选择你指的任务', candidates: sessions.map(candidate) };
+  // Provider failures also offer manual choices. Only a real ambiguity
+  // can teach the optional, local preference for a set of candidates.
+  return { mode: 'manual', action: 'clarify', ambiguous: true,
+    reason: '还没发送，选择你指的任务', candidates: sessions.map(candidate) };
 }
 
 // Directory names are never sent to the model. A quote shared by identically
