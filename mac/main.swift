@@ -85,8 +85,6 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     private var pairing: Pairing?
     private var preview: RunPreview?
     private var reader: SessionWindow?
-    private var tools: WorkspaceTools?
-    private weak var editMenu: NSMenu?
     private let sharedWorkspace = Array(CommandLine.arguments.dropFirst()) == ["--shared-workspace"]
     private let process = Process()
     private let commands = Pipe()
@@ -134,18 +132,6 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             controller.add(self, contentWorld: .defaultClient, name: "dragWindow")
             controller.add(self, contentWorld: .defaultClient, name: "runPreview")
             if !sharedWorkspace {
-                tools = WorkspaceTools(web: web, language: language, ready: { [weak self] in
-                    guard let self, let url = self.web.url, let origin = self.origin else { return false }
-                    return !self.quitting && !self.failed && self.process.isRunning && self.notice == nil &&
-                        url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port
-                }, focus: { [weak self] in
-                    guard let self else { return }
-                    self.window.makeKeyAndOrderFront(nil)
-                    self.window.makeFirstResponder(self.web)
-                    NSApp.activate(ignoringOtherApps: true)
-                })
-                if let editMenu { tools?.attach(to: editMenu) }
-                controller.add(self, contentWorld: .defaultClient, name: "desktopTools")
                 controller.add(self, contentWorld: .defaultClient, name: "sessionWindow")
                 controller.addUserScript(WKUserScript(source: SessionWindow.bridge, injectionTime: .atDocumentEnd,
                                                       forMainFrameOnly: true, in: .defaultClient))
@@ -176,7 +162,6 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     @MainActor func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard WorkspaceBridge.allows(message, web: web, origin: origin) else { return }
         switch message.name {
-        case "desktopTools": tools?.receive(message.body)
         case "sessionWindow":
             guard !sharedWorkspace, !quitting, !failed, !web.isLoading, process.isRunning else { return }
             if reader == nil && !(message.body is NSNull) { reader = SessionWindow(source: web, language: language) }
@@ -201,7 +186,6 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             pairing?.language = next
             preview?.language = next
             reader?.language = next
-            tools?.language = next
             setupMenu()
             if !sharedWorkspace { updatePhone(phoneState, force: true) }
         default: break
@@ -235,8 +219,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         waiting?.cancel()
         preview?.window.close()
         reader?.close()
-        tools?.shutdown()
-        for name in ["dragWindow", "language", "runPreview", "desktopTools", "sessionWindow"] {
+        for name in ["dragWindow", "language", "runPreview", "sessionWindow"] {
             web.configuration.userContentController.removeScriptMessageHandler(forName: name, contentWorld: .defaultClient)
         }
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -393,7 +376,6 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         failed = true
         reader?.close()
         preview?.window.close()
-        DispatchQueue.main.async { [weak self] in self?.tools?.resetCounts() }
         let disconnected = origin != nil
         origin = nil
         phone.isEnabled = false
@@ -492,7 +474,6 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        DispatchQueue.main.async { [weak self] in self?.tools?.resetCounts() }
         guard origin != nil, !failed, !quitting, notice != .loadFailed else { return }
         waitForWorkspace()
         loadWorkspace()
@@ -504,21 +485,17 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
               frame.securityOrigin.host == origin.host, frame.securityOrigin.port == origin.port else {
             return completionHandler(nil)
         }
-        // WKOpenPanelParameters omits the input's accept attribute.
-        let check = "!!document.querySelector('dialog.template-dialog[open] input[type=file][accept=\".md\"]')"
-        webView.evaluateJavaScript(check) { [weak self] value, error in
-            guard let self, error == nil, self.origin == origin, self.window.isVisible else { return completionHandler(nil) }
-            let picker = self.filePicker(template: value as? Bool == true, multiple: parameters.allowsMultipleSelection)
-            picker.beginSheetModal(for: self.window) { completionHandler($0 == .OK ? picker.urls : nil) }
-        }
+        guard window.isVisible else { return completionHandler(nil) }
+        let picker = imagePicker(multiple: parameters.allowsMultipleSelection)
+        picker.beginSheetModal(for: window) { completionHandler($0 == .OK ? picker.urls : nil) }
     }
 
-    func filePicker(template: Bool, multiple: Bool) -> NSOpenPanel {
+    func imagePicker(multiple: Bool) -> NSOpenPanel {
         let picker = NSOpenPanel()
-        picker.title = template ? language("导入 Markdown 模板", "Import Markdown Template") : language("选择图片", "Choose Images")
+        picker.title = language("选择图片", "Choose Images")
         picker.prompt = language("打开", "Open")
-        picker.allowedContentTypes = template ? [UTType(filenameExtension: "md") ?? .plainText] : [.png, .jpeg, .webP]
-        picker.allowsMultipleSelection = !template && multiple
+        picker.allowedContentTypes = [.png, .jpeg, .webP]
+        picker.allowsMultipleSelection = multiple
         return picker
     }
 
@@ -583,8 +560,6 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
                                (language("复制", "Copy"),"copy:","c"),(language("粘贴", "Paste"),"paste:","v"),(language("全选", "Select All"),"selectAll:","a")] {
             edit.addItem(withTitle: name, action: Selector(op), keyEquivalent: key)
         }
-        editMenu = edit
-        tools?.attach(to: edit)
         let view = menu(language("显示", "View"))
         control(view, language("对话", "Chat"), "1", "hub-detail-tab chat-tab")
         control(view, language("终端", "Terminal"), "2", "hub-terminal-tab terminal-tab")

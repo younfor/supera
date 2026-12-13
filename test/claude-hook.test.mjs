@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { hookArgs, hookFile, readClaudeChat } from '../src/native/claude-hook.mjs';
+import { claudeConversation, hookArgs, hookFile, readClaudeChat } from '../src/native/claude-hook.mjs';
 
 const id = '12345678-abcd-1234-abcd-123456781234';
 const labels = { 'supera.harness': 'claude', 'supera.claude': id };
@@ -52,6 +52,8 @@ test('Claude reads only matching foreground transcript text and leaves approval 
     msg('assistant', 'nested', 'private', { isSidechain: true }),
     msg('assistant', 'other', 'private', { sessionId: 'unrelated' }),
     msg('user', 'meta', 'private', { isMeta: true }),
+    msg('assistant', 'edit', [{ type: 'tool_use', id: 'file', name: 'Write', input: { file_path: '/private/notes.md' } }]),
+    msg('user', 'ack', [{ type: 'tool_result', tool_use_id: 'file', is_error: false, content: 'private' }]),
     msg('assistant', 'final', [{ type: 'text', text: '你好呀' }, { type: 'redacted_thinking', data: 'private' }]),
   ];
   await writeFile(join(home, 'projects', '-project', id + '.jsonl'), objects.map(obj => JSON.stringify(obj)).join('\n'));
@@ -63,10 +65,31 @@ test('Claude reads only matching foreground transcript text and leaves approval 
   const view = await read(false);
   assert.equal(view.status, 'ready');
   assert.deepEqual(view.messages.map(m => m.text), ['你好', '你好呀']);
+  assert.deepEqual(view.trace[0].files, [{ name: 'notes.md', kind: 'write' }]);
   assert.deepEqual(view.trace[0].steps, [{ kind: 'tool', count: 1, status: null },
-    { kind: 'search', detail: '模型对比', count: 1, status: null }, { kind: 'command', detail: 'npm run build', count: 1, status: null }]);
+    { kind: 'search', detail: '模型对比', count: 1, status: null }, { kind: 'command', detail: 'npm run build', count: 1, status: null },
+    { kind: 'edit', detail: 'notes.md', count: 1, status: null }]);
   const feed = await read(true, { status: { state: 'blocked' } });
   assert.equal(feed.status, 'approval');
+  assert.deepEqual(feed.timeline[0].files, []);
   assert.deepEqual(feed.timeline[0].messages, view.messages);
   assert.doesNotMatch(JSON.stringify([view, feed]), /private/);
+});
+
+test('Claude only matches a successful edit result to an outstanding tool use in that turn', () => {
+  const msg = (type, uuid, content) => ({ type, uuid, message: { role: type, content } });
+  const edit = (id, name = 'Edit') => ({ type: 'tool_use', id, name, input: { file_path: '/project/' + id + '.txt' } });
+  const result = (tool_use_id, is_error) => ({ type: 'tool_result', tool_use_id, is_error, content: 'hidden' });
+  const entries = [
+    msg('user', 'q1', 'Start'),
+    msg('assistant', 'attempt', [edit('x'), edit('y'), edit('late'), edit('z'), edit('read', 'Read')]),
+    msg('user', 'first', [result('z'), result('y', true), result('read', false), result('x', false)]),
+    msg('user', 'second', [result('x', false), result('y', false)]),
+    msg('user', 'q2', 'Next'),
+    msg('user', 'stale', [result('late', false)]),
+  ];
+  const turns = claudeConversation(entries, { artifacts: true });
+  assert.deepEqual(turns.map(t => t.files), [[{ name: 'x.txt', kind: 'update' }], []]);
+  assert.doesNotMatch(JSON.stringify(turns), /hidden|project/);
+  assert.deepEqual(claudeConversation(entries).map(t => t.files), [[], []]);
 });

@@ -42,7 +42,7 @@ async function check(browser, url, legacy) {
       localStorage.setItem('supera.builtin.code', 'on');
       localStorage.setItem('supera.language', 'en');
     }
-    localStorage.setItem('supera.extension.resources', 'off');
+    localStorage.setItem('supera.extension.deliverables', 'off');
     const fake = window.fetch;
     window.fetch = async (url, options) => {
       if (url === '/api/route/local') return Response.json({ state: 'off' });
@@ -70,7 +70,7 @@ async function check(browser, url, legacy) {
     assert.ok(await restore.isHidden());
     assert.deepEqual(await page.evaluate(ids => ids.filter(id =>
       localStorage.getItem('supera.extension.' + id) === 'off'), essentials), []);
-    assert.equal(await page.evaluate(() => localStorage.getItem('supera.extension.resources')), 'off');
+    assert.equal(await page.evaluate(() => localStorage.getItem('supera.extension.deliverables')), 'off');
   }
   await click('#settings-close');
   await turn.locator('.code-tools [aria-pressed]').click();

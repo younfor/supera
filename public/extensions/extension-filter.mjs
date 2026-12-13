@@ -36,7 +36,7 @@ export function activate({ signal }) {
   query.id = 'extension-query';
   query.setAttribute('role', 'searchbox');
   query.setAttribute('form', ''); // Never implicitly submit the surrounding method=dialog form.
-  query.setAttribute('aria-controls', 'workspace-extensions browser-extensions');
+  query.setAttribute('aria-controls', Array.from(groups, group => group.id).join(' '));
   query.maxLength = 120;
   query.autocomplete = 'off';
   query.spellcheck = false;

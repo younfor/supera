@@ -106,7 +106,7 @@ async function check(page, home, language, width) {
     await drawer();
     await click('#open-settings');
     await click('#extensions-tab');
-    const checkbox = page.locator('#workspace-extensions #extension-related');
+    const checkbox = page.locator('#extensions-settings #extension-related');
     assert.equal(await checkbox.isChecked(), !enabled);
     await checkbox.click();
     await page.locator('#find-related').waitFor({ state: enabled ? 'attached' : 'detached' });

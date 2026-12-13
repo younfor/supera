@@ -329,7 +329,7 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
     const { pathname: path, searchParams } = new URL(site + req.url);
     const extension = extensionRequest(req.method, path);
     if (extension && extension.access !== 'paired') return deny();
-    if (path === '/api/desktop/open' || path === '/_desktop/proof' || path === '/api/devices' || path === '/api/resources' ||
+    if (path === '/api/desktop/open' || path === '/_desktop/proof' || path === '/api/devices' ||
         (path === '/api/sessions' && searchParams.get('view') === 'desks') ||
         path === '/local-terminal') return deny();
     if (req.url.startsWith('/_android') || path.startsWith('/_android')) {

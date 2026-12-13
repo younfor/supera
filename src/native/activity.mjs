@@ -19,6 +19,17 @@ function filename(path) {
   return name && name !== '.' && name !== '..' ? caption(name) : '';
 }
 
+// File records can be copied by name, so never truncate, normalize or
+// display just the basename of a private credential path.
+export function artifactName(path) {
+  if (typeof path !== 'string' || path.length > 4096 ||
+      /(?:^|[\\/])(?:\.env(?:\.|$)|\.ssh\b|\.npmrc\b|\.netrc\b|id_(?:rsa|ed25519)\b|credentials?\b)|\.(?:pem|key|p12|pfx|keystore)\b/iu.test(path)) return;
+  const name = path.split(/[\\/]/).at(-1);
+  if (!name || name.length > 255 || name === '.' || name === '..' || /\p{C}/u.test(name) || secret.test(name) ||
+      name.trim() !== name) return;
+  return name;
+}
+
 function page(value) {
   if (typeof value !== 'string' || value.length > 8192) return '';
   try {

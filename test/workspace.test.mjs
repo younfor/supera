@@ -11,7 +11,7 @@ test('appearance defaults to DSH dark, with graphite for explicit Codex preferen
 });
 
 test('appearance preserves supported primary and classic values', () => {
-  for (const theme of ['dsh', 'fjord', 'graphite', 'pine', 'dusk', 'mint', 'herdr-yellow']) {
+  for (const theme of ['dsh', 'fjord', 'graphite', 'pine', 'dusk', 'gallery', 'mint', 'herdr-yellow']) {
     assert.equal(appearanceTheme(theme), theme);
   }
 });

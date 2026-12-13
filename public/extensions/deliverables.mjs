@@ -49,6 +49,8 @@ export function eligible(kind, value) {
     return true;
   }
   if (value.trim() !== value || /[\r\n\t]/u.test(value)) return false;
+  if (kind === 'file') return value.length <= 255 && value !== '.' && value !== '..' &&
+    !/[\\/\p{C}]|[\w-]{40,}/u.test(value);
   return kind === 'link' ? publicLink(value) : kind === 'path' && filePath(value);
 }
 
@@ -57,12 +59,13 @@ function identity(view) {
   if (!s?.chat || s.temporary || s.archived || s.stale || s.revision || s.state === 'finished' ||
       !Number.isSafeInteger(s.createdAt) || !sameRecipient(s, view.checked) ||
       !view.snapshot?.threadId || !['ready', 'busy', 'approval'].includes(view.snapshot.status)) return null;
-  return JSON.stringify([draftKeyFor(s), view.snapshot.threadId]);
+  const last = view.snapshot.trace?.at(-1);
+  return JSON.stringify([draftKeyFor(s), view.snapshot.threadId, last?.promptId, last?.answerId, last?.status]);
 }
 
-// The trace ties a native turn to its final visible answer. Do not inspect
-// the other assistant messages, user text, tool output or collapsed summaries.
-export function finalAnswers(view) {
+// Link only completed native turns to their exact, visible final replies.
+// Never mine intermediate prose, command captions or raw tool output.
+function visibleTurns(view) {
   if (!identity(view)) return [];
   const { messages, trace } = view.snapshot;
   const index = new Map((messages || []).map(m => [m.id, m]));
@@ -70,15 +73,22 @@ export function finalAnswers(view) {
   for (const turn of trace || []) {
     if (turn.status !== 'completed' || turn.handoff || turn.approval) continue;
     const prompt = index.get(turn.promptId), reply = index.get(turn.answerId);
-    if (prompt?.role !== 'user' || prompt.handoff || prompt.referenced ||
-        reply?.role !== 'assistant' || !reply.id || !reply.text || reply.handoff || reply.referenced ||
-        (reply.phase && reply.phase !== 'final_answer')) continue;
-    const row = view.rendered?.get(reply.id);
-    if (!row?.isConnected || row.parentNode?.id !== 'chat-history' || !row.matches('article.chat-message.assistant')) continue;
-    const body = row.querySelector(':scope > .chat-message-body.markdown');
-    if (body && body.dataset.source === reply.text) answers.push(body);
+    if (prompt?.role !== 'user' || !prompt.id || prompt.handoff || prompt.referenced) continue;
+    if (turn.answerId && (reply?.role !== 'assistant' || !reply.id || !reply.text || reply.handoff ||
+        reply.referenced || (reply.phase && reply.phase !== 'final_answer'))) continue;
+    // An image or file may be the entire result. Use the prompt only as a
+    // scroll anchor when there is no reply, never to extract references.
+    const anchor = turn.answerId ? reply : prompt;
+    const row = view.rendered?.get(anchor.id);
+    if (!row?.isConnected || row.parentNode?.id !== 'chat-history' || !row.matches('article.chat-message.' + anchor.role)) continue;
+    const body = row.querySelector(':scope > .chat-message-body' + (turn.answerId ? '.markdown' : ''));
+    if (body && body.dataset.source === anchor.text) answers.push({ body, turn, latest: turn === trace.at(-1) });
   }
   return answers.reverse();
+}
+
+export function finalAnswers(view) {
+  return visibleTurns(view).filter(entry => entry.turn.answerId).map(entry => entry.body);
 }
 
 function inspect(node) {
@@ -97,23 +107,43 @@ function inspect(node) {
   }
 }
 
+const operations = {
+  add: ['工具新增', 'Created by tool'], update: ['工具修改', 'Edited by tool'], write: ['工具写入', 'Written by tool'],
+};
+
+function* records({ turn, body }) {
+  // Only the native success receipt is authoritative. Two identical basenames
+  // do not imply that a full path in the answer is the same file.
+  for (const file of turn.files || []) {
+    if (file && Object.hasOwn(operations, file.kind) && eligible('file', file.name)) {
+      yield { kind: 'file', value: file.name, operation: file.kind, node: body };
+    }
+  }
+  if (turn.steps?.some(step => step.kind === 'generate' && step.status === 'completed')) {
+    yield { kind: 'image', value: '', node: body };
+  }
+  if (!turn.answerId) return;
+  for (const node of body.querySelectorAll('a.chat-link, code.chat-code-inline, pre.chat-code > code')) {
+    const item = inspect(node);
+    if (item && eligible(item.kind, item.value)) yield { ...item, node };
+  }
+}
+
 export function collect(view) {
   const items = [], seen = new Set();
-  let clipped = false, size = 0;
-  for (const body of finalAnswers(view)) {
-    for (const node of body.querySelectorAll('a.chat-link, code.chat-code-inline, pre.chat-code > code')) {
-      const item = inspect(node);
-      if (!item || !eligible(item.kind, item.value)) continue;
-      const key = item.kind + '\n' + item.value;
+  let size = 0;
+  for (const entry of visibleTurns(view)) {
+    for (const item of records(entry)) {
+      const native = item.node === entry.body;
+      const key = JSON.stringify([item.kind, item.value, item.operation, native && entry.turn.promptId]);
       if (seen.has(key)) continue;
-      if (items.length >= 60 || size + item.value.length > 160000) { clipped = true; break; }
+      if (items.length >= 60 || size + item.value.length > 160000) return { items, clipped: true };
       size += item.value.length;
       seen.add(key);
-      items.push({ ...item, body, node });
+      items.push({ ...item, native, body: entry.body, promptId: entry.turn.promptId, latest: entry.latest });
     }
-    if (clipped) break;
   }
-  return { items, clipped };
+  return { items, clipped: false };
 }
 
 function element(tag, cls, zh, en) {
@@ -124,18 +154,30 @@ function element(tag, cls, zh, en) {
 }
 
 function description(item) {
-  const details = element('details', 'output-description');
-  const summary = element('summary', '');
   const title = element('bdi', '');
   const line = element('small', '');
-  if (item.kind === 'code') {
+  if (item.kind === 'file') {
+    title.textContent = item.value;
+    const [zh, en] = operations[item.operation];
+    ui(line, zh, '', en);
+  } else if (item.kind === 'image') {
+    ui(title, '已生成图片', '', 'Image generated');
+    ui(line, '仅有生成记录', '', 'Activity record only');
+  } else if (item.kind === 'code') {
     const lines = item.value.split('\n').length;
     ui(title, (item.title || '代码') + ' · ' + lines + ' 行',
       '', (item.title || 'Code') + ' · ' + lines + (lines === 1 ? ' line' : ' lines'));
   } else title.textContent = item.title || new URL(item.value).hostname;
-  line.textContent = item.value.trim().split('\n', 1)[0].slice(0, 160);
+  if (!item.native) line.textContent = item.value.trim().split('\n', 1)[0].slice(0, 160);
   const text = element('span', '');
   text.append(title, line);
+  if (item.native) {
+    const record = element('div', 'output-record');
+    record.append(icon(item.kind === 'image' ? 'check' : 'file'), text);
+    return record;
+  }
+  const details = element('details', 'output-description');
+  const summary = element('summary', '');
   summary.append(icon({ path: 'file', code: 'codex', link: 'open' }[item.kind]), text, icon('down'));
   const full = element('pre', '');
   full.textContent = item.value;
@@ -158,7 +200,7 @@ export function activate({ current, signal }) {
   document.head.append(style);
   const menu = document.getElementById('session-menu');
   const trigger = element('button', 'session-rename outputs-open');
-  trigger.append(icon('file'), element('span', '', '答复中的成果', 'Reply highlights'));
+  trigger.append(icon('file'), element('span', '', '产物', 'Artifacts'));
   trigger.setAttribute('aria-haspopup', 'dialog');
   document.getElementById('active-rename').before(trigger);
   const sync = () => { trigger.hidden = !menu.open || !identity(current()); };
@@ -178,27 +220,38 @@ export function activate({ current, signal }) {
     const panel = dialog = element('dialog', 'session-dialog reply-outputs');
     panel.setAttribute('aria-labelledby', 'outputs-heading');
     const header = element('header', '');
-    const heading = element('h2', '', '答复中的成果', 'Reply highlights');
+    const heading = element('h2', '', '产物', 'Artifacts');
     heading.id = 'outputs-heading';
     const close = element('button', 'button subtle', '关闭', 'Close');
     close.onclick = () => panel.close();
     header.append(heading, close);
-    const intro = element('p', '', '来自当前会话已显示的最终答复，未检查文件是否生成。',
-      'From final replies shown in this chat. Files have not been verified.');
+    const intro = element('p', '', '来自已完成的对话。答复中的引用不代表文件已写入。',
+      'From completed turns. References in replies do not confirm a file was written.');
     const list = element('div', 'outputs-list');
     const status = element('p', 'outputs-status');
     status.role = 'status';
-    if (!items.length) ui(status, '暂无可展示的链接、文件路径或代码段。', '', 'No links, file paths or code snippets to show.');
+    if (!items.length) ui(status, '暂无可展示的产物。', '', 'No artifacts to show yet.');
     else if (clipped) ui(status, '仅显示最近的部分内容。', '', 'Only the most recent items are shown.');
     function fresh(item) {
       const next = current();
-      const found = inspect(item.node);
-      if (panel.open && identity(next) === key && found?.kind === item.kind && found.value === item.value &&
-          item.body.contains(item.node) && finalAnswers(next).includes(item.body)) return true;
+      if (panel.open && identity(next) === key && collect(next).items.some(found =>
+          found.node === item.node && found.body === item.body && found.promptId === item.promptId &&
+          found.kind === item.kind && found.value === item.value && found.operation === item.operation)) return true;
       panel.close();
       return false;
     }
+    let section;
     for (const item of items) {
+      const group = item.latest ? (item.native ? 'writes' : 'reply') : 'earlier';
+      if (section !== group) {
+        section = group;
+        const [zh, en] = {
+          writes: ['本轮生成与修改', 'This turn · Tool results'],
+          reply: ['本轮答复', 'This turn · Reply'],
+          earlier: ['更早的对话', 'Earlier turns'],
+        }[group];
+        list.append(element('h3', 'output-section', zh, en));
+      }
       const row = element('div', 'output-row');
       const locate = element('button', 'button subtle output-locate', '定位', 'Show');
       const copy = element('button', 'button subtle output-copy', '复制', 'Copy');
@@ -207,6 +260,13 @@ export function activate({ current, signal }) {
         panel.close();
         clear();
         marked = item.kind === 'code' ? item.node.parentElement : item.node;
+        if (item.native) {
+          const steps = item.body.parentNode.querySelector(':scope > details.turn-details');
+          if (steps) {
+            steps.open = true;
+            marked = steps.querySelector('summary');
+          }
+        }
         marked.classList.add('output-located');
         reveal(marked);
         timer = setTimeout(clear, 1800);
@@ -217,14 +277,31 @@ export function activate({ current, signal }) {
           await navigator.clipboard.writeText(item.value);
           ui(status, '已复制', '', 'Copied');
         } catch {
-          row.querySelector('details').open = true;
+          const details = row.querySelector('details');
+          if (details) details.open = true;
+          else row.classList.add('output-selectable');
           ui(status, '请选中原文手动复制。', '', 'Select the text to copy it manually.');
         }
       };
-      row.append(description(item), locate, copy);
+      row.append(description(item), locate);
+      if (item.value) row.append(copy);
       list.append(row);
     }
     panel.append(header, intro, list, status);
+    // Reuse the enabled, local workspace viewer. No directory listing or
+    // Git operation until the user deliberately opens it.
+    const changes = menu.parentElement.querySelector(':scope > .workspace-changes');
+    if (changes && !changes.hidden && !changes.disabled) {
+      const footer = element('footer', 'output-workspace');
+      const jump = element('button', 'button subtle', '查看工作区改动', 'View workspace changes');
+      jump.append(icon('open'));
+      jump.onclick = () => {
+        panel.close();
+        if (identity(current()) === key && changes.isConnected && !changes.hidden) changes.click();
+      };
+      footer.append(jump, element('p', '', '可能包含其他会话或手动修改。', 'May include other sessions and manual edits.'));
+      panel.append(footer);
+    }
     document.body.append(panel);
     const observer = new MutationObserver(() => {
       if (identity(current()) !== key || items.some(item => !item.node.isConnected)) panel.close();

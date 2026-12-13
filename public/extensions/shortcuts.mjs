@@ -17,7 +17,7 @@ function group(zh, en, ...commands) {
     const chord = node('dd');
     for (const key of keys.split(' ')) {
       if (key === '/' && keys.length > 1) chord.append(' / ');
-      else chord.append(key === 'Space' ? node('kbd', '空格', 'Space') : node('kbd', key));
+      else chord.append(node('kbd', key));
     }
     row.append(node('dt', label, description), chord);
     list.append(row);
@@ -67,10 +67,6 @@ function sections() {
       ['/', '筛选当前目录', 'Filter this folder'],
       ['Backspace', '返回上级目录', 'Go up a folder'],
       ['Enter', '打开首个筛选结果', 'Open the first filter match']),
-    mac && window.superaInsertQuickDraft && group('Mac 快速草稿', 'Mac Quick Draft',
-      ['⌥ ⇧ Space', '打开快速草稿', 'Open Quick Draft'],
-      ['⌘ Enter', '带回主输入框', 'Transfer to composer'],
-      ['⌘ W', '隐藏快速草稿', 'Hide Quick Draft']),
   ].filter(Boolean);
 }
 

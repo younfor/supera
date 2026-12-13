@@ -11,12 +11,16 @@ cat >> "$tmp/main.swift" <<'SWIFT'
 private extension SuperA {
     @MainActor func checkWindows() {
         setupMenu()
-        let markdown = filePicker(template: true, multiple: true)
-        precondition(!markdown.allowsMultipleSelection && markdown.allowedContentTypes.first?.preferredFilenameExtension == "md")
-        let images = filePicker(template: false, multiple: true)
+        precondition(!imagePicker(multiple: false).allowsMultipleSelection)
+        let images = imagePicker(multiple: true)
         precondition(images.allowsMultipleSelection && images.allowedContentTypes == [.png, .jpeg, .webP])
         let menu = phone.menu!
         menu.update()
+        let edit = NSApp.mainMenu!.item(withTitle: language("编辑", "Edit"))!.submenu!
+        for (action, key) in [("cut:", "x"), ("copy:", "c"), ("paste:", "v"), ("selectAll:", "a")] {
+            let item = edit.items.first { $0.action == Selector(action) }
+            precondition(item?.keyEquivalent == key && item?.target == nil, "Missing native editor command")
+        }
         precondition(!phone.isEnabled)
         showPhone()
         let sleep = Notification(name: NSWorkspace.willSleepNotification)
@@ -101,6 +105,6 @@ private extension SuperA {
 }
 SWIFT
 xcrun swiftc -parse-as-library -target "$(uname -m)-apple-macosx14.0" \
-    "$tmp/main.swift" WorkspaceWindow.swift Language.swift Pairing.swift Updater.swift UpdateFeed.swift UpdateInstaller.swift RunPreview.swift QuickDraft.swift TaskStatus.swift WorkspaceTools.swift SelectionService.swift SessionWindow.swift -o "$tmp/window-check"
+    "$tmp/main.swift" WorkspaceWindow.swift Language.swift Pairing.swift Updater.swift UpdateFeed.swift UpdateInstaller.swift RunPreview.swift SessionWindow.swift -o "$tmp/window-check"
 ulimit -c 0
 "$tmp/window-check"

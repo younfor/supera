@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootPlan } from '../public/extensions.mjs';
-import { counts } from '../public/extensions/task-status.mjs';
 
 test('core interactions have no workspace authority and ignore old pin locations', () => {
   const plan = bootPlan(() => 'on');
@@ -11,16 +10,11 @@ test('core interactions have no workspace authority and ignore old pin locations
     assert.ok(entry.defaultOn && !entry.workspace && !entry.local && entry.mac == null);
     assert.equal(pinned, false);
   }
-  for (const { entry } of plan.filter(item => item.entry.mac != null)) {
-    assert.ok(entry.local && !entry.defaultOn && !entry.core);
-  }
 });
 
-test('menu bar only sees aggregate session counts and the attention capability', () => {
-  const sessions = ['live', 'working', 'running', 'done', 'blocked', 'waiting', 'finished', 'failed', 'idle']
-    .map((state, i) => ({ state, id: String(i), title: 'confidential', cwd: '/private' }));
-  sessions.push({ state: 'failed', archived: true });
-  assert.equal(counts(sessions, true), '3,2,1,1');
-  assert.equal(counts(sessions, false), '3,2,1,0');
-  assert.equal(counts([], false), '0,0,0,0');
+test('every optional extension has a destination, even after being moved back from built-in', () => {
+  const groups = new Set(['routing', 'collab', 'project', 'devices', 'general']);
+  for (const { entry } of bootPlan(() => 'on')) {
+    if (!entry.core) assert.ok(groups.has(entry.group), entry.id);
+  }
 });

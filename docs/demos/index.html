@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light"><title>SuperA · 功能演示</title>
+<meta name="description" content="从智能路由到原生终端，在 SuperA 功能画册里查看操作动图、入口和每一步。">
+<link rel="icon" href="../../public/supera-mark.png">
+<style>
+:root{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;--ink:#222322;--muted:#73736e;--line:#e9e7e1;--paper:#faf9f6;color:var(--ink);background:#fff;-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}body,h1,p,h2{margin:0}body{display:grid;grid-template-columns:256px minmax(0,1fr);height:100vh;height:100dvh}
+button,a,input{font:inherit;color:inherit}button,a{cursor:pointer;-webkit-tap-highlight-color:transparent}button{border:none;padding:0;background:none}button:disabled{opacity:.36;cursor:default}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #c48210;outline-offset:2px}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}a{text-decoration:none}button:hover:not(:disabled),a:hover{background:#efeee9}
+aside{display:flex;flex-direction:column;min-height:0;background:#f7f6f2;border-right:1px solid var(--line);padding:0 12px}
+.brand{display:flex;align-items:center;padding:23px 7px 20px;gap:9px;letter-spacing:-1.1px;font-size:24px;font-weight:670}.brand img{width:38px}.brand span{letter-spacing:0;font-size:13px;color:#727268;font-weight:480;padding:3px 0 0;margin-left:1px}
+.search{display:flex;border:1px solid #deded7;border-radius:10px;background:#fff;align-items:center;gap:7px;margin:0 6px;padding:0 11px;color:var(--muted);font-size:14px}.search:focus-within{border-color:#cb9215;box-shadow:0 0 0 2px #e9ad1029}.search input{color:var(--ink);width:100%;border:0;min-width:0;padding-block:10px;outline:none}.search kbd{border:1px solid #ddd;border-radius:5px;padding:1px 5px;font:12px Menlo,monospace}
+nav{overflow:auto;flex:1;padding:0 0 20px 0;margin:14px -4px 0 0;scrollbar-width:thin;scrollbar-color:#d9d7ce transparent}h2{display:flex;align-items:center;padding:12px 13px 9px;color:#74756f;font-size:12px;font-weight:520;letter-spacing:.03em}h2 small{margin-left:auto;font:12px Menlo,monospace}section+section{margin-top:13px}
+nav button{display:flex;align-items:center;gap:12px;font-size:14px;width:calc(100% - 4px);text-align:left;padding:10px 11px;border-radius:9px;min-height:41px;line-height:1.38}nav button span{font:12px Menlo,monospace;color:#85867e}nav .selected,nav .selected:hover:not(:disabled){background:#ffe5a4;color:#381f00;font-weight:570}nav .selected span{color:#8d5f0f}nav .selected::after{content:'';border:5px solid transparent;border-left:7px solid currentColor;margin-left:auto}
+#none{font-size:14px;color:#6e6c62;line-height:1.65;padding:16px}aside footer{border-top:1px solid var(--line);padding:14px 6px;display:flex;align-items:center;justify-content:space-between;color:#727268;font-size:12px}
+main{min-width:0;overflow:auto;scrollbar-width:thin}.wrap{width:min(100% - clamp(40px,7vw,124px),1200px);margin:0 auto;padding-bottom:25px}
+.bar,.crumb,.actions,.counter,.top,.controls,.pill{display:flex;align-items:center}.bar,.top,.controls{justify-content:space-between}.bar{height:65px;border-bottom:1px solid var(--line);gap:12px;font-size:13px;color:var(--muted)}.crumb{gap:12px}.crumb svg{width:14px}.crumb b{font-weight:500;color:#272824}.actions{gap:5px}.actions button,.icon{width:34px;height:34px;display:grid;place-items:center;border-radius:8px}.counter{gap:8px;font:13px Menlo,monospace;color:#888}.counter strong{color:var(--ink);font-weight:520}.top{gap:20px;margin:24px 0 16px}.headline{min-width:0}.title{display:flex;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:clamp(25px,2.5vw,35px);letter-spacing:-.04em;line-height:1.28;font-weight:660}#type{font-size:12px;letter-spacing:.015em;color:#77623a;white-space:nowrap}.top p{font-size:15px;line-height:1.65;color:#666860;margin-top:7px}
+.save{flex:none;display:flex;align-items:center;justify-content:center;gap:8px;font-size:14px;font-weight:540;background:#21221f;color:white;border-radius:10px;padding:11px 16px}.save:hover{background:#353630}.save svg{width:16px}
+.player{display:block;cursor:zoom-in;border-radius:17px;overflow:hidden;width:100%;position:relative;background:#eeeae1;line-height:0}#screen{width:100%;aspect-ratio:1200 / 820;display:block;max-height:max(450px,calc(100dvh - 339px));object-fit:contain}.player .expand{color:#fffb;border:1px solid #fff3;background:#19191999;border-radius:10px;position:absolute;right:18px;bottom:16px;padding:9px;opacity:0;transition:opacity .15s}.player:hover .expand,.player:focus-visible .expand{opacity:1}
+.stage{margin:0 auto;width:min(100%,max(659px,calc((100dvh - 339px) * 1.463415)))}.track{width:100%;border-radius:5px;background:#eceae4;overflow:hidden;margin-top:16px;height:4px}.track>div{width:100%;height:100%;transform-origin:left;background:#edaa17;border-radius:4px}
+.controls{gap:4px;padding:8px 0;color:#595952;font-size:13px}.controls .pill{gap:6px;height:35px;padding-inline:8px;border-radius:7px}.controls .pill[aria-pressed=true]{background:#fff0ce;color:#785414}.time{font:12px Menlo,monospace;color:#7b7c75;font-variant-numeric:tabular-nums;margin-left:auto;padding-inline:7px}.controls svg{width:16px;height:16px}
+#steps{display:flex;flex-wrap:wrap;gap:9px 16px;margin:8px 0 16px}#steps button{display:flex;text-align:left;align-items:center;gap:7px;font-size:13.5px;line-height:1.5;color:#565854;border-radius:7px;padding:3px 6px 3px 0}#steps button span{display:grid;place-items:center;font:12px Menlo,monospace;width:23px;height:23px;flex:none;border-radius:50%;background:#f0efeb;color:#73746f}#steps button.active{color:#171819;font-weight:550}#steps button.active span{color:#3a2a10;background:#ffce59}
+.note{border-top:1px solid var(--line);padding:15px 0 0;font-size:13px;display:flex;gap:8px;line-height:1.7;align-items:flex-start;color:#73746e}.note svg{margin-top:2px;width:16px}.note b{color:#3f403a;font-weight:520}.note span{margin-left:auto}.source{font-size:12px;color:#898982;margin:9px 0 0 24px;line-height:1.65}
+#menu,#shade,#dismiss{display:none}
+dialog{border:0;padding:0;border-radius:12px;background:#111;max-width:98vw;max-height:98dvh;line-height:0;overflow:auto}dialog::backdrop{background:#101210e6}dialog img{display:block;margin:auto;width:min(1536px,97vw);max-height:96dvh;object-fit:contain}dialog button{position:fixed;top:14px;right:17px;background:#fff;color:#222;box-shadow:0 2px 15px #0003;z-index:4}
+@media(max-height:830px) and (min-width:841px){.bar{height:49px}.top{margin:15px 0 13px}.top p{margin-top:4px;font-size:14px}h1{font-size:26px}.wrap{width:calc(100% - 60px)}.stage{width:min(100%,max(659px,calc((100dvh - 268px) * 1.463415)))}#screen{max-height:max(450px,calc(100dvh - 268px))}.track{margin-top:12px}#steps{margin-top:3px}}
+@media(max-width:1080px){body{grid-template-columns:220px minmax(0,1fr)}.brand span{font-size:12px}.brand{gap:6px}.wrap{width:calc(100% - 44px)}.top p{font-size:14px}.top{gap:12px}.note{flex-wrap:wrap}.note span{width:100%;padding-left:24px}}
+@media(max-width:840px){body{display:block;height:auto}.wrap{width:calc(100% - 32px)}.bar{height:56px}.crumb{gap:6px}.crumb>span,.crumb>svg,.brand span,.search kbd{display:none}#menu,#dismiss{display:grid}#menu{width:auto;gap:8px;display:flex;align-items:center;padding-right:5px;font-size:14px}#dismiss{margin-left:auto}aside{position:fixed;left:0;top:0;width:min(315px,90vw);height:100dvh;display:none;z-index:10}body.open aside{display:flex}body.open #shade{display:block;position:fixed;inset:0;background:#191b1c7a;z-index:8}.top{position:relative;display:block;margin:20px 0 14px}h1{font-size:24px;padding-right:50px}.top p{margin-top:8px;font-size:14px}.save{width:38px;height:36px;position:absolute;top:0;right:0;padding:0}.save span{display:none}.title{gap:3px}#type{display:block}.controls{gap:1px}.controls .pill{padding:0 6px}.time{font-size:11px;padding-inline:1px}.player{border-radius:10px}#steps{display:grid;gap:8px}.note span{display:none}#screen{max-height:none}dialog img{width:1100px;max-height:none}dialog{max-width:100vw}.player .expand{opacity:.8;right:8px;bottom:8px;padding:5px}}
+@media(max-width:420px){.actions{gap:0}.controls .pill{font-size:12px}.time{display:none}#seq{margin-left:auto}.controls{justify-content:flex-start}.counter{font-size:12px}#type{font-size:11px}}
+</style>
+<aside id="rail">
+<div class="brand"><img src="../../public/supera-mark.png" alt="">SuperA<span>功能演示</span><button id="dismiss" class="icon" aria-label="关闭目录" data-icon="x"></button></div>
+<label class="search"><i data-icon="search"></i><input type="search" placeholder="查找功能" id="q" aria-label="查找功能"><kbd>/</kbd></label>
+<nav id="list" aria-label="演示目录"></nav><footer><span id="total"></span><a href="https://github.com/younfor/supera" target="_blank" rel="noopener noreferrer">GitHub ↗</a></footer>
+</aside>
+<div id="shade"></div>
+<main id="main"><div class="wrap">
+<div class="bar"><div class="crumb"><button id="menu" class="icon" aria-label="打开目录"><i data-icon="menu"></i>目录</button><span>SuperA</span><i data-icon="right"></i><b id="group"></b></div>
+<div class="actions"><button id="prev" title="上一项 ←" aria-label="上一项" data-icon="left"></button><div class="counter"><strong id="index"></strong> / <span id="length"></span></div><button id="next" title="下一项 →" aria-label="下一项" data-icon="right"></button></div></div>
+<div class="top"><div class="headline"><div class="title"><h1 id="name"></h1><span id="type"></span></div><p id="desc"></p></div><a id="save" download class="save" aria-label="保存当前 GIF"><i data-icon="save"></i><span>保存 GIF</span></a></div>
+<div class="stage"><button id="zoom" class="player" aria-label="放大查看"><img width="1200" id="screen" alt=""><i class="expand" data-icon="zoom"></i></button>
+<div class="track"><div id="bar"></div></div><div class="controls">
+<button class="pill" id="freeze" title="暂停到当前步骤，空格键"><i data-icon="pause"></i>看步骤</button><button class="pill" id="replay"><i data-icon="replay"></i>重播</button><span class="time" id="time"></span><button id="seq" class="pill" aria-pressed="false"><i data-icon="seq"></i>连续播放</button>
+</div></div>
+<div id="steps" aria-label="点击查看单步画面"></div>
+<div class="note"><i data-icon="info"></i><div>入口　<b id="entry"></b></div><span>点步骤看静帧，按 ← → 切换功能</span></div>
+<div class="source" id="source"></div></div></main>
+<dialog id="viewer"><img id="large" alt=""><button id="exit" class="icon" aria-label="关闭放大" data-icon="x"></button></dialog>
+<!-- npm run gallery updates this catalog from the storyboard and render timings. -->
+<script id="catalog" type="application/json">
+[
+{"id":1,"category":0,"title":"智能工作区路由","desc":"把项目名写进问题。同名工作区出现时，先选定目标再发出。","entry":"智能工作区路由","label":"01","chapter":"会话与路由","mode":"界面演示","steps":["当前在另一个项目里","在消息里提到项目名称","两个工作区同名，选移动端","进入选定的会话，保留原上下文"],"start":[0,136,360,501],"duration":744,"frames":46,"bytes":140548,"sha256":"cb7b2dfb4445c088e68c72440d007813e0b85c0a4cd56ad667fc5853bdc3b4e9","gif":"gif/01.gif","stills":["stills/01/0.webp","stills/01/1.webp","stills/01/2.webp","stills/01/3.webp"]},
+{"id":2,"category":0,"title":"跨话题追问","desc":"聊到别的项目时，直接提起之前的话题，查看接回的会话。","entry":"近期会话检索","label":"02","chapter":"会话与路由","mode":"界面演示","steps":["从登录测试切回周末话题","直接追问之前的话题","接回原来的西湖日落会话"],"start":[0,136,327],"duration":570,"frames":30,"bytes":116858,"sha256":"c59b5c473526e283f9ac926647e693cd8f5005864d4c38b705d0d4eb44092ac7","gif":"gif/02.gif","stills":["stills/02/0.webp","stills/02/1.webp","stills/02/2.webp"]},
+{"id":3,"category":0,"title":"记住候选偏好","desc":"在同一页面再次遇到相似选项时，上次选择会优先出现。仍由你决定发给谁。","entry":"记住候选偏好","label":"03","chapter":"会话与路由","mode":"界面演示","steps":["两个会话都在讨论登录","这次选「登录接口联调」","在同一页，再问一次登录","上次的选择排在前面，等你确认"],"start":[0,151,292,433],"duration":676,"frames":42,"bytes":162033,"sha256":"e41f95016fded8de34becf3a3eb794ae847b0e750f77a4fbb941fb9c624a1c25","gif":"gif/03.gif","stills":["stills/03/0.webp","stills/03/1.webp","stills/03/2.webp","stills/03/3.webp"]},
+{"id":4,"category":0,"title":"临时会话","desc":"单独聊一件事，不加入自动路由、分类或汇总。原生工具可能保留记录。","entry":"临时会话","label":"04","chapter":"会话与路由","mode":"界面演示","steps":["点加号，新建会话","切换为临时会话","单独聊一件事","单独收纳，不参与汇总和路由"],"start":[0,151,322,463],"duration":706,"frames":48,"bytes":169434,"sha256":"f928ab67631f93bc776c76f708839eb2fb393fb671006b2ec19102fdc20510cd","gif":"gif/04.gif","stills":["stills/04/0.webp","stills/04/1.webp","stills/04/2.webp","stills/04/3.webp"]},
+{"id":5,"category":0,"title":"相关会话","desc":"从同目录找出标题相近的任务，选中后移入同一分类。各自的历史仍然独立。","entry":"相关会话","label":"05","chapter":"会话与路由","mode":"界面演示","steps":["打开当前会话的菜单","查找同目录的相关会话","勾选要一起整理的会话","移动到「登录体验」","分类已统一，聊天仍各自保留"],"start":[0,166,302,453,589],"duration":832,"frames":58,"bytes":248515,"sha256":"4a76a64a59396ced151e31b35b936914edbd22efd6464241919673d46d791515","gif":"gif/05.gif","stills":["stills/05/0.webp","stills/05/1.webp","stills/05/2.webp","stills/05/3.webp","stills/05/4.webp"]},
+{"id":6,"category":0,"title":"拖入上下文","desc":"把汇总中的一段问答拖进草稿，先确认要带给下一个任务的内容。","entry":"汇总对话引用","label":"06","chapter":"会话与路由","mode":"界面演示","steps":["在汇总里选中一轮问答","拖到输入框，松开鼠标","预览引用的原文","核对接收会话，再确认发送"],"start":[0,136,272,428],"duration":679,"frames":47,"bytes":220836,"sha256":"2b6ba752a524f1d6d56f01adf45f96a580b5db549cb4c30c12b32196454e5dfc","gif":"gif/06.gif","stills":["stills/06/0.webp","stills/06/1.webp","stills/06/2.webp","stills/06/3.webp"]},
+{"id":7,"category":1,"title":"协作概览","desc":"从一个视图找出等待处理的会话，沿着会话间的消息回到现场。","entry":"侧栏底部 → 工作区工具 → 协作概览","label":"07","chapter":"协作与终端","mode":"界面演示","steps":["打开工作区工具","进入协作概览","查看协作方向，选中已完成的测试","直接查看子任务的结果"],"start":[0,146,282,436],"duration":679,"frames":40,"bytes":251944,"sha256":"e468eb321dd9283ec9bb5f72c5cf5daefecfe875497984cb0570cbcdc614313a","gif":"gif/07.gif","stills":["stills/07/0.webp","stills/07/1.webp","stills/07/2.webp","stills/07/3.webp"]},
+{"id":8,"category":1,"title":"并排查看","desc":"把第二条会话放在旁边。两栏分别保留输入内容，也可以独立切换到终端。","entry":"并排查看","label":"08","chapter":"协作与终端","mode":"界面演示","steps":["打开会话菜单","选择并排查看","在右侧打开发布清单","两栏可以分别起草和追问"],"start":[0,166,302,448],"duration":714,"frames":54,"bytes":240001,"sha256":"7de7854053b0882f7265e36f9d5a3ed4536628879c48e92a43d21efa8173f92e","gif":"gif/08.gif","stills":["stills/08/0.webp","stills/08/1.webp","stills/08/2.webp","stills/08/3.webp"]},
+{"id":9,"category":1,"title":"连接已有终端","desc":"接入当前工作区已有的独立终端。断开查看后，原进程继续运行。","entry":"侧栏底部 → 工作区工具 → 连接已有终端","label":"09","chapter":"协作与终端","mode":"界面演示","steps":["打开工作区工具","查找已有终端","连接 orbit 工作区的终端","断开连接后，进程仍会运行"],"start":[0,146,282,451],"duration":712,"frames":51,"bytes":210698,"sha256":"3ecb4054d70003aa516e0665ac6d02447059ddc899c29d47cfe075f9338bdc29","gif":"gif/09.gif","stills":["stills/09/0.webp","stills/09/1.webp","stills/09/2.webp","stills/09/3.webp"]},
+{"id":10,"category":1,"title":"跨会话发送","desc":"把一份答复交给同目录下的空闲会话。发送前先核对收件人和附带的内容。","entry":"跨会话发送","label":"10","chapter":"协作与终端","mode":"界面演示","steps":["将最新答复转给另一个会话","选择同目录的「发布清单」","勾选附带答复，预览消息","核对内容后发送","消息已送达，仍留在当前会话"],"start":[0,136,277,413,549],"duration":792,"frames":50,"bytes":217964,"sha256":"df1cdab13f951adeaf5aab0ab427501ae94c8d2e1fc7a025fc829ed7ce5baaf6","gif":"gif/10.gif","stills":["stills/10/0.webp","stills/10/1.webp","stills/10/2.webp","stills/10/3.webp","stills/10/4.webp"]},
+{"id":12,"category":1,"title":"子任务收纳","desc":"先看需要你回复的子任务。空闲和已退出的任务分开收纳。","entry":"子任务收纳","label":"12","chapter":"协作与终端","mode":"界面演示","steps":["待处理优先，展开已结束任务","查看已收纳的登录测试","在详情里切换子任务","运行、空闲和结束状态一目了然"],"start":[0,149,285,456],"duration":699,"frames":46,"bytes":199111,"sha256":"d5851230b27984e32ad3811971e27eea0f7d93cfb400addf30461a25e394cbc7","gif":"gif/12.gif","stills":["stills/12/0.webp","stills/12/1.webp","stills/12/2.webp","stills/12/3.webp"]},
+{"id":14,"category":2,"title":"工作区改动","desc":"从当前目录的 Git 改动里筛选文件，跳到需要审阅的代码块。","entry":"工作区改动","label":"14","chapter":"项目与代码","mode":"界面演示","steps":["打开工作区改动","按文件名筛选变更","查看运费规则的改动","红色是删除，绿色是新增"],"start":[0,161,332,468],"duration":711,"frames":49,"bytes":201175,"sha256":"852f28ecc6529ac962936f6cd377211745afb37d9b9c47071b59aaee623e9cba","gif":"gif/14.gif","stills":["stills/14/0.webp","stills/14/1.webp","stills/14/2.webp","stills/14/3.webp"]},
+{"id":15,"category":2,"title":"运行预览","desc":"在终端输出里找到本机开发地址，手动打开页面预览。","entry":"运行预览","label":"15","chapter":"项目与代码","mode":"界面演示","steps":["切换到终端","点击本机地址的预览入口","新窗口打开本机开发页面"],"start":[0,146,307],"duration":550,"frames":32,"bytes":156666,"sha256":"922d4cbb0033e18ac9e3d9db7750089f984afd3900114f015927bb4bed668259","gif":"gif/15.gif","stills":["stills/15/0.webp","stills/15/1.webp","stills/15/2.webp"]},
+{"id":16,"category":2,"title":"项目文件","desc":"在会话里筛选 Git 已跟踪的文本文件，查看源码和行号。","entry":"项目文件","label":"16","chapter":"项目与代码","mode":"界面演示","steps":["点开当前工作目录","选择浏览项目文件","进入源码目录","筛选并打开运费文件","不离开对话就能查看源码"],"start":[0,146,282,418,554],"duration":797,"frames":51,"bytes":201429,"sha256":"20634accb2328f64cc85e692c4ab609fbece6ede4e1d03884cf16c75d0b19750","gif":"gif/16.gif","stills":["stills/16/0.webp","stills/16/1.webp","stills/16/2.webp","stills/16/3.webp","stills/16/4.webp"]},
+{"id":17,"category":2,"title":"工作区快照","desc":"记住正在并排查看的会话，下次恢复原布局。只保存布局信息。","entry":"工作区快照","label":"17","chapter":"项目与代码","mode":"界面演示","steps":["打开工作区快照","给当前双栏布局命名并保存","换了任务，也能找回旧布局","选择刚保存的快照","上一次的两栏对话都回来了"],"start":[0,151,317,478,634],"duration":877,"frames":67,"bytes":421366,"sha256":"4b25e56d24c68a1b1e5a59f79eafba46cafbc5f989ce401ad83a84a72206ab23","gif":"gif/17.gif","stills":["stills/17/0.webp","stills/17/1.webp","stills/17/2.webp","stills/17/3.webp","stills/17/4.webp"]},
+{"id":18,"category":2,"title":"Git 工作树","desc":"查看已有分支和工作目录，回到相关任务或在对应目录准备新对话。","entry":"Git 工作树","label":"18","chapter":"项目与代码","mode":"界面演示","steps":["打开会话菜单","查看已有的 Git 工作树","回到移动端分支的现有任务","进入对应目录，原分支保持不动"],"start":[0,166,305,461],"duration":704,"frames":47,"bytes":242251,"sha256":"0ae7cbbf1bdb70eb8c707a9d8148b46efac83ca2760147a2cb0824f3dd70cd17","gif":"gif/18.gif","stills":["stills/18/0.webp","stills/18/1.webp","stills/18/2.webp","stills/18/3.webp"]},
+{"id":20,"category":2,"title":"产物","desc":"先看工具实际写入的文件，再看答复中提到的代码与链接。工作区改动单独查看。","entry":"会话菜单 → 产物","label":"20","chapter":"项目与代码","mode":"界面演示","steps":["打开会话菜单","打开这次会话的产物","区分工具新增和修改的文件","展开答复里附带的复测命令","文件、链接和命令都能回到原文","另看整个工作区的改动","打开运费规则的 Git 差异","工作区也会包含其他任务的改动"],"start":[0,166,302,453,589,733,874,1028],"duration":1271,"frames":97,"bytes":388416,"sha256":"f2eccd03d88f4d7a3679a4092781a72156cb3d16c86d506017fcf41dbb5bb349","gif":"gif/20.gif","stills":["stills/20/0.webp","stills/20/1.webp","stills/20/2.webp","stills/20/3.webp","stills/20/4.webp","stills/20/5.webp","stills/20/6.webp","stills/20/7.webp"]},
+{"id":21,"category":3,"title":"SSH 设备","desc":"找到已经登记的机器别名和端口，复制连接命令后自行执行。","entry":"设置 → 扩展 → 设备与权限 → SSH 设备 → 管理设备","label":"21","chapter":"设备与接续","mode":"界面演示","steps":["打开设置","进入扩展","在「设备与权限」中管理 SSH 设备","复制工作站的连接命令","粘到终端后再执行连接"],"start":[0,141,302,466,602],"duration":845,"frames":55,"bytes":336186,"sha256":"7df645a2660b058bacc71c415e2888b4aaac6ad5872c16cc912657f75debd15f","gif":"gif/21.gif","stills":["stills/21/0.webp","stills/21/1.webp","stills/21/2.webp","stills/21/3.webp","stills/21/4.webp"]},
+{"id":22,"category":3,"title":"跨工具接续","desc":"在 Codex 和 Claude Code 间交接任务，先预览准备带走的问答范围。","entry":"接续范围","label":"22","chapter":"设备与接续","mode":"界面演示","steps":["打开会话菜单","选择用 Claude Code 接续","把接续范围收窄到最近一轮","核对目录和摘录，再决定是否发送"],"start":[0,166,330,466],"duration":709,"frames":43,"bytes":178934,"sha256":"83487d0d5f93ed882224a574948ba4eb576f9a406895e19334b514d9e823d743","gif":"gif/22.gif","stills":["stills/22/0.webp","stills/22/1.webp","stills/22/2.webp","stills/22/3.webp"]},
+{"id":24,"category":3,"title":"待处理中心","desc":"将待确认、需输入和失败的任务集中起来，点一项就能回到原会话。","entry":"待处理中心","label":"24","chapter":"设备与接续","mode":"界面演示","steps":["打开侧栏的会话菜单","进入待处理中心","优先查看需要确认的任务","回到原会话，核对命令再决定"],"start":[0,161,297,443],"duration":686,"frames":44,"bytes":247568,"sha256":"addd4a19a7a96747e07580dcec2f4479f6ba8df8325bc447e308ced174bdb89c","gif":"gif/24.gif","stills":["stills/24/0.webp","stills/24/1.webp","stills/24/2.webp","stills/24/3.webp"]},
+{"id":25,"category":3,"title":"手机远程确认","desc":"从已配对的手机读完命令和执行目录，回到卡片后再作决定。","entry":"手机确认卡布局","label":"25","chapter":"设备与接续","mode":"界面演示","steps":["点开手机上的完整命令","核对执行目录和命令参数","回到确认卡，再决定是否批准"],"start":[0,146,282],"duration":525,"frames":27,"bytes":204360,"sha256":"2b0a28b721e8e5d777863347d077fefb80788142883b5ead68e7eeeb3031c01d","gif":"gif/25.gif","stills":["stills/25/0.webp","stills/25/1.webp","stills/25/2.webp"]},
+{"id":29,"category":4,"title":"独立阅读窗口","desc":"把最近的完整问答单独放在一旁。切换主窗口后，阅读内容保持不变。","entry":"独立阅读窗口","label":"29","chapter":"Mac 桌面","mode":"Mac 交互示意","steps":["打开当前会话菜单","选择「在独立窗口阅读」","保留问答，主窗口切到另一项","原来的答复仍在独立窗口里"],"start":[0,161,297,471],"duration":714,"frames":49,"bytes":250242,"sha256":"36801116c5a1b28dc7ef90d5e47d3a8e2ba400168dbe005f8d801f1bd10324bc","gif":"gif/29.gif","stills":["stills/29/0.webp","stills/29/1.webp","stills/29/2.webp","stills/29/3.webp"]},
+{"id":32,"category":4,"title":"快捷键一览","desc":"按当前平台和已启用的功能，查找能用的快捷键。","entry":"快捷键一览","label":"32","chapter":"Mac 桌面","mode":"界面演示","steps":["在扩展里启用快捷键一览","打开快捷键一览","按场景查找可用的组合键"],"start":[0,136,272],"duration":515,"frames":25,"bytes":215310,"sha256":"4723ea26e748f79a06fb5ee62302f122887931609b0c9883dec75914ae12c5d6","gif":"gif/32.gif","stills":["stills/32/0.webp","stills/32/1.webp","stills/32/2.webp"]},
+{"id":39,"category":4,"title":"自动检查更新","desc":"前台每天检查一次公开发布的版本。下载前先提示，正式版安装并重启前还要确认。预览包手动安装。","entry":"SuperA 菜单 → 自动检查更新","label":"39","chapter":"Mac 桌面","mode":"Mac 交互示意","steps":["打开 Mac 顶部的 SuperA 菜单","开启每日自动检查","示例版本，确认后才下载","正式包还需通过签名与公证校验","安装前再次询问，可选「稍后」"],"start":[0,204,340,501,676],"duration":919,"frames":49,"bytes":324808,"sha256":"439b6ae6f3efdf61c36d799a5a32d32b6bf446c444f32e939a304660f9886fd4","gif":"gif/39.gif","stills":["stills/39/0.webp","stills/39/1.webp","stills/39/2.webp","stills/39/3.webp","stills/39/4.webp"]},
+{"id":35,"category":5,"title":"扩展访问范围","desc":"用三次模拟请求说明本机和配对端的权限边界。此处展示后台规则，尚无逐项授权面板。","entry":"内置规则","label":"35","chapter":"设置与扩展","mode":"机制图解","steps":["配对端可请求确认卡片","读取项目文件仅限本机","未声明的操作默认拒绝"],"start":[0,271,542],"duration":813,"frames":51,"bytes":94148,"sha256":"5c496abeda89f3332b1a5c68f247911d90ca9958a58fb1950dd363516a5a64a9","gif":"gif/35.gif","stills":["stills/35/0.webp","stills/35/1.webp","stills/35/2.webp"]},
+{"id":36,"category":5,"title":"扩展性能","desc":"查看这一页里模块加载与启用的耗时。关闭后清空记录。","entry":"扩展性能","label":"36","chapter":"设置与扩展","mode":"界面演示","steps":["从设置打开性能记录","查看本页的加载和激活用时","关闭记录会清空样本","停用后不再计时"],"start":[0,136,311,457],"duration":700,"frames":28,"bytes":304459,"sha256":"8f777149ab840cf65c2e7d4b825fcf3d2855264c4fa006311f155c02d1210ead","gif":"gif/36.gif","stills":["stills/36/0.webp","stills/36/1.webp","stills/36/2.webp","stills/36/3.webp"]},
+{"id":37,"category":5,"title":"本机模型检测","desc":"重新检测已登录的工具和本机服务，再分别选择路由和分类模型。可用性以实际测试为准。","entry":"设置 → 智能路由","label":"37","chapter":"设置与扩展","mode":"界面演示","steps":["打开设置","重新检测本机可用的路由模型","查看自动路由的模型选项","选本机服务来判断消息去向","打开独立的分类选项","让另一个模型负责归类","路由和分类分别生效"],"start":[0,141,300,441,577,713,849],"duration":1092,"frames":79,"bytes":325506,"sha256":"fe99c1690a0f300a0a8cbc0dfe6afe1644b4e2a074de08c06004831fa3e12635","gif":"gif/37.gif","stills":["stills/37/0.webp","stills/37/1.webp","stills/37/2.webp","stills/37/3.webp","stills/37/4.webp","stills/37/5.webp","stills/37/6.webp"]},
+{"id":38,"category":5,"title":"切换界面主题","desc":"在同一段对话里比较深浅主题，试试演示同款的画册白。","entry":"设置 → 外观与偏好","label":"38","chapter":"设置与扩展","mode":"界面演示","steps":["进入外观与偏好","先试试峡湾蓝","再切到浅色的琥珀黄","选用演示同款的画册白","关闭设置，回到会话","用画册白继续对话"],"start":[0,136,272,408,544,680],"duration":923,"frames":61,"bytes":434466,"sha256":"5707584d5dd02a26519aa5290e67d61440b17ca2cb8ce564b9e83a86e4f878b1","gif":"gif/38.gif","stills":["stills/38/0.webp","stills/38/1.webp","stills/38/2.webp","stills/38/3.webp","stills/38/4.webp","stills/38/5.webp"]},
+{"id":40,"category":6,"title":"显示工作目录","desc":"会话标题旁显示目录名，点开查看完整路径，随时复制。","entry":"会话标题栏","label":"40","chapter":"内置操作","mode":"界面演示","steps":["点击标题旁的文件夹名称","查看完整目录，点击复制路径","已复制，可粘贴到其他工具"],"start":[0,146,285],"duration":528,"frames":27,"bytes":108646,"sha256":"d4d7133f2fe3c7c11e1991c073db78bf35e7fa45238dbe0a24ebaa6e4f60133e","gif":"gif/40.gif","stills":["stills/40/0.webp","stills/40/1.webp","stills/40/2.webp"]},
+{"id":41,"category":6,"title":"工作区模糊匹配","desc":"只记得目录名中的几个字母，也能从当前层级快速筛出目标。","entry":"新会话 → 工作目录","label":"41","chapter":"内置操作","mode":"界面演示","steps":["在新会话里选择工作区","在路径末尾输入几个字母","用 stfr 找到 storefront","确认使用这个目录","带着选好的工作区开始对话"],"start":[0,136,272,446,582],"duration":825,"frames":49,"bytes":198824,"sha256":"3ba8bbd4af9291b3adecc09faca5668400c54157453644f394271962a6576070","gif":"gif/41.gif","stills":["stills/41/0.webp","stills/41/1.webp","stills/41/2.webp","stills/41/3.webp","stills/41/4.webp"]},
+{"id":42,"category":6,"title":"图片拖放与预览","desc":"把设计稿拖入输入框，先点缩略图放大检查，发送前还能移除。","entry":"主输入框","label":"42","chapter":"内置操作","mode":"界面演示","steps":["把页面截图拖到输入框","点击缩略图查看原图","发送前，先核对图片细节","按 Esc 回到草稿，附件仍保留"],"start":[0,136,272,447],"duration":690,"frames":26,"bytes":216099,"sha256":"079fdfc10294119102122ae4c8a5e4abdb1d215a358bf1163f05e462dd99f3fc","gif":"gif/42.gif","stills":["stills/42/0.webp","stills/42/1.webp","stills/42/2.webp","stills/42/3.webp"]},
+{"id":43,"category":6,"title":"代码块工具","desc":"查看很长的代码时，可以切换换行、折叠或复制。","entry":"对话 → 代码块","label":"43","chapter":"内置操作","mode":"界面演示","steps":["长行超出时，打开自动换行","读完后，点行数收起代码","折叠后依然能复制整段代码","已复制完整代码，便于粘贴使用"],"start":[0,146,307,468],"duration":711,"frames":49,"bytes":183368,"sha256":"830a4c9a60396dbd76b73b6f1bdc9400e27f6bdfe31a3671ba75cf899d049012","gif":"gif/43.gif","stills":["stills/43/0.webp","stills/43/1.webp","stills/43/2.webp","stills/43/3.webp"]},
+{"id":44,"category":6,"title":"选文引用","desc":"选中答复里的几句话，把它们放进同栏草稿继续提问。","entry":"对话 → 选中文字","label":"44","chapter":"内置操作","mode":"界面演示","steps":["选中想要追问的原句","点「引用到输入框」","引用放在前面，保留刚才的草稿"],"start":[0,136,272],"duration":515,"frames":25,"bytes":143627,"sha256":"4f8bc03eee5ed27a6f10051c5d2abc86ba8ee23cd1764a73857807bfcbb4b9a6","gif":"gif/44.gif","stills":["stills/44/0.webp","stills/44/1.webp","stills/44/2.webp"]},
+{"id":45,"category":6,"title":"跨会话动效","desc":"跟随模式下，消息先飞到对应任务，再展开会话。留在当前任务时不播放。","entry":"智能对话 → 跟随","label":"45","chapter":"内置操作","mode":"界面演示","steps":["聊着露营，想起之前的咖啡配方","直接问两人份的配比","消息飞向侧栏，原会话展开","沿用上次的比例，直接换算"],"start":[0,144,335,450],"duration":693,"frames":53,"bytes":293499,"sha256":"7dd88f1439c707af253cd93b2fbb55101c396d5f33963f3a0682cc4ab769f96c","gif":"gif/45.gif","stills":["stills/45/0.webp","stills/45/1.webp","stills/45/2.webp","stills/45/3.webp"]},
+{"id":46,"category":6,"title":"精简汇总","desc":"中间看问题、进度和结论，右侧查看子对话的完整过程。","entry":"智能对话 → 汇总","label":"46","chapter":"内置操作","mode":"界面演示","steps":["汇总里点任务名，查看详情","在右栏展开执行过程","右栏看命令，主栏保留结论","单独追问，草稿只留在右栏"],"start":[0,136,287,462],"duration":705,"frames":29,"bytes":199410,"sha256":"f09ee0e68a021d03bb09ced211c8a096e625d4ed725c6e377ab06de3f03e3f73","gif":"gif/46.gif","stills":["stills/46/0.webp","stills/46/1.webp","stills/46/2.webp","stills/46/3.webp"]},
+{"id":47,"category":6,"title":"重发前核对","desc":"投递结果不明确时，先回到目标会话核实。解除提醒也不会自动重发。","entry":"主输入框 → 投递提示","label":"47","chapter":"内置操作","mode":"界面演示","steps":["发出一条追问","没有收到回执，再次点发送","核对原会话后，点击已核对","原文留在草稿里，不会自动重发"],"start":[0,151,287,433],"duration":676,"frames":42,"bytes":222593,"sha256":"fa4fadec5e3f26743659dae49543c0073512ed681e22805dbaafb1294f7b5cd8","gif":"gif/47.gif","stills":["stills/47/0.webp","stills/47/1.webp","stills/47/2.webp","stills/47/3.webp"]},
+{"id":48,"category":6,"title":"新回复提示","desc":"翻看历史时停留在原来的位置。有新回复后，点提示再回到底部。","entry":"对话 → 向上翻阅","label":"48","chapter":"内置操作","mode":"界面演示","steps":["上翻汇总，阅读之前的对话","新回复来了，阅读位置保持不变","点击提示，跳到新回复"],"start":[0,175,344],"duration":587,"frames":19,"bytes":144922,"sha256":"fe2ee09f094a081342097c526e921d730c7ccf921ed963f08e274990e6b8a26d","gif":"gif/48.gif","stills":["stills/48/0.webp","stills/48/1.webp","stills/48/2.webp"]},
+{"id":49,"category":6,"title":"定位原对话","desc":"在汇总里挑出一条问答，直接回到原会话的对应位置。","entry":"智能对话 → 汇总","label":"49","chapter":"内置操作","mode":"界面演示","steps":["在汇总里点开之前的免邮问答","右栏定位原问答，点箭头回最新","回到同一会话的最新一轮"],"start":[0,139,313],"duration":556,"frames":31,"bytes":233591,"sha256":"124b09cbcc5862818bf834ddcfba40e39f7591725d0345b56246ac576606f91e","gif":"gif/49.gif","stills":["stills/49/0.webp","stills/49/1.webp","stills/49/2.webp"]},
+{"id":50,"category":6,"title":"会话建议","desc":"自动匹配还没确定时，先看候选会话，也可以自己选定目标。","entry":"主输入框 → 自动路由","label":"50","chapter":"内置操作","mode":"界面演示","steps":["一个项目里有三张不同的海报","没指明哪一版，先看候选","选中想继续的开幕海报","在原会话里接着聊"],"start":[0,139,330,471],"duration":714,"frames":43,"bytes":134143,"sha256":"b7e37ace109d5bec8e977b2111eb9c0ba37be0b24313b2e2355b804eac017121","gif":"gif/50.gif","stills":["stills/50/0.webp","stills/50/1.webp","stills/50/2.webp","stills/50/3.webp"]},
+{"id":51,"category":6,"title":"扩展筛选","desc":"按用途浏览扩展，输入关键词，再筛选已开启的功能。","entry":"设置 → 扩展","label":"51","chapter":"内置操作","mode":"界面演示","steps":["扩展按用途分组","在扩展里搜索关键词","只看已启用的匹配项","按分组查看已启用的功能"],"start":[0,136,272,408],"duration":659,"frames":43,"bytes":217538,"sha256":"d5eaf27ccbe588f6b96b166597a7a9b33639603de5875c01485d598c6a8cfb19","gif":"gif/51.gif","stills":["stills/51/0.webp","stills/51/1.webp","stills/51/2.webp","stills/51/3.webp"]},
+{"id":52,"category":6,"title":"跨会话消息卡片","desc":"在对话里辨认会话间传递的消息，查看来源和去向。","entry":"对话 → 跨会话消息","label":"52","chapter":"内置操作","mode":"界面演示","steps":["看来源与方向，点开长消息","核对测试明细，再收起消息","结合收到的消息继续追问"],"start":[0,146,282],"duration":525,"frames":27,"bytes":145635,"sha256":"c4bf753f37b91c194ab7ca1d3150db3b55077034ff68a1f878664b3f623e2b8e","gif":"gif/52.gif","stills":["stills/52/0.webp","stills/52/1.webp","stills/52/2.webp"]}
+]
+</script>
+<script>
+const data=JSON.parse(document.getElementById('catalog').textContent);
+const chapters=[...new Set(data.map(d=>d.chapter))];
+
+const $=id=>document.getElementById(id);
+const icons={menu:'M3 5h18M3 12h18M3 19h18',search:'M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0',left:'m15 5-7 7 7 7',right:'m9 5 7 7-7 7',save:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',zoom:'M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5',x:'M6 6l12 12M6 18 18 6',pause:'M8 5v14m8-14v14',play:'M6 4v16l13-8Z',replay:'M4 6v6h6M4 11a8 8 0 1 1 2 7',seq:'M3 5v14l10-7ZM16 5v14m5-14v14',info:'M12 11v6m0-10v.3M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0'};
+const icon=k=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+icons[k]+'"/></svg>';
+document.querySelectorAll('[data-icon]').forEach(e=>{e.innerHTML=icon(e.dataset.icon);if(e.tagName==='I')e.style.display='flex'});
+let entries=data,filtered=entries,film=null,seq=false,paused=false,currentStep=-1,t0=0,timer,activeUrl='',request=0;
+function showRail(yes){document.body.classList.toggle('open',yes);if(yes){const current=document.querySelector('.selected');current?.scrollIntoView({block:'center'})}}
+$('menu').onclick=()=>showRail(true);$('dismiss').onclick=$('shade').onclick=()=>showRail(false);
+function listing(){
+ const key=$('q').value.trim().toLowerCase();
+ filtered=entries.filter(d=>[d.title,d.entry,d.desc,d.chapter,d.label,d.mode].join(' ').toLowerCase().includes(key));
+ $('list').replaceChildren();
+ chapters.forEach((section,i)=>{
+  const items=filtered.filter(d=>d.category===i);if(!items.length)return;
+  const s=document.createElement('section');s.innerHTML='<h2>'+section+'<small>'+items.length+'</small></h2>';
+  for(const d of items){const button=document.createElement('button');button.id='show'+d.id;button.innerHTML='<span>'+d.label+'</span>'+d.title;button.onclick=()=>{choose(d);showRail(false)};s.append(button)}
+  $('list').append(s);
+ });
+ if(!filtered.length)$('list').innerHTML='<p id="none">没有找到相关功能，试试「终端」或「路由」。</p>';
+ $('total').textContent=key?'找到 '+filtered.length+' 项':'共 '+data.length+' 个演示';
+ position(false);
+}
+function position(scroll){
+ document.querySelectorAll('nav .selected').forEach(e=>{e.classList.remove('selected');e.removeAttribute('aria-current')});
+ const button=$('show'+film?.id);if(button){button.classList.add('selected');button.setAttribute('aria-current','true');if(scroll)button.scrollIntoView({block:'nearest'})}
+ $('index').textContent=String(entries.indexOf(film)+1).padStart(2,'0');$('length').textContent=entries.length;
+}
+function clearURL(){if(activeUrl)URL.revokeObjectURL(activeUrl);activeUrl=''}
+function still(k){
+ $('screen').onload=null;
+ paused=true;seq=false;$('seq').setAttribute('aria-pressed',false);clearTimeout(timer);request++;
+ $('screen').src=film.stills[k];$('large').src=film.stills[k];$('freeze').innerHTML=icon('play')+'播放';$('time').textContent='第 '+(k+1)+' / '+film.steps.length+' 步';paint(k,1);
+}
+function paint(k,fraction){
+ $('bar').style.transform='scaleX('+((k+fraction)/film.steps.length)+')';
+ if(currentStep===k&&!paused)return;currentStep=k;Array.from($('steps').children).forEach((b,j)=>{b.classList.toggle('active',j===k);b.setAttribute('aria-pressed',String(paused&&j===k))});
+}
+function tick(){
+ if(paused)return;
+ const duration=film.duration,elapsed=(performance.now()-t0)/10;
+ if(seq&&elapsed>=duration&&!document.hidden&&!$('viewer').open){change(1);return}
+ const t=elapsed%duration;
+ const k=Math.max(0,film.start.findLastIndex(x=>x<=t));const next=film.start[k+1]??duration;
+ paint(k,(t-film.start[k])/(next-film.start[k]));
+ $('time').textContent=(t/100).toFixed(1)+' / '+(duration/100).toFixed(1)+' s';
+ timer=setTimeout(tick,60);
+}
+async function play(){
+ clearTimeout(timer);paused=false;currentStep=-1;
+ $('freeze').innerHTML=icon('pause')+'看步骤';
+ const version=++request;
+ clearURL();
+ // A new URL restarts the GIF, including on file:// where fetch is unavailable.
+ $('screen').onload=null;
+ $('time').textContent='载入中…';
+ let url;
+ if(location.protocol==='file:')url=film.gif.startsWith('data:')?film.gif:film.gif+'?play='+version;
+ else {
+  // Fetch only the selected recording. Replaying reuses the browser HTTP cache.
+  $('screen').src=$('large').src=film.stills[0];
+  try {
+   const response=await fetch(film.gif);
+   if(!response.ok)throw Error('GIF unavailable');
+   const blob=await response.blob();
+   if(version!==request||paused)return;
+   url=activeUrl=URL.createObjectURL(blob);
+  } catch {
+   if(version!==request||paused)return;
+   still(0);$('time').textContent='载入失败，请重播';return;
+  }
+ }
+ if(url.startsWith('data:')){
+  const bytes=Uint8Array.from(atob(film.gif.split(',')[1]),s=>s.charCodeAt(0));
+  url=activeUrl=URL.createObjectURL(new Blob([bytes],{type:'image/gif'}));
+ }
+ $('screen').onload=()=>{if(version!==request||paused)return;t0=performance.now();tick()};
+ $('screen').src=url;$('large').src=url;
+}
+function choose(next){
+ if(!next)return;
+ film=next;position(true);currentStep=-1;$('main').scrollTop=0;
+ if(innerWidth<=840)window.scrollTo(0,0);
+ try{history.replaceState(null,'','#'+film.label)}catch{}
+ $('group').textContent=film.chapter;$('name').textContent=film.title;$('type').textContent=film.mode;
+ $('desc').textContent=film.desc;$('entry').textContent=film.entry.includes('→')||film.category===6||film.id===35?film.entry:'设置 → 扩展 → '+film.entry;
+ $('source').textContent=film.mode==='Mac 交互示意'?'系统菜单和窗口依据客户端实现绘制，使用示例数据。'+(film.id===39?'版本号仅用于演示。':''):film.id===35?'依据工作区的访问清单绘制。示例请求未访问真实设备。':'在 SuperA 界面中使用独立示例数据演示。';
+
+ const localLink=location.protocol==='file:'&&!film.gif.startsWith('data:');
+ $('save').target=localLink?'_blank':'_self';
+ $('save').querySelector('span').textContent=localLink?'打开 GIF':'保存 GIF';
+ $('save').setAttribute('aria-label',localLink?'打开当前 GIF':'保存当前 GIF');
+ $('screen').alt=$('large').alt=film.title+'操作演示';$('save').href=film.gif;$('save').download='SuperA-'+film.label+'-'+film.title+'.gif';
+ $('steps').replaceChildren();film.steps.forEach((name,k)=>{const btn=document.createElement('button');btn.innerHTML='<span>'+(k+1)+'</span>';btn.append(name);btn.onclick=()=>still(k);$('steps').append(btn)});
+ if(!seq&&matchMedia('(prefers-reduced-motion:reduce)').matches)still(0);else play();
+}
+function change(dir){const set=filtered.length?filtered:entries;let i=set.indexOf(film);choose(set[i===-1?0:(i+dir+set.length)%set.length])}
+$('q').oninput=listing;$('q').onkeydown=e=>{if(e.key==='Enter'&&filtered.length){choose(filtered[0]);showRail(false);$('q').blur()}};
+$('prev').onclick=()=>change(-1);$('next').onclick=()=>change(1);$('replay').onclick=play;
+$('freeze').onclick=()=>paused?play():still(Math.max(0,currentStep));
+$('seq').onclick=()=>{seq=!seq;$('seq').setAttribute('aria-pressed',String(seq));if(seq)play()};
+$('zoom').onclick=()=>{$('viewer').showModal();$('viewer').scrollTo(0,0)};
+$('viewer').onclick=()=>$('viewer').close();
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){showRail(false);return}
+ if($('viewer').open||e.ctrlKey||e.metaKey||e.altKey||e.target.tagName==='INPUT')return;
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();change(e.key==='ArrowRight'?1:-1)}
+ else if(e.key==='/'){e.preventDefault();if(innerWidth<=840)showRail(true);$('q').focus()}
+ else if(e.code==='Space'&&!['BUTTON','A'].includes(e.target.tagName)){e.preventDefault();$('freeze').click()}
+});
+const fromHash=()=>entries.find(d=>d.id===Number(location.hash.slice(1)));
+window.addEventListener('hashchange',()=>choose(fromHash()));
+listing();choose(fromHash()||entries[0]);
+</script></html>

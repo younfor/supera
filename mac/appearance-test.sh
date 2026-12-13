@@ -43,7 +43,7 @@ web.loadHTMLString("""
 waitFor { !web.isLoading }
 window.showWorkspace(web, visible: true)
 
-for name in ["dsh", "mint", "fjord", "dusk", "graphite", "pine", "herdr-yellow", "dsh"] {
+for name in ["dsh", "mint", "fjord", "dusk", "graphite", "pine", "herdr-yellow", "gallery", "dsh"] {
     var css: [String]?
     web.evaluateJavaScript("""
         document.documentElement.dataset.theme = '\(name)';

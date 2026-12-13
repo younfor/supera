@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import xterm from '@xterm/xterm';
-import { previewAddress, visiblePreview } from '../public/extensions/dev-address.mjs';
+import { previewAddress, subscribe, visiblePreview } from '../public/extensions/dev-address.mjs';
 
 test('run preview accepts complete local dev server announcements and static paths', () => {
   const cases = [
@@ -86,4 +86,40 @@ test('run preview finds the first output at the top of a tall terminal', async t
   assert.equal(address(), 'http://127.0.0.1:4040/');
   await write('another line\r\n'.repeat(32));
   assert.equal(address(), null);
+});
+
+test('preview observers share an xterm scan and detach after the last listener leaves', async t => {
+  const base = 'http://localhost:5173/';
+  const terminal = new xterm.Terminal({ cols: 34, rows: 10 });
+  t.after(() => terminal.dispose());
+  const location = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { value: { port: '4318' }, configurable: true });
+  t.after(() => {
+    if (location) Object.defineProperty(globalThis, 'location', location);
+    else delete globalThis.location;
+  });
+  let listeners = 0;
+  const source = { get buffer() { return terminal.buffer; }, rows: terminal.rows };
+  for (const key of ['onWriteParsed', 'onScroll', 'onResize']) source[key] = callback => {
+    listeners++;
+    const handle = terminal[key](callback);
+    return { dispose() { listeners--; handle.dispose(); } };
+  };
+  await new Promise(done => terminal.write([
+    'Local: ' + base, 'Server running at http://127.0.0.1:8000/demo/',
+    'Local: http://localhost:4318', 'Local: http://localhost:8000/?token=secret', 'Local: ' + base,
+    'Local: http://localhost:8040',
+  ].join('\r\n'), done));
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const one = subscribe(source, read => first.resolve(read()));
+  const two = subscribe(source, read => second.resolve(read()));
+  assert.equal(listeners, 3);
+  const addresses = await first.promise;
+  assert.equal(await second.promise, addresses);
+  assert.deepEqual(addresses, ['http://127.0.0.1:8000/demo/', base]);
+  one();
+  assert.equal(listeners, 3);
+  two();
+  assert.equal(listeners, 0);
 });
