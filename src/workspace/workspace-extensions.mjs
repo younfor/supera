@@ -7,6 +7,10 @@ const catalog = {
   temporary: null,
   'codex-http': null,
   'shared-context': null,
+  worktrees: async (terminal, body, signal, session) => {
+    const { reviewWorktrees } = await import('./worktrees.mjs');
+    return reviewWorktrees(terminal, body, signal, session);
+  },
   'project-files': async (terminal, body, signal, session) => {
     const { projectFiles } = await import('./project-files.mjs');
     return projectFiles(terminal, body, signal, session);
