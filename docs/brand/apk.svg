@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="96" height="36" viewBox="0 0 96 36" role="img" aria-label="Android">
-  <rect x=".5" y=".5" width="95" height="35" rx="10" fill="#20232a" stroke="#373b45"/>
-  <g transform="translate(10 8)" stroke="#8ddf93" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" fill="none">
-    <path d="M2 15a8 8 0 0 1 16 0ZM6 8 4 4m10 4 2-4M7 12h.3m5.4 0h.3"/>
-  </g>
-  <text x="61" y="23" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#f4f6f9">Android</text>
-</svg>

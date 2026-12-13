@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="106" height="36" viewBox="0 0 106 36" role="img" aria-label="iOS · PWA">
-  <rect x=".5" y=".5" width="105" height="35" rx="10" fill="#20232a" stroke="#373b45"/>
-  <g transform="translate(10 8)" stroke="#e5e5f2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" fill="none">
-    <rect x="5" y="1" width="10" height="18" rx="2"/><path d="M9 16h2"/>
-  </g>
-  <text x="66" y="23" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#f4f6f9">iOS · PWA</text>
-</svg>

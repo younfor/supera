@@ -1,6 +1,0 @@
-/build/
-*.p12
-*.jks
-*.keystore
-*.pem
-/pass
