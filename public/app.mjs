@@ -588,6 +588,7 @@ async function refreshSessions() {
   } catch (error) {
     if (requestId !== listRequest) return;
     engineIndicator.dataset.ready = 'false';
+    conversation.taskStatus?.();
     routeModel.dataset.configured = 'false';
     ui(routeModel, '无法读取路由配置');
     routeModel.removeAttribute('title');
@@ -4236,6 +4237,7 @@ function noteSessionActivity() {
   dot.hidden = waiting.length === 0;
   badge.title = waiting.map(session => session.temporary ? translateLabel('临时会话') : session.title).join('，');
   conversation.attention?.();
+  conversation.taskStatus?.();
   notificationWatcher?.observe(sessions);
 }
 

@@ -200,8 +200,12 @@ async function checkReadingPosition(chats) {
       check(Math.abs(offsets()[0] - before[0]) <= 1 && main.hasAttribute('data-new-reply') &&
         !detail.hasAttribute('data-new-reply'), 'Detail navigation disturbed the overview');
     } else {
-      query('#extension-new-reply').click();
-      check(!query('[data-new-reply]'), 'Turning off reply indicators left a marker behind');
+      check(!query('#extension-new-reply'), 'Built-in reply indicators still have a settings switch');
+      // A tab running the previous version may still write its preference.
+      const key = 'supera.extension.new-reply';
+      localStorage.setItem(key, 'off');
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: 'off' }));
+      check(!query('[data-new-reply]'), 'A legacy opt-out left a new reply marker behind');
       query('#hub-side-close').click();
       await nextFrame();
       query('#hub-panel-toggle').click();

@@ -3,6 +3,29 @@
   const rail = document.querySelector('.rail-footer');
   if (!rail) return;
   document.documentElement.dataset.superaMac = 'true';
+  // The handler and preferences belong to this WebKit world only. Privileged
+  // toggles require a trusted click. No page text is used as code.
+  const tools = window.webkit.messageHandlers.desktopTools;
+  if (tools) {
+    const root = document.documentElement;
+    document.addEventListener('click', event => {
+      if (!event.isTrusted || !event.target.matches?.('input[role=switch]')) return;
+      const key = event.target.id === 'extension-quick-draft' ? 'quick' :
+        event.target.id === 'extension-task-status' ? 'status' : null;
+      if (!key) return;
+      event.target.disabled = true;
+      tools.postMessage(key + (event.target.checked ? ':on' : ':off'));
+    }, true);
+    const sync = () => {
+      const counts = root.dataset.taskCounts;
+      if (!counts) tools.postMessage('clear');
+      else if (/^\d{1,6},\d{1,6},\d{1,6},[01]$/.test(counts)) tools.postMessage(counts);
+    };
+    new MutationObserver(sync).observe(root, { attributes: true, attributeFilter: ['data-task-counts'] });
+    window.addEventListener('pagehide', () => tools.postMessage('clear'));
+    window.addEventListener('pageshow', event => { if (event.persisted) sync(); });
+    tools.postMessage('ready');
+  }
   // The terminal extension checks that this exact address is still visible
   // at the target. Listen during bubbling so a stale link can cancel first.
   document.addEventListener('click', event => {
