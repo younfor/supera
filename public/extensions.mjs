@@ -76,6 +76,11 @@ const catalog = [
     load: () => import('./extensions/paired.mjs'),
   },
   {
+    id: 'compare', title: '答复对照', apiVersion: 1, defaultOn: false,
+    note: '在并排的两个对话中对照已完成的答复。需要开启「并排查看」。',
+    load: () => import('./extensions/compare.mjs'),
+  },
+  {
     id: 'available-terminals', title: '连接已有终端', apiVersion: 1, workspace: true,
     note: '从侧栏分类菜单连接本工作区的独立终端。仅限本机，断开后进程继续运行。',
     load: () => import('./extensions/available-terminals.mjs'),
@@ -258,6 +263,7 @@ export function lifecycle({ load, apiVersion, context, error }) {
 // Static impact descriptions describe where a hook runs, not benchmark estimates.
 export const chatImpact = Object.freeze({
   paired: ['按需', '只同步固定的会话。收起后断开它的终端连接，任务继续运行。'],
+  compare: ['按需', '使用已显示的答复，不会再调用模型。'],
   related: ['按需', '只在打开时匹配标题，不读取聊天记录，不调用模型。'],
   temporary: ['新建会话', '仅在创建时标记会话，后续消息直发。'],
   'delivery-review': ['发送前', '只在当前页比对未确认的消息，不读取历史或请求模型。'],
@@ -440,6 +446,10 @@ export function mountExtensions(container, { request, activeSession, draftState,
           }, signal),
         }),
         ...(entry.id === 'available-terminals' && { host: subtaskHost }),
+        ...(entry.id === 'compare' && {
+          host: { current: messageHost.current, paired: messageHost.paired },
+          register: render => install('compare', guard(render), signal),
+        }),
         ...(entry.id === 'session-message' && {
           host: messageHost,
           register: render => install('sessionMessage', guard(render), signal),
