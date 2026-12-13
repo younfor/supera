@@ -568,7 +568,10 @@ async function refreshSessions() {
       else {
         renderSessionHeader();
         const changed = selected.state !== before.state || selected.updatedAt !== before.updatedAt;
-        if (changed) refreshChat();
+        if (changed) {
+          conversation.sessionMessage?.(activeChat);
+          refreshChat();
+        }
         if (changed || mode === 'terminal' || !activeModelState?.checked || Date.now() - activeModelState.checked >= 30000) {
           void refreshActiveModel();
         }
@@ -3001,6 +3004,7 @@ async function readChat(view) {
   } catch (error) {
     if (activeChat !== view || view.read !== read) return;
     view.verified = false;
+    conversation.sessionMessage?.(view);
     view.readError = error.message;
   } finally {
     if (activeChat === view && view.read === read) {
@@ -3215,6 +3219,7 @@ function renderChat(view) {
     current.set(message.id, row);
   }
   view.messages = current;
+  conversation.sessionMessage?.(view);
   if (view.partial) paintPartial(view);
   renderTurnNav(view, prompts);
   const steps = turns.flatMap(turn => turn.steps).reduce((total, step) => total + step.count, 0);
@@ -3316,6 +3321,7 @@ function renderChatStatus(view) {
 document.addEventListener('conversation-settings', () => {
   if (activeChat && activeChat.relay !== conversation.relay) renderChat(activeChat);
   else if (activeChat) renderChatStatus(activeChat);
+  conversation.sessionMessage?.(activeChat);
   renderSessions(true);
   syncSubtasks();
 });
@@ -4444,6 +4450,13 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
     toggle: toggleTemporary,
   },
   categoryHost: { sessions: () => sessions.filter(s => !s.temporary), model: () => inbox.categoryModel(), refresh: refreshSessions },
+  messageHost: {
+    current: () => mode === 'chat' && selected && ordinaryTask(selected) && activeChat?.verified &&
+      sameRecipient(selected, activeChat.session) && availableTarget(selected)
+      ? { session: selected, snapshot: activeChat.snapshot } : null,
+    choices: () => sessions.filter(ordinaryTask).map(s => ({ ...s, threadId: chatSnapshots.get(s)?.threadId })),
+    refresh: refreshSessions,
+  },
   request, activeSession: detail => detail && inbox.pairedId() ? inbox.detailSession() :
     selected || sessions.find(item => item.id === inbox.selectedId()),
   pairedHost: {
