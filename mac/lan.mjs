@@ -326,7 +326,8 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
     const deny = () => res.writeHead(403, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' }).end('请在电脑上重新配对。');
     if (!sameOrigin(req, host, site) || closing || Date.now() >= expiresAt) return deny();
     const path = new URL(site + req.url).pathname;
-    if (path === '/api/desktop/open' || path === '/_desktop/proof') return deny();
+    if (path === '/api/desktop/open' || path === '/_desktop/proof' ||
+        path === '/api/settings/extensions/available-terminals' || path === '/local-terminal') return deny();
     if (req.url.startsWith('/_android') || path.startsWith('/_android')) {
       const file = /^\/_android\/([a-f0-9]{64})\/(manifest\.json|SuperA\.apk)$/.exec(req.url);
       if (!code || !updateHash || req.method !== 'GET' || !file ||
