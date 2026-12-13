@@ -27,7 +27,7 @@ function excerpt(text, size) {
 
 export function canReference(row, now = Date.now(), cache) {
   const { session, status, messages, startedAt } = row;
-  if (!session?.chat || session.archived || session.state === 'finished' || session.revision ||
+  if (!session?.chat || session.archived || session.temporary || session.state === 'finished' || session.revision ||
       row.handoff || row.approval || status !== 'completed' || !Number.isFinite(startedAt) ||
       now < startedAt || now - startedAt > maxAge || !Array.isArray(messages) || messages.length !== 2) return;
   const [question, answer] = messages;
@@ -56,7 +56,8 @@ export function referenceBlock({ question, answer, language }) {
 }
 
 export function validateReference(ref, source, target, text, now = Date.now()) {
-  if (!ref || !source?.chat || !target?.chat || source.archived || target.archived || !text?.trim() ||
+  if (!ref || !source?.chat || !target?.chat || source.temporary || target.temporary ||
+      source.archived || target.archived || !text?.trim() ||
       !Number.isSafeInteger(ref.created) || !Number.isSafeInteger(ref.targetCreated) ||
       source.state === 'finished' || target.state === 'finished' || source.revision || target.revision ||
       source.id === target.id || source.id !== ref.source || source.createdAt !== ref.created ||

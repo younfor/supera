@@ -66,6 +66,11 @@ const catalog = [
     load: () => import('./extensions/category-review.mjs'),
   },
   {
+    id: 'related', title: '相关会话', workspace: true, apiVersion: 1, defaultOn: false,
+    note: '从已分类会话的「…」中找同目录的相关会话，勾选后归到同一分类。',
+    load: () => import('./extensions/related.mjs'),
+  },
+  {
     id: 'subtasks', title: '原生子任务', workspace: true,
     note: '点会话名前的箭头查看子任务。运行时可接入终端，结束后收起，保留可读取的对话。',
     load: () => import('./extensions/subtasks.mjs'),
@@ -156,7 +161,7 @@ const catalog = [
   },
   {
     id: 'shared-context', title: '汇总对话引用', apiVersion: 1, workspace: true, defaultOn: false,
-    note: '在汇总回复下点「引用」，把最近 30 分钟的一段问答带给同目录的另一条 Codex 会话。每次都先预览并确认。',
+    note: '点「引用」，或把侧栏会话、问答下的「引用」拖到输入框。预览后发给同目录的另一条 Codex 会话，仅限最近 30 分钟已展示的问答。',
     load: () => import('./extensions/shared-context.mjs'),
   },
   {
@@ -217,6 +222,7 @@ export function lifecycle({ load, apiVersion, context, error }) {
 
 // Static impact descriptions describe where a hook runs, not benchmark estimates.
 export const chatImpact = Object.freeze({
+  related: ['按需', '只在打开时匹配标题，不读取聊天记录，不调用模型。'],
   temporary: ['新建会话', '仅在创建时标记会话，后续消息直发。'],
   'delivery-review': ['发送前', '只在当前页比对未确认的消息，不读取历史或请求模型。'],
   'new-reply': ['消息渲染', '比较已有的回复状态，不增加轮询或模型请求。'],
@@ -256,7 +262,7 @@ export function bootPlan(read = readPreference) {
   return builtin.concat(optional);
 }
 
-export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, categoryHost, temporaryHost, inspectDelivery }) {
+export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, categoryHost, temporaryHost, referenceRows, inspectDelivery }) {
   const shared = new Map();
   const controls = new Map();
   const builtins = document.getElementById('builtins');
@@ -374,8 +380,10 @@ export function mountExtensions(container, { request, activeSession, draftState,
           }),
         }),
         ...(entry.id === 'category-review' && { host: categoryHost }),
+        ...(entry.id === 'related' && { refresh: categoryHost.refresh }),
         ...(entry.id === 'temporary' && { host: temporaryHost }),
         ...(entry.id === 'shared-context' && {
+          referenceRows,
           register: api => install('shared', {
             attach: guard(api.attach), review: guard(api.review, () => false), clear: guard(api.clear),
           }, signal),

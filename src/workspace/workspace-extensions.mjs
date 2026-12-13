@@ -17,9 +17,9 @@ function reject(message, status) {
   throw Object.assign(new Error(message), { status });
 }
 
-export async function workspaceExtensions(home, defaults = {}) {
+export async function workspaceExtensions(home, defaults = {}, optional = {}) {
   const modules = new Map();
-  for (const [id, run] of Object.entries({ ...catalog, ...defaults })) {
+  for (const [id, run] of Object.entries({ ...catalog, ...optional, ...defaults })) {
     const defaultOn = Object.hasOwn(defaults, id);
     const path = join(home, 'extension-' + id + (defaultOn ? '.disabled' : '.enabled'));
     const changed = await access(path).then(() => true, error => {

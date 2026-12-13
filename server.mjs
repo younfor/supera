@@ -63,9 +63,12 @@ const assets = new Map([
   ['/extensions/changes.css', ['public/extensions/changes.css', 'text/css; charset=utf-8']],
   ['/extensions/category-review.mjs', ['public/extensions/category-review.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/category-review.css', ['public/extensions/category-review.css', 'text/css; charset=utf-8']],
+  ['/extensions/related.mjs', ['public/extensions/related.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/related.css', ['public/extensions/related.css', 'text/css; charset=utf-8']],
   ['/extensions/shared-context.mjs', ['public/extensions/shared-context.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/shared-context.css', ['public/extensions/shared-context.css', 'text/css; charset=utf-8']],
   ['/extensions/context-excerpt.mjs', ['public/extensions/context-excerpt.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/reference-drag.mjs', ['public/extensions/reference-drag.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/child-terminal.mjs', ['public/extensions/child-terminal.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/subtasks.mjs', ['public/extensions/subtasks.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/relay.mjs', ['public/extensions/relay.mjs', 'text/javascript; charset=utf-8']],
@@ -647,21 +650,23 @@ export async function createSuperA({
   const localCwd = await realpath(defaultCwd);
   const { env, notes } = await coreSetup(home);
   const recentIndex = createRecentIndex();
+  const writeCategory = (id, labels) => query('terminal.label', { terminal: id, labels }, 2000);
+  async function categoryAction(terminal, body, read, review) {
+    if (body?.action !== 'apply') return review(terminal);
+    if (renamingCategory) throw new RequestError(409, '分类正在更新，请稍后重试。');
+    renamingCategory = true;
+    try {
+      return await review(await read());
+    } finally { renamingCategory = false; }
+  }
   const extensions = await workspaceExtensions(home, {
     retrieval: null,
     'workspace-routing': null,
     async 'category-review'(terminal, body, signal, read) {
       const { reviewCategory } = await import('./src/sessions/category-review.mjs');
-      const options = {
-        routes, read, defaultTitle, categoryRevision,
-        write: (id, labels) => query('terminal.label', { terminal: id, labels }, 2000),
-      };
-      if (body.action !== 'apply') return reviewCategory(terminal, body, signal, options);
-      if (renamingCategory) throw new RequestError(409, '分类正在更新，请稍后重试。');
-      renamingCategory = true;
-      try {
-        return await reviewCategory(await read(), body, signal, options);
-      } finally { renamingCategory = false; }
+      return categoryAction(terminal, body, read, current => reviewCategory(current, body, signal, {
+        routes, read, defaultTitle, categoryRevision, write: writeCategory,
+      }));
     },
     async subtasks(terminal, body, signal) {
       const { readSubtask } = await import('./src/native/native-subtasks.mjs');
@@ -680,6 +685,14 @@ export async function createSuperA({
       return commandApproval(socket, body, {
         signal, verify: async () => codexControl(await read(), body) === socket,
       });
+    },
+  }, {
+    async related(terminal, body, signal, read) {
+      const { reviewRelated } = await import('./src/sessions/related.mjs');
+      return categoryAction(terminal, body, read, current => reviewRelated(current, body, signal, {
+        list: ownedTerminals, read: ownedSession, write: writeCategory, categoryRevision,
+        unavailable: id => archiving.has(id) || handoff.busy(id),
+      }));
     },
   });
 
