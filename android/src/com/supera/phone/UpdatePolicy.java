@@ -20,37 +20,33 @@ final class UpdatePolicy {
     static final class Source {
         static final Source GITHUB = new Source(null);
         private static final String RELEASES = "https://github.com/younfor/supera/releases/download/";
-        private static final String TAG = "v(0|[1-9][0-9]{0,8})(\\.(0|[1-9][0-9]{0,8})){2}-preview\\.[1-9][0-9]{0,11}";
+        private static final String VERSION = "(0|[1-9][0-9]{0,8})(\\.(0|[1-9][0-9]{0,8})){2}";
+        private static final String TAG = "android-v" + VERSION;
         private final String local;
         final String manifest;
 
         private Source(String local) {
             this.local = local;
             manifest = local == null
-                    ? "https://raw.githubusercontent.com/younfor/supera/main/android/preview.json"
+                    ? "https://raw.githubusercontent.com/younfor/supera/android-releases/manifest.json"
                     : local + "manifest.json";
         }
 
         static Source mac(PairLink link) { return new Source(base(link)); }
 
         String packageUrl(Map<String, Object> fields) {
-            if (local != null) {
-                if (fields.size() != 5) throw new IllegalArgumentException();
-                return local + "SuperA.apk";
-            }
-            Object tag = fields.get("release");
-            Object blob = fields.get("blob");
-            if (fields.size() != 7 || !(tag instanceof String) || !((String) tag).matches(TAG) ||
-                    !(blob instanceof String) || !((String) blob).matches("[0-9a-f]{40}")) {
+            if (fields.size() != 5) throw new IllegalArgumentException();
+            if (local != null) return local + "SuperA.apk";
+            Object version = fields.get("versionName");
+            if (!(version instanceof String) || !((String) version).matches(VERSION))
                 throw new IllegalArgumentException();
-            }
-            return RELEASES + tag + "/SuperA-debug.apk";
+            return RELEASES + "android-v" + version + "/SuperA.apk";
         }
 
         // Only the fixed GitHub release endpoint may redirect, and only once.
         boolean allowsRedirect(String from, int status, String to) {
             if (local != null || !from.startsWith(RELEASES) ||
-                    !from.substring(RELEASES.length()).matches(TAG + "/SuperA-debug\\.apk") ||
+                    !from.substring(RELEASES.length()).matches(TAG + "/SuperA\\.apk") ||
                     !(status == 301 || status == 302 || status == 303 || status == 307 || status == 308) ||
                     to == null || to.length() > 8192) return false;
             try {

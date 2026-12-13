@@ -123,7 +123,7 @@ jobs:
   mac:
     needs: android
     env:
-      SUPERA_ANDROID_DIR: ${{ github.workspace }}/android/build
+      SUPERA_ANDROID_DIR: ${{ needs.android.outputs.companion == 'true' && format('{0}/android/build/release', github.workspace) || '' }}
     name: Mac · ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -141,9 +141,10 @@ jobs:
         with:
           node-version: 22
       - uses: actions/download-artifact@v4
+        if: needs.android.outputs.companion == 'true'
         with:
-          name: android-debug
-          path: android/build
+          name: android-release
+          path: android/build/release
       - run: test "$(uname -m)" = "${{ matrix.arch }}"
       - run: bash mac/update-test.sh
       - run: bash mac/language-test.sh
@@ -194,7 +195,9 @@ jobs:
           retention-days: 14
 
   android:
-    name: Android · scan tests and debug APK
+    name: Android · scan tests and release verification
+    outputs:
+      companion: ${{ steps.verify.outputs.companion }}
     timeout-minutes: 12
     runs-on: ubuntu-latest
     steps:
@@ -204,18 +207,20 @@ jobs:
           distribution: temurin
           java-version: 17
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"'
-      - run: bash android/build.sh
-      - name: Verify offline-signed companion against the fresh APK
+      - run: bash android/build.sh --unsigned
+      - name: Compare the published companion to the unsigned build
+        id: verify
         if: github.repository == 'younfor/supera' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash android/verify-preview.sh
+        run: |
+          bash android/verify-release.sh
+          echo "companion=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
+        if: steps.verify.outputs.companion == 'true'
         with:
-          name: android-debug
-          path: |
-            android/build/SuperA-debug.apk
-            android/build/manifest.json
+          name: android-release
+          path: android/build/release/
           if-no-files-found: error
           retention-days: 14
 
@@ -257,7 +262,7 @@ jobs:
           fi
           cd packages
           mv manifest.json SuperA-android.json
-          for file in SuperA-{arm64,x86_64}.{dmg,zip} SuperA-linux-{amd64,arm64}.tar.gz SuperA-windows-{amd64,arm64}.zip SuperA-debug.apk SuperA-iOS-simulator.zip "younfor-supera-$version.tgz"; do
+          for file in SuperA-{arm64,x86_64}.{dmg,zip} SuperA-linux-{amd64,arm64}.tar.gz SuperA-windows-{amd64,arm64}.zip SuperA.apk SuperA-iOS-simulator.zip "younfor-supera-$version.tgz"; do
             test -s "$file"
           done
           sha256sum -- * > SHA256SUMS

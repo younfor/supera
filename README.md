@@ -11,7 +11,7 @@
     <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-windows-amd64.zip"><img alt="Windows · WSL2" src="docs/brand/win.svg" width="146"></a>
     <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-linux-amd64.tar.gz"><img alt="Linux" src="docs/brand/linux.svg" width="80"></a>
     <a href="#npm"><img alt="Web · npm" src="docs/brand/web.svg" width="105"></a>
-    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-debug.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
+    <a href="https://github.com/younfor/supera/releases/download/android-v0.2.4/SuperA.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
     <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-iOS-simulator.zip"><img alt="iOS Simulator" src="docs/brand/ios.svg" width="101"></a>
   </p>
   <sub>English · <a href="README.zh-CN.md">简体中文</a> &nbsp; · &nbsp; <a href="#install">Setup & ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.67">Preview 67 · All downloads</a> &nbsp; · &nbsp; <a href="#features">Features</a></sub>
@@ -62,7 +62,7 @@ Ask Codex why checkout is slow. Ask Claude Code to fix dark mode. Then say **“
 | **Web** | [Install with npm](#npm) on macOS or Linux and open <http://127.0.0.1:4317>. [Pinned version and upgrades](docs/guide.md#quick-start) |
 | **Windows** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-windows-amd64.zip) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-windows-arm64.zip). Install Node.js 22+, hc and agents inside WSL2. Extract and open `SuperA.exe`. |
 | **Linux** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-linux-amd64.tar.gz) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-linux-arm64.tar.gz). Install Node.js 22+, hc and agents. Extract and run `./SuperA.sh`. [Launcher guide](desktop/README.md) |
-| **Android 8+** | [APK](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-debug.apk) · [Pairing & updates](android/README.md). Connect to the Mac in your browser. GitHub update checks are optional. |
+| **Android 8+** | [APK](https://github.com/younfor/supera/releases/download/android-v0.2.4/SuperA.apk) · [Pairing & updates](android/README.md). Release-signed. Uninstall the old debug companion once before switching. GitHub update checks are optional. |
 | **iPhone & iPad** | [Pair in Safari](devices/README.md). The [iOS build](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-iOS-simulator.zip) is for [Xcode Simulator](ios/README.md) only. |
 
 **First launch.** For English, choose **设置 → 外观与偏好 → 界面语言 → English**. Pick a routing model under Settings → Routing. Press **⌘N** to choose a project and start a separate task.

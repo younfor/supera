@@ -79,7 +79,7 @@ import { join } from 'node:path';
 import { readAndroid } from './mac/android.mjs';
 const [source, dest] = process.argv.slice(2);
 await mkdir(dest);
-await copyFile(join(source, 'SuperA-debug.apk'), join(dest, 'SuperA.apk'));
+await copyFile(join(source, 'SuperA.apk'), join(dest, 'SuperA.apk'));
 await copyFile(join(source, 'manifest.json'), join(dest, 'manifest.json'));
 if (!await readAndroid(dest)) throw new Error('Invalid Android companion');
 JS
