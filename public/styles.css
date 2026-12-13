@@ -931,7 +931,9 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 #route-takeover:hover { background: var(--hover); }
 .route-handoff-actions .primary { background: var(--ink); color: var(--shell); font-weight: 550; }
 .route-kept-row { display: flex; min-width: 0; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.route-kept-row > span:first-child { max-width: 34%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--task-hue, var(--muted)); }
 .route-kept-row > span:nth-child(2) { flex: 1; }
+.route-kept-row .draft-warning { color: var(--warn); }
 .route-kept-row .button { flex: none; }
 .route-kept-row .icon-button { font-size: 16px; padding: 0; }
 .route-handoff pre {

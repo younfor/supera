@@ -76,6 +76,11 @@ const catalog = [
     load: async () => ({ activate: ({ signal }) => install('compact', true, signal) }),
   },
   {
+    id: 'delivery-review', title: '重发前核对', apiVersion: 1, defaultOn: true,
+    note: '上次投递结果不明时，再发同一条消息前提醒你检查目标会话。',
+    load: () => import('./extensions/delivery-review.mjs'),
+  },
+  {
     id: 'new-reply', title: '新回复提示', apiVersion: 1, defaultOn: true,
     note: '回看历史时，点亮的向下箭头可跳到新回复的开头。',
     load: () => import('./extensions/new-reply.mjs'),
@@ -198,6 +203,7 @@ export function lifecycle({ load, apiVersion, context, error }) {
 
 // Static impact descriptions describe where a hook runs, not benchmark estimates.
 export const chatImpact = Object.freeze({
+  'delivery-review': ['发送前', '只在当前页比对未确认的消息，不读取历史或请求模型。'],
   'new-reply': ['消息渲染', '比较已有的回复状态，不增加轮询或模型请求。'],
   'turn-links': ['会话切换', '只定位已经显示的问答，不额外读取会话。'],
   'route-flight': ['会话切换', '仅自动切换时播放，不等待动画结束再投递。'],
@@ -233,7 +239,7 @@ export function bootPlan(read = readPreference) {
   return builtin.concat(optional);
 }
 
-export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, categoryHost }) {
+export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, categoryHost, inspectDelivery }) {
   const shared = new Map();
   const controls = new Map();
   const builtins = document.getElementById('builtins');
@@ -321,6 +327,12 @@ export function mountExtensions(container, { request, activeSession, draftState,
       load: entry.load,
       apiVersion: entry.apiVersion,
       context: ({ signal, guard }) => ({
+        ...(entry.id === 'delivery-review' && {
+          inspect: inspectDelivery,
+          register: api => install('deliveryReview', {
+            remember: guard(api.remember), blocked: guard(api.blocked, () => true),
+          }, signal),
+        }),
         ...(entry.id === 'new-reply' && {
           register: api => install('replies', {
             completedReply: guard(api.completedReply), mark: guard(api.mark), clear: guard(api.clear),

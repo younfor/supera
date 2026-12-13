@@ -58,6 +58,20 @@ async function checkDelivery(page, url, click, editor) {
     ]);
     assert.equal(await editor.inputValue(), text);
     assert.deepEqual(calls, [['plan', text], ['dispatch', 'mock-' + failure.status]], 'Unexpected resend');
+    if (failure.status === 502) {
+      const review = page.locator('dialog.delivery-review[open]');
+      await editor.press('Enter');
+      await review.waitFor();
+      assert.equal(await review.locator('blockquote span').textContent(), text);
+      await page.keyboard.press('Escape');
+      await editor.press('Enter');
+      await review.locator('button.primary').click();
+      assert.equal(calls.length, 2, 'Reviewing a draft must not resubmit it');
+      assert.equal(await editor.inputValue(), text);
+      await click('#route-send');
+      await feedback.waitFor();
+      assert.equal(calls.length, 4);
+    }
   }
 }
 
