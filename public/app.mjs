@@ -4432,6 +4432,16 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
     open: (session, task) => conversation.subtasks?.open(session, task),
     relay: () => Boolean(conversation.relay),
   },
+  templateEditor() {
+    if (routeBusy || routeComposing || routeDraftSession || routePrefill || creating || draftScope ||
+        isTemporary() || handoffUI.pending || routeImages.length) return null;
+    if (composingNew && (!harnessPicker.value || harnessPicker.value === 'shell')) return null;
+    if (selected && (mode === 'terminal' || !ordinaryTask(selected) || !availableTarget(selected))) return null;
+    const target = editorRecipient();
+    if (target && (!ordinaryTask(target) || !availableTarget(target))) return null;
+    return JSON.stringify([draftKeyFor(selected), draftKeyFor(target), composingNew, workingDirectory,
+      harnessPicker.value, routeHarness.value, followsTask(), routeEditorRevision, viewRevision]);
+  },
   currentEditor() {
     if (routeBusy || routeComposing || routeDraftSession || routePrefill || creating || composingNew || draftScope ||
         handoffUI.pending || routeImages.length || (selected && mode === 'terminal')) return null;
