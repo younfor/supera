@@ -77,6 +77,7 @@ export function activate({ register, invoke, signal }) {
     const pinned = scroll && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 48;
     displayed = card;
     slot.replaceChildren(card);
+    slot.dispatchEvent?.(new Event('supera:approval-card', { bubbles: true }));
     if (pinned) scroll.scrollTop = scroll.scrollHeight;
 
     async function decide(decision) {

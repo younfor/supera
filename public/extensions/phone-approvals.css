@@ -1,0 +1,88 @@
+/* The existing request, terminal link and buttons keep their DOM order, focus and handlers. */
+.approval-slot .command-card {
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px 12px 12px;
+  font-size: 14px;
+  border-radius: 16px;
+}
+.approval-slot .command-head {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  row-gap: 3px;
+}
+.command-head .phone-command-location {
+  grid-area: 1 / 1 / 2 / 3;
+  color: var(--secondary);
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.approval-slot .command-head button { grid-area: 1 / 3; font-size: 13px; padding: 0 3px; }
+.approval-slot .command-head svg { grid-area: 2 / 1; }
+.approval-slot .command-head strong { grid-area: 2 / 2 / 3 / -1; font-size: 15px; line-height: 1.4; }
+.approval-slot .command-path { font-size: 13px; line-height: 1.5; margin-block: 10px; }
+.approval-slot .command-path span { min-width: 0; user-select: text; }
+.approval-slot .command-card pre {
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.55;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  max-height: clamp(140px, 36dvh, 340px);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.approval-slot :is(.command-choices, .approval-fallback) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.approval-slot :is(.command-choices, .approval-fallback) span {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.approval-slot .command-choices button:first-of-type:nth-last-of-type(3),
+.approval-slot .approval-fallback button:only-of-type { grid-column: 1 / -1; }
+.approval-slot .button {
+  height: auto;
+  min-height: 44px;
+  padding: 8px 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  border-radius: 10px;
+}
+.approval-slot :is(.command-choices, .approval-fallback) .button.subtle:enabled {
+  color: var(--secondary);
+  background: var(--muted-surface);
+}
+.approval-slot .command-choices .primary:enabled { font-weight: 560; }
+.approval-slot .command-head .phone-command-read { grid-area: 2 / 3; color: var(--accent-ink); }
+.approval-slot .command-head:has(.phone-command-read:not([hidden])) strong { grid-column-end: 3; }
+.phone-command-reader[open] { display: flex; flex-direction: column; overflow: hidden; }
+.phone-command-reader header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px 6px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.phone-command-reader h2 { margin: 0; font-size: 15px; font-weight: 550; }
+.phone-command-reader .button { color: var(--accent-ink); min-height: 44px; font-size: 14px; }
+.phone-command-reader > div {
+  padding: 14px 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.phone-command-reader p { margin: 0 0 8px; white-space: pre-wrap; font-size: 14px; }
+.phone-command-reader span { color: var(--muted); font-size: 13px; }
+.phone-command-reader pre { margin: 12px 0 0; white-space: pre-wrap; font: 14px/1.55 var(--mono); tab-size: 4; }
