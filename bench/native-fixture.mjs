@@ -66,7 +66,7 @@ export async function nativeFixture(benchmark, { stubCodex = false } = {}) {
     assert.deepEqual(snapshot.router.alternatives, []);
     shared = client();
     await shared.connect();
-    await benchmark({ request, cwd, client, shared, warmupMs });
+    await benchmark({ request, cwd, client, shared, warmupMs, url: app.url });
   } finally {
     shared?.close();
     try {

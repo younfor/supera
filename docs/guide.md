@@ -4,6 +4,7 @@
 
 ## Workspace features
 
+- **Connect to terminal.** On the host computer, turn on **Settings → Extensions → Connect to terminal** and open it from the sidebar category menu. Select a standalone terminal in SuperA’s own local workspace. Other apps’ shells, managed sessions, subtasks and remote devices are excluded. Disconnect to leave the process running.
 - **View side by side.** Enable **Settings → Extensions → View side by side**. Use the split icon on another session in the sidebar, or choose **… → View side by side** in an open session. Each pane has its own draft and terminal. On narrow screens, drag the horizontal divider to resize the panes. Closing the second pane leaves the task running.
 - **See who is working together.** Turn on **Native subtasks** and **Collaboration** in **Settings → Extensions**. Open **Collaboration** from the sidebar category menu. Tasks needing input appear first. Select a task to inspect it. Arrows reflect visible message labels. They do not verify the sender or confirm delivery.
 - **Preview dropped text.** Enable **Drop text excerpts** and drag selected text or a small UTF-8 `.txt` or `.md` file into a conversation. Preview the quotation, then insert it in your draft. The limit is 8,000 bytes. Review the text for private information before sending. The excerpt becomes part of the message and may be used for routing.

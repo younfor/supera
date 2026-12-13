@@ -38,6 +38,7 @@ export class HerdrClient {
   #child;
   #connection;
   #hello;
+  #coreId;
   #closed = false;
   #ready = false;
   #nextId = 2;
@@ -50,6 +51,8 @@ export class HerdrClient {
   constructor({ executable = 'hc', env = process.env, cwd } = {}) {
     this.#options = { executable, env, cwd };
   }
+
+  get coreId() { return this.#coreId; }
 
   get connected() {
     return this.#ready && !this.#closed;
@@ -94,9 +97,11 @@ export class HerdrClient {
     return this.#request(method, params, result => result, timeoutMs);
   }
 
-  attach(terminal, { cols, rows, onData, onClose }) {
+  attach(terminal, { cols, rows, onData, onClose, verify }) {
     checkSize(cols, rows);
     return this.#request('terminal.attach', { terminal, cols, rows, history: 500, observe: false }, result => {
+      // Verify before stream registration: the first paint can share this very frame buffer.
+      if (verify && verify(result?.terminal) !== true) throw new Error('终端状态已变化。');
       const channel = result?.channel;
       if (!Number.isInteger(channel) || channel < 1 || channel > 0xffffffff || this.#streams.has(channel)) {
         throw new Error('Invalid herdr-core attach channel');
@@ -197,6 +202,7 @@ export class HerdrClient {
       }
       const { resolve, timer } = this.#hello;
       this.#hello = undefined;
+      this.#coreId = message.result.core?.id;
       this.#ready = true;
       clearTimeout(timer);
       resolve(this);
