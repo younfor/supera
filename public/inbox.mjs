@@ -1,7 +1,7 @@
 import { ui, original, translateLabel } from './i18n.mjs';
 import { conversation } from './extensions.mjs';
 import { handoffDivider } from './handoff-ui.mjs';
-import { atChatEnd, compactWorkspaceQuery } from './workspace.mjs';
+import { atChatEnd, cancelLatestJump, compactWorkspaceQuery, jumpToLatest } from './workspace.mjs';
 import { choiceControl, restoreRowOffset, taskDirectory, turnAnchor } from './controls.mjs';
 import { processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
 
@@ -61,7 +61,7 @@ export function inboxRows(sessions, snapshots, receipts, pending, now = Date.now
       rows.set(key, { key, session, ...turn, startedAt: turn.startedAt ?? session.updatedAt ?? 0 });
     }
     for (const receipt of receipts.values()) {
-      if (!sameSession(receipt.session, session)) continue;
+      if (!sameRecipient(receipt.session, session)) continue;
       const row = rows.get(receipt.key);
       if (row) {
         row.reason = receipt.reason;
@@ -116,16 +116,21 @@ export function draftRecipient(session) {
   return { id, harness, cwd, revision, createdAt, title, category, stale };
 }
 
-// The first native thread has no revision. Its explicit empty value lets the
-// server reject a handoff even before the next inventory reaches this tab.
+// First native threads have no revision. A new workspace can reuse the
+// same address and folder, so bind the observed terminal generation too.
+export function routeIdentity(session) {
+  return { currentSessionId: session.id, currentRevision: session.revision || '',
+    currentCreatedAt: session.createdAt, currentHarness: session.harness };
+}
+
 export function directRoute(session) {
-  return { currentOnly: true, currentSessionId: session.id, currentRevision: session.revision || '', cwd: session.cwd };
+  return { ...routeIdentity(session), currentOnly: true, cwd: session.cwd };
 }
 
 export function latestDelivery(previous, session, order) {
   if (previous && previous.order >= order) return previous;
-  const { id, harness, cwd, revision } = session;
-  return { id, harness, cwd, revision, order };
+  const { id, harness, cwd, revision, createdAt } = session;
+  return { id, harness, cwd, revision, createdAt, order };
 }
 
 // A manual selection displaces only the current preview. The send remains
@@ -296,6 +301,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
 
   function panelState(visible) {
     if (!visible) {
+      cancelLatestJump(thread);
       saveDetailPosition();
       conversation.replies?.clear(thread);
     }
@@ -313,6 +319,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   }
 
   function showDetails(visible, terminal = false) {
+    if (!visible || terminal) cancelLatestJump(thread);
     if (childPanel) {
       childPanel = false;
       delete side.dataset.childrenOnly;
@@ -345,6 +352,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
 
   function inspect(id, manual = true, turnKey) {
     if (!active) return;
+    cancelLatestJump(thread);
     saveDetailPosition();
     conversation.replies?.clear(thread);
     detailId = id;
@@ -444,10 +452,10 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   const overviewPosition = trackPosition(scroll, log, views);
   const detailPosition = trackPosition(thread, thread, detailViews);
   latest.addEventListener('click', () => {
-    scroll.focus({ preventScroll: true });
-    scroll.scrollTo({ top: scroll.scrollHeight, behavior: motion() });
+    jumpToLatest(scroll, motion() !== 'smooth');
   });
   function jump(key, id) {
+    cancelLatestJump(scroll);
     inspect(id, true, key);
     const row = views.get(key)?.node;
     row?.scrollIntoView({ block: 'center', behavior: motion() });
@@ -1094,7 +1102,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       replyTo.stale = true;
       ui(replyChip.querySelector('span'), '会话已变化 · 请重新选择追问');
     }
-    if (pending?.session?.id && !sameSession(pending.session, allowed.get(pending.session.id))) pending = null;
+    if (pending?.session?.id && !sameRecipient(pending.session, allowed.get(pending.session.id))) pending = null;
     if (detailId ? !allowed.has(detailId) : sessions.length) {
       inspectedOrder = undefined;
       terminalMode = false;
@@ -1106,13 +1114,13 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     for (const id of recentNative.keys()) if (!allowed.has(id)) recentNative.delete(id);
     for (const id of snapshots.keys()) if (!allowed.has(id)) snapshots.delete(id);
     for (const [id, read] of inflight) if (!allowed.has(id)) read.abort();
-    for (const [key, r] of receipts) if (!sameSession(r.session, allowed.get(r.session.id))) {
+    for (const [key, r] of receipts) if (!sameRecipient(r.session, allowed.get(r.session.id))) {
       streams.get(key)?.abort();
       receipts.delete(key);
     }
     for (const [index, s] of sessions.entries()) {
       const before = prev.get(s.id);
-      const switched = before && !sameSession(before, s);
+      const switched = before && !sameRecipient(before, s);
       if (switched) {
         inflight.get(s.id)?.abort();
         recentNative.delete(s.id);
@@ -1488,6 +1496,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       combined = merged;
       active = home && combined;
       if (!active) {
+        cancelLatestJump(scroll);
         arrivals.clear();
         conversation.replies?.clear(scroll);
         conversation.replies?.clear(thread);
@@ -1532,7 +1541,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       }
     },
     context() {
-      if (sameSession(last, allowed.get(last?.id))) return last.id;
+      if (last && allowed.has(last.id)) return sameRecipient(last, allowed.get(last.id)) ? last.id : undefined;
       return inboxRows(sessions, snapshots, receipts).at(-1)?.session.id;
     },
     ready(id) { return snapshots.get(id)?.status === 'ready'; },

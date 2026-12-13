@@ -125,6 +125,11 @@ function renderStream(body, tokens) {
     for (const cells of next.rows.slice(state.tableRows)) rows.append(tableRow(cells));
     ends.push(++count);
     start++;
+  } else if (state.listItems && tail?.tagName === (next.ordered ? 'OL' : 'UL')) {
+    while (tail.childElementCount > state.listItems) tail.lastChild.remove();
+    render(tail, next.items.slice(state.listItems));
+    ends.push(++count);
+    start++;
   } else if (next?.type === 'paragraph' && tail?.tagName === 'P') {
     updateParagraph(tail, next.tokens);
     ends.push(++count);

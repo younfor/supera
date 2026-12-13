@@ -52,6 +52,7 @@ async function check(browser, url, language) {
     if (key === 'POST /api/route/plan') {
       const body = req.postDataJSON();
       plans.push(body);
+      if (outcome === 'replaced') return route.fulfill({ status: 409, json: { error: '会话已变化，请重新选择。草稿已保留。' } });
       if (outcome === 'cancel') {
         delayed.arrived.resolve();
         await delayed.release.promise;
@@ -113,7 +114,8 @@ async function check(browser, url, language) {
     await page.locator('#new-session:enabled').waitFor();
     assert.equal(plans.length, count + 1);
     assert.deepEqual(plans.at(-1), { inbox: true, text: draft, currentOnly: true,
-      currentSessionId: target.id, currentRevision: target.revision, cwd: target.cwd });
+      currentSessionId: target.id, currentRevision: target.revision, cwd: target.cwd,
+      currentCreatedAt: target.createdAt, currentHarness: target.harness });
     assert.equal(dispatches.length, writes + 1);
     assert.equal(dispatches.at(-1), 'mock-' + plans.length);
     if (fail) await checkTarget();
@@ -229,13 +231,20 @@ async function check(browser, url, language) {
 
   // Reusing an ID for a different native session must invalidate the old binding.
   await pin();
+  // The server may see a new workspace before the tab's next inventory read.
+  outcome = 'replaced';
+  await click('#route-send');
+  await page.locator('#new-session:enabled').waitFor();
+  await checkTarget();
+  assert.equal(plans.at(-1).currentCreatedAt, target.createdAt);
+  assert.equal(dispatches.length, 14);
   target.createdAt += 1000;
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await page.waitForFunction(title => !document.querySelector('#hub-reply').textContent.includes(title), target.title);
   await click('#route-send');
   await page.locator('#route-feedback').waitFor();
   assert.equal(await editor.inputValue(), draft);
-  assert.equal(plans.length, 15);
+  assert.equal(plans.length, 16);
   assert.equal(dispatches.length, 14);
   assert.deepEqual(errors, []);
   await page.close();

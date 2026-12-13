@@ -229,16 +229,17 @@ export async function createHandoff({ home, list, read, launch, send, available,
       const { from, to } = preview;
       if (body.action === 'preview') return preview;
       if (body.action !== 'send' || body.token !== preview.token) fail('会话已有新内容，请重新预览后发送。');
-      if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 48000) fail('请输入接续消息，最多 48,000 个字符。', 400);
-      if (to === 'claude' && /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(body.text.trim())) fail('接续到 Claude Code 时请先使用单行文字。');
-      const target = state.target || await launch(root, to, key(root));
-      if (target.cwd !== root.cwd || !key(target) || tool(target) !== to || archived(target)) fail('目标工作目录或工具已变化，接续已停止。');
+      const { text } = body;
+      if (typeof text !== 'string' || !text.trim() || text.length > 48000) fail('请输入接续消息，最多 48,000 个字符。', 400);
+      if (to === 'claude' && /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text)) fail('接续到 Claude Code 时请先使用单行文字。');
       const info = { from, to, count: preview.count, partial: preview.partial, resume: preview.resume, stamp: randomUUID() };
       const prefix = envelope({ ...info, excerpt: preview.excerpt }, '');
       info.offset = prefix.length;
       info.hash = digest(prefix);
+      if (prefix.length + text.length > 60000) fail('接续内容太长，请缩短消息。', 400);
+      const target = state.target || await launch(root, to, key(root));
+      if (target.cwd !== root.cwd || !key(target) || tool(target) !== to || archived(target)) fail('目标工作目录或工具已变化，接续已停止。');
       const markers = new Map(link?.refs.map(r => [r.id, r.info]));
-      if (prefix.length + body.text.trim().length > 60000) fail('接续内容太长，请缩短消息。', 400);
       const tail = snapshot(rows);
       const refs = tail.map(row => ({ id: row.id, info: markers.get(row.id) || (row.handoff && link.info) }));
       const next = { version: 1, root: member(root), active: to, info, refs,
@@ -253,7 +254,7 @@ export async function createHandoff({ home, list, read, launch, send, available,
           next.thread = thread;
           await writeFile(tmp, JSON.stringify(next), { mode: 0o600, flag: 'wx' });
         };
-        const result = await send(target, prefix + body.text.trim(), next.cursors[to], check);
+        const result = await send(target, prefix + text, next.cursors[to], check);
         if (!result.sent) return { setup: target.address, message: result.message };
         recent.delete(link);
         cache(next, tail);

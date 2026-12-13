@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { HerdrClient, rpcError } from '../src/native/herdr.mjs';
 import { coreEnvironment, createSuperA } from '../server.mjs';
+import { directRoute } from '../public/inbox.mjs';
 
 const mismatch = {
   message: 'no holder: holder build 1:2:3:4 / login Some(private) is not current for core build 1:5:3:4 / login Some(private) (draining=false)',
@@ -23,7 +24,7 @@ test('only a rejected run on a stale binary can initiate a repair, without leaki
 });
 
 test('dispatch distinguishes rejected launches, lost launch receipts and lost send receipts without replay', async t => {
-  const home = await mkdtemp(join(tmpdir(), 'supera-dispatch-'));
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'supera-dispatch-')));
   const saved = process.env;
   process.env = {
     HOME: home, PATH: home, XDG_CONFIG_HOME: home,
@@ -70,6 +71,16 @@ test('dispatch distinguishes rejected launches, lost launch receipts and lost se
     });
     return { status: res.status, ...await res.json() };
   }
+  const target = { id: 't1', harness: 'claude', createdAt: 1, cwd: home };
+  for (const stale of [
+    directRoute({ ...target, createdAt: 0 }),
+    { currentOnly: true, currentSessionId: target.id, currentRevision: '', cwd: home },
+  ]) {
+    const rejected = await post('plan', { ...stale, text: '继续' });
+    assert.equal(rejected.status, 409);
+    assert.equal(rejected.routeId, undefined);
+    assert.equal(calls.includes('terminal.send'), false);
+  }
   for (const [scenario, createOnly, status, delivery, message] of [
     ['connect', true, 503, 'not_sent', /消息未发送。.*连接终端服务/],
     ['occupied', true, 503, 'not_sent', /消息未发送。.*终端服务已更新/],
@@ -81,7 +92,7 @@ test('dispatch distinguishes rejected launches, lost launch receipts and lost se
     failure = null;
     const plan = await post('plan', {
       text: '检查文档', inbox: true, skipCategory: true,
-      ...(createOnly ? { createOnly, defaultHarness: 'claude' } : { currentOnly: true, currentSessionId: 't1' }),
+      ...(createOnly ? { createOnly, defaultHarness: 'claude' } : directRoute(target)),
     });
     assert.equal(plan.status, 200);
     failure = scenario;

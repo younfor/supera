@@ -69,7 +69,7 @@ function visible(node) {
     rect.left < innerWidth && rect.right > 0;
 }
 
-export async function runBenchmark() {
+async function ready() {
   const turns = rounds * titles.length;
   const deadline = performance.now() + 6000;
   while (count('#hub-log .hub-turn') !== turns || count('.session-row') !== titles.length) {
@@ -80,6 +80,11 @@ export async function runBenchmark() {
   check(visible(query('#hub-log')) && count('#hub-log .hub-answer strong') === turns, 'Missing Markdown in main log');
   const input = query('#route-draft');
   check(visible(input) && !input.value, 'Draft must start empty');
+  return { input, turns };
+}
+
+export async function runBenchmark() {
+  const { input, turns } = await ready();
   const switches = [], inputs = [], frames = [];
   let previous = await nextFrame();
   const readyMs = Math.round(performance.now());
@@ -208,12 +213,84 @@ async function checkReadingPosition(chats) {
   }
 }
 
+// Exercise the same live Markdown nodes as a pair of simultaneous replies.
+// Keep the native event transport and history polling out of the timed path.
+async function streamBenchmark() {
+  const { markdown } = await import('/markdown.mjs');
+  const { input } = await ready();
+  query('.session-row[data-session-id="t2"]').click();
+  await nextFrame();
+  const panes = ['#hub-scroll', '#hub-thread'].map(query);
+  const bodies = panes.map(pane => {
+    check(visible(pane), 'Stream pane is hidden');
+    const body = document.createElement('div');
+    body.className = 'chat-message-body hub-stream';
+    pane.querySelector('.hub-turn:last-child').append(body);
+    return body;
+  });
+  const [list, table] = bodies;
+  const data = ['', '| 路径 | 校验 |\n|---|---|\n'];
+  function append(i) {
+    data[0] += '- **Item ' + i + '** [Check](https://example.org/a) 文件修改记录 `main.mjs` 文件修改记录\n';
+    data[1] += '| `item-' + i + '.mjs` | **已检查** |\n';
+  }
+  function paint() {
+    for (const [i, body] of bodies.entries()) markdown(body, data[i]);
+    for (const pane of panes) pane.scrollTop = pane.scrollHeight;
+  }
+  for (let i = 0; i < 250; i++) append(i);
+  paint();
+  const first = list.querySelector('li strong');
+  const range = document.createRange();
+  range.selectNodeContents(first);
+  const tableRow = table.querySelector('tbody tr');
+  input.focus({ preventScroll: true });
+  await nextFrame();
+  const render = [], inputToFrame = [];
+  for (let i = 0; i < 60; i++) {
+    append(250 + i);
+    const start = performance.now();
+    input.setRangeText('字', i, i, 'end');
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, data: '字', inputType: 'insertText' }));
+    const before = performance.now();
+    paint();
+    render.push(performance.now() - before);
+    await nextFrame();
+    inputToFrame.push(performance.now() - start);
+    check(!document.hidden && document.activeElement === input && input.value === '字'.repeat(i + 1), 'Interrupted draft');
+  }
+  const retained = first.isConnected && range.toString() === 'Item 0' && tableRow.isConnected;
+  check(retained, 'Appending an item invalidated an earlier range or table row');
+  for (const [i, body] of bodies.entries()) {
+    const fresh = document.createElement('div');
+    fresh.className = 'chat-message-body hub-stream';
+    markdown(fresh, data[i]);
+    check(fresh.isEqualNode(body), 'Live Markdown differs from a fresh render');
+  }
+  // Changing the list structure or defining a link can affect earlier nodes.
+  for (const source of ['- [x] one\n- [ ] [two][ref]', '- [x] one\n- [ ] [two][ref]\n\n- three',
+    '- [x] one\n- [ ] [two][ref]\n\n- three\n\n[ref]: https://example.org',
+    '5. first\n6. second', '5. first\n6. edit\n7. tail', '5. first\n6. edit', '## End']) {
+    markdown(list, source);
+    const fresh = document.createElement('div');
+    fresh.className = list.className;
+    markdown(fresh, source);
+    check(list.isEqualNode(fresh), 'Incorrect Markdown after a list revision');
+  }
+  return { renderMs: stats(render), inputToFrameMs: stats(inputToFrame), retained };
+}
+
 export async function run() {
   let chats;
   const unexpected = installFixture(data => { chats = data; });
   window.addEventListener('error', event => unexpected.push(event.message));
   window.addEventListener('unhandledrejection', event => unexpected.push(String(event.reason)));
   await import('/app.mjs');
+  if (location.search === '?stream') {
+    const result = await streamBenchmark();
+    check(!unexpected.length, unexpected.join(', '));
+    return result;
+  }
   const result = await runBenchmark();
   await checkReadingPosition(chats);
   check(!unexpected.length, unexpected.join(', '));
