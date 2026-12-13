@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { categoryLabel } from '../routing/router.mjs';
 import { categoryHint, MANUAL_TITLE } from './session-titles.mjs';
+import { isTemporary } from './temporary.mjs';
 
 // Bind each proposed move to the exact inputs we classified. No workspace
 // records, model prompts or pending jobs are persisted for a preview.
@@ -19,7 +20,7 @@ export async function reviewCategory(terminal, body, signal, { routes, read, wri
   function inspect(t) {
     const labels = t.labels;
     if (t.state !== 'live' || labels?.['supera.owner'] !== 'native' || labels['supera.parent'] ||
-        labels['supera.archive'] || t.link) reject('会话状态已变化，请重新预览。');
+        labels['supera.archive'] || t.link || isTemporary(t)) reject('会话状态已变化，请重新预览。');
     const title = labels[MANUAL_TITLE] || labels['supera.title'] || t.name;
     const previous = labels['supera.category'] || '';
     const context = categoryHint(t, defaultTitle);

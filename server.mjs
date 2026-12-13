@@ -28,6 +28,7 @@ import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShor
 import { isClaudeProcess, canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './src/native/native-submit.mjs';
 import { createProjectReader } from './src/workspace/project-context.mjs';
 import { claudeRecap, createSessionTitles, MANUAL_CATEGORY, MANUAL_TITLE } from './src/sessions/session-titles.mjs';
+import { checkTemporaryCreation, checkTemporaryReference, isTemporary, TEMPORARY, TEMPORARY_TITLE } from './src/sessions/temporary.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const loopback = '127.0.0.1';
@@ -56,6 +57,8 @@ const assets = new Map([
   ['/extensions/desktop.mjs', ['public/extensions/desktop.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/suggestions.mjs', ['public/extensions/suggestions.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/route-learning.mjs', ['public/extensions/route-learning.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/temporary.mjs', ['public/extensions/temporary.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/temporary.css', ['public/extensions/temporary.css', 'text/css; charset=utf-8']],
   ['/extensions/changes.mjs', ['public/extensions/changes.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/changes.css', ['public/extensions/changes.css', 'text/css; charset=utf-8']],
   ['/extensions/category-review.mjs', ['public/extensions/category-review.mjs', 'text/javascript; charset=utf-8']],
@@ -220,7 +223,8 @@ function archiveState(terminal) {
 function sessionView(terminal) {
   const labels = terminal.labels || {};
   const archive = archiveState(terminal);
-  const category = labels[MANUAL_CATEGORY] || labels['supera.category'];
+  const temporary = isTemporary(terminal);
+  const category = !temporary && (labels[MANUAL_CATEGORY] || labels['supera.category']);
   return {
     id: terminal.address,
     ...(terminal.link && { revision: terminal.link.info.stamp }),
@@ -233,8 +237,9 @@ function sessionView(terminal) {
     archived: Boolean(archive),
     chat: terminal.state !== 'finished' && Boolean(labels['supera.harness'] === 'codex'
       ? chatSocket('', labels) : hookFile('', labels)),
+    ...(temporary && { temporary }),
     ...(category && { category }),
-    ...(labels[MANUAL_CATEGORY] && labels['supera.harness'] !== 'shell' && { categoryLocked: true }),
+    ...(category && labels[MANUAL_CATEGORY] && labels['supera.harness'] !== 'shell' && { categoryLocked: true }),
     ...(archive ? { archiveScope: archive.scope } : {}),
   };
 }
@@ -289,7 +294,7 @@ function owned(terminal) {
 }
 
 function sameDestination(terminal, session) {
-  return terminal.created_ms === session.createdAt && terminal.cwd === session.cwd &&
+  return isTemporary(terminal) === Boolean(session.temporary) && terminal.created_ms === session.createdAt && terminal.cwd === session.cwd &&
     terminal.labels?.['supera.harness'] === session.harness && terminal.link?.info.stamp === session.revision;
 }
 
@@ -760,13 +765,16 @@ export async function createSuperA({
     generation++;
     return true;
   }
-  async function launch({ harness, title, cwd, category }, { automaticTitle = false, separateCategory = false, parent, verifyDirectory = false } = {}) {
+  const canCreateTemporary = () => extensions.preferences().temporary;
+  async function launch({ harness, title, cwd, category, temporary = false, reference }, { automaticTitle = false, separateCategory = false, parent, verifyDirectory = false } = {}) {
+    checkTemporaryCreation(temporary, canCreateTemporary, !parent);
+    checkTemporaryReference(temporary, reference);
     const choice = harnesses.find(item => item.id === harness);
     if (!choice?.executable) throw new RequestError(400, '找不到所选工具，请检查安装或选择其他工具。');
     const directory = await resolveWorkingDirectory(cwd ?? localCwd);
     if (verifyDirectory && directory !== cwd) throw new RequestError(409, '工作区已变化，请重新选择。');
     const suppliedName = title == null ? undefined : cleanSessionTitle(title);
-    const name = suppliedName || defaultSessionTitle(choice.label, directory);
+    const name = suppliedName || (temporary ? TEMPORARY_TITLE : defaultSessionTitle(choice.label, directory));
     if (Array.from(name).length > 80) throw new RequestError(400, '会话名称最多 80 个字符。');
     const labels = {
       ...ownerLabels,
@@ -775,9 +783,12 @@ export async function createSuperA({
       'supera.titleSource': suppliedName ? (automaticTitle ? 'generated' : 'provided') : 'default',
     };
     if (parent) labels['supera.parent'] = parent;
-    if (separateCategory) labels['supera.categorySource'] = 'selected';
-    const folder = categoryLabel(category);
-    if (folder) labels['supera.category'] = folder;
+    if (temporary) labels[TEMPORARY] = '1';
+    else {
+      if (separateCategory) labels['supera.categorySource'] = 'selected';
+      const folder = categoryLabel(category);
+      if (folder) labels['supera.category'] = folder;
+    }
     if (choice.id === 'codex' && codexChat) labels['supera.chat'] = randomUUID().replaceAll('-', '').slice(0, 20);
     if (choice.id === 'claude' && process.env.SUPERA_CLAUDE_HOOKS !== '0') labels['supera.claude'] = randomUUID();
     const socket = chatSocket(env.XDG_RUNTIME_DIR, labels);
@@ -800,6 +811,7 @@ export async function createSuperA({
     };
     let requested = false;
     const attempt = () => withCore(request => {
+      checkTemporaryCreation(temporary, canCreateTemporary);
       requested = true;
       return request('terminal.run', params);
     });
@@ -816,6 +828,7 @@ export async function createSuperA({
     }).catch(error => {
       // An explicit RPC rejection is different from losing a successful
       // launch's receipt. In neither case have we submitted the user's input.
+      if (!requested && error.status === 403) throw error;
       if (!requested) throw new RequestError(503, '暂时无法连接终端服务，请稍后再试。');
       if (error.staleCore) {
         throw new RequestError(503, '终端服务已更新。请待其他任务结束后重连终端服务，再试一次。');
@@ -992,7 +1005,7 @@ export async function createSuperA({
         if (!owned(terminal) || terminal.labels['supera.parent']) throw new RequestError(404, '找不到会话。');
         const current = archiveState(terminal);
         if (Boolean(current) === archived) return sessionView(terminal);
-        const isCodex = !handoff.linkOf(terminal) && terminal.labels?.['supera.harness'] === 'codex';
+        const isCodex = !isTemporary(terminal) && !handoff.linkOf(terminal) && terminal.labels?.['supera.harness'] === 'codex';
         const socket = isCodex ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
         let archiveHome = terminal.labels?.[archiveHomeLabel] || '';
         async function writeArchive(value, home = '') {
@@ -1051,12 +1064,13 @@ export async function createSuperA({
   const score = localScorer(localModel.infer);
   const routing = createRouteControl({
     workspaceRouting: () => extensions.preferences()['workspace-routing'],
+    canCreateTemporary,
     canReference: () => extensions.preferences()['shared-context'],
     async readReference(source) {
       const current = async () => {
         const terminal = await ownedSession(source.id);
         if (!owned(terminal) || terminal.state === 'finished' || terminal.link || handoff.busy(source.id) ||
-            !sameDestination(terminal, source) || archiveState(terminal) || archiving.has(source.id)) return;
+            isTemporary(terminal) || !sameDestination(terminal, source) || archiveState(terminal) || archiving.has(source.id)) return;
         return terminal;
       };
       const terminal = await current();
@@ -1075,9 +1089,18 @@ export async function createSuperA({
     harnesses,
     readProject: readProject && (cwd => readProject(cwd || localCwd)),
     async inventory({ currentSessionId, includeRecaps = false } = {}) {
-      const terminals = (await ownedTerminals()).filter(terminal => !archiveState(terminal) && !archiving.has(terminal.address));
+      const terminals = (await ownedTerminals()).filter(terminal => {
+        if (!archiveState(terminal) && !archiving.has(terminal.address)) return true;
+        // Even a stale tab with only the last ID must not fall back to a
+        // regular route while a temporary conversation is being archived.
+        if (terminal.address === currentSessionId && isTemporary(terminal)) {
+          throw new RequestError(409, '目标会话已归档或正在归档，请重新归线。');
+        }
+        return false;
+      });
       const sessions = terminals.map(terminal => {
         const session = sessionView(terminal);
+        if (session.temporary) return session;
         const titles = terminal.link ? [] : [terminal.status?.title, terminal.title].filter(title =>
           typeof title === 'string' && title && title !== session.title);
         const summary = [...new Set(titles.map(title => title.trim().slice(0, 120))),
@@ -1091,7 +1114,7 @@ export async function createSuperA({
       }
       if (!includeRecaps || !router.canGenerateTitle) return { sessions, retrieve };
       return { sessions, retrieve, loadRecaps(ids) {
-        const candidates = terminals.filter(t => ids.has(t.address) && !archiving.has(t.address) && claudeRecapCandidate(t));
+        const candidates = terminals.filter(t => ids.has(t.address) && !isTemporary(t) && !archiving.has(t.address) && claudeRecapCandidate(t));
         if (candidates.length) return withCore(check => readClaudeRoutingRecaps(candidates, currentSessionId, check));
       } };
     },
@@ -1148,7 +1171,7 @@ export async function createSuperA({
       const category = categoryLabel(suggestion);
       if (!category || renamingCategory || archiving.has(terminal)) return;
       const current = await query('terminal.get', { terminal });
-      if (!owned(current) || archiveState(current) || sessionView(current).category) return;
+      if (!owned(current) || isTemporary(current) || archiveState(current) || sessionView(current).category) return;
       await query('terminal.label', { terminal, labels: { 'supera.category': category } });
     },
     async remember(terminal, summary, suggestion) {
@@ -1170,8 +1193,8 @@ export async function createSuperA({
   const titles = createSessionTitles({
     router,
     query,
-    owned: terminal => owned(terminal) && !archiveState(terminal) && !handoff.linkOf(terminal) && !terminal.labels['supera.parent'],
-    listTerminals: async request => (await ownedTerminals(request)).filter(t => !t.link),
+    owned: terminal => owned(terminal) && !isTemporary(terminal) && !archiveState(terminal) && !handoff.linkOf(terminal) && !terminal.labels['supera.parent'],
+    listTerminals: async request => (await ownedTerminals(request)).filter(t => !t.link && !isTemporary(t)),
     readProject,
     defaultTitle,
     readTitleClues(terminal, options) {
@@ -1220,8 +1243,8 @@ export async function createSuperA({
         // An opted-in background observer needs no chat, paths, model
         // discovery, title generation or other foreground work.
         const sessions = terminals.filter(t => !archiveState(t)).map(terminal => {
-          const { id, state, updatedAt, revision } = sessionView(terminal);
-          return { id, state, updatedAt, revision };
+          const { id, state, updatedAt, revision, temporary } = sessionView(terminal);
+          return { id, state, updatedAt, revision, temporary };
         });
         return sendJson(response, 200, { sessions });
       }
@@ -1245,7 +1268,7 @@ export async function createSuperA({
         ...(['install', 'download', 'verify', 'loading', 'error'].includes(localModel.status().state) && { localTransfer: true }),
         router: routes.current(),
       });
-      titles.observe(terminals.filter(t => !t.link), searchParams.get('active'));
+      titles.observe(terminals.filter(t => !t.link && !isTemporary(t)), searchParams.get('active'));
       return;
     }
     if (desktopWindow && request.method === 'POST' && pathname === '/api/desktop/open') {
@@ -1428,7 +1451,7 @@ export async function createSuperA({
       if (archiveState(terminal) || archiving.has(chatRoute[1])) throw new RequestError(409, '请先恢复已归档的会话。');
       const view = searchParams.get('view');
       function observe(snapshot, tag) {
-        if (extensions.preferences().retrieval) recentIndex.observe(terminal, snapshot, tag);
+        if (!isTemporary(terminal) && extensions.preferences().retrieval) recentIndex.observe(terminal, snapshot, tag);
       }
       const historyOptions = { inbox: view === 'inbox' || view === 'detail', detail: view === 'detail' };
       if (terminal.link && request.method === 'GET') {

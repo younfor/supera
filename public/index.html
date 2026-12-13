@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="/inbox.css">
   <link rel="stylesheet" href="/handoff.css">
   <link rel="stylesheet" href="/extensions.css">
+  <link rel="stylesheet" href="/extensions/temporary.css">
   <script src="/vendor/xterm.js" defer></script>
   <script src="/vendor/addon-fit.js" defer></script>
   <script src="/vendor/addon-search.js" defer></script>
@@ -95,6 +96,7 @@
             <button id="hub-panel-toggle" class="button subtle icon-button" type="button" aria-label="对话详情" title="对话详情" aria-controls="hub-side" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1M15 4v16"/></svg></button>
           </div>
           <div class="session-identity">
+            <span id="temporary-label" hidden title="不参与汇总、自动路由和分类。原生工具仍可能保留记录。">临时</span>
             <h1 id="active-title"></h1>
             <span class="session-meta"><span id="active-symbol" aria-hidden="true"></span><span id="active-harness"></span></span>
           </div>
