@@ -32,3 +32,18 @@ export function choiceFolders(targets) {
   }
   return labels;
 }
+
+// A project name can identify several checkouts even when their task titles
+// differ. Compare distinct folders first, then disambiguate duplicate tasks.
+export function workspaceFolders(targets) {
+  const folders = [...new Set(targets.map(item => item.cwd).filter(Boolean))];
+  const labels = choiceFolders(folders.map(cwd => ({ id: cwd, cwd })));
+  const counts = new Map();
+  const key = item => JSON.stringify([item.cwd, item.title?.normalize('NFKC').toLowerCase().trim()]);
+  for (const item of targets) counts.set(key(item), (counts.get(key(item)) || 0) + 1);
+  return new Map(targets.map(item => {
+    const folder = labels.get(item.cwd) || item.cwd?.split('/').filter(Boolean).at(-1);
+    const suffix = counts.get(key(item)) > 1 ? ' · #' + item.id : '';
+    return [item.id, folder ? folder + suffix : '#' + item.id];
+  }));
+}

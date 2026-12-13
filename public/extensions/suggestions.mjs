@@ -21,7 +21,7 @@ export function rankChoices(targets, text) {
     .sort((a, b) => b.weight - a.weight).map(item => item.session);
 }
 
-function render({ targets, folders, text, choose, create, container, title, categoryColor, toolLabel, reason }) {
+function render({ targets, folders, text, choose, create, container, title, categoryColor, toolLabel, reason, markPrevious }) {
   const previousChildren = [...container.childNodes];
   const oldTitle = original(title);
   const picker = document.createElement('div');
@@ -40,7 +40,9 @@ function render({ targets, folders, text, choose, create, container, title, cate
     ui(button, '发送到「' + session.title + '」 · ' + (session.cwd || meta.textContent), 'title');
     ui(button, '发送到「' + session.title + '」 · ' + meta.textContent, 'aria-label');
     button.style.setProperty('--task-hue', categoryColor(session.category));
-    button.append(name, meta);
+    button.append(name);
+    markPrevious?.(button, session);
+    button.append(meta);
     button.addEventListener('click', () => {
       if (picker.parentNode === container) choose(session);
     });
