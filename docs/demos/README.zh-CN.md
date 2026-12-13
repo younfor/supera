@@ -1,6 +1,6 @@
 # SuperA · 41 支功能演示
 
-[**打开在线画册 ↗**](https://younfor.github.io/supera/) · [制作源码](src/) · [返回项目](../../README.zh-CN.md) · [English](README.md)
+[**打开在线画册 ↗**](https://younfor.github.io/supera/) · [40 秒宣传片](https://younfor.github.io/supera/film/) · [制作源码](src/) · [返回项目](../../README.zh-CN.md) · [English](README.md)
 
 聊着露营，突然想起上次的咖啡配方。直接问两人份怎么调，**跟随模式**就会带你回到原来的咖啡会话。
 
