@@ -4,6 +4,7 @@
 
 ## Workspace features
 
+- **Task templates.** Turn this on in **Settings → Extensions**. Use the document icon in the main composer to fill in a review, debugging or project overview prompt. You can also import a UTF-8 Markdown file up to 8,000 bytes with fields such as `{{Scope}}`. Check the preview before inserting it. The text stays in your draft until you send it. Import ignores launch settings.
 - **Send to another session.** Enable the extension, then choose **Forward…** under the latest completed reply in the main chat. Pick an idle Codex or Claude Code conversation in the same folder. Write a note, optionally include the reply and review the exact message before sending. The preview expires after a minute. Only recent replies in regular, unswitched conversations qualify. If delivery is uncertain, check the destination first.
 - **Connect to terminal.** On the host computer, turn on **Settings → Extensions → Connect to terminal** and open it from the sidebar category menu. Select a standalone terminal in SuperA’s own local workspace. Other apps’ shells, managed sessions, subtasks and remote devices are excluded. Disconnect to leave the process running.
 - **View side by side.** Enable **Settings → Extensions → View side by side**. Use the split icon on another session in the sidebar, or choose **… → View side by side** in an open session. Each pane has its own draft and terminal. On narrow screens, drag the horizontal divider to resize the panes. Closing the second pane leaves the task running.
