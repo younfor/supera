@@ -147,6 +147,7 @@ jobs:
       - run: test "$(uname -m)" = "${{ matrix.arch }}"
       - run: bash mac/update-test.sh
       - run: bash mac/language-test.sh
+      - run: bash mac/window-lifecycle-test.sh
       - run: bash mac/sign-test.sh
       - if: github.ref_type != 'tag'
         env:

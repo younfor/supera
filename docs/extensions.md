@@ -24,6 +24,16 @@ In the overview, click a task name or **Follow up** to see that question and ans
 
 汇总模式下，点任务名或「追问」，右栏会定位到对应问答。点任务标题旁的向下箭头可回到最新消息。在「设置 → 扩展 → 定位原对话」可关闭。它只使用已读取的会话内容，不额外请求历史，也不改变消息的发送目标。
 
+## New reply indicator
+
+When you're reading earlier messages, a completed answer below the visible area can turn **Latest** into **New**. Select it to read from the first line of the new answer. Scroll down to the answer yourself and the indicator clears. Each pane works independently. In a narrow window, look for a dot on the down arrow.
+
+The indicator uses existing conversation updates and runs locally. Disable **Settings → Extensions → New reply indicator** to keep the regular jump to the latest message. The detail pane's arrow is provided by **Jump to original exchange**.
+
+回看历史时，如果下方有新的完整答复，「最新」会变成「新回复」。点一下就能从这条回复的第一行开始读。自己往下滚到回复时，提示也会消失。各栏独立显示，窄窗口用向下箭头上的圆点提示。
+
+提示只使用已有的会话更新。在「设置 → 扩展」关闭「新回复提示」，箭头就始终回到最新消息。右栏箭头由「定位原对话」提供。
+
 ## Conversation references
 
 Enable **Settings → Extensions → References in combined chat**. In Overview, choose **Reference** under a recent reply. You can also ask to refer to another conversation. Review the source, destination, excerpt, message and attachment count. Sending without the excerpt uses the original routing choice. Cancel to keep editing.

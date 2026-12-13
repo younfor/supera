@@ -1448,8 +1448,8 @@ function openSession(session, source, { animate = true, flight } = {}) {
   renderSessionHeader();
   void refreshActiveModel();
   renderMode();
-  byId('empty').hidden = true;
   inbox.setActive(false, !followsTask());
+  byId('empty').hidden = true;
   byId('active-workspace').hidden = false;
   if (mode !== 'terminal') startChat();
   else attachTerminal(session);
@@ -2256,7 +2256,7 @@ function restorePendingText(text, editorRevision) {
   if (!routeInput.value && editorRevision === routeEditorRevision && !routeComposing) routeInput.value = text;
 }
 
-async function dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, automatic) {
+async function dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, automatic, replyTarget) {
   // Capture only the submitted line, never a draft typed while the plan was pending.
   const flight = automatic && !unified && followsTask() && selected &&
     !compactQuery.matches && workspace.dataset.collapsed !== 'true' ? text : '';
@@ -2278,6 +2278,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     const { session: deliveredSession, delivery } = result;
     if (!deliveredSession?.id || (plan.action === 'continue' && deliveredSession.id !== plan.sessionId) ||
         !['sent', 'draft'].includes(delivery)) throw new Error('服务未确认投递结果。');
+    if (delivery === 'sent') inbox.delivered(replyTarget, deliveredSession);
     const existing = sessions.find(item => item.id === deliveredSession.id);
     // A later inventory may already refer to another native thread. A late
     // acknowledgment must never replace it or start a stream on that thread.
@@ -2488,10 +2489,17 @@ async function planRoute(resume = false, chosen) {
   const text = routeInput.value;
   renderRouteControls();
   if (resume ? routeResume.hidden || routeResume.disabled : routeSend.disabled) return;
+  const replyTarget = inbox.replyTarget();
+  if (replyTarget && (composingNew || handoffUI.pending ||
+      (resume && !sameSession(replyTarget, routeDraftSession)) || (chosen && !sameSession(replyTarget, chosen)) ||
+      (routeHarness.value === 'current' && !sameSession(replyTarget, selected)))) {
+    showRouteFeedback('这条草稿已指定追问对象。要发到别处，请先取消追问。', 'notice');
+    return;
+  }
   if (handoffUI.pending) return sendHandoff(text);
   // A pinned draft stays bound to its original native destination, even if
   // another tab switches tools, archives it or changes the working directory.
-  if (pinnedDraft && !composingNew && !resume && !chosen && !inbox.replyTarget() &&
+  if (pinnedDraft && !composingNew && !resume && !chosen && !replyTarget &&
       (routeHarness.value !== 'current' || !sameSession(pinnedDraft, selected) || !availableTarget(pinnedDraft))) {
     showRouteFeedback('原会话已变化，草稿已保留。请重新选择发送方式。', 'notice');
     return;
@@ -2506,9 +2514,8 @@ async function planRoute(resume = false, chosen) {
   }
   const fresh = composingNew;
   const unified = !fresh && !selected && !followsTask();
-  const replyTarget = unified && !resume && !chosen && inbox.replyTarget();
   const current = !fresh && routeHarness.value === 'current';
-  let target = chosen || (resume && routeDraftSession) || replyTarget || (current && selected);
+  let target = replyTarget || chosen || (resume && routeDraftSession) || (current && selected);
   if ((current && !target) || (target && !availableTarget(target))) {
     showRouteFeedback('会话已变化，原文未发送。请重新点击「追问」或取消追问。', 'notice');
     return;
@@ -2636,7 +2643,7 @@ async function planRoute(resume = false, chosen) {
       }
       plan.reference = shared.reference;
     }
-    await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, !direct && !override);
+    await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, !direct && !override, replyTarget);
     if (!direct && !override) inbox.report(plan);
   } catch (error) {
     if (unified) inbox.cancel();
@@ -2703,6 +2710,7 @@ function startChat() {
 
 function stopChat() {
   rememberChatPosition();
+  conversation.replies?.clear(chatScroll);
   showApproval(false);
   byId('chat-approval')?.remove();
   byId('chat-live').hidden = true;
@@ -2772,6 +2780,7 @@ document.addEventListener('visibilitychange', refreshChat);
 async function readChat(view) {
   if (activeChat !== view || view.read || document.hidden) return;
   let changed = true;
+  let arrival;
   const read = new AbortController();
   view.read = read;
   try {
@@ -2781,7 +2790,11 @@ async function readChat(view) {
     if (!changed) return;
     if (view.snapshot && snapshot.threadId !== view.snapshot.threadId) {
       view.follow = true;
+      conversation.replies?.clear(chatScroll);
       chatPositions.delete(view.sessionId);
+    }
+    if (view.verified && !view.follow && mode === 'chat') {
+      arrival = conversation.replies?.completedReply(view.snapshot, snapshot);
     }
     view.snapshot = snapshot;
     chatSnapshots.set(view.session, snapshot);
@@ -2799,6 +2812,8 @@ async function readChat(view) {
         renderChat(view);
         // Large histories can outlive the in-memory snapshot cache.
         if (firstRead && chatPositions.has(view.sessionId)) restoreChatPosition(view);
+        if (arrival) conversation.replies?.mark(chatScroll, byId('chat-jump'),
+          () => view.messages.get(arrival)?.querySelector('.chat-message-body'));
       }
       if (view.animateOnRead && mode === 'chat') {
         view.animateOnRead = false;
@@ -2961,10 +2976,12 @@ function renderChat(view) {
       if (append && pinned && !reducedMotion.matches) row.classList.add('turn-enter');
     }
     const body = row.querySelector(':scope > .chat-message-body');
-    if (body.dataset.source !== message.text || (user && relayChanged)) {
+    if (body.dataset.source !== message.text || (user && (relayChanged || Boolean(message.referenced) !== body.hasAttribute('data-referenced')))) {
       body.dataset.source = message.text;
       if (user) {
         body.replaceChildren(...chatMessageBody(message.text, true, view.session).childNodes);
+        body.toggleAttribute('data-referenced', Boolean(message.referenced));
+        if (message.referenced) body.append(ui(element('small', 'hub-reference-label'), '已附问答摘录'));
         ui(row, body.querySelector('.relay-card') ? '跨会话消息' : '你', 'aria-label');
       } else markdown(body, message.text);
     }
@@ -4194,6 +4211,7 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
 });
 resizablePanels(workspace);
 const inbox = createInbox({
+  hasDraft: () => routeBusy || routeComposing || routeInput.value.trim() || routeImages.length,
   request, element, chatMessageBody, messageActions, durationLabel, activityView, markdown, renderDraft: renderDraftActions, renderRouter,
   renderSelection: renderSessions, showDetailTerminal, routeRequest,
   submitted: session => notificationWatcher?.sent(session),

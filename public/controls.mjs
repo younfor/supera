@@ -113,17 +113,26 @@ export function matchingModels(models, query, priority = []) {
 // Keep only the visible message ID and a position inside it, never DOM nodes.
 export function readingAnchor(scroller, messages) {
   const rows = [...messages];
+  return firstVisible(scroller, rows.length, i => rows[i][1], i => rows[i][0]);
+}
+
+// Merged histories can arrive out of order. Search DOM order, not the
+// insertion order of the view cache, without copying the whole transcript.
+export function turnAnchor(scroller, rows) {
+  return firstVisible(scroller, rows.length, i => rows[i], i => rows[i].dataset.key);
+}
+
+function firstVisible(scroller, length, nodeAt, keyAt) {
   const edge = scroller.getBoundingClientRect().top;
-  let low = 0, high = rows.length;
+  let low = 0, high = length;
   while (low < high) {
     const mid = (low + high) >>> 1;
-    if (rows[mid][1].getBoundingClientRect().bottom <= edge) low = mid + 1;
+    if (nodeAt(mid).getBoundingClientRect().bottom <= edge) low = mid + 1;
     else high = mid;
   }
-  if (low === rows.length) return;
-  const [id, row] = rows[low];
-  const rect = row.getBoundingClientRect();
-  return { id, offset: edge - rect.top, height: rect.height };
+  if (low === length) return;
+  const rect = nodeAt(low).getBoundingClientRect();
+  return { id: keyAt(low), offset: edge - rect.top, height: rect.height };
 }
 
 export function restoreReadingAnchor(scroller, messages, anchor) {
@@ -133,10 +142,17 @@ export function restoreReadingAnchor(scroller, messages, anchor) {
     scroller.scrollTop = 0;
     return;
   }
+  restoreRowOffset(scroller, row, anchor, true);
+}
+
+export function restoreRowOffset(scroller, row, anchor, reflow) {
   const rect = row.getBoundingClientRect();
-  const offset = anchor.height && anchor.offset > 0
+  // A growing live reply must not move the paragraph being read. Use
+  // proportional offsets only for text that wrapped at a different width.
+  const offset = reflow && anchor.height && anchor.offset > 0
     ? anchor.offset * rect.height / anchor.height : anchor.offset;
-  scroller.scrollTop += Math.round(rect.top - scroller.getBoundingClientRect().top + offset);
+  const delta = Math.round(rect.top - scroller.getBoundingClientRect().top + offset);
+  if (delta) scroller.scrollTop += delta;
 }
 
 // The native history window advances by dropping old turns. Remove those
