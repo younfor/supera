@@ -66,12 +66,12 @@ const catalog = [
     load: () => import('./extensions/temporary.mjs'),
   },
   {
-    id: 'category-review', title: '重新分类', workspace: true, timeout: 23000,
+    id: 'category-review', operation: true, title: '重新分类', workspace: true, timeout: 23000,
     note: '从侧栏「自动分类」菜单预览建议。只移动你勾选的会话。',
     load: () => import('./extensions/category-review.mjs'),
   },
   {
-    id: 'related', title: '相关会话', workspace: true, apiVersion: 1, defaultOn: false,
+    id: 'related', operation: true, readsSession: true, title: '相关会话', workspace: true, apiVersion: 1, defaultOn: false,
     note: '从已分类会话的「…」中找同目录的相关会话，勾选后归到同一分类。',
     load: () => import('./extensions/related.mjs'),
   },
@@ -131,6 +131,16 @@ const catalog = [
     load: () => import('./extensions/selection-service.mjs'),
   },
   {
+    id: 'extension-timing', local: true, title: '扩展性能', apiVersion: 1, defaultOn: false,
+    note: '在本页查看扩展的导入和激活用时。计时从开启后开始。',
+    load: () => import('./extensions/extension-timing.mjs'),
+  },
+  {
+    id: 'session-window', local: true, title: '独立阅读窗口', apiVersion: 1, defaultOn: false,
+    note: '从会话菜单单独打开本机已完成的问答。只读，不会启动另一个任务。',
+    load: () => import('./extensions/session-window.mjs'),
+  },
+  {
     id: 'shortcuts', title: '快捷键一览', local: true, apiVersion: 1, defaultOn: false,
     note: '在设置顶部查看当前平台和已启用功能的快捷键。',
     load: () => import('./extensions/shortcuts.mjs'),
@@ -166,7 +176,7 @@ const catalog = [
     load: () => import('./extensions/desks.mjs'),
   },
   {
-    id: 'session-message', title: '跨会话发送', workspace: true, apiVersion: 1, defaultOn: false,
+    id: 'session-message', operation: true, title: '跨会话发送', workspace: true, apiVersion: 1, defaultOn: false,
     note: '在最新答复下点「发给…」，预览后发给同目录的空闲会话。可选附上答复。',
     load: () => import('./extensions/session-message.mjs'),
   },
@@ -176,7 +186,7 @@ const catalog = [
     load: () => import('./extensions/collaboration.mjs'),
   },
   {
-    id: 'subtasks', title: '原生子任务', workspace: true,
+    id: 'subtasks', operation: true, title: '原生子任务', workspace: true,
     note: '点会话名前的箭头查看子任务。运行时可接入终端，结束后收起，保留可读取的对话。',
     load: () => import('./extensions/subtasks.mjs'),
   },
@@ -215,27 +225,27 @@ const catalog = [
     load: () => import('./extensions/turn-links.mjs'),
   },
   {
-    id: 'permissions', title: '会话权限菜单', workspace: true,
+    id: 'permissions', operation: true, title: '会话权限菜单', workspace: true,
     note: '在输入框旁调整当前 Codex 会话的批准方式。关闭菜单会保留已有权限。',
     load: () => import('./extensions/permissions.mjs'),
   },
   {
-    id: 'approvals', title: '命令确认卡片', workspace: true,
+    id: 'approvals', operation: true, title: '命令确认卡片', workspace: true,
     note: '在对话中处理 Codex 的单次本机命令请求。其他确认仍在终端完成。',
     load: () => import('./extensions/approvals.mjs'),
   },
   {
-    id: 'changes', title: '工作区改动', workspace: true,
+    id: 'changes', operation: true, readsSession: true, title: '工作区改动', workspace: true,
     note: '点会话右上角的 Git 图标查看文件差异。',
     load: () => import('./extensions/changes.mjs'),
   },
   {
-    id: 'project-files', local: true, title: '项目文件', apiVersion: 1, workspace: true, defaultOn: false,
+    id: 'project-files', operation: true, readsSession: true, local: true, title: '项目文件', apiVersion: 1, workspace: true, defaultOn: false,
     note: '从会话的工作目录浏览 Git 已跟踪的文本文件。仅本机，只读。',
     load: () => import('./extensions/project-files.mjs'),
   },
   {
-    id: 'worktrees', local: true, title: 'Git 工作树', workspace: true, apiVersion: 1, defaultOn: false,
+    id: 'worktrees', operation: true, readsSession: true, local: true, title: 'Git 工作树', workspace: true, apiVersion: 1, defaultOn: false,
     note: '从会话菜单查看分支和已有工作树，切回会话或在对应目录开始新对话。',
     load: () => import('./extensions/worktrees.mjs'),
   },
@@ -307,19 +317,20 @@ export function decorateMarkdown(body) {
   for (const decorate of decorators) decorate(body);
 }
 
-export function lifecycle({ load, apiVersion, context, error }) {
+export function lifecycle({ load, apiVersion, context, error, activity }) {
   let current;
   return async enabled => {
     if (Boolean(current) === enabled) return;
     current?.abort();
     current = undefined;
-    if (!enabled) return;
+    if (!enabled) { activity?.('off'); return; }
     const controller = current = new AbortController();
     const { signal } = controller;
     function fail(reason) {
       if (current !== controller || signal.aborted) return;
       current = undefined;
       controller.abort();
+      activity?.('paused');
       error(reason);
     }
     // Host callbacks run long after activation. Leave synchronous render
@@ -338,12 +349,14 @@ export function lifecycle({ load, apiVersion, context, error }) {
     }
     try {
       checkVersion(apiVersion);
+      activity?.('loading');
       const plugin = await load();
       if (signal.aborted) return;
       checkVersion(plugin?.apiVersion);
       if (typeof plugin?.activate !== 'function') throw new IncompatibleExtension('缺少扩展入口');
       const hooks = typeof context === 'function' ? context({ signal, guard }) : context;
       await plugin.activate({ ...hooks, apiVersion: EXTENSION_API_VERSION, signal });
+      if (!signal.aborted) activity?.('active');
     } catch (reason) {
       fail(reason);
     }
@@ -375,6 +388,8 @@ export const chatImpact = Object.freeze({
   'quick-draft': ['按需', '开启后注册系统快捷键，仅在带回时编辑草稿。'],
   'task-status': ['会话状态', '复用已有会话更新，只同步数量。'],
   'selection-service': ['按需', '仅在点击菜单时读取剪贴板中的文字。'],
+  'extension-timing': ['按需', '仅记录本页扩展激活，关闭即清空。'],
+  'session-window': ['按需', '只在打开或手动刷新时复制当前问答。'],
   shortcuts: ['按需', '仅在打开时整理快捷键。'],
   'focus-mode': ['按需', '仅调整当前会话布局，保留两侧的连接。'],
   resources: ['按需', '仅在打开或手动刷新时读取，不扫描进程。'],
@@ -416,6 +431,56 @@ export function bootPlan(read = readPreference) {
     (pinned ? builtin : optional).push({ entry, pinned });
   }
   return builtin.concat(optional);
+}
+
+function pendingSignal(lifetime, call) {
+  const signal = call && call !== lifetime ? AbortSignal.any([lifetime, call]) : lifetime;
+  signal.throwIfAborted();
+  return signal;
+}
+
+// Preferences and actions are separate. Only the bundled consumers receive
+// these hooks. The workspace server still authorizes every session operation.
+export function moduleHooks(entry, { request, activeSession, guard, signal }) {
+  return {
+    ...(entry.workspace && entry.readsSession && { activeSession: guard(activeSession) }),
+    ...(entry.workspace && entry.operation && {
+      async invoke(session, body, call) {
+        const pending = pendingSignal(signal, call);
+        const result = await request('/api/sessions/' + encodeURIComponent(session.id) + '/extensions/' + entry.id, {
+          method: 'POST', signal: pending, headers: { 'Content-Type': 'application/json',
+            ...(entry.local && { 'X-SuperA-Local': '1' }) }, body: JSON.stringify(body),
+        }, entry.timeout ?? 16000);
+        pending.throwIfAborted();
+        return result;
+      },
+    }),
+    ...(entry.id === 'suggestions' && { onSuggestions(render) {
+      if (signal.aborted) return;
+      let cleanup;
+      const clear = () => {
+        const remove = cleanup;
+        cleanup = null;
+        remove?.();
+      };
+      suggestions.render = guard(options => {
+        clear();
+        cleanup = render(options);
+        return guard(clear);
+      });
+      signal.addEventListener('abort', () => {
+        suggestions.render = null;
+        try { clear(); } catch { /* The extension has already stopped. */ }
+      }, { once: true });
+    } }),
+    ...(entry.id === 'code' && { onMarkdown(decorate) {
+      if (signal.aborted) return;
+      const visit = guard(decorate);
+      decorators.add(visit);
+      signal.addEventListener('abort', () => decorators.delete(visit), { once: true });
+      document.querySelectorAll('.chat-message-body.markdown').forEach(visit);
+    } }),
+  };
 }
 
 export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, collaborationHost, pairedHost,
@@ -485,11 +550,32 @@ export function mountExtensions(container, { request, activeSession, draftState,
   const handoff = container.querySelector('#toggle-handoff');
   if (handoff) placement({ id: 'handoff', title: '跨工具接续', workspace: true },
     handoff.closest('.setting-block'), handoff, readPreference(builtinKey('handoff')) === 'on');
+  const local = ['127.0.0.1', 'localhost'].includes(location.hostname) &&
+    !document.querySelector('script[src="/_phone.mjs"], script[data-supera-ssh]');
+  // Keep just the last lifecycle state for modules tried on this page. Only an
+  // explicit opt-in starts the clock, including on a subsequent page load.
+  const states = new Map();
+  const newMeter = () => ({ samples: new Map() });
+  let meter = local && readPreference('supera.extension.extension-timing') === 'on' ? newMeter() : null;
+  function activity(entry, state) {
+    states.set(entry, state);
+    if (entry.id === 'extension-timing') {
+      if (state === 'loading') meter ??= newMeter();
+      if (state === 'off' || state === 'paused') meter = null;
+    }
+    if (!meter) return;
+    const sample = meter.samples.get(entry);
+    if (state === 'loading') meter.samples.set(entry, { start: performance.now() });
+    else if (sample?.start != null) {
+      if (state === 'active') meter.samples.set(entry, { ms: performance.now() - sample.start });
+      else meter.samples.delete(entry);
+    }
+    meter.changed?.();
+  }
   for (const { entry, pinned } of bootPlan()) {
     if (entry.phone && (!document.querySelector('script[src="/_phone.mjs"]:not([data-supera-ssh])') ||
         document.querySelector('script[data-supera-ssh]'))) continue;
-    if (entry.local && (!['127.0.0.1', 'localhost'].includes(location.hostname) ||
-        document.querySelector('script[src="/_phone.mjs"], script[data-supera-ssh]'))) continue;
+    if (entry.local && !local) continue;
     // iPadOS may advertise MacIntel in desktop mode. Only a local Mac
     // browser should ever see a launcher for a process on this computer.
     if (entry.id === 'desktop' && (document.querySelector('script[data-supera-ssh]') ||
@@ -500,7 +586,15 @@ export function mountExtensions(container, { request, activeSession, draftState,
     const set = lifecycle({
       load: entry.load,
       apiVersion: entry.apiVersion,
+      activity: state => activity(entry, state),
       context: ({ signal, guard }) => ({
+        ...(entry.id === 'extension-timing' && {
+          block,
+          snapshot: () => Array.from(states, ([item, state]) => ({
+            id: item.id, title: item.title, state, ms: meter?.samples.get(item)?.ms,
+          })),
+          watch: changed => { meter.changed = guard(changed); },
+        }),
         ...(entry.id === 'delivery-review' && {
           inspect: inspectDelivery,
           register: api => install('deliveryReview', {
@@ -553,15 +647,15 @@ export function mountExtensions(container, { request, activeSession, draftState,
           register: render => install('taskStatus', guard(render), signal),
         }),
         ...(entry.id === 'resources' && {
-          list: signal => request('/api/resources', { signal, headers: { 'X-SuperA-Local': '1' } }),
+          list: async call => request('/api/resources', { signal: pendingSignal(signal, call), headers: { 'X-SuperA-Local': '1' } }),
         }),
         ...(entry.id === 'devices' && {
-          list: signal => request('/api/devices', { signal, headers: { 'X-SuperA-Local': '1' } }),
+          list: async call => request('/api/devices', { signal: pendingSignal(signal, call), headers: { 'X-SuperA-Local': '1' } }),
         }),
         ...(entry.id === 'handoff-scope' && {
           register: render => install('handoffScope', guard(render), signal),
         }),
-        ...(entry.id === 'deliverables' && { current: messageHost.current }),
+        ...(['deliverables', 'session-window'].includes(entry.id) && { current: messageHost.current }),
         ...(entry.id === 'desks' && { host: deskHost }),
         ...(entry.id === 'services' && {
           host: { ...servicesHost, current: runPreviewHost.current },
@@ -576,7 +670,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
           register: render => install('attention', guard(render), signal),
         }),
         ...(['desks', 'services', 'resume-native'].includes(entry.id) && {
-          inventory: signal => request('/api/sessions?view=desks', { signal, headers: { 'X-SuperA-Local': '1' } }),
+          inventory: async call => request('/api/sessions?view=desks', { signal: pendingSignal(signal, call), headers: { 'X-SuperA-Local': '1' } }),
         }),
         ...(entry.id === 'run-preview' && {
           host: runPreviewHost,
@@ -615,40 +709,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
         ...(entry.id === 'text-import' && { draftState, currentEditor }),
         ...(entry.id === 'native-templates' && { editor: templateEditor }),
         ...(entry.id === 'drafts' && { draftState }),
-        ...(entry.workspace && {
-          activeSession,
-          invoke(session, body, signal) {
-            return request('/api/sessions/' + encodeURIComponent(session.id) + '/extensions/' + entry.id, {
-              method: 'POST', signal, headers: { 'Content-Type': 'application/json',
-                ...(entry.local && { 'X-SuperA-Local': '1' }) }, body: JSON.stringify(body),
-            }, entry.timeout ?? 16000);
-          },
-        }),
-        onSuggestions(render) {
-          if (signal.aborted) return;
-          let cleanup;
-          const clear = () => {
-            const remove = cleanup;
-            cleanup = null;
-            remove?.();
-          };
-          suggestions.render = guard(options => {
-            clear();
-            cleanup = render(options);
-            return guard(clear);
-          });
-          signal.addEventListener('abort', () => {
-            suggestions.render = null;
-            try { clear(); } catch { /* The extension has already stopped. */ }
-          }, { once: true });
-        },
-        onMarkdown(decorate) {
-          if (signal.aborted) return;
-          const visit = guard(decorate);
-          decorators.add(visit);
-          signal.addEventListener('abort', () => decorators.delete(visit), { once: true });
-          document.querySelectorAll('.chat-message-body.markdown').forEach(visit);
-        },
+        ...moduleHooks(entry, { request, activeSession, guard, signal }),
       }),
       error(reason) {
         // Keep the saved preference. Otherwise each workspace refresh would
@@ -711,6 +772,17 @@ export function mountExtensions(container, { request, activeSession, draftState,
       ui(note, entry.note);
       if (entry.id === 'workspace-routing') document.dispatchEvent(new Event('workspace-routing-change'));
       if (!entry.settingOnly) void set(!block.hidden && toggle.checked);
+    }
+    if (entry.id === 'session-window') {
+      const root = document.documentElement;
+      const sync = () => {
+        block.hidden = root.dataset.sessionWindow !== 'true';
+        toggle.disabled = block.hidden;
+        apply(readPreference(key));
+        updateCount();
+      };
+      new MutationObserver(sync).observe(root, { attributes: true, attributeFilter: ['data-session-window'] });
+      sync();
     }
     if (entry.mac != null) {
       // Only the primary Mac window reports a preference after a trusted
