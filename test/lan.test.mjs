@@ -85,7 +85,7 @@ test('LAN accepts only an assigned RFC1918 IPv4 and peers on its actual subnet',
   }
 });
 
-test('only the fragment bootstrap is public, and simultaneous exchanges produce one login', async t => {
+test('workspace requests require a session and simultaneous exchanges produce one login', async t => {
   const { lan, call, pair, key, site, requests, origin } = await fixture(t);
   assert.match(key, /^[\w-]{43}$/);
   assert.equal(lan.paired(), false);
@@ -215,4 +215,57 @@ test('a code expires in two minutes, pairing restarts the clock for one hour', a
   t.mock.timers.tick(1);
   assert.equal(b.lan.paired(), false);
   await assert.rejects(b.call('/'));
+});
+
+test('the iOS launch page serves only public installation assets and the local photo decoder', async t => {
+  const { call, requests, key, pair } = await fixture(t);
+  const page = await call('/');
+  const nonce = page.headers['content-security-policy'].match(/script-src 'nonce-([\w-]+)'/)[1];
+  assert.ok(page.data.includes('<script nonce="' + nonce + '">'));
+  assert.ok(!page.data.includes('@@NONCE@@'));
+  assert.ok(!page.data.includes(key));
+  assert.ok(page.data.includes('capture="environment"'));
+  assert.ok(page.data.includes('href="/icon-180.png?v=route"'));
+  assert.notEqual(page.headers['content-security-policy'], (await call('/')).headers['content-security-policy']);
+  const manifest = await call('/manifest.webmanifest?v=route');
+  assert.match(manifest.headers['content-type'], /^application\/manifest\+json/);
+  const { id, name, start_url, scope, display, icons } = JSON.parse(manifest.data);
+  assert.deepEqual([id, name, start_url, scope, display], ['/', 'SuperA', '/', '/', 'standalone']);
+  for (const path of ['/icon-180.png?v=route', ...icons.map(i => i.src), '/apple-touch-icon.png']) {
+    const image = await call(path);
+    assert.equal(image.status, 200);
+    assert.equal(image.headers['content-type'], 'image/png');
+    assert.equal(image.headers['cache-control'], 'no-store');
+    assert.equal(image.headers['set-cookie'], undefined);
+  }
+  const decoder = await call('/_qr.js');
+  assert.equal(decoder.status, 200);
+  assert.match(decoder.data, /jsQR/);
+  for (const path of ['/manifest.webmanifest?token=1', '/icon-180.png?v=route&next=x', '/_qr.js?x', '/phone-entry.html', '/_connection']) {
+    assert.equal((await call(path)).status, 403);
+  }
+  assert.equal((await call('/manifest.webmanifest', { Origin: 'https://example.org' })).status, 403);
+  assert.equal(requests.length, 0);
+  assert.equal((await pair()).status, 204);
+});
+
+test('Home Screen URL survives a new share, without renewing a code or authorizing a previous cookie', async t => {
+  const { lan, site, key, pair, call, origin } = await fixture(t);
+  const cookie = (await pair()).headers['set-cookie'][0].split(';')[0];
+  const preferredPort = Number(new URL(site).port);
+  const newShare = () => startLan({ origin, address: loopback, preferredPort }, local);
+  const alternate = await newShare();
+  t.after(() => alternate.close());
+  assert.notEqual(new URL(alternate.url).origin, site);
+  assert.equal((await call('/api/status', { Cookie: cookie })).status, 200);
+  await lan.close();
+  const fresh = await newShare();
+  t.after(() => fresh.close());
+  assert.equal(new URL(fresh.url).origin, site);
+  assert.equal((await call('/api/status', { Cookie: cookie })).status, 403);
+  assert.equal((await pair(key)).status, 403);
+  const replacement = new URL(fresh.url).hash.slice('#pair='.length);
+  assert.notEqual(key, replacement);
+  assert.equal((await pair(replacement)).status, 204);
+  assert.equal((await call('/api/status', { Cookie: cookie })).status, 403);
 });

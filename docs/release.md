@@ -1,5 +1,7 @@
 One composer for multiple native agent sessions. Follow a conversation across topics, watch tasks in a second pane, or switch to the live terminal. [Getting started](https://github.com/younfor/supera#readme) · [简体中文](https://github.com/younfor/supera/blob/main/README.zh-CN.md)
 
+**iPhone and iPad** · [Add SuperA to your Home Screen](https://github.com/younfor/supera/blob/@TAG@/devices/README.md#english) from Safari on the same trusted network as your Mac. No TestFlight required.
+
 **Install the CLI from this release** on macOS or Linux with Node.js 22+ and [hc](https://herdr.dev/core/) on your PATH. Run `supera` in your project folder.
 
 ```sh
