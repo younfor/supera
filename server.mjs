@@ -93,6 +93,12 @@ const assets = new Map([
   ['/extensions/deliverables.mjs', ['public/extensions/deliverables.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/deliverables.css', ['public/extensions/deliverables.css', 'text/css; charset=utf-8']],
   ['/extensions/devices.mjs', ['public/extensions/devices.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/extension-filter.css', ['public/extensions/extension-filter.css', 'text/css; charset=utf-8']],
+  ['/extensions/extension-filter.mjs', ['public/extensions/extension-filter.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/task-status.mjs', ['public/extensions/task-status.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/quick-draft.mjs', ['public/extensions/quick-draft.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/resources.css', ['public/extensions/resources.css', 'text/css; charset=utf-8']],
+  ['/extensions/resources.mjs', ['public/extensions/resources.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/devices.css', ['public/extensions/devices.css', 'text/css; charset=utf-8']],
   ['/extensions/handoff-scope.mjs', ['public/extensions/handoff-scope.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/handoff-scope.css', ['public/extensions/handoff-scope.css', 'text/css; charset=utf-8']],
@@ -1303,6 +1309,11 @@ export async function createSuperA({
       response.writeHead(200, { 'Content-Type': type });
       response.end(content);
       return;
+    }
+    if (request.method === 'GET' && pathname === '/api/resources') {
+      if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
+      const { resourceSnapshot } = await import('./src/resources.mjs');
+      return sendJson(response, 200, resourceSnapshot());
     }
     if (request.method === 'GET' && pathname === '/api/devices') {
       if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
