@@ -1,4 +1,5 @@
 import { ui } from '../i18n.mjs';
+import { cancelLatestJump } from '../workspace.mjs';
 
 export const apiVersion = 1;
 
@@ -59,6 +60,7 @@ export function activate({ signal, register }) {
       clear(pane);
       if (!row) return;
       event.stopImmediatePropagation();
+      cancelLatestJump(pane);
       pane.focus({ preventScroll: true });
       const offset = row.getBoundingClientRect().top - pane.getBoundingClientRect().top;
       pane.scrollTo({ top: pane.scrollTop + offset - 12,

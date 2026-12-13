@@ -98,7 +98,8 @@ async function check(page, language, scenario) {
     await page.locator('#new-session:enabled').waitFor();
     assert.equal(plans.length, count + 1);
     assert.deepEqual(plans.at(-1), { inbox: true, text, currentOnly: true,
-      currentSessionId: session.id, currentRevision: session.revision || '', cwd: session.cwd });
+      currentSessionId: session.id, currentRevision: session.revision || '', cwd: session.cwd,
+      currentCreatedAt: session.createdAt, currentHarness: session.harness });
     assert.equal(writes.length, plans.length);
     assert.equal(writes.at(-1), 'mock-' + plans.length);
   }

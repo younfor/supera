@@ -38,7 +38,7 @@ async function check(language, viewport) {
       if (url === '/api/sessions') return Response.json(inventory);
       if (url === '/api/route/plan') {
         const body = JSON.parse(init.body);
-        mock.calls.push([body.currentSessionId, body.currentOnly, body.text]);
+        mock.calls.push([body.currentSessionId, body.currentOnly, body.text, body.currentCreatedAt, body.currentHarness]);
         return Response.json({ action: 'continue', sessionId: body.currentSessionId, routeId: 'mock' });
       }
       if (url === '/api/route/dispatch') {
@@ -95,6 +95,7 @@ async function check(language, viewport) {
   await saved.locator('.recover-draft button:last-of-type').last().click();
   assert.deepEqual(await saved.locator('pre').allTextContents(), ['D']);
 
+  const createdAt = await page.evaluate(() => window.mock.target.createdAt);
   await page.evaluate(() => {
     window.mock.target.createdAt++;
     window.mock.target.title = 'Replacement';
@@ -103,7 +104,7 @@ async function check(language, viewport) {
   await page.locator('#hub-process .hub-expand').filter({ hasText: 'Replacement' }).waitFor();
   assert.equal(await editor.inputValue(), '');
   assert.equal(await saved.count(), 0);
-  assert.deepEqual(await page.evaluate(() => window.mock.calls), [first, second, last].map(text => ['t3', true, text]));
+  assert.deepEqual(await page.evaluate(() => window.mock.calls), [first, second, last].map(text => ['t3', true, text, createdAt, 'codex']));
   assert.deepEqual(await page.evaluate(() => window.mock.unexpected), []);
   assert.deepEqual(errors, []);
   await page.close();

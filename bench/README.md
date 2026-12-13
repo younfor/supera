@@ -19,6 +19,12 @@ The final check lengthens an earlier answer and pushes out the oldest turn while
 
 `readyMs` measures navigation to the populated workspace after fonts and an animation frame. It excludes starting the desktop process and local services. `switchMs` and `inputMs` run from a synthetic event to the next animation frame callback. `frameMs` tracks intervals between callbacks. All values are milliseconds. Record the viewport, browser version, display refresh rate and power mode with comparisons. These measurements exclude hardware input latency, screen presentation and model inference.
 
+### Live replies
+
+With `npm run bench:web` running, append `?stream` to the loopback URL. This workload keeps the same 80 turns, opens a detail pane and renders a 250-item list and a 250-row table in separate live reply nodes. Each of 60 frames appends one item and one row while typing a character in the composer. The fixture checks input and focus, an existing text range, table row identity and agreement with a fresh render after appends, edits and late link definitions.
+
+`renderMs` includes Markdown, layout and pinning both panes to the bottom. `inputToFrameMs` also includes the input event and wait for the next animation callback. This isolates the renderer and excludes event transport and model latency.
+
 ## Shell startup in Chrome
 
 Use an installed Google Chrome and optional `playwright-core` 1.48 or later. To run the smoke test from the repository root without changing project dependencies, install the driver in a temporary directory.
