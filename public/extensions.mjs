@@ -190,6 +190,11 @@ const catalog = [
     load: () => import('./extensions/text-import.mjs'),
   },
   {
+    id: 'native-templates', title: '任务模板', apiVersion: 1, defaultOn: false,
+    note: '选模板、填参数，预览后插入主输入框。不会自动发送或启动任务。',
+    load: () => import('./extensions/native-templates.mjs'),
+  },
+  {
     id: 'quote', title: '选文引用', defaultOn: true,
     note: '选中回复中的文字，引用到同一栏的输入框。',
     load: () => import('./extensions/quote.mjs'),
@@ -273,6 +278,7 @@ export const chatImpact = Object.freeze({
   code: ['消息渲染', '检查 Markdown 代码块并添加工具栏。'],
   quote: ['选择文字', '监听选区和滚动以定位引用按钮。'],
   'text-import': ['按需', '仅在拖入时在本机读取和检查文字。'],
+  'native-templates': ['按需', '仅在选择模板时处理文字。导入 Markdown 时忽略启动配置。'],
   'shared-context': ['发送前', '只用已显示的问答，不调用额外模型。'],
 });
 
@@ -293,7 +299,7 @@ export function bootPlan(read = readPreference) {
 }
 
 export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, collaborationHost, pairedHost,
-  categoryHost, temporaryHost, messageHost, referenceRows, currentEditor, inspectDelivery }) {
+  categoryHost, temporaryHost, messageHost, referenceRows, currentEditor, templateEditor, inspectDelivery }) {
   const shared = new Map();
   const controls = new Map();
   const builtins = document.getElementById('builtins');
@@ -451,6 +457,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
         ...(entry.id === 'folders' && { register: api => install('folders', api, signal) }),
         ...(entry.id === 'images' && { imageInput }),
         ...(entry.id === 'text-import' && { draftState, currentEditor }),
+        ...(entry.id === 'native-templates' && { editor: templateEditor }),
         ...(entry.id === 'drafts' && { draftState }),
         ...(entry.workspace && {
           activeSession,
