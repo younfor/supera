@@ -126,6 +126,16 @@ const catalog = [
     load: () => import('./extensions/task-status.mjs'),
   },
   {
+    id: 'selection-service', mac: 2, local: true, title: 'Mac 剪贴板草稿', apiVersion: 1, defaultOn: false,
+    note: '从「编辑」菜单预览复制的文字，确认后带入空白草稿。',
+    load: () => import('./extensions/selection-service.mjs'),
+  },
+  {
+    id: 'shortcuts', title: '快捷键一览', local: true, apiVersion: 1, defaultOn: false,
+    note: '在设置顶部查看当前平台和已启用功能的快捷键。',
+    load: () => import('./extensions/shortcuts.mjs'),
+  },
+  {
     id: 'focus-mode', title: '专注模式', apiVersion: 1, defaultOn: false,
     note: '在会话菜单放大当前会话，退出后恢复两侧布局。',
     load: () => import('./extensions/focus-mode.mjs'),
@@ -364,6 +374,8 @@ export const chatImpact = Object.freeze({
   'extension-filter': ['按需', '打开扩展设置后才加载。'],
   'quick-draft': ['按需', '开启后注册系统快捷键，仅在带回时编辑草稿。'],
   'task-status': ['会话状态', '复用已有会话更新，只同步数量。'],
+  'selection-service': ['按需', '仅在点击菜单时读取剪贴板中的文字。'],
+  shortcuts: ['按需', '仅在打开时整理快捷键。'],
   'focus-mode': ['按需', '仅调整当前会话布局，保留两侧的连接。'],
   resources: ['按需', '仅在打开或手动刷新时读取，不扫描进程。'],
   'resume-native': ['按需', '点开时核对会话，不自动启动进程。'],
@@ -535,7 +547,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
         }),
         ...(entry.id === 'available-terminals' && { host: subtaskHost }),
         ...(entry.id === 'worktrees' && { host: worktreeHost }),
-        ...(entry.id === 'quick-draft' && { editor: templateEditor }),
+        ...(['quick-draft', 'selection-service'].includes(entry.id) && { editor: templateEditor }),
         ...(entry.id === 'task-status' && {
           current: () => document.querySelector('.engine')?.dataset.ready === 'true' ? attentionHost.sessions() : null,
           register: render => install('taskStatus', guard(render), signal),
@@ -707,7 +719,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
       const root = document.documentElement;
       const sync = () => {
         const value = root.dataset.macTools;
-        block.hidden = !/^[01]{2}$/.test(value || '');
+        block.hidden = !/^[01]{2,3}$/.test(value || '') || entry.mac >= value.length;
         toggle.disabled = block.hidden;
         apply(!block.hidden && value[entry.mac] === '1' ? 'on' : 'off');
         updateCount();

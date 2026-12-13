@@ -53,6 +53,7 @@ cat >> "$tmp/test.swift" <<'SWIFT'
         <body><div class="rail-footer"><button id="open-settings"></button></div>
         <label><input type="checkbox" role="switch" id="extension-quick-draft"><span>Quick</span></label>
         <input type="checkbox" role="switch" id="extension-task-status">
+        <input type="checkbox" role="switch" id="extension-selection-service" style="position:absolute;left:330px;top:90px">
         <label for="extension-task-status" style="position:absolute; left:50px; top:30px; padding:20px; width:120px">Show status</label>
         </body></html>
         """
@@ -155,13 +156,13 @@ cat >> "$tmp/test.swift" <<'SWIFT'
         precondition(js("document.documentElement.dataset.macTools") as? String == expected)
     }
 
-    func transfer(_ text: String, expect: Bool) {
+    func transfer(_ text: String, expect: Bool, selection: Bool = false) {
         let initial = focuses
         var result: Bool?
-        tools.transfer(text) { accepted in
+        tools.transfer(text, { accepted in
             precondition(result == nil, "Duplicate delivery receipt")
             result = accepted
-        }
+        }, selection: selection)
         wait { result != nil }
         precondition(result == expect && focuses == initial + (expect ? 1 : 0))
     }
@@ -201,7 +202,7 @@ private extension WorkspaceTools {
     }
 
     func checkBridge(_ p: Probe) {
-        p.flags("00")
+        p.flags("000")
         precondition(p.js("document.documentElement.dataset.superaMac === 'true' && !!document.getElementById('mac-phone')") as? Bool == true)
         precondition(p.js("!!window.webkit?.messageHandlers?.desktopTools") as? Bool == false)
         let before = p.messages.count
@@ -221,16 +222,16 @@ private extension WorkspaceTools {
         precondition(p.messages[before...] == ["ready"], "Scripted changes reached the native tool switches: \(p.messages)")
         precondition(p.binds == 0 && !defaults.bool(forKey: Self.statusKey))
         precondition(p.js("!document.querySelector('input:disabled, input:checked')") as? Bool == true)
-        p.flags("00")
+        p.flags("000")
         p.js("document.documentElement.dataset.taskCounts = '1,2,3,1'")
         p.wait { p.messages.last == "1,2,3,1" }
         precondition(status == nil && p.menus == 0)
 
         p.click("#extension-quick-draft", expect: "quick:on")
-        p.flags("10")
+        p.flags("100")
         precondition(p.binds == 1 && defaults.bool(forKey: Self.quickKey))
         p.click("label[for]", expect: "status:on")
-        p.flags("11")
+        p.flags("110")
         precondition(defaults.bool(forKey: Self.statusKey))
         p.js("document.documentElement.dataset.taskCounts = '0,3,4,0'")
         p.wait { p.menus == 1 }
@@ -248,10 +249,10 @@ private extension WorkspaceTools {
         p.js("delete document.documentElement.dataset.taskCounts")
         p.wait { self.status == nil }
         p.send("quick:off")
-        p.flags("01")
+        p.flags("010")
         precondition(p.releases == 1 && !defaults.bool(forKey: Self.quickKey))
         p.pressSpace()
-        p.flags("00")
+        p.flags("000")
         precondition(!defaults.bool(forKey: Self.statusKey))
         precondition(p.focuses == 0)
     }
@@ -297,6 +298,18 @@ private extension WorkspaceTools {
             p.transfer("kept", expect: false)
         }
         precondition(p.focuses == 2)
+        let edit = NSMenu()
+        p.tools.attach(to: edit)
+        precondition(edit.items.isEmpty)
+        p.click("#extension-selection-service", expect: "selection:on")
+        p.flags("001")
+        precondition(edit.items.count == 1)
+        p.js("window.superaInsertSelectionDraft = text => { window.received = text; return true }; true")
+        p.transfer(text, expect: true, selection: true)
+        precondition((p.js("window.received") as! String).utf16.elementsEqual(text.utf16))
+        p.send("selection:off")
+        p.flags("000")
+        precondition(edit.items.isEmpty)
         p.send("quick:on")
         p.tools.shutdown()
         p.tools.shutdown()
@@ -306,6 +319,6 @@ private extension WorkspaceTools {
 }
 SWIFT
 xcrun swiftc -parse-as-library -target "$(uname -m)-apple-macosx14.0" \
-  "$tmp/test.swift" Language.swift TaskStatus.swift -o "$tmp/test"
+  "$tmp/test.swift" Language.swift TaskStatus.swift SelectionService.swift -o "$tmp/test"
 ulimit -c 0
 "$tmp/test"

@@ -3619,6 +3619,11 @@ renameDialog.addEventListener('close', () => {
   const target = renameTarget;
   renameTarget = null;
   if (!target || target.saveChild) return;
+  // The dialog closes synchronously, but its close event is queued. Respect
+  // a newer focus choice (including the next keyboard action) in between.
+  const focused = document.activeElement;
+  if (focused && focused !== document.body && focused !== document.documentElement &&
+      !renameDialog.contains(focused) && !sessionMenu.contains(focused)) return;
   if (target.category) {
     const folder = [...list.querySelectorAll('[data-folder]')].find(el => el.dataset.folder === 'category:' + target.category);
     (folder?.querySelector('summary') || routeInput).focus({ preventScroll: true });
