@@ -1,0 +1,47 @@
+.desk-open svg, .desk-menu svg, .desk-entry > svg {
+  width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor;
+  stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
+}
+.rail-footer:has(.desk-open) { gap: 5px; }
+.rail-footer:has(.desk-open) > :nth-child(2) {
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rail-footer .desk-open {
+  margin-left: auto; flex-shrink: 0; width: 30px; height: 32px; border-radius: 9px; color: var(--muted);
+}
+.desk-open + #open-settings { margin-left: 0; flex-shrink: 0; }
+.desk-open:hover { background: var(--hover); color: var(--ink); }
+.desk-manager[open] {
+  display: flex; flex-direction: column; gap: 12px; width: min(430px, var(--overlay-width));
+  padding: 20px; overflow-y: auto;
+}
+.desk-manager h2, .desk-create:not([hidden]), .desk-entry {
+  display: flex; align-items: center; gap: 8px;
+}
+.desk-manager h2 { margin: 0; justify-content: space-between; font-size: 16px; font-weight: 600; }
+.desk-manager p, .desk-entry small { margin: 0; font-size: 12px; line-height: 1.55; color: var(--muted); }
+.desk-manager .desk-note { font-size: 11px; }
+.desk-manager form.desk-create { padding: 3px 0; }
+.desk-manager .button {
+  font-size: 13px; font-weight: 500; padding: 7px 9px; flex-shrink: 0; color: var(--muted);
+}
+.desk-manager .button:hover { color: var(--ink); }
+.desk-manager .button.desk-save { padding-inline: 15px; color: var(--shell); background: var(--ink); }
+.desk-manager .button.desk-restore, .desk-entry > svg { color: var(--hub-accent); }
+.desk-manager .button.desk-remove[data-confirm] { color: var(--danger); }
+.desk-manager .desk-name {
+  flex: 1; min-width: 0; padding: 9px 11px; font: inherit; font-size: 14px;
+  color: var(--ink); background: var(--shell); border: 1px solid var(--line-strong); border-radius: 9px;
+}
+.desk-list { min-height: 70px; max-height: 44dvh; overflow-y: auto; overscroll-behavior: contain; }
+.desk-list:empty, .desk-status:empty { display: none; }
+.desk-entry { gap: 4px; padding: 10px 0; border-top: 1px solid var(--line); }
+.desk-entry > svg { margin: 0 8px 0 1px; }
+.desk-label { flex: 1; min-width: 0; font-size: 14px; font-weight: 500; }
+.desk-label bdi { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.desk-label small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; text-wrap: balance; }
+@media (max-width: 520px) {
+  .desk-manager[open] { padding: 14px; gap: 9px; }
+  .desk-manager .desk-name { font-size: 16px; }
+  .desk-manager .button { min-height: var(--touch); padding-inline: 6px; }
+}
