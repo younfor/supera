@@ -375,6 +375,7 @@ function sessionRow(session) {
     rename.append(activeRename.firstElementChild.cloneNode(true));
     rename.addEventListener('click', onCurrent(current => showRename(current, false)));
     entry.append(rename);
+    if (ordinaryTask(session)) conversation.paired?.row(entry, session);
   }
   const archive = element('button', 'session-archive');
   archive.type = 'button';
@@ -458,6 +459,7 @@ const paintSessionList = keepPressTarget(list, renderSessionList);
 
 function renderSessions(force = false) {
   conversation.permissions?.main(selected);
+  conversation.paired?.update();
   paintSessionList(force);
 }
 
@@ -1474,7 +1476,7 @@ function openSession(session, source, { animate = true, flight, created = false 
   renderSessionHeader();
   void refreshActiveModel();
   renderMode();
-  inbox.setActive(false, !followsTask());
+  inbox.setActive(false, !followsTask(), ordinaryTask(session) ? session.id : undefined);
   if (session.temporary) byId('hub-return').hidden = false;
   byId('empty').hidden = true;
   byId('active-workspace').hidden = false;
@@ -4442,7 +4444,22 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
     toggle: toggleTemporary,
   },
   categoryHost: { sessions: () => sessions.filter(s => !s.temporary), model: () => inbox.categoryModel(), refresh: refreshSessions },
-  request, activeSession: () => selected || sessions.find(item => item.id === inbox.selectedId()),
+  request, activeSession: detail => detail && inbox.pairedId() ? inbox.detailSession() :
+    selected || sessions.find(item => item.id === inbox.selectedId()),
+  pairedHost: {
+    makeTerminal, terminalTheme, fitGrid,
+    mode: () => composingNew ? 'off' : selected ? (ordinaryTask(selected) ? 'main' : 'off') : followsTask() ? 'off' : 'feed',
+    choices: () => selected && ordinaryTask(selected) ? sessions.filter(s => s.id !== selected.id && ordinaryTask(s)) : [],
+    label: session => toolLabel(session.harness),
+    open(session) {
+      if (composingNew || !ordinaryTask(session) || !availableTarget(session) ||
+          (selected ? !ordinaryTask(selected) || selected.id === session.id : followsTask())) return false;
+      setDrawer(false);
+      inbox.pair(session);
+      return true;
+    },
+    close() { inbox.unpair(); },
+  },
   subtaskHost: {
     chatMessageBody, messageActions, activityView, sessionAge, makeTerminal, terminalTheme, fitGrid,
     rename(task, save) { showRename(task, false, null, save); },
