@@ -90,6 +90,7 @@
           </label>
           <div id="hub-heading">
             <h1>智能对话</h1><span id="hub-live" hidden></span>
+            <button id="hub-jump" class="button subtle chat-jump" type="button" aria-label="回到最新" title="回到最新" aria-controls="hub-scroll" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg><span>最新</span></button>
             <button id="hub-panel-toggle" class="button subtle icon-button" type="button" aria-label="对话详情" title="对话详情" aria-controls="hub-side" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1M15 4v16"/></svg></button>
           </div>
           <div class="session-identity">
@@ -97,6 +98,7 @@
             <span class="session-meta"><span id="active-symbol" aria-hidden="true"></span><span id="active-harness"></span></span>
           </div>
           <div class="session-actions">
+            <button id="chat-jump" class="button subtle chat-jump" type="button" aria-label="回到最新" title="回到最新" aria-controls="chat-scroll" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg><span>最新</span></button>
             <button id="terminal-find" class="button subtle icon-button" type="button" aria-label="在终端中查找" title="在终端中查找" aria-controls="terminal-search" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5"/></svg></button>
             <details id="session-menu">
               <summary title="会话选项" aria-label="会话选项"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h.05M12 12h.05M20 12h.05"/></svg></summary>
@@ -118,7 +120,7 @@
         </div>
       </header>
       <section id="empty" class="hub" aria-label="智能对话">
-        <div id="hub-scroll">
+        <div id="hub-scroll" tabindex="-1">
           <div id="hub-welcome">
             <div class="hub-emblem" aria-hidden="true">
               <svg width="160" height="86" viewBox="0 0 160 86" fill="none">
@@ -143,7 +145,6 @@
           </div>
           <div id="hub-log" role="log" aria-label="各任务的最近消息" aria-relevant="additions"></div>
         </div>
-        <button id="hub-jump" class="button chat-jump" type="button" aria-label="回到最新" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg></button>
       </section>
       <section id="active-workspace" class="active-workspace" aria-label="当前会话" hidden>
         <section id="terminal-panel" class="terminal-panel" role="tabpanel" aria-labelledby="terminal-tab">
@@ -164,7 +165,7 @@
           </footer>
         </section>
         <section id="chat-panel" class="chat-panel" role="tabpanel" aria-labelledby="chat-tab" hidden inert>
-          <div id="chat-scroll" class="chat-scroll">
+          <div id="chat-scroll" tabindex="-1" class="chat-scroll">
             <p id="chat-empty" class="chat-empty" hidden>还没有聊天消息。</p>
             <div id="chat-history" class="chat-history" role="log" aria-label="聊天记录" aria-relevant="additions"></div>
             <details id="chat-live" class="live-process" hidden>
@@ -173,7 +174,6 @@
             </details>
           </div>
           <nav id="turn-nav" class="turn-nav" aria-label="跳到提问"></nav>
-          <button id="chat-jump" class="button chat-jump" type="button" aria-label="回到最新" title="回到最新" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
         </section>
         <footer class="chat-footer" hidden>
           <p id="chat-state" class="chat-state" role="status"></p>

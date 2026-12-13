@@ -21,6 +21,7 @@ export function activate({ signal, register }) {
   button.append(document.querySelector('#hub-jump svg').cloneNode(true),
     ui(document.createElement('span'), '最新'));
   button.id = 'hub-detail-jump';
+  button.setAttribute('aria-controls', thread.id);
   ui(button, '回到最新', 'aria-label');
   ui(button, '回到最新', 'title');
   thread.before(button);
