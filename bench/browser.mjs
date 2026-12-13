@@ -23,7 +23,7 @@ function fixtureChat({ id, title, updatedAt }) {
   return { threadId: id, status: 'ready', timeline };
 }
 
-export function installFixture() {
+export function installFixture(onReady) {
   // Keep settings, drafts and requests local even if a port is reused.
   const preferences = new Map([['supera.view', 'inbox']]);
   Object.defineProperty(window, 'localStorage', { configurable: true, value: {
@@ -37,6 +37,7 @@ export function installFixture() {
     chat: true, harness: 'codex', cwd: '/demo/app', state: 'done',
   }));
   const chats = new Map(sessions.map(session => ['/api/sessions/' + session.id + '/chat', fixtureChat(session)]));
+  onReady?.(chats);
   const unexpected = [];
   window.fetch = async (url, options) => {
     const method = options?.method || url.method || 'GET';
@@ -153,12 +154,68 @@ export async function runBenchmark() {
   };
 }
 
+async function checkReadingPosition(chats) {
+  const panes = [query('#hub-scroll'), query('#hub-thread')];
+  const selector = '[data-key="t3/turn5"]';
+  const offsets = () => panes.map(pane =>
+    pane.querySelector(selector).getBoundingClientRect().top - pane.getBoundingClientRect().top);
+  // Exercise browsers with and without native scroll anchoring. Grow an
+  // earlier reply and evict the oldest turn in the same history update.
+  const chat = chats.get('/api/sessions/t3/chat');
+  for (const [index, mode] of ['none', 'auto'].entries()) {
+    for (const pane of panes) {
+      pane.style.overflowAnchor = mode;
+      pane.scrollTo({ top: 0, behavior: 'instant' });
+      pane.scrollTop = pane.querySelector(selector).getBoundingClientRect().top - pane.getBoundingClientRect().top + 8;
+    }
+    await nextFrame();
+    const before = offsets();
+    chat.timeline[0].messages[1].text += '\n\nMore context.'.repeat(14);
+    chat.timeline.push({ id: 'later' + index, startedAt: Date.now() + index, status: 'completed',
+      messages: [{ role: 'user', text: 'One more check' }, { role: 'assistant', text: 'New reply.\n\n'.repeat(35) }] });
+    document.dispatchEvent(new Event('visibilitychange'));
+    const deadline = performance.now() + 3000;
+    while (!query('#hub-thread [data-key="t3/later' + index + '"]')) {
+      check(performance.now() < deadline, 'The new reply did not appear');
+      await nextFrame();
+    }
+    await nextFrame();
+    const after = offsets();
+    check(after.every((top, i) => Math.abs(top - before[i]) <= 1),
+      'Reading position moved (' + mode + ') from ' + before + ' to ' + after);
+    const main = query('#hub-jump'), detail = query('#hub-detail-jump');
+    check([main, detail].every(button => button.hasAttribute('data-new-reply')), 'Missing new reply indicator');
+    if (index === 0) {
+      detail.click();
+      const answer = query('#hub-thread [data-key="t3/later0"] .hub-answer');
+      while (Math.abs(answer.getBoundingClientRect().top - panes[1].getBoundingClientRect().top - 12) > 1) {
+        check(performance.now() < deadline, 'New reply jump missed the start of the answer');
+        await nextFrame();
+      }
+      check(Math.abs(offsets()[0] - before[0]) <= 1 && main.hasAttribute('data-new-reply') &&
+        !detail.hasAttribute('data-new-reply'), 'Detail navigation disturbed the overview');
+    } else {
+      query('#extension-new-reply').click();
+      check(!query('[data-new-reply]'), 'Turning off reply indicators left a marker behind');
+      query('#hub-side-close').click();
+      await nextFrame();
+      query('#hub-panel-toggle').click();
+      await nextFrame();
+      await nextFrame();
+      check(offsets().every((top, i) => Math.abs(top - before[i]) <= 1),
+        'Reopening the detail pane lost the reading position');
+    }
+  }
+}
+
 export async function run() {
-  const unexpected = installFixture();
+  let chats;
+  const unexpected = installFixture(data => { chats = data; });
   window.addEventListener('error', event => unexpected.push(event.message));
   window.addEventListener('unhandledrejection', event => unexpected.push(String(event.reason)));
   await import('/app.mjs');
   const result = await runBenchmark();
+  await checkReadingPosition(chats);
   check(!unexpected.length, unexpected.join(', '));
   return result;
 }

@@ -76,6 +76,11 @@ const catalog = [
     load: async () => ({ activate: ({ signal }) => install('compact', true, signal) }),
   },
   {
+    id: 'new-reply', title: '新回复提示', apiVersion: 1, defaultOn: true,
+    note: '回看历史时，点亮的向下箭头可跳到新回复的开头。',
+    load: () => import('./extensions/new-reply.mjs'),
+  },
+  {
     id: 'turn-links', title: '定位原对话', apiVersion: 1, defaultOn: true,
     note: '在汇总中点任务名，右栏跳到对应问答。点向下箭头回到最新。',
     load: () => import('./extensions/turn-links.mjs'),
@@ -193,6 +198,7 @@ export function lifecycle({ load, apiVersion, context, error }) {
 
 // Static impact descriptions describe where a hook runs, not benchmark estimates.
 export const chatImpact = Object.freeze({
+  'new-reply': ['消息渲染', '比较已有的回复状态，不增加轮询或模型请求。'],
   'turn-links': ['会话切换', '只定位已经显示的问答，不额外读取会话。'],
   'route-flight': ['会话切换', '仅自动切换时播放，不等待动画结束再投递。'],
   'codex-http': ['新建会话', '启动前检查 Codex 配置，跳过 WebSocket 重试。'],
@@ -315,6 +321,11 @@ export function mountExtensions(container, { request, activeSession, draftState,
       load: entry.load,
       apiVersion: entry.apiVersion,
       context: ({ signal, guard }) => ({
+        ...(entry.id === 'new-reply' && {
+          register: api => install('replies', {
+            completedReply: guard(api.completedReply), mark: guard(api.mark), clear: guard(api.clear),
+          }, signal),
+        }),
         ...(entry.id === 'turn-links' && {
           register: api => install('turnLinks', { locate: guard(api.locate), sync: guard(api.sync) }, signal),
         }),

@@ -131,6 +131,25 @@
   color: var(--secondary); font-size: 12px; font-weight: 500;
 }
 #hub-detail-jump:hover { color: var(--ink); }
+:is(#chat-jump, #hub-jump, #hub-detail-jump)[data-new-reply] {
+  color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent-ink) 12%, transparent);
+}
+:is(#chat-jump, #hub-jump, #hub-detail-jump)[data-new-reply] svg {
+  stroke-width: 2.3;
+}
+.chat-jump[data-new-reply] { position: relative; }
+/* The two compact headers hide the text. Keep a second cue besides color. */
+.workspace[data-inline="true"] #hub-detail-jump[data-new-reply]::after {
+  content: ''; position: absolute; right: 5px; top: 5px;
+  width: 5px; height: 5px; border-radius: 50%; background: currentColor;
+}
+@container main-area (max-width: 505px) {
+  .chat-jump[data-new-reply]::after {
+    content: ''; position: absolute; right: 16%; top: 16%;
+    width: 5px; height: 5px; border-radius: 50%; background: currentColor;
+  }
+}
 #hub-detail-jump:has(+ #hub-thread[hidden]) { display: none; }
 .workspace:not([data-inline="true"]) #hub-process:has(+ #hub-detail-jump:not([hidden]) + #hub-thread:not([hidden])) > .hub-expand { width: calc(100% - 76px); }
 .workspace[data-inline="true"] #hub-detail-jump { top: 2px; right: 8px; }

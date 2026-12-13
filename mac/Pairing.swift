@@ -50,6 +50,7 @@ final class Pairing: NSObject, NSWindowDelegate {
     private(set) var state = "off"
     private var pending = false
     private var stopping = false
+    private var previousNetwork: String?
     private var downloadAddress: String?
     private var downloadURL: String?
     private var downloadExpiry: TimeInterval = 0
@@ -102,6 +103,9 @@ final class Pairing: NSObject, NSWindowDelegate {
         status.textColor = .secondaryLabelColor
         for field in [title, caption, status] { field.alignment = .center }
         network.frame = NSRect(x: 70, y: 80, width: 248, height: 32)
+        network.target = self
+        network.action = #selector(networkChanged)
+        network.autoenablesItems = false
         digest.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         digest.alignment = .center
         digest.isSelectable = true
@@ -120,13 +124,14 @@ final class Pairing: NSObject, NSWindowDelegate {
     }
 
     func show(_ window: NSWindow) {
-        if !panel.isVisible {
-            if state == "off" {
-                title.stringValue = language("正在检查本机网络…", "Checking Local Network…")
-                caption.stringValue = ""
-            }
-            panel.setFrameOrigin(NSPoint(x: window.frame.midX - panel.frame.width / 2,
-                                         y: window.frame.midY - panel.frame.height / 2))
+        // Raising the existing panel must not replace the user's selection.
+        if panel.isVisible { return panel.makeKeyAndOrderFront(nil) }
+        panel.setFrameOrigin(NSPoint(x: window.frame.midX - panel.frame.width / 2,
+                                     y: window.frame.midY - panel.frame.height / 2))
+        if state == "paired" {
+            refreshCountdown()
+        } else if !pending && !stopping && ["choices", "off", "error"].contains(state) {
+            receive("checking", [:])
         }
         panel.makeKeyAndOrderFront(nil)
         if !pending { send(["action": "list"]) }
@@ -155,8 +160,16 @@ final class Pairing: NSObject, NSWindowDelegate {
         } else if state == "choices" && !network.isHidden {
             requestLink("start")
         } else {
+            receive("checking", [:])
             send(["action": "list"])
         }
+    }
+
+    @objc private func networkChanged() {
+        guard state == "choices", !pending, !stopping else { return }
+        let selected = network.selectedItem?.representedObject is String
+        android.isEnabled = selected
+        toggle.isEnabled = network.isHidden || selected
     }
 
     private func requestLink(_ action: String) {
@@ -240,7 +253,11 @@ final class Pairing: NSObject, NSWindowDelegate {
         pending = false
         if downloading { return showDownload(event, initial: initial) }
         let sharing = type == "qr" || type == "paired"
-        sharingExpiry = (event["expiresAt"] as? Double ?? 0) / 1000
+        let expiry = (event["expiresAt"] as? Double ?? 0) / 1000
+        // Closing a paired panel keeps sharing active. Ignore unchanged
+        // one-second ticks until it is reopened, but always accept a new state.
+        if !initial && type == "paired" && !panel.isVisible && expiry == sharingExpiry { return }
+        sharingExpiry = expiry
         if !initial && sharing { return refreshCountdown() }
         errorMessage = type == "error" ? event["message"] as? String : nil
         downloadAddress = nil
@@ -249,10 +266,11 @@ final class Pairing: NSObject, NSWindowDelegate {
         digest.stringValue = ""
         apk = type == "choices" ? APK(event) : nil
         layout(download: false, twoButtons: apk != nil)
-        network.isEnabled = true
+        network.isEnabled = type == "choices"
         network.isHidden = true
         status.isHidden = false
-        toggle.isEnabled = true
+        android.isEnabled = false
+        toggle.isEnabled = type != "checking"
         if type == "error" {
             icon.image = NSImage(systemSymbolName: "wifi.exclamationmark", accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 56, weight: .light))
@@ -263,6 +281,9 @@ final class Pairing: NSObject, NSWindowDelegate {
         switch type {
         case "choices":
             let items = event["items"] as? [[String: String]] ?? []
+            if let item = network.selectedItem, item.representedObject is String {
+                previousNetwork = item.title
+            }
             network.removeAllItems()
             for item in items {
                 if let name = item["name"], let address = item["address"] {
@@ -270,8 +291,19 @@ final class Pairing: NSObject, NSWindowDelegate {
                     network.lastItem?.representedObject = address
                 }
             }
-            android.isEnabled = network.numberOfItems > 0
             network.isHidden = network.numberOfItems == 0
+            if let previousNetwork, !network.isHidden {
+                if let match = network.item(withTitle: previousNetwork) {
+                    network.select(match)
+                } else {
+                    // A different LAN must be chosen explicitly after a wake
+                    // or a network change. Never fall back to the first row.
+                    network.insertItem(withTitle: "", at: 0)
+                    network.item(at: 0)?.isEnabled = false
+                    network.selectItem(at: 0)
+                }
+            }
+            networkChanged()
             status.isHidden = !network.isHidden
         case "qr":
             guard let value = event["url"] as? String, let image = Self.qr(value) else {
@@ -305,8 +337,14 @@ final class Pairing: NSObject, NSWindowDelegate {
         refreshCountdown()
         toggle.title = language("重新检测", "Check Again")
         switch state {
+        case "checking":
+            title.stringValue = language("正在检查本机网络…", "Checking Local Network…")
+            caption.stringValue = ""
         case "choices":
             title.stringValue = panel.title
+            if let first = network.itemArray.first, first.representedObject == nil {
+                first.title = language("请选择网络地址", "Choose a network address")
+            }
             android.title = language("下载安卓端", "Get Android App")
             if network.isHidden {
                 caption.stringValue = language("请将 Mac 和手机连接到同一个可信 Wi-Fi，再重新检测网络。",
