@@ -146,7 +146,7 @@ npm start
 
 ## 手机端
 
-可使用手机浏览器、[Android 调试版](../android/README.md)或 [iOS 模拟器版](../ios/README.md)，也可使用[独立配对工具](../devices/README.md)。手机可操作终端，仅在可信局域网内开启明文 HTTP 共享。
+可使用手机浏览器、[Android 正式签名版](../android/README.md)或 [iOS 模拟器版](../ios/README.md)，也可使用[独立配对工具](../devices/README.md)。手机可操作终端，仅在可信局域网内开启明文 HTTP 共享。
 
 浏览器宽度在 768px 及以下时会自动切换布局。服务默认只监听本机回环地址。在 Mac 客户端点侧栏底部的手机图标可临时开启[局域网扫码](mac.md#phone-access)。
 

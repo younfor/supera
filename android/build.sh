@@ -1,5 +1,5 @@
 #!/bin/bash
-# Self-contained debug build. No Gradle daemon, SDK installs or global signing keys.
+# Local debug by default. Production builds never create a new signing key.
 set -euo pipefail
 cd "$(dirname "$0")"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -10,6 +10,7 @@ if [[ ! -f "$PLATFORM" || ! -x "$TOOLS/aapt2" ]]; then
   exit 1
 fi
 
+case "${1:-}" in ""|--unsigned|--release) ;; *) echo "Usage: $0 [--unsigned|--release]" >&2; exit 2 ;; esac
 mkdir -p build
 JAR=build/zxing-core-3.5.3.jar
 if [[ ! -f "$JAR" ]]; then
@@ -39,12 +40,23 @@ jar cf "$OUT/app.jar" -C "$OUT/classes" .
 # Avoid packing the builder's UID, GID and local timestamp in the APK.
 (cd "$OUT/dex" && TZ=UTC touch -t 200001010000 classes.dex && TZ=UTC zip -q -X ../raw.apk classes.dex)
 "$TOOLS/zipalign" -f 4 "$OUT/raw.apk" "$OUT/aligned.apk"
-# Only the maintainer opts into an existing offline debug identity.
-key="${SUPERA_ANDROID_PREVIEW_KEY:-build/debug.p12}"
-if [[ -n ${SUPERA_ANDROID_PREVIEW_KEY:-} && ! -f $key ]]; then
-  echo 'The configured preview keystore is missing.' >&2
-  exit 1
+if [[ ${1:-} == --unsigned ]]; then
+  mv "$OUT/aligned.apk" build/SuperA-unsigned.apk
+  exit 0
 fi
+if [[ ${1:-} == --release ]]; then
+  keys="${SUPERA_ANDROID_KEY_DIR:-$HOME/.config/supera/android-release}"
+  mkdir -p build/release
+  "$TOOLS/apksigner" sign --ks "$keys/release.p12" --ks-key-alias supera-release \
+    --ks-pass "file:$keys/pass" --v1-signing-enabled false --v4-signing-enabled false --out "$OUT/SuperA.apk" "$OUT/aligned.apk"
+  bash companion.sh "$OUT/SuperA.apk" "$OUT/manifest.json"
+  grep -Fq '"signer":"'"$(cat release.sha256)"'"' "$OUT/manifest.json" || { echo "Wrong release signer" >&2; exit 1; }
+  mv "$OUT/SuperA.apk" "$OUT/manifest.json" build/release/
+  shasum -a 256 build/release/SuperA.apk
+  exit 0
+fi
+
+key=build/debug.p12
 if [[ ! -f $key ]]; then
   (umask 077; keytool -genkeypair -noprompt -keystore build/debug.p12 -storetype PKCS12 \
     -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
