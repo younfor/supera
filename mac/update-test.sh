@@ -62,6 +62,17 @@ do {
     try metadata(404)
     fatalError("A private or preview-only repository must not report that the app is up to date")
 } catch UpdateFailure.noPublicRelease {}
+// An Android-only release should not prompt a Mac install or suggest a network failure.
+do {
+    _ = try SuperARelease.parse(fixture("android-v0.2.4", asset: ["name": "SuperA.apk"]), current: "0.2.0")
+    fatalError("Unexpected Mac update from an Android tag")
+} catch UpdateFailure.noPublicRelease {}
+for bad in [fixture("android-v0.2"), fixture("android-v0.2.4", change: ["html_url": "https://example.org"])] {
+    do {
+        _ = try SuperARelease.parse(bad, current: "0.2.0")
+        fatalError("Accepted invalid Android release metadata")
+    } catch UpdateFailure.invalidRelease {}
+}
 for code in [401, 403, 429, 500] {
     do { try metadata(code); fatalError("Unexpected successful status") }
     catch UpdateFailure.invalidRelease {}
