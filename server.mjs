@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
 import { nativeNotes } from './src/native/relay-notes.mjs';
 import { workspaceExtensions } from './src/workspace/workspace-extensions.mjs';
+import { extensionRequest } from './src/workspace/extension-access.mjs';
 import { createHandoff } from './src/sessions/handoff.mjs';
 import { nativeHandoff } from './src/native/handoff-native.mjs';
 import { HerdrClient } from './src/native/herdr.mjs';
@@ -99,6 +100,9 @@ const assets = new Map([
   ['/extensions/quick-draft.mjs', ['public/extensions/quick-draft.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/insert-draft.mjs', ['public/extensions/insert-draft.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/selection-service.mjs', ['public/extensions/selection-service.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/extension-timing.mjs', ['public/extensions/extension-timing.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/extension-timing.css', ['public/extensions/extension-timing.css', 'text/css; charset=utf-8']],
+  ['/extensions/session-window.mjs', ['public/extensions/session-window.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/shortcuts.mjs', ['public/extensions/shortcuts.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/shortcuts.css', ['public/extensions/shortcuts.css', 'text/css; charset=utf-8']],
   ['/extensions/focus-mode.mjs', ['public/extensions/focus-mode.mjs', 'text/javascript; charset=utf-8']],
@@ -1283,7 +1287,6 @@ export async function createSuperA({
   });
 
   const attachedSessions = new WeakMap();
-  const localExtensions = new Set(['available-terminals', 'project-files', 'worktrees']);
   const localSockets = new Set();
   const localEnabled = () => extensions.preferences()['available-terminals'];
   const childSockets = new Set();
@@ -1388,20 +1391,34 @@ export async function createSuperA({
       } catch { throw new RequestError(503, '无法打开客户端，请检查 SuperA 是否已安装。'); }
       return sendJson(response, 200, { opened: true });
     }
-    const preference = pathname.match(/^\/api\/settings\/extensions\/([a-z-]+)$/);
-    if (request.method === 'PATCH' && preference) {
+    const extension = extensionRequest(request.method, pathname);
+    if (extension) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
-      const { enabled } = await readJson(request);
-      if (localExtensions.has(preference[1]) && request.headers['x-supera-local'] !== '1') {
+      if (extension.access === 'denied') throw new RequestError(404, '没有这个扩展操作。');
+      if (extension.access === 'local' && request.headers['x-supera-local'] !== '1') {
         throw new RequestError(403, '请从本机工作区操作。');
       }
-      if (preference[1] === 'codex-http' && typeof enabled === 'boolean') {
+      if (extension.session) {
+        const { session } = extension;
+        const controller = new AbortController();
+        response.once('close', () => controller.abort());
+        const result = await extensions.invoke(extension.id, async () => {
+          const terminal = await ownedSession(session);
+          if (archiveState(terminal) || archiving.has(session) || handoff.busy(session) || terminal.state !== 'live') {
+            throw new RequestError(409, '会话已归档或退出。');
+          }
+          return terminal;
+        }, await readJson(request), controller.signal);
+        return sendJson(response, 200, result);
+      }
+      const { enabled } = await readJson(request);
+      if (extension.id === 'codex-http' && typeof enabled === 'boolean') {
         const revision = ++httpRevision;
         if (enabled) await checkHttpMode(localCwd);
         if (revision !== httpRevision) throw new RequestError(409, '设置已变化，请重试。');
       }
-      if (preference[1] === 'relay-notes') await notes.configure(enabled);
-      else await extensions.configure(preference[1], enabled);
+      if (extension.id === 'relay-notes') await notes.configure(enabled);
+      else await extensions.configure(extension.id, enabled);
       if (!localEnabled()) for (const ws of localSockets) ws.terminate();
       if (!extensions.preferences().retrieval) recentIndex.clear();
       if (!extensions.preferences().subtasks) {
@@ -1409,24 +1426,6 @@ export async function createSuperA({
         for (const ws of childSockets) ws.close(4001, 'Extension disabled');
       }
       sendJson(response, 200, extensionSettings());
-      return;
-    }
-    const extension = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/extensions\/([a-z-]+)$/);
-    if (request.method === 'POST' && extension) {
-      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
-      if (localExtensions.has(extension[2]) && request.headers['x-supera-local'] !== '1') {
-        throw new RequestError(403, '请从本机工作区操作。');
-      }
-      const controller = new AbortController();
-      response.once('close', () => controller.abort());
-      const result = await extensions.invoke(extension[2], async () => {
-        const terminal = await ownedSession(extension[1]);
-        if (archiveState(terminal) || archiving.has(extension[1]) || handoff.busy(extension[1]) || terminal.state !== 'live') {
-          throw new RequestError(409, '会话已归档或退出。');
-        }
-        return terminal;
-      }, await readJson(request), controller.signal);
-      sendJson(response, 200, result);
       return;
     }
     if (request.method === 'PATCH' && pathname === '/api/settings/handoff') {

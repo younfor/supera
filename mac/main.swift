@@ -84,6 +84,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     // Closing the workspace or sleeping shouldn't create an unused panel.
     private var pairing: Pairing?
     private var preview: RunPreview?
+    private var reader: SessionWindow?
     private var tools: WorkspaceTools?
     private weak var editMenu: NSMenu?
     private let sharedWorkspace = Array(CommandLine.arguments.dropFirst()) == ["--shared-workspace"]
@@ -145,6 +146,9 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
                 })
                 if let editMenu { tools?.attach(to: editMenu) }
                 controller.add(self, contentWorld: .defaultClient, name: "desktopTools")
+                controller.add(self, contentWorld: .defaultClient, name: "sessionWindow")
+                controller.addUserScript(WKUserScript(source: SessionWindow.bridge, injectionTime: .atDocumentEnd,
+                                                      forMainFrameOnly: true, in: .defaultClient))
             }
             controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentEnd,
                                                   forMainFrameOnly: true, in: .defaultClient))
@@ -173,6 +177,10 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         guard WorkspaceBridge.allows(message, web: web, origin: origin) else { return }
         switch message.name {
         case "desktopTools": tools?.receive(message.body)
+        case "sessionWindow":
+            guard !sharedWorkspace, !quitting, !failed, !web.isLoading, process.isRunning else { return }
+            if reader == nil && !(message.body is NSNull) { reader = SessionWindow(source: web, language: language) }
+            reader?.receive(message.body)
         case "dragWindow": window.dragTitle()
         case "runPreview":
             if message.body is NSNull { preview?.window.close(); return }
@@ -192,6 +200,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             updater.language = next
             pairing?.language = next
             preview?.language = next
+            reader?.language = next
             tools?.language = next
             setupMenu()
             if !sharedWorkspace { updatePhone(phoneState, force: true) }
@@ -216,6 +225,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     func windowWillClose(_ notification: Notification) {
         guard notification.object as? NSWindow === window else { return }
         preview?.window.close()
+        reader?.close()
         pairing?.panel.close()
         pairing?.stop()
     }
@@ -224,8 +234,9 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         quitting = true
         waiting?.cancel()
         preview?.window.close()
+        reader?.close()
         tools?.shutdown()
-        for name in ["dragWindow", "language", "runPreview", "desktopTools"] {
+        for name in ["dragWindow", "language", "runPreview", "desktopTools", "sessionWindow"] {
             web.configuration.userContentController.removeScriptMessageHandler(forName: name, contentWorld: .defaultClient)
         }
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -371,6 +382,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         // A dead service must never be retried against a recycled port.
         guard !quitting, !failed, let origin else { return }
         guard sharedWorkspace || process.isRunning else { return offline() }
+        reader?.close()
         opening = web.load(URLRequest(url: origin, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
         if opening == nil { finishOpening(.loadFailed) }
     }
@@ -379,6 +391,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         guard !failed, !quitting else { return }
         guard launched else { initialEvent = ["type": "fatal"]; return }
         failed = true
+        reader?.close()
         preview?.window.close()
         DispatchQueue.main.async { [weak self] in self?.tools?.resetCounts() }
         let disconnected = origin != nil
