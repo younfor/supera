@@ -61,7 +61,10 @@ export async function continuation({ text, sessions, foreground, defaultHarness,
   // should not need an extra model call while the folder is being chosen.
   const compatible = s => Boolean(s?.id && (!defaultHarness || defaultHarness === s.harness));
   if (same.test(text.trim()) && compatible(foreground)) return { id: foreground.id, source: 'context' };
-  if (text.length > 160 || reset.test(text) || pivot.test(text) || /[\r\n]/.test(text) || retrieval?.conflict) return;
+  // When retrieval is enabled, title evidence must agree with its winner.
+  // Without one, skip the title scan and leave the decision to the router.
+  if (retrieval && (!retrieval.winner || retrieval.conflict)) return;
+  if (text.length > 160 || reset.test(text) || pivot.test(text) || /[\r\n]/.test(text)) return;
   const explicit = reference.test(text);
   const question = /(?:怎么样|进度|多少|几点|哪里|多久|好了没|再来|还要|能否|接下来|如何|怎么|了吗|[呢吗]\s*$|[?？])|\b(?:how|when|what|where|again)\b/iu.test(text);
   if (!explicit && !(retrieval && question)) return;

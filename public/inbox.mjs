@@ -101,6 +101,18 @@ export function sameSession(target, current) {
     target.harness === current.harness && target.cwd === current.cwd);
 }
 
+// A draft belongs to one incarnation of a session. A label, an ID, or
+// even a matching folder alone can't identify a restarted terminal.
+export function sameRecipient(a, b) {
+  return (!a && !b) || (sameSession(a, b) && a.createdAt === b.createdAt);
+}
+
+export function draftRecipient(session) {
+  if (!session) return null;
+  const { id, harness, cwd, revision, createdAt, title, category, stale } = session;
+  return { id, harness, cwd, revision, createdAt, title, category, stale };
+}
+
 // The first native thread has no revision. Its explicit empty value lets the
 // server reject a handoff even before the next inventory reaches this tab.
 export function directRoute(session) {
@@ -218,6 +230,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   let terminalMode = false;
   let draftId;
   const drafts = new Map();
+  // A restarted terminal service can reuse the same sidebar ID.
+  const draftKeyFor = session => session?.id && JSON.stringify([sessionKey(session), session.createdAt]);
   const compose = byId('hub-compose');
   const draft = byId('hub-draft');
   const send = byId('hub-send');
@@ -235,11 +249,13 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   const composer = byId('route-draft');
   let replyTo;
   function reply(session) {
-    replyTo = session && { id: session.id, harness: session.harness, cwd: session.cwd, revision: session.revision, createdAt: session.createdAt };
+    replyTo = draftRecipient(session);
     replyChip.hidden = !session;
     if (session) {
-      ui(replyChip.querySelector('span'), '仅本条追问 · ' + session.title);
-      replyChip.style.setProperty('--task-hue', categoryColor(category(session)));
+      const current = allowed.get(session.id);
+      replyTo.stale = Boolean(session.stale || !sameRecipient(session, current));
+      ui(replyChip.querySelector('span'), replyTo.stale ? '会话已变化 · 请重新选择追问' : '仅本条追问 · ' + current.title);
+      replyChip.style.setProperty('--task-hue', categoryColor(category(replyTo.stale ? null : current)));
     }
   }
   replyChip.querySelector('button').addEventListener('click', () => {
@@ -247,7 +263,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     composer.focus({ preventScroll: true });
   });
   composer.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && replyTo && !event.isComposing) {
+    if (event.key === 'Escape' && replyTo && !event.isComposing && !event.defaultPrevented) {
       event.preventDefault();
       reply();
     }
@@ -639,9 +655,27 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     }
   }
 
+  // A later submission must not consume a previous unsent message. Only an
+  // explicit swap or dismissal can remove one, and neither action submits.
+  function recoverDraft(key, entry, restore) {
+    const session = allowed.get(detailId);
+    const state = drafts.get(key);
+    if (!active || !panel || compose.hidden || detail.hidden || selectedDetail().pending ||
+        key !== draftId || key !== draftKeyFor(session) || state?.sending || !state?.unsent?.includes(entry)) return;
+    state.unsent = state.unsent.filter(item => item !== entry);
+    if (restore) {
+      if (draft.value && draft.value !== entry.text) state.unsent.unshift({ text: draft.value });
+      state.text = draft.value = entry.text;
+      state.notice = entry.notice;
+      draft.dispatchEvent(new Event('draft-context'));
+    } else if (state.notice === entry.notice) state.notice = '';
+    syncDraft(session);
+    draft.focus({ preventScroll: true });
+  }
+
   function syncDraft(session) {
     conversation.permissions?.detail(session);
-    const id = sessionKey(session);
+    const id = draftKeyFor(session);
     compose.hidden = !id;
     if (id !== draftId) {
       if (document.activeElement === draft) draft.blur();
@@ -656,11 +690,27 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     if (displayedNotice?.key === id && displayedNotice?.notice === state?.notice &&
         displayedNotice?.unsent === state?.unsent) return;
     displayedNotice = { key: id, notice: state?.notice, unsent: state?.unsent };
-    composeStatus.hidden = !state?.notice;
+    composeStatus.hidden = !state?.notice && !state?.unsent?.length;
     ui(composeStatus, state?.notice || '');
-    if (state?.unsent) {
+    if (state?.unsent?.length) {
       const details = element('details', 'hub-unsent');
-      details.append(ui(element('summary', ''), '查看上条原文'), element('pre', '', state.unsent));
+      const heading = element('summary');
+      heading.append(ui(element('span'), '已保留原文'));
+      if (state.unsent.length > 1) heading.append(' × ' + state.unsent.length);
+      const list = element('div');
+      list.style.maxHeight = 'min(24dvh, 180px)';
+      list.style.overflow = 'auto';
+      for (const entry of state.unsent) {
+        const actions = element('div', 'recover-draft');
+        const swap = action('换回草稿', '', () => recoverDraft(id, entry, true));
+        const discard = action('忽略', '', () => recoverDraft(id, entry, false));
+        ui(discard, '丢弃上次草稿', 'title');
+        swap.disabled = discard.disabled = Boolean(state.sending);
+        actions.append(element('span'), swap, discard);
+        if (entry.notice && entry.notice !== state.notice) list.append(ui(element('div'), entry.notice));
+        list.append(element('pre', '', entry.text), actions);
+      }
+      details.append(heading, list);
       composeStatus.append(details);
     }
   }
@@ -668,9 +718,9 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     if (!draftId) return;
     const state = drafts.get(draftId);
     drafts.set(draftId, { text: draft.value, sending: state?.sending,
-      ...(state?.unsent && { notice: state.notice, unsent: state.unsent }) });
+      ...(state?.unsent?.length && { notice: state.notice, unsent: state.unsent }) });
     send.disabled = !draft.value.trim() || Boolean(state?.sending);
-    if (!state?.unsent) composeStatus.hidden = true;
+    if (!state?.unsent?.length) composeStatus.hidden = true;
   });
   draft.addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
@@ -682,12 +732,13 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const id = detailId;
     const key = draftId;
     const session = sessions.find(s => s.id === id);
-    if (!active || !panel || compose.hidden || !session || key !== sessionKey(session) ||
+    if (!active || !panel || compose.hidden || !session || key !== draftKeyFor(session) ||
         selectedDetail().pending || send.disabled || draft.value.length > draft.maxLength) return;
     const text = draft.value;
+    if (conversation.deliveryReview?.blocked(text, session)) return;
     const startedAt = Date.now();
     const order = ++sequence;
-    const state = { text: '', sending: true, notice: '正在发送…' };
+    const state = { text: '', sending: true, notice: '正在发送…', unsent: drafts.get(key)?.unsent };
     drafts.set(key, state);
     draft.value = '';
     let delivered = false;
@@ -696,19 +747,19 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     try {
       const plan = await routeRequest('plan', { ...directRoute(session), text });
       if (plan.action !== 'continue' || plan.sessionId !== id || !plan.routeId) throw new Error();
-      if (!sessions.some(s => sameSession(session, s))) {
+      if (!sameRecipient(session, allowed.get(id))) {
         state.notice = '会话已变化，原文未发送。';
         return;
       }
       dispatching = true;
       const result = await routeRequest('dispatch', { routeId: plan.routeId });
-      if (!sameSession(session, result.session)) throw new Error();
+      if (!sameRecipient(session, result.session) || !['sent', 'draft'].includes(result.delivery)) throw new Error();
       if (result.delivery !== 'sent') {
         state.notice = result.message || '未发送，请切到终端查看。';
         return;
       }
       delivered = true;
-      if (!sessions.some(s => sameSession(session, s))) return;
+      if (!sameRecipient(session, allowed.get(id))) return;
       if (!result.queued) submitted(result.session);
       state.notice = result.queued ? '已排队，等待处理。' : '';
       const receipt = { startedAt, order, messages: [{ role: 'user', text }] };
@@ -719,6 +770,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       }
       if (sessions.some(s => s.id === id)) { queue.add(id); drain(); }
     } catch (error) {
+      if (dispatching && !delivered && error.delivery !== 'not_sent') conversation.deliveryReview?.remember(text, session);
       state.notice = dispatching ? deliveryNotice(error) : '消息未发送。暂时无法确认目标会话，原文已保留。';
     } finally {
       const current = drafts.get(key);
@@ -726,7 +778,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         current.sending = false;
         current.notice = state.notice;
         if (!delivered) {
-          if (current.text) current.unsent = text;
+          if (current.text) current.unsent = [{ text, notice: state.notice }, ...(current.unsent || [])];
           else current.text = text;
         }
         if (draftId === key && current.text !== draft.value) draft.value = current.text;
@@ -1034,8 +1086,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     allowed = new Map(sessions.map(s => [s.id, s]));
     for (const id of queue) if (!allowed.get(id)?.chat) queue.delete(id);
     for (const id of syncing) if (!sameSession(prev.get(id), allowed.get(id))) syncing.delete(id);
-    if (replyTo && !replyTo.stale && (!sameSession(replyTo, allowed.get(replyTo.id)) ||
-        replyTo.createdAt !== allowed.get(replyTo.id).createdAt)) {
+    if (replyTo && !replyTo.stale && !sameRecipient(replyTo, allowed.get(replyTo.id))) {
       // Keep the chip and draft. Removing the chip would silently switch
       // the next Enter from a targeted reply to automatic routing.
       replyTo.stale = true;
@@ -1417,7 +1468,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     draftKey() { return draftId; },
     unsentDrafts() {
       return sessions.flatMap(session => {
-        const key = sessionKey(session);
+        const key = draftKeyFor(session);
         const text = drafts.get(key)?.text;
         return text?.trim() ? [[key, text]] : [];
       });
@@ -1493,8 +1544,9 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         });
     },
     replyTarget() { return replyTo; },
+    restoreReply: reply,
     delivered(binding, session) {
-      if (binding && binding === replyTo && sameSession(binding, session)) reply();
+      if (binding && binding === replyTo && sameRecipient(binding, session)) reply();
     },
     begin(text, imageCount, body) {
       if (active) {

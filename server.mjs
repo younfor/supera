@@ -51,6 +51,7 @@ const assets = new Map([
   ['/extensions/folders.mjs', ['public/extensions/folders.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/turn-links.mjs', ['public/extensions/turn-links.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/new-reply.mjs', ['public/extensions/new-reply.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/delivery-review.mjs', ['public/extensions/delivery-review.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/route-flight.mjs', ['public/extensions/route-flight.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/desktop.mjs', ['public/extensions/desktop.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/suggestions.mjs', ['public/extensions/suggestions.mjs', 'text/javascript; charset=utf-8']],

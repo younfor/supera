@@ -24,6 +24,7 @@ driver=$(mktemp -d)
 npm install --prefix "$driver" --no-save --ignore-scripts playwright-core@1
 NODE_PATH="$driver/node_modules" node bench/shell-smoke.mjs
 NODE_PATH="$driver/node_modules" node bench/target-smoke.mjs
+NODE_PATH="$driver/node_modules" node bench/detail-draft-smoke.mjs
 ```
 
 The test uses a fresh Chrome context for each combination of desktop (1100 × 704) or touch (390 × 844) and Shell alone or Shell with an assistant. It checks the first-use guide and its saved switch, workspace selection, and returning to an unsent chat draft. It types `pwd` into xterm and verifies the outgoing bytes and simulated reply. The touch check watches for unwanted input focus before an explicit tap.
@@ -32,7 +33,9 @@ With an assistant present, the test also simulates a rejected dispatch (503, `no
 
 All sessions, folders, API responses and terminal sockets are simulated. The test never starts a shell process. A physical device is still needed to verify the system keyboard.
 
-The target smoke test checks the shared composer in Chinese and English. It captures the planned recipient across navigation, simulates a failed delivery and a retry, and checks that creating a task or reusing a session ID cannot redirect an existing follow-up.
+The target smoke test checks the shared composer in Chinese and English. It captures the planned recipient across navigation and swaps drafts after a failed delivery, canceled route, or interrupted startup. It checks that creating a task or reusing a session ID cannot redirect an existing follow-up.
+
+The detail test keeps two failed messages while sending a third, changes tasks, then swaps and discards individual drafts. It checks a narrow layout and confirms that a replacement terminal cannot inherit the old draft.
 
 ## Native terminal inventory
 

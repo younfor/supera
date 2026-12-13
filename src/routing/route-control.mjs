@@ -131,7 +131,11 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
     jobs.set(id, { inProgress: true });
     try {
       const typed = Boolean(text.trim());
-      const source = await inventory({ currentSessionId, includeRecaps: typed && !createOnly && !currentOnly && classifier === router });
+      const canCategorize = Boolean(inbox && !currentOnly && typed && !skipCategory && saveCategory && categoryModel.configured);
+      // An explicit new chat has no existing destination to validate. Only
+      // its optional folder suggestion needs the current workspace inventory.
+      const source = createOnly && !canCategorize ? { sessions: [] }
+        : await inventory({ currentSessionId, includeRecaps: typed && !createOnly && !currentOnly && classifier === router });
       signal?.throwIfAborted();
       const eligible = source.sessions.filter(session =>
         (!cwd || session.cwd === cwd) && session.state !== 'finished' && allowedHarnesses.some(harness => harness.id === session.harness));
@@ -212,7 +216,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       }
       let categorize;
       const greeting = first && /^(?:你好[呀啊]?|您好|嗨|哈[啰喽]|hello|hey|hi)[！。.!…\s]*$/iu.test(text.trim());
-      if (separate && !skipCategory && typed && !greeting && followup?.source !== 'context' && categoryModel.configured && saveCategory) {
+      if (separate && canCategorize && !greeting && followup?.source !== 'context') {
         const categories = [...new Set(eligible.map(s => s.category).filter(Boolean))].slice(0, MAX_SESSIONS);
         const excerpt = routeSummary(text, 360);
         categorize = () => categoryModel.classifyMessage(excerpt, categories);

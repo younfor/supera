@@ -37,3 +37,25 @@ test('draft guidance adapts to the active surface and preserves a native refusal
     assert.doesNotMatch(translateLabel(state.title + ' · ' + state.hint), /\p{Script=Han}/u);
   }
 });
+
+test('an idle Claude terminal alone cannot establish readiness or override a refused submission', () => {
+  const idle = { ...eligible, claudeIdle: true };
+  const refusal = '未确认 Claude 输入框为空。原文已保留。';
+  assert.equal(pendingDraftState(idle).phase, 'ready');
+  for (const patch of [{ ready: false }, { reason: refusal }, { ready: false, reason: refusal }]) {
+    const draft = { ...idle, ...patch };
+    for (const connection of [{}, { connected: true }, { inTerminal: true }]) {
+      const state = pendingDraftState({ ...draft, ...connection });
+      assert.equal(state.phase, 'waiting');
+      assert.equal(state.title, '消息未发送');
+      assert.equal(state.hint, patch.reason || '请在终端确认 Claude Code 已就绪。');
+      assert.doesNotMatch(translateLabel(state.hint), /\p{Script=Han}/u);
+    }
+    const terminal = { ...draft, inTerminal: true, connected: true };
+    assert.equal(pendingDraftState(terminal).phase, 'review');
+    for (const [override, phase] of [
+      [{ blocked: true }, 'waiting'], [{ unchanged: false }, 'edited'], [{ available: false }, 'unavailable'],
+      [{ unknown: true }, 'unknown'], [{ writing: true }, 'writing'], [{ sending: true }, 'sending'],
+    ]) assert.equal(pendingDraftState({ ...terminal, ...override }).phase, phase);
+  }
+});
