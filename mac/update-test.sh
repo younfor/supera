@@ -5,12 +5,17 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 source ./build.sh
-unset SUPERA_PREVIEW
+unset SUPERA_PREVIEW SUPERA_PREVIEW_BUILD
 write_bundle_info Info.plist "$tmp/default.plist"
 cmp Info.plist "$tmp/default.plist"
 SUPERA_PREVIEW=1 write_bundle_info Info.plist "$tmp/preview.plist"
 [[ $(plutil -extract SuperAPreview raw -o - "$tmp/preview.plist") == true ]]
-SUPERA_PREVIEW=0 write_bundle_info Info.plist "$tmp/stable.plist"
+SUPERA_PREVIEW=1 SUPERA_PREVIEW_BUILD=107 write_bundle_info Info.plist "$tmp/numbered.plist"
+[[ $(plutil -extract SuperAPreviewBuild raw -o - "$tmp/numbered.plist") == 107 ]]
+for bad in '0' '009' '-1' 'A1' '1.2' '1000000000'; do
+  if SUPERA_PREVIEW=1 SUPERA_PREVIEW_BUILD=$bad write_bundle_info Info.plist "$tmp/$bad.plist" 2>/dev/null; then exit 1; fi
+done
+SUPERA_PREVIEW=0 SUPERA_PREVIEW_BUILD=107 write_bundle_info Info.plist "$tmp/stable.plist"
 cmp Info.plist "$tmp/stable.plist"
 if SUPERA_PREVIEW=unexpected write_bundle_info Info.plist "$tmp/invalid.plist" 2>/dev/null; then exit 1; fi
 
@@ -58,6 +63,11 @@ func metadata(_ code: Int, _ url: URL = SuperARelease.latest) throws {
         httpVersion: nil, headerFields: nil)!)
 }
 try metadata(200)
+let feed = SuperARelease.feed
+let response = HTTPURLResponse(url: feed, statusCode: 200, httpVersion: nil, headerFields: nil)!
+try SuperARelease.validateMetadataResponse(response, expected: feed)
+rejected { try SuperARelease.validateMetadataResponse(response) }
+rejected { try metadata(200, feed) }
 do {
     try metadata(404)
     fatalError("A private or preview-only repository must not report that the app is up to date")
@@ -132,8 +142,25 @@ try Data(repeating: 0, count: payload.count).write(to: disk)
 rejected { try release.verify(disk) }
 try Data().write(to: disk)
 rejected { try release.verify(disk) }
-print("Update checks passed · availability, preview promotion, version, release, architecture, redirects, hash and quarantine")
+// Exercise native buttons off screen. A composing Return cannot approve.
+Task { @MainActor in
+    _ = NSApplication.shared
+    let updater = SuperAUpdater()
+    for en in [false, true] {
+        updater.language = en ? .english : .chinese
+        for action in ["Download", "Install and Relaunch", "Open Disk Image"] {
+            let alert = updater.confirmation("SuperA", "Download", action: action, later: true)
+            precondition(!alert.window.isVisible && alert.buttons.map(\.title) == [action, en ? "Later" : "稍后"])
+            precondition(alert.buttons[1].keyEquivalent == "\u{1b}" && alert.buttons[0].keyEquivalent.isEmpty)
+            precondition(alert.window.defaultButtonCell == nil)
+        }
+    }
+    print("Update checks passed · native prompts, availability, preview promotion, version, release, architecture, redirects, hash and quarantine")
+    exit(0)
+}
+RunLoop.main.run()
+exit(1)
 SWIFT
 
-xcrun swiftc -target "$(uname -m)-apple-macosx14.0" Updater.swift Language.swift "$tmp/main.swift" -o "$tmp/check-updates"
+xcrun swiftc -target "$(uname -m)-apple-macosx14.0" Updater.swift UpdateFeed.swift UpdateInstaller.swift Language.swift "$tmp/main.swift" -o "$tmp/check-updates"
 "$tmp/check-updates" "$tmp"

@@ -102,7 +102,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenu()
         updater.language = language
-        updater.start()
+        if !sharedWorkspace { updater.start() }
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(stopSharingBeforeSleep), name: NSWorkspace.willSleepNotification, object: nil)
         // Launch the WebContent process while the local service is starting.
@@ -232,6 +232,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             send(["action": "quit"])
             try? commands.fileHandleForWriting.close()
         }
+        UpdateInstaller.confirmTermination(servicePID: process.isRunning ? process.processIdentifier : nil)
     }
 
     func send(_ command: [String: String]) {
@@ -539,10 +540,12 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         }
         let app = menu("SuperA")
         app.addItem(withTitle: language("关于 SuperA", "About SuperA"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
-        app.addItem(withTitle: language("检查更新…", "Check for Updates…"), action: #selector(SuperAUpdater.checkForUpdates(_:)), keyEquivalent: "").target = updater
-        let automatic = app.addItem(withTitle: language("自动检查更新", "Check for Updates Automatically"), action: #selector(SuperAUpdater.toggleAutomaticChecks(_:)), keyEquivalent: "")
-        automatic.target = updater
-        automatic.state = updater.automaticChecks ? .on : .off
+        if !sharedWorkspace {
+            app.addItem(withTitle: language("检查更新…", "Check for Updates…"), action: #selector(SuperAUpdater.checkForUpdates(_:)), keyEquivalent: "").target = updater
+            let automatic = app.addItem(withTitle: language("自动检查更新", "Check for Updates Automatically"), action: #selector(SuperAUpdater.toggleAutomaticChecks(_:)), keyEquivalent: "")
+            automatic.target = updater
+            automatic.state = updater.automaticChecks ? .on : .off
+        }
         app.addItem(.separator())
         control(app, language("设置…", "Settings…"), ",", "open-settings")
         app.addItem(.separator())
@@ -584,6 +587,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
 
 // No window or WebKit view is constructed until the local process has started.
 let delegate = SuperA()
+UpdateInstaller.runHelperIfNeeded()
 delegate.launchServer()
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
