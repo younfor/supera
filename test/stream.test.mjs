@@ -32,3 +32,18 @@ test('append-only table plans preserve completed rows and reparse the last unfin
   assert.equal(plan(table.replace('---|', '--:|'), before).tableRows, 0);
   assert.equal(plan(table + '\n\n[ref]: https://example.com', before).tableRows, 0);
 });
+
+test('streamed lists retain only equivalent items, including nested and checked items', () => {
+  const text = '## Results\n\n- [x] done\n  - nested\n- [ ] run';
+  const before = plan(text);
+  assert.equal(plan(text + 'ning', before).listItems, 1);
+  assert.equal(plan(text + '\n- more', before).listItems, 2);
+  assert.equal(plan(text.replace('nested', 'edited'), before).listItems, 0);
+  assert.equal(plan(text.replace('[x]', '[ ]'), before).listItems, 0);
+  assert.equal(plan(text + '\n\n- loose', before).listItems, 0);
+  assert.equal(plan(text + '\n\n[ref]: https://example.org', before).listItems, 0);
+  const numbered = plan('3. one\n4. two');
+  assert.equal(plan('3. one\n4. two\n5. three', numbered).listItems, 2);
+  assert.equal(plan('1. one\n2. two', numbered).listItems, 0);
+  assert.equal(plan('- one\n- two', numbered).listItems, 0);
+});

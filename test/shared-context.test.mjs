@@ -7,7 +7,7 @@ import { activate, choices } from '../public/extensions/shared-context.mjs';
 import { canReference, crossTask, validateReference, referenceBlock } from '../public/extensions/context-excerpt.mjs';
 import { createRouteControl } from '../src/routing/route-control.mjs';
 import { workspaceExtensions } from '../src/workspace/workspace-extensions.mjs';
-import { sameTurnMessages } from '../public/inbox.mjs';
+import { directRoute, sameTurnMessages } from '../public/inbox.mjs';
 
 const now = Date.now();
 const session = { id: 't0', title: '同名任务', cwd: '/fixture', harness: 'codex', createdAt: now - 600_000, chat: true, state: 'idle' };
@@ -110,7 +110,7 @@ function routes() {
   });
   return { state, ...api };
 }
-const draft = { inbox: true, text, currentOnly: true, currentSessionId: target.id, cwd: target.cwd };
+const draft = { inbox: true, text, ...directRoute(target) };
 
 test('confirmed excerpts bypass models, summaries and repeated dispatch, including concurrent clicks', async () => {
   const { plan, dispatch, state } = routes();

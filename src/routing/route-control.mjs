@@ -105,7 +105,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       message: matched ? '已从咖啡话题接回西湖日落' : decision.mode === 'manual' ? decision.reason : '模型未匹配到西湖日落' };
   }
 
-  async function plan({ text, currentSessionId, currentRevision, cwd, defaultHarness, createOnly = false, title, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, local = true }, signal) {
+  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, createOnly = false, title, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, local = true }, signal) {
     const start = Date.now();
     signal?.throwIfAborted();
     const classifier = resolveRouter(provider);
@@ -140,13 +140,22 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       const eligible = source.sessions.filter(session =>
         (!cwd || session.cwd === cwd) && session.state !== 'finished' && allowedHarnesses.some(harness => harness.id === session.harness));
       const foreground = eligible.find(session => session.id === currentSessionId);
-      if (foreground && currentRevision !== undefined && currentRevision !== (foreground.revision || '')) {
-        throw routeError(409, '当前会话已切换工具，请检查后重新发送。');
+      // A stale tab may be talking to a different workspace at the same
+      // origin. Check the browser's binding before making a new snapshot or
+      // asking any model. Older tabs cannot prove a native terminal's age.
+      if (currentOnly || currentRevision !== undefined || currentCreatedAt !== undefined || currentHarness !== undefined) {
+        if (!foreground || foreground.createdAt !== currentCreatedAt ||
+            (foreground.createdAt !== undefined && (currentRevision === undefined || currentHarness === undefined))) {
+          throw routeError(409, '会话已变化，请重新选择。草稿已保留。');
+        }
+        if ((currentRevision !== undefined && currentRevision !== (foreground.revision || '')) ||
+            (currentHarness !== undefined && currentHarness !== foreground.harness)) {
+          throw routeError(409, '当前会话已切换工具，请检查后重新发送。');
+        }
       }
       const harnessIds = allowedHarnesses.map(harness => harness.id);
       const preferred = harnessIds.includes(defaultHarness) ? defaultHarness : (foreground?.harness || harnessIds[0]);
       let decision;
-      if (currentOnly && !foreground) throw routeError(409, '当前会话不可用，原文已保留。');
       // Measure the actual worker request. An installed but disabled or busy
       // worker returns immediately and does not count as a fallback.
       const timing = {};
