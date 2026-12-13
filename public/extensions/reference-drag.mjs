@@ -34,7 +34,7 @@ export function referenceDrag({ signal, input, hint, resolve, pick, clear }) {
     document.addEventListener(name, () => { if (!drag) release(); }, { signal, capture: true });
   }
   document.addEventListener('dragstart', event => {
-    const button = event.target.closest('.reference-pick');
+    const button = event.target.closest?.('.reference-pick');
     if (!button && event.target !== armed) return;
     const choice = active() && resolve(button, armed?.dataset.sessionId);
     if (!choice || !event.dataTransfer) return event.preventDefault();

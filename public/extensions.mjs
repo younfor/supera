@@ -71,6 +71,11 @@ const catalog = [
     load: () => import('./extensions/related.mjs'),
   },
   {
+    id: 'collaboration', title: '协作概览', apiVersion: 1, defaultOn: false,
+    note: '从侧栏分类菜单查看各会话的子任务和消息方向。需要开启「原生子任务」。',
+    load: () => import('./extensions/collaboration.mjs'),
+  },
+  {
     id: 'subtasks', title: '原生子任务', workspace: true,
     note: '点会话名前的箭头查看子任务。运行时可接入终端，结束后收起，保留可读取的对话。',
     load: () => import('./extensions/subtasks.mjs'),
@@ -165,6 +170,11 @@ const catalog = [
     load: () => import('./extensions/shared-context.mjs'),
   },
   {
+    id: 'text-import', title: '拖入文字摘录', apiVersion: 1, defaultOn: false,
+    note: '在会话中拖入选文或小型纯文本文件。先预览，再插入草稿，发送前仍可修改。',
+    load: () => import('./extensions/text-import.mjs'),
+  },
+  {
     id: 'quote', title: '选文引用', defaultOn: true,
     note: '选中回复中的文字，引用到同一栏的输入框。',
     load: () => import('./extensions/quote.mjs'),
@@ -232,6 +242,7 @@ export const chatImpact = Object.freeze({
   retrieval: ['发送前', '本机检索，命中时跳过路由模型。'],
   'workspace-routing': ['发送前', '本机比对项目名，唯一命中时跳过路由模型。'],
   subtasks: ['会话刷新', '会话列表包含子任务，并订阅任务变化。'],
+  collaboration: ['按需', '只在打开概览时整理已有任务和页面上的消息标记。'],
   'relay-notes': ['消息收发', '处理跨会话消息来源和回执。'],
   relay: ['消息渲染', '识别并绘制跨会话卡片。'],
   compact: ['消息渲染', '精简汇总内容，减少主栏渲染。'],
@@ -243,6 +254,7 @@ export const chatImpact = Object.freeze({
   'route-learning': ['路由结果', '仅影响候选顺序，最多记住 16 组，不保存消息。关闭或刷新即清空。'],
   code: ['消息渲染', '检查 Markdown 代码块并添加工具栏。'],
   quote: ['选择文字', '监听选区和滚动以定位引用按钮。'],
+  'text-import': ['按需', '仅在拖入时在本机读取和检查文字。'],
   'shared-context': ['发送前', '只用已显示的问答，不调用额外模型。'],
 });
 
@@ -262,7 +274,8 @@ export function bootPlan(read = readPreference) {
   return builtin.concat(optional);
 }
 
-export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, categoryHost, temporaryHost, referenceRows, inspectDelivery }) {
+export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, collaborationHost,
+  categoryHost, temporaryHost, referenceRows, currentEditor, inspectDelivery }) {
   const shared = new Map();
   const controls = new Map();
   const builtins = document.getElementById('builtins');
@@ -388,10 +401,14 @@ export function mountExtensions(container, { request, activeSession, draftState,
             attach: guard(api.attach), review: guard(api.review, () => false), clear: guard(api.clear),
           }, signal),
         }),
+        ...(entry.id === 'collaboration' && {
+          host: collaborationHost,
+          register: api => install('collaboration', { update: guard(api.update) }, signal),
+        }),
         ...(entry.id === 'subtasks' && {
           host: subtaskHost,
           register: api => install('subtasks', {
-            update: guard(api.update), hide: guard(api.hide), link: guard(api.link),
+            update: guard(api.update), hide: guard(api.hide), link: guard(api.link), open: guard(api.open),
             group: guard(api.group, () => document.createDocumentFragment()),
           }, signal),
         }),
@@ -402,6 +419,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
         ...(entry.id === 'approvals' && { register: render => install('approval', guard(render), signal) }),
         ...(entry.id === 'folders' && { register: api => install('folders', api, signal) }),
         ...(entry.id === 'images' && { imageInput }),
+        ...(entry.id === 'text-import' && { draftState, currentEditor }),
         ...(entry.id === 'drafts' && { draftState }),
         ...(entry.workspace && {
           activeSession,
