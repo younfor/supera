@@ -21,8 +21,8 @@ export function rankChoices(targets, text) {
     .sort((a, b) => b.weight - a.weight).map(item => item.session);
 }
 
-function render({ targets, text, choose, create, container, title, categoryColor, toolLabel, reason }) {
-  const original = [...container.childNodes];
+function render({ targets, folders, text, choose, create, container, title, categoryColor, toolLabel, reason }) {
+  const previousChildren = [...container.childNodes];
   const oldTitle = original(title);
   const picker = document.createElement('div');
   picker.className = 'suggested-targets';
@@ -33,14 +33,17 @@ function render({ targets, text, choose, create, container, title, categoryColor
     button.type = 'button';
     button.className = 'suggested-task';
     const meta = document.createElement('span');
-    meta.textContent = (session.category ? session.category + ' · ' : '') + toolLabel(session.harness);
+    const context = folders?.get(session.id) || session.category;
+    meta.textContent = (context ? context + ' · ' : '') + toolLabel(session.harness);
     const name = document.createElement('span');
     name.textContent = session.title;
-    ui(button, '发送到「' + session.title + '」 · ' + session.cwd, 'title');
+    ui(button, '发送到「' + session.title + '」 · ' + (session.cwd || meta.textContent), 'title');
     ui(button, '发送到「' + session.title + '」 · ' + meta.textContent, 'aria-label');
     button.style.setProperty('--task-hue', categoryColor(session.category));
     button.append(name, meta);
-    button.addEventListener('click', () => choose(session));
+    button.addEventListener('click', () => {
+      if (picker.parentNode === container) choose(session);
+    });
     picker.append(button);
   }
   const newButton = document.createElement('button');
@@ -55,7 +58,7 @@ function render({ targets, text, choose, create, container, title, categoryColor
   return () => {
     newButton.remove();
     ui(title, oldTitle);
-    container.replaceChildren(...original);
+    container.replaceChildren(...previousChildren);
   };
 }
 

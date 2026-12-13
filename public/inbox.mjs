@@ -96,6 +96,9 @@ const category = session => session?.category || '未分类';
 export const sessionKey = session => session?.id &&
   JSON.stringify([session.id, session.cwd, session.harness, session.revision]);
 
+// A restarted terminal service can reuse the same sidebar ID.
+export const draftKeyFor = session => session?.id && JSON.stringify([sessionKey(session), session.createdAt]);
+
 export function sameSession(target, current) {
   return Boolean(target?.id && target.id === current?.id && target.revision === current.revision &&
     target.harness === current.harness && target.cwd === current.cwd);
@@ -230,8 +233,6 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   let terminalMode = false;
   let draftId;
   const drafts = new Map();
-  // A restarted terminal service can reuse the same sidebar ID.
-  const draftKeyFor = session => session?.id && JSON.stringify([sessionKey(session), session.createdAt]);
   const compose = byId('hub-compose');
   const draft = byId('hub-draft');
   const send = byId('hub-send');
@@ -257,6 +258,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       ui(replyChip.querySelector('span'), replyTo.stale ? '会话已变化 · 请重新选择追问' : '仅本条追问 · ' + current.title);
       replyChip.style.setProperty('--task-hue', categoryColor(category(replyTo.stale ? null : current)));
     }
+    composer.dispatchEvent(new Event('draft-context'));
   }
   replyChip.querySelector('button').addEventListener('click', () => {
     reply();

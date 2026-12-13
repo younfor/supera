@@ -197,6 +197,9 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
           ...(inbox && { inbox }),
           ...(separateCategory && { separateCategory: true }),
           ...(signal && { signal }),
+          // A same-name task outside the model's shortlist can still veto
+          // an ambiguous switch. The full inventory stays local.
+          ...(inbox && eligible.length > MAX_SESSIONS && { workspace: eligible }),
           sessions: recaps?.size ? sessions.map(s => recaps.has(s.id) ? { ...s, recap: recaps.get(s.id) } : s) : sessions,
           ...(project && { project }),
         });

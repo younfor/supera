@@ -45,7 +45,7 @@ function routingPrompt(inbox, separateCategory, project) {
   );
   else lines.push('新建会话时，category 是可以容纳同项目或同类任务的文件夹名。适合时直接复用 sessions 中的已有分类。分类不明确时省略 category。');
   if (inbox) lines.push(
-    '多个任务都可能是追问目标且没有明确依据时，只列出相关候选，请用户选择，例如 {"action":"clarify","candidateIds":["会话 ID 1","会话 ID 2"]}。明确的新话题仍用 create。',
+    '同名任务优先引用能区分目标的摘要短语。多个任务都可能是追问目标且没有明确依据时，只列出相关候选，请用户选择，例如 {"action":"clarify","candidateIds":["会话 ID 1","会话 ID 2"]}。明确的新话题仍用 create。',
     '所有消息来自同一个输入框。currentSessionId 表示上次用户投递的任务。不能因为任务在后台就忽略它。',
     '相同分类下可以有不同任务。跨任务续接必须有具体证据。不要把独立话题塞进最后一个任务。',
   );
@@ -178,6 +178,30 @@ function specificTopic(evidence) {
     !/^(?:代码|项目|任务|规划|问题|测试|文件|模型|软件|应用|工具|开发|进度|工作区|终端|登录|codex|claude|gemini|trae|pi|shell|deepseek|cli|code|project|workspace|work|task|terminal)$/iu.test(word));
 }
 
+function clarify(sessions) {
+  return { mode: 'manual', action: 'clarify', reason: '还没发送，选择你指的任务', candidates: sessions.map(candidate) };
+}
+
+// Directory names are never sent to the model. A quote shared by identically
+// titled tasks in different folders cannot tell us which one the user meant.
+function ambiguousPeers(context, target, evidence) {
+  const cwd = context.workspace.find(item => item.id === target.id)?.cwd;
+  if (!cwd || !target.title) return [];
+  const normalize = text => text.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();
+  const title = normalize(target.title);
+  const quote = normalize(evidence);
+  const peers = [];
+  for (const item of context.workspace) {
+    if (!item.cwd || item.cwd === cwd || !item.title || normalize(item.title) !== title) continue;
+    const peer = context.sessions.get(item.id) || item;
+    if ([title, peer.summary, peer.recap].some(field => field && normalize(field).includes(quote))) {
+      peers.push(peer);
+      if (peers.length >= context.sessions.size - 1) break;
+    }
+  }
+  return peers;
+}
+
 function validateDecision(decision, context) {
   const fields = ACTION_FIELDS.get(decision?.action);
   if (!fields || Object.keys(decision).some(key => !fields.has(key))) throw new Error('Invalid routing decision');
@@ -193,6 +217,10 @@ function validateDecision(decision, context) {
       [session.title, session.summary, session.recap].some(value => value?.includes(evidence));
     const followsActive = decision.match === 'followup' && session === context.active;
     if (!topicMatch && !followsActive) return isolatedDraft(context);
+    if (context.inbox && topicMatch) {
+      const peers = ambiguousPeers(context, session, evidence);
+      if (peers.length) return clarify([session, ...peers]);
+    }
     const proposed = context.inbox && !session.category && categoryLabel(decision.category);
     const category = proposed && (categoryIndex([...context.sessions.values()].map(item => item.category))
       .get(categoryKey(proposed)) ?? proposed);
@@ -213,10 +241,7 @@ function validateDecision(decision, context) {
   if (!Array.isArray(ids) || new Set(ids).size !== ids.length || ids.some(id => !context.sessions.has(id))) {
     throw new Error('Invalid routing candidates');
   }
-  if (context.inbox && ids.length) {
-    return { mode: 'manual', action: 'clarify', reason: '还没发送，选择你指的任务',
-      candidates: ids.map(id => candidate(context.sessions.get(id))) };
-  }
+  if (context.inbox && ids.length) return clarify(ids.map(id => context.sessions.get(id)));
   if (!context.inbox && context.active && ids.includes(context.active.id)) {
     return {
       mode: 'model', action: 'continue', sessionId: context.active.id,
@@ -358,7 +383,7 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
       const label = categoryLabel(result.category);
       return label && (options.get(categoryKey(label)) ?? label);
     },
-    async decide({ text, currentSessionId, defaultHarness, harnesses = [], sessions = [], project, signal, inbox = false, separateCategory = false } = {}) {
+    async decide({ text, currentSessionId, defaultHarness, harnesses = [], sessions = [], workspace = sessions, project, signal, inbox = false, separateCategory = false } = {}) {
       const available = new Set();
       for (const entry of harnesses) {
         const item = typeof entry === 'string' ? { id: entry } : entry;
@@ -391,7 +416,7 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
         const prompt = routingPrompt(inbox, separateCategory, data.project);
         const decision = await complete(prompt, data, { signal, timeoutMs: ROUTE_TIMEOUT_MS, maxTokens: 384 });
         if (decision === undefined) return manual('自动归线暂不可用。');
-        return validateDecision(decision, { text, inbox, sessions: sessionMap, active, harnesses: available, defaultHarness: preferred });
+        return validateDecision(decision, { text, inbox, sessions: sessionMap, workspace, active, harnesses: available, defaultHarness: preferred });
       } catch (error) {
         if (error.uncertain) return manual('没有找到可靠的任务匹配，请补充具体话题。');
         if (dsh) return manual('DeepSeek 归线失败，请检查 DeepSeek 登录或切换路由模型。');
