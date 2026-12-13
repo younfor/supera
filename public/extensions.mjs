@@ -81,6 +81,11 @@ const catalog = [
     load: () => import('./extensions/compare.mjs'),
   },
   {
+    id: 'deliverables', title: '答复中的成果', apiVersion: 1, defaultOn: false,
+    note: '从会话菜单查找已显示的答复中的链接、文件路径和代码，点选可定位原文。',
+    load: () => import('./extensions/deliverables.mjs'),
+  },
+  {
     id: 'available-terminals', local: true, title: '连接已有终端', apiVersion: 1, workspace: true,
     note: '从侧栏分类菜单连接本工作区的独立终端。仅限本机，断开后进程继续运行。',
     load: () => import('./extensions/available-terminals.mjs'),
@@ -302,6 +307,7 @@ export const chatImpact = Object.freeze({
   'subtask-lifecycle': ['会话刷新', '按已有状态整理子任务，不增加请求。'],
   'available-terminals': ['按需', '打开时读取列表，选择后连接，不参与路由。'],
   'run-preview': ['按需', '只在当前终端有输出时检查可见行，不扫描端口。'],
+  deliverables: ['按需', '仅在打开时整理当前答复，不访问链接或读取文件。'],
   services: ['按需', '与运行预览共用终端输出检测，不探测服务状态。'],
   worktrees: ['按需', '只在查看和选择时读取 Git，不切换分支。'],
   'project-files': ['按需', '点击目录或文件才读取，不参与聊天和路由。'],
@@ -478,6 +484,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
         }),
         ...(entry.id === 'available-terminals' && { host: subtaskHost }),
         ...(entry.id === 'worktrees' && { host: worktreeHost }),
+        ...(entry.id === 'deliverables' && { current: messageHost.current }),
         ...(entry.id === 'desks' && { host: deskHost }),
         ...(entry.id === 'services' && {
           host: { ...servicesHost, current: runPreviewHost.current },
