@@ -81,6 +81,11 @@ const catalog = [
     load: () => import('./extensions/available-terminals.mjs'),
   },
   {
+    id: 'session-message', title: '跨会话发送', workspace: true, apiVersion: 1, defaultOn: false,
+    note: '在最新答复下点「发给…」，预览后发给同目录的空闲会话。可选附上答复。',
+    load: () => import('./extensions/session-message.mjs'),
+  },
+  {
     id: 'collaboration', title: '协作概览', apiVersion: 1, defaultOn: false,
     note: '从侧栏分类菜单查看各会话的子任务和消息方向。需要开启「原生子任务」。',
     load: () => import('./extensions/collaboration.mjs'),
@@ -254,6 +259,7 @@ export const chatImpact = Object.freeze({
   'workspace-routing': ['发送前', '本机比对项目名，唯一命中时跳过路由模型。'],
   subtasks: ['会话刷新', '会话列表包含子任务，并订阅任务变化。'],
   'available-terminals': ['按需', '打开时读取列表，选择后连接，不参与路由。'],
+  'session-message': ['按需', '只在预览和发送时核对两个会话，不自动共享记录。'],
   collaboration: ['按需', '只在打开概览时整理已有任务和页面上的消息标记。'],
   'relay-notes': ['消息收发', '处理跨会话消息来源和回执。'],
   relay: ['消息渲染', '识别并绘制跨会话卡片。'],
@@ -287,7 +293,7 @@ export function bootPlan(read = readPreference) {
 }
 
 export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, collaborationHost, pairedHost,
-  categoryHost, temporaryHost, referenceRows, currentEditor, inspectDelivery }) {
+  categoryHost, temporaryHost, messageHost, referenceRows, currentEditor, inspectDelivery }) {
   const shared = new Map();
   const controls = new Map();
   const builtins = document.getElementById('builtins');
@@ -422,6 +428,10 @@ export function mountExtensions(container, { request, activeSession, draftState,
           }, signal),
         }),
         ...(entry.id === 'available-terminals' && { host: subtaskHost }),
+        ...(entry.id === 'session-message' && {
+          host: messageHost,
+          register: render => install('sessionMessage', guard(render), signal),
+        }),
         ...(entry.id === 'collaboration' && {
           host: collaborationHost,
           register: api => install('collaboration', { update: guard(api.update) }, signal),

@@ -72,6 +72,8 @@ const assets = new Map([
   ['/extensions/child-terminal.mjs', ['public/extensions/child-terminal.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/paired.mjs', ['public/extensions/paired.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/paired.css', ['public/extensions/paired.css', 'text/css; charset=utf-8']],
+  ['/extensions/session-message.mjs', ['public/extensions/session-message.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/session-message.css', ['public/extensions/session-message.css', 'text/css; charset=utf-8']],
   ['/extensions/subtasks.mjs', ['public/extensions/subtasks.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/available-terminals.mjs', ['public/extensions/available-terminals.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/available-terminals.css', ['public/extensions/available-terminals.css', 'text/css; charset=utf-8']],
@@ -703,6 +705,13 @@ export async function createSuperA({
     },
   }, {
     'available-terminals': null,
+    async 'session-message'(terminal, body, signal, read) {
+      const { sessionMessage } = await import('./src/sessions/session-message.mjs');
+      return sessionMessage(terminal, body, signal, {
+        read, get: ownedSession, view: sessionView, unavailable: id => archiving.has(id) || handoff.busy(id),
+        adapters, query, submitting: nativeSubmitting, deliverNative,
+      });
+    },
     async related(terminal, body, signal, read) {
       const { reviewRelated } = await import('./src/sessions/related.mjs');
       return categoryAction(terminal, body, read, current => reviewRelated(current, body, signal, {
