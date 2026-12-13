@@ -124,6 +124,8 @@ async function check(page, home, language, width) {
   await toggle(true);
   await click('#session-menu summary');
   assert.deepEqual(calls, []);
+  assert.ok(await page.locator('#find-related svg').evaluate(icon =>
+    icon.clientHeight === 14 && icon.clientWidth === 14 && getComputedStyle(icon).fill === 'none'));
   await click('#find-related');
   const dialog = page.locator('dialog.related-review');
   const visible = dialog.locator('.review-list label:visible');
