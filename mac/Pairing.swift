@@ -371,8 +371,8 @@ final class Pairing: NSObject, NSWindowDelegate {
             toggle.title = language("停止共享", "Stop Sharing")
         case "paired":
             title.stringValue = language("手机已连接", "Phone Connected")
-            caption.stringValue = language("关闭面板不影响连接。\n按 ⇧⌘M 可重新打开面板，随时停止共享。",
-                "Your phone stays connected when you close this panel. Press ⇧⌘M to reopen it and stop sharing.")
+            caption.stringValue = language("iPhone 可在 Safari 分享菜单中添加到主屏幕。\n关窗仍保持连接，按 ⇧⌘M 可停止共享。",
+                "iPhone · Safari → Share → Add to Home Screen.\nClosing keeps sharing on. Press ⇧⌘M to stop.")
             toggle.title = language("停止共享", "Stop Sharing")
         case "error":
             title.stringValue = language("暂时无法连接", "Couldn’t Connect")

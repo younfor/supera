@@ -7,6 +7,31 @@ import { readFile } from 'node:fs/promises';
 
 export const PAIR_MS = 120_000;
 const SESSION_MS = 3_600_000;
+// A Home Screen icon stores the origin, including the port. SSH stays ephemeral.
+export const HOME_PORT = 47632;
+const mobileFiles = new Map([
+  ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json; charset=utf-8']],
+  ...[180, 192, 512].map(size => ['/icon-' + size + '.png', ['icon-' + size + '.png', 'image/png']]),
+  ['/apple-touch-icon.png', ['icon-180.png', 'image/png']],
+  ['/apple-touch-icon-precomposed.png', ['icon-180.png', 'image/png']],
+]);
+
+function publicFile(res, url, type) {
+  readFile(url).then(bytes => {
+    res.writeHead(200, { 'Content-Type': type }).end(bytes);
+  }, () => res.writeHead(404).end());
+}
+
+async function home(res) {
+  const nonce = token();
+  const page = await readFile(new URL('../public/phone-entry.html', import.meta.url), 'utf8');
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Security-Policy': "default-src 'none'; script-src 'nonce-" + nonce +
+      "'; style-src 'nonce-" + nonce + "'; img-src 'self' blob:; manifest-src 'self'; connect-src 'self'; " +
+      "frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+  }).end(page.replaceAll('@@NONCE@@', nonce));
+}
 const WS_PATHS = new Set(['/terminal', '/child-terminal', '/subtask-events']);
 const token = () => randomBytes(32).toString('base64url');
 const privateIp = ip => isIPv4(ip) && /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(ip);
@@ -26,7 +51,7 @@ function matches(value, secret) {
   return secret && /^[\w-]{43}$/.test(value) && timingSafeEqual(Buffer.from(value), Buffer.from(secret));
 }
 
-function bootstrap(response, sshAlias) {
+function sshBootstrap(response, sshAlias) {
   const nonce = token();
   response.setHeader('Content-Type', 'text/html; charset=utf-8');
   response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'nonce-" + nonce +
@@ -42,8 +67,8 @@ function bootstrap(response, sshAlias) {
     if (res?.status === 204) return location.replace('/');
   }
   document.body.textContent = navigator.language.startsWith('en')
-    ? '${sshAlias ? 'Link expired. Run supera ssh connect ' + sshAlias + ' again.' : 'Pair again with a new code from your computer.'}'
-    : '${sshAlias ? '链接已失效。请重新运行 supera ssh connect ' + sshAlias + '。' : '连接已失效，请在电脑上重新生成二维码。'}';
+    ? 'Link expired. Run supera ssh connect ${sshAlias} again.'
+    : '链接已失效。请重新运行 supera ssh connect ${sshAlias}。';
 })();
 </script></body></html>`);
 }
@@ -163,11 +188,11 @@ function relayWs(req, socket, head, upstream, track) {
 }
 
 // The caller owns the listener. Plain HTTP is only appropriate on a trusted LAN.
-export async function startLan({ origin, address, android }, peers = lanPeers) {
+export async function startLan({ origin, address, android, preferredPort = privateIp(address) ? HOME_PORT : 0 }, peers = lanPeers) {
   if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin)) throw new Error('无效的本机服务地址。');
   const target = new URL(origin);
   const upstream = { hostname: '127.0.0.1', port: Number(target.port || 80), agent: false, headers: { host: target.host, origin } };
-  return startPaired({ address, android, upstream, permitted: peers(address) });
+  return startPaired({ address, android, upstream, preferredPort, permitted: peers(address) });
 }
 
 function sshHost(socketPath, remotePort) {
@@ -210,7 +235,7 @@ export async function startSshBridge({ socketPath, remotePort, alias }) {
     probe: signal => probeSsh(socketPath, remotePort, signal), permitted: ip => ip === '127.0.0.1' });
 }
 
-async function startPaired({ address, android, upstream, permitted, sshAlias, probe }) {
+async function startPaired({ address, android, upstream, permitted, sshAlias, probe, preferredPort = 0 }) {
   const server = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 });
   const sockets = new Set();
   const watchers = new Set();
@@ -250,8 +275,15 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
     if (!permitted(socket.remoteAddress)) return socket.destroy();
     track(socket);
   });
-  server.listen(0, address);
-  await once(server, 'listening');
+  try {
+    server.listen(preferredPort, address);
+    await once(server, 'listening');
+  } catch (error) {
+    if (!preferredPort || error.code !== 'EADDRINUSE') throw error;
+    // Never displace another listener. Pairing still works on a temporary port.
+    server.listen(0, address);
+    await once(server, 'listening');
+  }
   const port = server.address().port;
   const host = address + ':' + port;
   const site = 'http://' + host;
@@ -317,8 +349,18 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
       });
       return;
     }
+    // iOS may fetch app metadata without the session cookie. Only serve fixed,
+    // non-private files locally, never relay anonymous requests to the workspace.
+    if (!sshAlias && req.method === 'GET') {
+      const asset = mobileFiles.get(req.url.replace(/\?v=route$/, ''));
+      if (asset) return publicFile(res, new URL('../public/' + asset[0], import.meta.url), asset[1]);
+      if (req.url === '/_qr.js') return publicFile(res, new URL(import.meta.resolve('jsqr')), 'text/javascript; charset=utf-8');
+    }
     if (!authenticated(req)) {
-      if (req.method === 'GET' && req.url === '/') return bootstrap(res, sshAlias);
+      if (req.method === 'GET' && req.url === '/') {
+        if (sshAlias) return sshBootstrap(res, sshAlias);
+        return void home(res).catch(deny);
+      }
       return deny();
     }
     if (req.method === 'GET' && req.url === '/_phone.mjs') {

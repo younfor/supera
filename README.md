@@ -63,7 +63,7 @@ Ask Codex why checkout is slow. Ask Claude Code to fix dark mode. Then say **“
 | **Windows** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-windows-amd64.zip) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-windows-arm64.zip). Install Node.js 22+, hc and agents inside WSL2. Extract and open `SuperA.exe`. |
 | **Linux** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-linux-amd64.tar.gz) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-linux-arm64.tar.gz). Install Node.js 22+, hc and agents. Extract and run `./SuperA.sh`. [Launcher guide](desktop/README.md) |
 | **Android 8+** | [APK](https://github.com/younfor/supera/releases/download/android-v0.2.4/SuperA.apk) · [Pairing & updates](android/README.md). Release-signed. Uninstall the old debug companion once before switching. GitHub update checks are optional. |
-| **iPhone & iPad** | [Pair in Safari](devices/README.md). The [iOS build](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-iOS-simulator.zip) is for [Xcode Simulator](ios/README.md) only. |
+| **iPhone & iPad** | [Pair in Safari and add SuperA to your Home Screen](devices/README.md#english). No TestFlight required. The [iOS build](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-iOS-simulator.zip) is for [Xcode Simulator](ios/README.md) only. |
 
 **First launch.** For English, choose **设置 → 外观与偏好 → 界面语言 → English**. Pick a routing model under Settings → Routing. Press **⌘N** to choose a project and start a separate task.
 

@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#141519">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="SuperA">
+  <link rel="manifest" href="/manifest.webmanifest?v=route">
+  <link rel="apple-touch-icon" href="/icon-180.png?v=route">
+  <link rel="icon" href="/icon-192.png?v=route">
+  <title>SuperA</title>
+  <style nonce="@@NONCE@@">
+    * { box-sizing: border-box; }
+    :root { color-scheme: dark; font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+      color: #f7f7fa; background: #141519; --subtle: #aeb1bb; --gold: #ffd065; }
+    body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column;
+      padding: max(20px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(19px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+      background: radial-gradient(ellipse 80% 42% at 50% 0, #30291e66, transparent); }
+    [hidden] { display: none !important; }
+    header, main, footer { width: min(100%, 390px); margin: 0 auto; text-align: center; }
+    header { display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-size: 19px; font-weight: 650; letter-spacing: -.4px; }
+    main { margin: auto; padding: 30px 0 20px; }
+    main img { border-radius: 21px; display: block; margin: auto; box-shadow: 0 12px 36px #0003; }
+    h1 { font-size: 28px; margin: 26px 0 10px; line-height: 1.23; letter-spacing: -.55px; }
+    p, footer { color: var(--subtle); }
+    p { margin: 0 auto; max-width: 34ch; font-size: 15px; line-height: 1.65; text-wrap: pretty; }
+    #host { display: inline-flex; gap: 8px; align-items: center; margin: 18px 0 26px; color: #d4d5da; font-size: 13px;
+      font-variant-numeric: tabular-nums; background: #ffffff09; border: 1px solid #ffffff13; border-radius: 99px; padding: 5px 12px; }
+    button, input { font: inherit; color: inherit; }
+    button { appearance: none; width: 100%; min-height: 52px; font-weight: 600; cursor: pointer; display: flex; align-items: center;
+      justify-content: center; gap: 9px; border-radius: 16px; background: #2a2c32; border: 0; -webkit-tap-highlight-color: transparent; }
+    button:active { opacity:.8; } button:disabled { opacity:.55; }
+    button:focus-visible, input:focus { outline: 2px solid var(--gold); outline-offset: 3px; }
+    header button { width: auto; color: var(--gold); background: none; font-size: 14px; padding: 0; min-height: 44px; gap: 6px; }
+    svg { width: 21px; height: 21px; stroke: currentColor; stroke-width: 1.7; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    #host svg { width: 16px; height: 16px; }
+    .primary { color: #291b04; background: var(--gold); }
+    #paste, #entry { margin-top: 12px; }
+    #entry { display: flex; gap: 9px; }
+    #link { background: #222328; border: 1px solid #3b3d44; border-radius: 15px; padding: 12px; flex: 1; width: 0; -webkit-text-security: disc; }
+    #go { flex: none; width: auto; padding: 0 18px; }
+    #status { font-size: 14px; min-height: 1.6em; color: var(--gold); margin: 12px auto 0; }
+    footer { font-size: 12px; text-wrap: balance; line-height: 1.6; }
+    dialog { width: min(360px, 90vw); padding: 24px; border-radius: 24px; border: 1px solid #ffffff1a; color: inherit; background: #212226; }
+    dialog::backdrop { background: #0009; }
+    h2 { font-size: 20px; margin: 0; }
+    ol { padding-left: 1.35em; margin: 16px 0 24px; font-size: 15px; } li { margin: 9px 0; }
+    li::marker { color: var(--gold); }
+    @media (max-height: 610px) { main { padding: 8px 0; } main img { display:none; } h1 { font-size: 23px; margin-top:12px; } #host { margin: 10px 0 14px; } }
+  </style>
+</head>
+<body>
+  <header>SuperA
+    <button id="install" hidden aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V2m-5 5 5-5 5 5M6 10H4v11h16V10h-2"/></svg><span></span>
+    </button>
+  </header>
+  <main>
+    <img src="/icon-180.png?v=route" width="88" height="88" alt="">
+    <h1 id="title">SuperA</h1>
+    <p id="help"></p>
+    <div id="host"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2.5"/><path d="M12 17v3m-5 0h10"/></svg><span></span></div>
+    <div id="actions" hidden>
+      <input id="photo" type="file" accept="image/*" capture="environment" hidden>
+      <button id="camera" class="primary">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/></svg><span></span>
+      </button>
+      <button id="paste" aria-expanded="false" aria-controls="entry">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2.5" width="8" height="5" rx="2"/><path d="M8 5H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-3M8 12h8M8 16h5"/></svg><span></span>
+      </button>
+      <div id="entry" hidden>
+        <input id="link" type="text" inputmode="url" maxlength="256" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
+        <button id="go" class="primary"></button>
+      </div>
+    </div>
+    <p id="status" role="status"></p>
+  </main>
+  <footer id="notice"></footer>
+  <dialog id="steps" aria-labelledby="guide">
+    <h2 id="guide"></h2>
+    <ol><li id="first"></li><li id="second"></li><li id="third"></li></ol>
+    <button class="primary" id="done"></button>
+  </dialog>
+  <script nonce="@@NONCE@@">
+    // The fragment never enters a request, manifest, installed shortcut or saved preference.
+    function readInvitation() {
+      const fragment = location.hash;
+      history.replaceState(null, '', '/');
+      if (fragment) pair(location.origin + '/' + fragment);
+      else show();
+    }
+    const nonce = document.currentScript.nonce;
+    const $ = id => document.getElementById(id);
+    const english = !navigator.language.toLowerCase().startsWith('zh');
+    document.documentElement.lang = english ? 'en' : 'zh-CN';
+    const label = (zh, en) => english ? en : zh;
+    const put = (id, text) => ($(id).querySelector('span') || $(id)).textContent = text;
+    const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+    const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const failed = label('配对码已失效或已使用，请在电脑上重新开启扫码。','This code expired or was used. Start pairing again on your computer.');
+    const waiting = label('正在连接…', 'Connecting…');
+    put('host', location.host);
+    put('notice', label('仅限可信 Wi-Fi · HTTP 未加密。配对后可操作终端。', 'Use trusted Wi-Fi only. HTTP is unencrypted. Pairing grants terminal access.'));
+    put('camera', label('拍摄配对码', 'Photograph pairing code'));
+    put('paste', label('粘贴配对链接', 'Paste pairing link'));
+    put('go', label('连接', 'Connect'));
+    $('link').placeholder = label('在这里粘贴链接', 'Paste link here');
+    $('link').setAttribute('aria-label', $('paste').textContent.trim());
+    put('install', label('添加到主屏幕', 'Add to Home Screen'));
+    put('guide', label('把 SuperA 放到主屏幕', 'Add SuperA to Home Screen'));
+    put('first', label('在 Safari 的菜单中点「分享」。', 'Choose Share in Safari.'));
+    put('second', label('点「添加到主屏幕」，如有「作为网页 App 打开」请开启，再点「添加」。', 'Tap Add to Home Screen. Enable Open as Web App if shown, then tap Add.'));
+    put('third', label('在电脑上开启扫码，再从主屏幕打开 SuperA。', 'Start pairing on your computer, then open SuperA from your Home Screen.'));
+    put('done', label('知道了', 'Done'));
+    $('install').hidden = standalone || !apple;
+    $('install').onclick = () => $('steps').showModal();
+    $('done').onclick = () => $('steps').close();
+    let busy = false;
+    function show(message = '') {
+      busy = false;
+      $('actions').hidden = false;
+      put('title', label('连接电脑', 'Connect to your computer'));
+      put('help', label('在 Mac 按 ⇧⌘M，点「开启扫码」。拍下整个二维码，照片只在本机识别。', 'Press ⇧⌘M on Mac, then Show QR Code. Fit the entire code in the photo. It stays on this device.'));
+      put('status', message);
+    }
+    async function pair(text) {
+      if (busy) return;
+      $('link').value = '';
+      const prefix = location.origin + '/#pair=';
+      const input = text.trim();
+      const key = input.slice(prefix.length);
+      if (!input.startsWith(prefix) || !/^[a-zA-Z0-9_-]{43}$/.test(key)) {
+        return show(label('请使用上方地址对应的 SuperA 配对码。地址变了，请用系统相机重新扫码。', 'Use the code for the address above. If the address changed, rescan with the Camera app.'));
+      }
+      busy = true;
+      $('actions').hidden = true;
+      put('title', waiting);
+      put('help', '');
+      put('status', '');
+      const signal = AbortSignal.timeout(8000);
+      const res = await fetch('/_pair', { method: 'POST', redirect: 'error', body: key, signal }).catch(() => null);
+      if (res?.status === 204) {
+        try { sessionStorage.removeItem('supera.unsent.v1'); } catch {}
+        return location.replace('/');
+      }
+      show(res ? failed : label('连接中断，请检查 Wi-Fi 和电脑上的共享状态。', 'Check Wi-Fi and sharing on your computer.'));
+    }
+    $('paste').onclick = () => {
+      $('entry').hidden = !$('entry').hidden;
+      $('paste').setAttribute('aria-expanded', String(!$('entry').hidden));
+      $('link').value = '';
+      if (!$('entry').hidden) $('link').focus();
+    };
+    $('go').onclick = () => pair($('link').value);
+    $('link').onkeydown = e => { if (e.key === 'Enter') pair($('link').value); };
+    $('camera').onclick = () => $('photo').click();
+    function loadDecoder() {
+      if (window.jsQR) return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.nonce = nonce;
+        script.src = '/_qr.js';
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.append(script);
+      });
+    }
+    $('photo').onchange = async () => {
+      const file = $('photo').files[0];
+      $('photo').value = '';
+      if (!file || busy) return;
+      busy = true;
+      put('status', label('正在识别…', 'Reading photo…'));
+      $('actions').hidden = true;
+      let objectURL;
+      try {
+        if (!file.type.startsWith('image/') || file.size > 24 * 1024 * 1024) throw Error();
+        const image = new Image();
+        objectURL = URL.createObjectURL(file);
+        image.src = objectURL;
+        await Promise.all([image.decode(), loadDecoder()]);
+        const canvas = document.createElement('canvas');
+        const scale = Math.min(1, 1440 / Math.max(image.naturalWidth, image.naturalHeight));
+        const w = canvas.width = Math.round(image.naturalWidth * scale);
+        const h = canvas.height = Math.round(image.naturalHeight * scale);
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0, w, h);
+        const code = window.jsQR(ctx.getImageData(0, 0, w, h).data, w, h);
+        canvas.width = canvas.height = 0;
+        if (!code?.data) throw Error();
+        busy = false;
+        return pair(code.data);
+      } catch {
+        show(label('没识别到二维码。请对准电脑上的二维码再试一次。','No code found. Try a clearer photo of the entire code.'));
+      } finally {
+        if (objectURL) URL.revokeObjectURL(objectURL);
+      }
+    };
+    window.addEventListener('pagehide', () => { $('link').value = ''; $('photo').value = ''; });
+    window.addEventListener('hashchange', readInvitation);
+    readInvitation();
+  </script>
+</body>
+</html>
