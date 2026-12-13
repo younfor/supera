@@ -1,10 +1,43 @@
+.reference-pick[draggable="true"] { cursor: grab; -webkit-user-drag: element; }
+.reference-pick[draggable="true"]:active { cursor: grabbing; }
+.workspace[data-temporary] :is(.reference-chip, .reference-drop-hint) { display: none; }
 .reference-chip {
-  display: flex; align-items: center; align-self: flex-start; gap: 6px;
-  width: fit-content; max-width: 100%; padding: 2px 4px 2px 10px;
-  border-radius: 9px; color: var(--accent-ink); background: var(--hover); font-size: 12px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  min-width: 0; margin: 2px 5px 6px; padding: 1px 4px 1px 0;
+  border-radius: 10px; background: color-mix(in srgb, var(--hub-accent) 7%, transparent);
 }
+.reference-expand {
+  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 30px;
+  padding: 4px 10px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--secondary); text-align: start; font-size: 12px;
+}
+.reference-expand:hover { background: var(--hover); }
+.reference-expand::after {
+  content: ''; flex: none; width: 5px; height: 5px; margin-inline-start: auto;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-1px) rotate(45deg);
+}
+.reference-expand[aria-expanded="true"]::after { transform: translateY(1px) rotate(-135deg); }
 .reference-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reference-chip .button { flex: none; font-size: 12px; padding: 4px 7px; }
+.reference-label { color: var(--ink); font-weight: 550; flex: none; max-width: 55%; }
+.reference-expand[aria-expanded="true"] .reference-label { max-width: calc(100% - 18px); }
+.reference-expand[aria-expanded="true"] .reference-question { display: none; }
+.reference-chip .reference-remove { font-size: 12px; padding: 4px 7px; min-height: 28px; color: var(--secondary); }
+.reference-text {
+  grid-column: 1 / -1; max-height: min(20dvh, 118px); margin: 0 6px 8px 10px;
+  padding-inline: 9px 4px; border-inline-start: 2px solid var(--hub-accent);
+  color: var(--ink); font: inherit; font-size: 12px; line-height: 1.65; white-space: pre-wrap;
+  overflow-wrap: anywhere; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain;
+}
+.reference-text::first-line { color: var(--muted); }
+#route-form:has(.reference-drop-hint) { position: relative; }
+.reference-drop-hint {
+  position: absolute; inset: 3px; border: 1.5px dashed var(--hub-accent); border-radius: 17px;
+  display: grid; place-items: center; pointer-events: none; font-size: 13px; color: var(--ink);
+  background: color-mix(in srgb, var(--composer) 93%, transparent);
+}
+.reference-drop .reference-drop-hint {
+  border-style: solid; background: color-mix(in srgb, var(--hub-accent) 10%, var(--composer));
+}
 .reference-dialog { width: min(460px, var(--overlay-width)); padding: 20px; }
 .reference-dialog[open] { display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
 .reference-dialog h2 { font-size: 16px; font-weight: 600; margin: 0; }
@@ -28,6 +61,10 @@
   padding: 8px; border-radius: 9px; border: 1px solid var(--line); background-color: var(--hover);
 }
 .reference-dialog option { background-color: var(--panel); }
+.reference-dialog select:disabled {
+  appearance: none; min-height: 0; opacity: 1; border: 0; padding: 0; background: transparent;
+  color: var(--ink); -webkit-text-fill-color: currentColor; font-size: 13px; font-weight: 550;
+}
 .reference-dialog blockquote {
   margin: 0; padding: 6px 14px; border-inline-start: 2px solid var(--hub-accent); white-space: pre-wrap;
   line-height: 1.65; font-size: 13px; overflow-y: auto; max-height: 30dvh; overflow-wrap: anywhere;
@@ -38,6 +75,7 @@
 .reference-dialog .button { margin: 0; font-size: 13px; font-weight: 500; padding: 7px 10px; }
 .reference-dialog .button:first-child { margin-inline-end: auto; }
 @media (max-width: 520px) {
+  .reference-chip :is(.reference-expand, .reference-remove) { min-height: var(--touch); }
   .reference-dialog { padding: 14px; }
   .reference-dialog select { min-height: var(--touch); font-size: 16px; }
   .reference-dialog .button { padding-inline: 7px; }

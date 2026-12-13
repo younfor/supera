@@ -4415,6 +4415,7 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
       else focusNativeTerminal(session);
     };
   },
+  referenceRows: () => inbox.references(),
   temporaryHost: {
     install(render) {
       renderTemporary = render;

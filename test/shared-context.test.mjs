@@ -93,6 +93,32 @@ test('reference selection excludes same native thread, stale, switched or unrela
   assert.equal(choices(many, null, target).length, 8);
 });
 
+test('a sidebar drag takes the latest eligible exchange of that session, even below the global shortlist', () => {
+  const older = { ...row, key: 't0/earlier', id: 'earlier', startedAt: row.startedAt - 500 };
+  const later = { ...row, key: 't0/later', id: 'later', startedAt: row.startedAt + 500,
+    messages: [messages[0], { role: 'assistant', text: 'private key' }] };
+  const arrivals = Array.from({ length: 12 }, (_, i) => ({ ...receiver, key: 'other' + i }));
+  const rows = [older, row, later, ...arrivals];
+  assert.equal(choices(rows, null, null)[0].source.session.id, target.id);
+  const from = id => choices(rows, null, null, now, new WeakMap(), id);
+  assert.deepEqual(from(session.id).map(entry => entry.source.key), [row.key]);
+  assert.deepEqual(from('missing'), []);
+  assert.deepEqual(choices(rows, { key: row.key, ...reference, source: 't2' }, null), []);
+});
+
+test('temporary sources and receivers cannot be previewed, dragged or accepted by dispatch', () => {
+  const source = { ...session, temporary: true };
+  const destination = { ...target, temporary: true };
+  const cache = new WeakMap();
+  assert.ok(canReference(row, now, cache));
+  assert.equal(canReference({ ...row, session: source }, now, cache), undefined);
+  assert.equal(validateReference(reference, source, target, text), undefined);
+  assert.equal(validateReference(reference, session, destination, text), undefined);
+  assert.deepEqual(choices([{ ...row, session: source }, receiver], null, null, now, cache, session.id), []);
+  assert.deepEqual(choices([row, { ...receiver, session: destination }]), []);
+  assert.deepEqual(choices([row, receiver], null, destination), []);
+});
+
 function routes() {
   const state = { sent: [], remembered: [], enabled: true, sessions: [session, target],
     reads: [], native: { ...snapshot, timeline: [row] } };
@@ -250,13 +276,25 @@ test('the picker distinguishes identical titles, previews attachments and preser
   const inbox = { references: () => [row, receiver], context: () => session.id };
   const button = text => elements.findLast(el => el.tag === 'button' && el.textContent === text);
   actions.children[0].onclick();
+  const attached = elements.find(el => el.className === 'reference-text');
+  const toggle = elements.find(el => el.className === 'reference-expand');
+  assert.equal(attached.textContent, referenceBlock(reference));
+  assert.equal(attached.hidden, false);
+  toggle.onclick();
+  assert.equal(attached.hidden, true);
   const result = api.review({ text, inbox });
   const [source, destination] = elements.filter(el => el.tag === 'select');
   assert.match(source.children[0].text, /t0 · 同名任务/);
   assert.match(destination.children[0].text, /t1 · 同名任务/);
   assert.equal(elements.find(el => el.className === 'reference-folder').textContent, session.cwd);
+  assert.equal(elements.find(el => el.tag === 'blockquote').textContent, attached.textContent);
+  button('取消').onclick();
+  assert.equal(await result, false);
+  assert.equal(attached.textContent, referenceBlock(reference));
+  const plain = api.review({ text, inbox });
   button('仅发原文').onclick();
-  assert.deepEqual(await result, {}, 'the preview recipient must never override the existing route');
+  assert.deepEqual(await plain, {}, 'the preview recipient must never override the existing route');
+  assert.equal(attached.textContent, '');
 
   actions.children[0].onclick();
   const imageOnly = api.review({ text: '', imageCount: 2, target, inbox });
@@ -268,6 +306,7 @@ test('the picker distinguishes identical titles, previews attachments and preser
   actions.children[0].onclick();
   const included = api.review({ text, imageCount: 1, inbox });
   assert.equal(button('引用并发送').disabled, false);
+  globalThis.document.documentElement.lang = 'en';
   button('引用并发送').onclick();
   assert.deepEqual(await included, { target, reference });
 });
