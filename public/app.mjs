@@ -2711,6 +2711,7 @@ function stopChat() {
   ui(byId('live-count'), '');
   const view = activeChat;
   activeChat = null;
+  byId('chat-jump').hidden = true;
   ui(chatCount, '');
   chatCount.hidden = true;
   if (!view) return;
@@ -4107,6 +4108,7 @@ chatScroll.addEventListener('scroll', () => {
   });
 }, { passive: true });
 byId('chat-jump').addEventListener('click', () => {
+  chatScroll.focus({ preventScroll: true });
   chatScroll.scrollTo({ top: chatScroll.scrollHeight, behavior: reducedMotion.matches ? 'auto' : 'smooth' });
 });
 

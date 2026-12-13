@@ -356,7 +356,11 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
 
   const follow = () => atChatEnd(scroll, 55);
   const motion = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-  function syncJump() { byId('hub-jump').hidden = follow(); }
+  const latest = byId('hub-jump');
+  function syncJump() {
+    const hide = !active || log.hidden || follow();
+    if (latest.hidden !== hide) latest.hidden = hide;
+  }
   // Resize the panes independently. Keep the latest reply visible only if the
   // reader was already at the bottom before the divider moved.
   for (const pane of [scroll, thread]) {
@@ -385,7 +389,10 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       remember();
     }).observe(pane);
   }
-  byId('hub-jump').addEventListener('click', () => scroll.scrollTo({ top: scroll.scrollHeight, behavior: motion() }));
+  latest.addEventListener('click', () => {
+    scroll.focus({ preventScroll: true });
+    scroll.scrollTo({ top: scroll.scrollHeight, behavior: motion() });
+  });
   function jump(key, id) {
     inspect(id, true, key);
     const row = views.get(key)?.node;
@@ -1394,6 +1401,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       if (!active) {
         log.hidden = true;
         byId('hub-live').hidden = true;
+        latest.hidden = true;
         byId('hub-welcome').hidden = false;
       }
       if (home && router.provider) showRouter();
