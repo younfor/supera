@@ -85,6 +85,8 @@ const assets = new Map([
   ['/extensions/available-terminals.css', ['public/extensions/available-terminals.css', 'text/css; charset=utf-8']],
   ['/extensions/run-preview.mjs', ['public/extensions/run-preview.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/run-preview.css', ['public/extensions/run-preview.css', 'text/css; charset=utf-8']],
+  ['/extensions/desks.mjs', ['public/extensions/desks.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/desks.css', ['public/extensions/desks.css', 'text/css; charset=utf-8']],
   ['/extensions/collaboration.mjs', ['public/extensions/collaboration.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/collaboration.css', ['public/extensions/collaboration.css', 'text/css; charset=utf-8']],
   ['/extensions/relay.mjs', ['public/extensions/relay.mjs', 'text/javascript; charset=utf-8']],
@@ -1285,6 +1287,15 @@ export async function createSuperA({
       return;
     }
     if (request.method === 'GET' && pathname === '/api/sessions') {
+      if (searchParams.get('view') === 'desks') {
+        if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
+        // A one-shot identity check. No titles, transcripts, discovery or model requests.
+        const sessions = (await ownedTerminals()).filter(t => !isTemporary(t)).map(t => {
+          const { id, createdAt, cwd, harness, revision, chat, state, archived } = sessionView(t);
+          return { id, createdAt, cwd, harness, revision, chat, state, archived };
+        });
+        return sendJson(response, 200, { sessions });
+      }
       const activity = searchParams.get('view') === 'activity';
       const includeTasks = !activity && extensions.preferences().subtasks;
       const all = includeTasks ? (await query('terminal.list', { all: true })).terminals : null;
