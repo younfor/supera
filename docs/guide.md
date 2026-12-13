@@ -31,7 +31,7 @@
 
 See [pairing a phone with your Mac](mac.md#phone-access) before enabling LAN access.
 
-Use the browser, [Android debug APK](../android/README.md) or [iOS Simulator app](../ios/README.md). The [LAN companion](../devices/README.md) connects to the host workspace. At 768px or below, the session list becomes a drawer, the input box pins to the bottom above the gesture bar, and the terminal refits when the keyboard opens or the phone rotates.
+Use the browser, [Android release APK](../android/README.md) or [iOS Simulator app](../ios/README.md). The [LAN companion](../devices/README.md) connects to the host workspace. At 768px or below, the session list becomes a drawer, the input box pins to the bottom above the gesture bar, and the terminal refits when the keyboard opens or the phone rotates.
 
 The phone views below use sample projects and conversations.
 

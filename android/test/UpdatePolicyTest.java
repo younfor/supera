@@ -30,7 +30,7 @@ public final class UpdatePolicyTest {
     private static void sources(PairLink link) {
         UpdatePolicy.Source github = UpdatePolicy.Source.GITHUB;
         UpdatePolicy.Source mac = UpdatePolicy.Source.mac(link);
-        check(github.manifest.equals("https://raw.githubusercontent.com/younfor/supera/main/android/preview.json"));
+        check(github.manifest.equals("https://raw.githubusercontent.com/younfor/supera/android-releases/manifest.json"));
         check(mac.manifest.equals(UpdatePolicy.base(link) + "manifest.json"));
         HashMap<String, Object> fields = new HashMap<>();
         fields.put("versionName", "0.2.1");
@@ -39,29 +39,28 @@ public final class UpdatePolicyTest {
         fields.put("sha256", HASH);
         fields.put("signer", SIGNER);
         check(mac.packageUrl(fields).equals(UpdatePolicy.base(link) + "SuperA.apk"));
-        rejectUrl(github, fields);
-        String tag = "v0.2.0-preview.123";
-        fields.put("blob", HASH.substring(0, 40));
-        fields.put("release", tag);
+        String tag = "android-v0.2.1";
         String asset = github.packageUrl(fields);
-        check(asset.equals("https://github.com/younfor/supera/releases/download/" + tag + "/SuperA-debug.apk"));
-        rejectUrl(mac, fields);
-        fields.put("url", "https://example.org");
-        rejectUrl(github, fields);
-        fields.remove("url");
-        for (Object bad : new Object[]{null, 7, "latest", "v1.2.3", "v0.1.2-preview.01", tag + "/x",
-                tag + "?q=1", tag + "\n", tag + "#frag", tag + "%2f", "../" + tag, "https://evil.example/"}) {
-            fields.put("release", bad);
+        check(asset.equals("https://github.com/younfor/supera/releases/download/" + tag + "/SuperA.apk"));
+        for (String key : new String[]{"url", "blob", "release"}) {
+            fields.put(key, "https://example.org");
+            rejectUrl(github, fields);
+            rejectUrl(mac, fields);
+            fields.remove(key);
+        }
+        for (Object bad : new Object[]{null, 7, "latest", "v1.2.3", "0.1.2-preview.01", "1.0.0/x",
+                "1.02.3", "1.0.0?q=1", "1.0.0\n", "1.0.0#frag", "1.0.0%2f", "../1.2.3", "https://evil.example/"}) {
+            fields.put("versionName", bad);
             rejectUrl(github, fields);
         }
-        fields.put("release", tag);
-        fields.put("blob", HASH);
-        rejectUrl(github, fields);
+        fields.put("versionName", "0.2.1");
         String host = "release-assets.githubusercontent.com";
         String cdn = "https://" + host + "/github-production-release-asset/123/ab-cd?sig=test";
         check(github.allowsRedirect(asset, 302, cdn));
         check(github.allowsRedirect(asset, 307, cdn.replace(host, "objects.githubusercontent.com")));
         check(!mac.allowsRedirect(asset, 302, cdn));
+        check(!github.allowsRedirect(asset.replace("SuperA.apk", "SuperA-debug.apk"), 302, cdn));
+        check(!github.allowsRedirect(asset.replace(tag, "v0.2.0-preview.67"), 302, cdn));
         check(!github.allowsRedirect(github.manifest, 302, cdn));
         check(!github.allowsRedirect(cdn, 302, cdn));
         check(!github.allowsRedirect(asset.replace(tag, "other"), 302, cdn));
