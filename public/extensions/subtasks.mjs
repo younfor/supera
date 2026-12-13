@@ -6,7 +6,7 @@ const stateLabels = { working: '运行中', blocked: '等待输入', completed: 
 const key = t => t.id + '-' + t.created;
 const byId = id => document.getElementById(id);
 const target = (session, task) => ({ child: task.id, created: task.created, revision: session.revision || '' });
-const parentKey = session => session.id + '/' + (session.revision || '');
+const parentKey = session => session.id + '/' + (session.createdAt || '') + '/' + (session.revision || '');
 
 // Queue identities, never captured task objects. A short-lived task may have
 // exited, been archived or changed parents before the panel is ready for it.
@@ -79,7 +79,25 @@ function conversation(host, turn) {
   return row;
 }
 
-export function activate({ host, invoke, signal, register }) {
+// Settings changes and inventory updates rebuild the rail. Restore a keyboard
+// user's exact control, or the disclosure if the task just moved out of view.
+function restoreChildFocus(id, toggle, fold) {
+  const old = document.activeElement;
+  if (old?.closest('[data-child-owner]')?.dataset.childOwner !== id) return;
+  const child = old.closest('.session-entry')?.querySelector('.child-row')?.dataset.child;
+  const section = old.closest('.child-archive')?.dataset.section;
+  queueMicrotask(() => {
+    if (!toggle.isConnected || old.isConnected || document.activeElement !== document.body) return;
+    const row = child && [...fold.querySelectorAll('.child-row')].find(node => node.dataset.child === child);
+    const action = old.matches('.session-rename') ? '.session-rename' : old.matches('.session-archive') ? '.session-archive' : '';
+    const target = row && (action ? row.parentNode.querySelector(action) : row);
+    const summary = section && [...fold.querySelectorAll('.child-archive')].find(node => node.dataset.section === section);
+    const next = !fold.hidden && target && !target.disabled ? target : !fold.hidden && summary ? summary.querySelector('summary') : toggle;
+    next?.focus({ preventScroll: true });
+  });
+}
+
+export function activate({ host, invoke, signal, register, organize }) {
   const side = byId('hub-side');
   const pane = el('section', 'child-pane');
   pane.id = 'subtasks';
@@ -162,12 +180,18 @@ export function activate({ host, invoke, signal, register }) {
   picker.setAttribute('aria-haspopup', 'menu');
   bindPopover(picker, menu, 'target', () => {
     menu.replaceChildren(el('div', 'choice-label', owner.title));
-    for (const task of owner.subtasks.filter(t => !t.archived || key(t) === key(selected))) {
+    const plan = organize?.(owner.subtasks);
+    for (const task of (plan?.ordered || owner.subtasks).filter(t => !t.archived || key(t) === key(selected))) {
       const option = button('', 'choice-row', () => {
         menu.hidePopover();
         if (key(task) !== key(selected)) open(owner, task);
       });
       option.append(icon(task.tool || 'shell'), el('span', 'row-title', task.title));
+      if (plan) {
+        const status = ui(el('small', 'child-menu-status'), task.archived ? '已归档' : stateLabels[plan.phase(task)]);
+        status.dataset.state = plan.phase(task);
+        option.append(status);
+      }
       option.setAttribute('role', 'menuitemradio');
       option.setAttribute('aria-checked', String(key(task) === key(selected)));
       if (key(task) === key(selected)) option.append(icon('check'));
@@ -278,15 +302,15 @@ export function activate({ host, invoke, signal, register }) {
     display(!chat.hidden && (task.finished || (task.tool === 'claude' && task.state !== 'blocked')) ? 'chat' : 'terminal');
   }
 
-  function row(session, task) {
+  function row(session, task, phase = task.state) {
     const entry = el('div', 'session-entry');
     const show = button('', 'session-row child-row', () => open(session, task));
     show.dataset.child = key(task);
-    show.dataset.state = task.state;
+    show.dataset.state = phase;
     show.setAttribute('aria-current', String(Boolean(selected) && key(task) === key(selected)));
     show.disabled = Boolean(task.archived && !task.finished);
-    ui(show, task.title + ' · ' + (show.disabled ? '恢复后可查看运行中的子任务' : stateLabels[task.state]), 'title', task.title + ' · ' + translateLabel(show.disabled ? '恢复后可查看运行中的子任务' : stateLabels[task.state]));
-    show.append(el('span', 'row-title', task.title), ui(el('span', 'row-age'), task.finished ? host.sessionAge(task.ended || task.created) : stateLabels[task.state]));
+    ui(show, task.title + ' · ' + (show.disabled ? '恢复后可查看运行中的子任务' : stateLabels[phase]), 'title', task.title + ' · ' + translateLabel(show.disabled ? '恢复后可查看运行中的子任务' : stateLabels[phase]));
+    show.append(el('span', 'row-title', task.title), ui(el('span', 'row-age'), task.finished ? host.sessionAge(task.ended || task.created) : stateLabels[phase]));
     const change = async fields => {
       await invoke(session, { ...target(session, task), ...fields }, signal);
       host.refresh();
@@ -312,28 +336,37 @@ export function activate({ host, invoke, signal, register }) {
   function group(session, entry) {
     const id = parentKey(session);
     const tasks = session.subtasks;
-    const visible = tasks.filter(t => !t.archived);
-    const archived = tasks.filter(t => t.archived);
-    const active = visible.filter(t => !t.finished);
-    const finished = visible.filter(t => t.finished);
-    const waiting = active.some(t => t.state === 'blocked');
+    const plan = organize?.(tasks);
+    const active = plan?.primary ?? tasks.filter(t => !t.archived && !t.finished);
     const fold = el('div', 'child-group');
     const toggle = el('button', 'child-disclosure');
+    fold.dataset.childOwner = toggle.dataset.childOwner = id;
     toggle.append(icon('down'));
-    ui(toggle, active.length ? active.length + ' 个子任务运行中' : '查看子任务历史', 'title');
-    if (waiting) ui(toggle, '子任务等待输入', 'title');
-    ui(toggle, original(toggle, 'title') + '，共 ' + tasks.length + ' 个', 'aria-label');
-    toggle.dataset.tone = waiting ? 'blocked' : active.length ? 'running' : 'history';
+    if (plan) {
+      toggle.dataset.organized = fold.dataset.organized = '';
+      toggle.dataset.tone = plan.tone;
+      const [zh, en] = plan.label;
+      ui(toggle, zh, 'title', en);
+      ui(toggle, '子任务 · ' + zh, 'aria-label', 'Subtasks · ' + en);
+    } else {
+      const waiting = active.some(t => t.state === 'blocked');
+      ui(toggle, active.length ? active.length + ' 个子任务运行中' : '查看子任务历史', 'title');
+      if (waiting) ui(toggle, '子任务等待输入', 'title');
+      ui(toggle, original(toggle, 'title') + '，共 ' + tasks.length + ' 个', 'aria-label');
+      toggle.dataset.tone = waiting ? 'blocked' : active.length ? 'running' : 'history';
+    }
     entry.classList.add('has-children');
     entry.append(toggle);
-    function section(label, items) {
+    const child = task => row(session, task, plan?.phase(task));
+    function section(label, items, en, reveal = false) {
       const section = el('details', 'child-archive');
       const name = id + '/' + label;
-      section.append(ui(el('summary', ''), label + ' · ' + items.length));
+      section.dataset.section = label;
+      section.append(ui(el('summary', ''), label + ' · ' + items.length, '', en && en + ' · ' + items.length));
       function fill() {
-        if (section.open && section.children.length === 1) section.append(...items.map(t => row(session, t)));
+        if (section.open && section.children.length === 1) section.append(...items.map(child));
       }
-      section.open = sections.has(name);
+      section.open = reveal || sections.has(name);
       fill();
       section.addEventListener('toggle', () => {
         if (!section.isConnected) return;
@@ -343,23 +376,33 @@ export function activate({ host, invoke, signal, register }) {
       });
       fold.append(section);
     }
-    function render(show) {
+    function render(show, manual = false) {
       toggle.setAttribute('aria-expanded', String(show));
       fold.hidden = !show;
       if (!show || fold.children.length) return;
       // Live children stay above the fold. Never expand the whole archive
       // because a short-lived helper appeared.
-      fold.append(...active.map(t => row(session, t)));
-      if (active.length && finished.length) section('已结束', finished);
-      else fold.append(...finished.map(t => row(session, t)));
-      if (archived.length) section('已归档', archived);
+      fold.append(...active.map(child));
+      if (plan) {
+        for (const [label, en, items] of plan.sections) {
+          const reveal = manual && !active.length && plan.sections.length === 1 && items.length <= 4;
+          section(label, items, en, reveal);
+        }
+      } else {
+        const finished = tasks.filter(t => !t.archived && t.finished);
+        const archived = tasks.filter(t => t.archived);
+        if (active.length && finished.length) section('已结束', finished);
+        else fold.append(...finished.map(child));
+        if (archived.length) section('已归档', archived);
+      }
     }
-    if (!archived.length) sections.delete(id + '/已归档');
+    if (!tasks.some(t => t.archived)) sections.delete(id + '/已归档');
     render(expanded.get(id) ?? (Boolean(active.length) || sections.has(id + '/已归档')));
     toggle.addEventListener('click', () => {
       expanded.set(id, fold.hidden);
-      render(fold.hidden);
+      render(fold.hidden, true);
     });
+    restoreChildFocus(id, toggle, fold);
     return fold;
   }
 
