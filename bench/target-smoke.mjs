@@ -33,10 +33,10 @@ async function check(browser, url, language) {
   const target = sessions[2];
   target.revision = 'native-revision';
   const errors = [], plans = [], dispatches = [];
-  let fail = true;
+  let outcome = 'failed', delayed;
   page.on('pageerror', error => errors.push(error.message));
   await page.routeWebSocket('**/*', socket => { errors.push('Unexpected terminal'); return socket.close(); });
-  await page.route('**/*', route => {
+  await page.route('**/*', async route => {
     const req = route.request();
     if (!req.url().startsWith(url)) { errors.push('Unexpected origin'); return route.abort(); }
     const path = new URL(req.url()).pathname;
@@ -52,12 +52,27 @@ async function check(browser, url, language) {
     if (key === 'POST /api/route/plan') {
       const body = req.postDataJSON();
       plans.push(body);
+      if (outcome === 'cancel') {
+        delayed.arrived.resolve();
+        await delayed.release.promise;
+      }
       return ok({ mode: 'model', action: 'continue', sessionId: body.currentSessionId, routeId: 'mock-' + plans.length });
     }
     if (key === 'POST /api/route/dispatch') {
       dispatches.push(req.postDataJSON().routeId);
-      if (fail) return route.fulfill({ status: 503, json: { delivery: 'not_sent', error: 'Fixture unavailable' } });
-      return ok({ delivery: 'sent', session: target });
+      const session = sessions.find(s => s.id === plans.at(-1).currentSessionId);
+      if (delayed) {
+        delayed.arrived.resolve();
+        await delayed.release.promise;
+      }
+      if (outcome === 'failed') return route.fulfill({ status: 503, json: { delivery: 'not_sent', error: 'Fixture unavailable' } });
+      if (outcome === 'unknown') return route.fulfill({ status: 502, json: { delivery: 'unknown', error: 'Check delivery' } });
+      if (outcome === 'waiting') {
+        session.state = 'blocked';
+        return ok({ delivery: 'draft', session });
+      }
+      session.state = 'done';
+      return ok({ delivery: 'sent', session });
     }
     for (const { id, title, updatedAt } of sessions) {
       if (key === 'GET /api/sessions/' + id + '/model') return ok({ model: 'fixture' });
@@ -91,13 +106,15 @@ async function check(browser, url, language) {
   };
   const send = async () => {
     const count = plans.length;
+    const writes = dispatches.length;
+    const fail = outcome === 'failed';
     await checkTarget();
     await click('#route-send');
-    await page.locator(fail ? '#route-feedback' : '#hub-reply').waitFor({ state: fail ? 'visible' : 'hidden' });
+    await page.locator('#new-session:enabled').waitFor();
     assert.equal(plans.length, count + 1);
     assert.deepEqual(plans.at(-1), { inbox: true, text: draft, currentOnly: true,
       currentSessionId: target.id, currentRevision: target.revision, cwd: target.cwd });
-    assert.equal(dispatches.length, plans.length);
+    assert.equal(dispatches.length, writes + 1);
     assert.equal(dispatches.at(-1), 'mock-' + plans.length);
     if (fail) await checkTarget();
     else assert.equal(await editor.inputValue(), '');
@@ -116,7 +133,7 @@ async function check(browser, url, language) {
   await click('#hub-return');
   await send(); // A failed dispatch retains both the text and the explicit recipient.
   await mode('follow');
-  fail = false;
+  outcome = 'sent';
   await send(); // Acknowledgment in follow mode must also clear the binding.
   await mode('inbox');
   await pin();
@@ -128,6 +145,88 @@ async function check(browser, url, language) {
   await click('#hub-home');
   await send();
 
+  // While A is pending, write B to a different conversation. Even identical
+  // text must be distinguishable. Swapping twice cannot send on its own.
+  for (const scenario of ['failed', 'waiting', 'cancel']) {
+    const count = plans.length;
+    const first = scenario === 'cancel' ? null : target;
+    outcome = scenario;
+    delayed = { arrived: Promise.withResolvers(), release: Promise.withResolvers() };
+    const second = scenario === 'failed' ? draft : '换个问题';
+    if (first) await pin();
+    else await editor.fill(draft);
+    await click('#route-send');
+    const timer = setTimeout(() => delayed.arrived.reject(new Error('Missing ' + scenario + ' request')), 5000);
+    try { await delayed.arrived.promise; } finally { clearTimeout(timer); }
+    if (scenario === 'waiting') {
+      delayed.release.resolve();
+      await page.locator('#route-handoff[data-phase="waiting"]').waitFor();
+    }
+    await click('#hub-log [data-key="t2/turn"] .hub-ask');
+    await editor.fill(second);
+    if (scenario === 'waiting') await editor.press('Escape');
+    if (scenario === 'cancel') await click('#route-cancel');
+    delayed.release.resolve();
+    await page.locator('.route-kept-row').waitFor();
+    delayed = null;
+    outcome = 'sent';
+    const swap = () => click('.route-kept-row button:first-of-type');
+    for (let i = 0; i < 2; i++) {
+      assert.ok((await chip.textContent()).includes(sessions[1].title));
+      assert.equal(await editor.inputValue(), second);
+      await swap();
+      assert.equal(await editor.inputValue(), draft);
+      if (first) await checkTarget();
+      else assert.ok(await chip.isHidden());
+      if (!i) await swap();
+    }
+    assert.equal(plans.length, count + 1);
+    await click('#route-send');
+    await page.locator('#new-session:enabled').waitFor();
+    assert.equal(plans.length, count + 2);
+    assert.equal(Boolean(plans.at(-1).currentOnly), Boolean(first));
+    if (first) assert.equal(plans.at(-1).currentSessionId, target.id);
+    await swap();
+    assert.ok((await chip.textContent()).includes(sessions[1].title));
+    assert.equal(await editor.inputValue(), second);
+    await click('#route-send');
+    await page.locator('#new-session:enabled').waitFor();
+    assert.equal(plans.at(-1).currentSessionId, 't2');
+    assert.equal(plans.at(-1).currentOnly, true);
+    assert.equal(plans.length, count + 3);
+  }
+
+  // Losing a receipt must not convert a repeated Enter into a second write.
+  outcome = 'unknown';
+  await pin();
+  await editor.press('Enter');
+  await page.locator('#new-session:enabled').waitFor();
+  await checkTarget();
+  await click('.session-row[data-session-id="t2"]');
+  const review = page.locator('dialog.delivery-review[open]');
+  await editor.press('Enter');
+  await review.waitFor();
+  assert.equal(await review.locator('strong').textContent(), target.title);
+  const inspect = review.locator('button.subtle');
+  assert.equal(await inspect.innerText(), language === 'en' ? 'View target session' : '查看目标会话');
+  await inspect.click();
+  await page.locator('#hub-thread [data-key="t3/turn"]').waitFor();
+  await checkTarget();
+  await editor.press('Enter');
+  await review.locator('.primary').click();
+  assert.equal(plans.length, 13);
+  assert.equal(dispatches.length, 12);
+  await checkTarget();
+  // Turning off the extension removes the check without changing delivery.
+  await page.locator('#extension-delivery-review').evaluate(toggle => toggle.click());
+  await editor.press('Enter');
+  await page.locator('#new-session:enabled').waitFor();
+  await checkTarget();
+  outcome = 'sent';
+  await send();
+  assert.equal(plans.length, 15);
+  assert.equal(dispatches.length, 14);
+
   // Reusing an ID for a different native session must invalidate the old binding.
   await pin();
   target.createdAt += 1000;
@@ -136,8 +235,8 @@ async function check(browser, url, language) {
   await click('#route-send');
   await page.locator('#route-feedback').waitFor();
   assert.equal(await editor.inputValue(), draft);
-  assert.equal(plans.length, 3);
-  assert.equal(dispatches.length, 3);
+  assert.equal(plans.length, 15);
+  assert.equal(dispatches.length, 14);
   assert.deepEqual(errors, []);
   await page.close();
 }
