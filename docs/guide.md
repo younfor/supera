@@ -43,6 +43,10 @@
 - **SSH devices.** On the local computer, enable **SSH devices** and open it from the sidebar category menu. The list uses aliases registered by [the CLI](ssh.md) in the same state directory. Copy a command and run it yourself in a terminal. No automatic connection, credential lookup or live status check.
 - **Handoff scope.** Enable **Handoff scope** alongside cross-tool handoff. When switching between Codex and Claude Code, check the destination and folder. Choose the most recent turn or recent exchanges and review exactly what will be included. A changed session or outdated preview stops the send.
 
+- **Resume options.** In a local Codex or Claude Code session, open the session menu to copy the working directory and a native resume command separately. An exact ID is included only when the visible chat matches the live session. After exit, use the tool's own session picker. SuperA never relaunches a process here.
+- **Needs attention.** Click the sidebar count or choose this option in the category menu to separate sessions waiting for input from failures. Select a row to open the original conversation or terminal. Opening a row never answers a prompt.
+- **Phone approval layout.** On a paired phone with approval cards enabled, review the command and its destination on the paired computer. Larger buttons use the same single-request approval flow. Unsupported prompts still require the terminal.
+
 ### Drafts and sessions
 
 - **Task templates.** Turn this on in **Settings → Extensions**. Use the document icon in the main composer to fill in a review, debugging or project overview prompt. You can also import a UTF-8 Markdown file up to 8,000 bytes with fields such as `{{Scope}}`. Check the preview before inserting it. The text stays in your draft until you send it. Import ignores launch settings.

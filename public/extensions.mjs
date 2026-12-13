@@ -111,6 +111,21 @@ const catalog = [
     load: () => import('./extensions/handoff-scope.mjs'),
   },
   {
+    id: 'resume-native', local: true, title: '恢复入口', apiVersion: 1, defaultOn: false,
+    note: '在会话菜单复制原生恢复命令和工作目录。已退出时使用工具自带的会话选择器。',
+    load: () => import('./extensions/resume-native.mjs'),
+  },
+  {
+    id: 'attention', title: '待处理中心', apiVersion: 1, defaultOn: false,
+    note: '点侧栏待处理数量，查看哪些会话在等输入或执行失败。',
+    load: () => import('./extensions/attention.mjs'),
+  },
+  {
+    id: 'phone-approvals', phone: true, title: '手机确认卡布局', apiVersion: 1, defaultOn: false,
+    note: '在配对手机上显示命令执行位置，放大原有确认卡的按钮。',
+    load: () => import('./extensions/phone-approvals.mjs'),
+  },
+  {
     id: 'desks', local: true, title: '工作区快照', apiVersion: 1, defaultOn: false,
     note: '保存当前会话和分栏布局，稍后在本机恢复。聊天记录仍由原工具保管。',
     load: () => import('./extensions/desks.mjs'),
@@ -321,6 +336,9 @@ export const chatImpact = Object.freeze({
   services: ['按需', '与运行预览共用终端输出检测，不探测服务状态。'],
   devices: ['按需', '打开时只读本机设备列表，不自动连接。'],
   'handoff-scope': ['按需', '仅切换工具和调整范围时更新预览。'],
+  'resume-native': ['按需', '点开时核对会话，不自动启动进程。'],
+  attention: ['按需', '复用会话状态，不额外轮询。'],
+  'phone-approvals': ['等待批准', '只调整已有卡片，不改变批准权限。'],
   worktrees: ['按需', '只在查看和选择时读取 Git，不切换分支。'],
   'project-files': ['按需', '点击目录或文件才读取，不参与聊天和路由。'],
   desks: ['按需', '仅在恢复时核对原会话，不启动终端或发送消息。'],
@@ -360,7 +378,7 @@ export function bootPlan(read = readPreference) {
 
 export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, collaborationHost, pairedHost,
   categoryHost, temporaryHost, messageHost, referenceRows, currentEditor, templateEditor, inspectDelivery,
-  runPreviewHost, servicesHost, deskHost, worktreeHost }) {
+  runPreviewHost, servicesHost, deskHost, worktreeHost, attentionHost, resumeSession }) {
   const shared = new Map();
   const controls = new Map();
   const builtins = document.getElementById('builtins');
@@ -418,6 +436,8 @@ export function mountExtensions(container, { request, activeSession, draftState,
   if (handoff) placement({ id: 'handoff', title: '跨工具接续', workspace: true },
     handoff.closest('.setting-block'), handoff, readPreference(builtinKey('handoff')) === 'on');
   for (const { entry, pinned } of bootPlan()) {
+    if (entry.phone && (!document.querySelector('script[src="/_phone.mjs"]:not([data-supera-ssh])') ||
+        document.querySelector('script[data-supera-ssh]'))) continue;
     if (entry.local && (!['127.0.0.1', 'localhost'].includes(location.hostname) ||
         document.querySelector('script[src="/_phone.mjs"], script[data-supera-ssh]'))) continue;
     // iPadOS may advertise MacIntel in desktop mode. Only a local Mac
@@ -508,7 +528,15 @@ export function mountExtensions(container, { request, activeSession, draftState,
           host: { ...servicesHost, current: runPreviewHost.current },
           register: api => install('services', { update: guard(api.update) }, signal),
         }),
-        ...(['desks', 'services'].includes(entry.id) && {
+        ...(entry.id === 'resume-native' && {
+          activeSession: resumeSession, current: messageHost.current,
+          register: render => install('resumeNative', guard(render), signal),
+        }),
+        ...(entry.id === 'attention' && {
+          host: attentionHost,
+          register: render => install('attention', guard(render), signal),
+        }),
+        ...(['desks', 'services', 'resume-native'].includes(entry.id) && {
           inventory: signal => request('/api/sessions?view=desks', { signal, headers: { 'X-SuperA-Local': '1' } }),
         }),
         ...(entry.id === 'run-preview' && {

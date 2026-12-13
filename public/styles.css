@@ -507,6 +507,10 @@ html[data-theme="dsh"] .rail {
   top: 36px;
   right: 12px;
   width: min(255px, 90%);
+  max-height: max(80px, calc(100dvh - 64px - env(safe-area-inset-bottom)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 14px;
