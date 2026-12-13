@@ -7,9 +7,9 @@ const catalog = {
   temporary: null,
   'codex-http': null,
   'shared-context': null,
-  changes: async ({ cwd }, body, signal) => {
-    const { readChanges } = await import('./workspace-changes.mjs');
-    return readChanges(cwd, body.file, signal);
+  changes: async (terminal, body, signal) => {
+    const { reviewChanges } = await import('./workspace-changes.mjs');
+    return reviewChanges(terminal, body, signal);
   },
 };
 
