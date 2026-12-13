@@ -4,6 +4,8 @@
 
 ## Workspace features
 
+- **Temporary chats.** Enable **Settings → Extensions → Temporary chat**, then choose **+ → Temporary chat**. Each message goes directly to that session. It stays out of routing, automatic categories, references and the combined feed. Its draft stays in the current page only. Disabling the extension stops new temporary chats. You can still reopen existing ones in the sidebar. Archiving hides a chat without stopping its terminal. The native assistant may retain history.
+
 - **Native terminals.** Keyboard, paste, resize and interrupt bytes go straight to the harness through herdr-core's attach streams. Closing the page detaches; the process keeps running.
 - **Follow the task.** The composer stays put as the page follows the actual task selected by the router. Topics retain separate native histories. A new Codex task can receive the first message as soon as its thread is ready. Approval prompts keep the draft intact.
 - **Combined chat.** Next to **Smart chat**, open **Follow** and choose **Combined chat** to see recent Codex and verified Claude Code turns together. Choose **Follow up** to direct just your next message to one task. Sending opens task details on the right or, on narrow screens, below the overview. This pane keeps a separate draft for each task. Reply here to bypass routing or choose **Terminal** to interact with the same process. The main composer still routes across tasks.

@@ -1,5 +1,16 @@
 // Interface strings only. The Chinese source labels are the fallback.
 export const english = {
+  "临时": "Temporary",
+  "临时会话": "Temporary chat",
+  "在新会话中单独聊天，不参与汇总、路由和分类。原生工具仍可能保留记录。": "Start a separate chat outside the combined feed, routing and categories. The native tool may keep a history.",
+  "仅在创建时标记会话，后续消息直发。": "Marked once at creation. Replies go directly to the session.",
+  "临时对话不支持跨工具接续。": "Temporary chats cannot be handed off to another tool.",
+  "请先处理或取消待提交的消息。": "Submit or dismiss the pending message first.",
+  "请等当前操作结束后再切换临时会话。": "Finish the current operation before switching temporary chats.",
+  "不参与汇总、自动路由和分类。原生工具仍可能保留记录。": "Excluded from combined chat, routing, and categorization. The native tool may still keep a history.",
+  "请从新会话开启临时对话。": "Start a temporary chat from a new session.",
+  "请先在设置中开启临时对话。": "Enable temporary chats in Settings first.",
+  "临时对话只能直接发送，请重新选择会话。": "Temporary messages can only go to their own session. Select it again.",
   "汇总对话引用": "References in combined chat",
   "在汇总回复下点「引用」，把最近 30 分钟的一段问答带给同目录的另一条 Codex 会话。每次都先预览并确认。": "Choose Reference under a reply from the last 30 minutes to share one excerpt with another Codex conversation in the same folder. Preview and confirm each time.",
   "只用已显示的问答，不调用额外模型。": "Uses only displayed messages, without extra model calls.",

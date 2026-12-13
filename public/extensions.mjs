@@ -56,6 +56,11 @@ const catalog = [
     note: '从标题、任务摘要和已读问答匹配追问。问答关键词仅在本机保留 30 分钟，关闭即清空。',
   },
   {
+    id: 'temporary', title: '临时会话', apiVersion: 1, workspace: true, defaultOn: false,
+    note: '在新会话中单独聊天，不参与汇总、路由和分类。原生工具仍可能保留记录。',
+    load: () => import('./extensions/temporary.mjs'),
+  },
+  {
     id: 'category-review', title: '重新分类', workspace: true, timeout: 23000,
     note: '从侧栏「自动分类」菜单预览建议。只移动你勾选的会话。',
     load: () => import('./extensions/category-review.mjs'),
@@ -212,6 +217,7 @@ export function lifecycle({ load, apiVersion, context, error }) {
 
 // Static impact descriptions describe where a hook runs, not benchmark estimates.
 export const chatImpact = Object.freeze({
+  temporary: ['新建会话', '仅在创建时标记会话，后续消息直发。'],
   'delivery-review': ['发送前', '只在当前页比对未确认的消息，不读取历史或请求模型。'],
   'new-reply': ['消息渲染', '比较已有的回复状态，不增加轮询或模型请求。'],
   'turn-links': ['会话切换', '只定位已经显示的问答，不额外读取会话。'],
@@ -250,7 +256,7 @@ export function bootPlan(read = readPreference) {
   return builtin.concat(optional);
 }
 
-export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, categoryHost, inspectDelivery }) {
+export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, categoryHost, temporaryHost, inspectDelivery }) {
   const shared = new Map();
   const controls = new Map();
   const builtins = document.getElementById('builtins');
@@ -368,6 +374,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
           }),
         }),
         ...(entry.id === 'category-review' && { host: categoryHost }),
+        ...(entry.id === 'temporary' && { host: temporaryHost }),
         ...(entry.id === 'shared-context' && {
           register: api => install('shared', {
             attach: guard(api.attach), review: guard(api.review, () => false), clear: guard(api.clear),
