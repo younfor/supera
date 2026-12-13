@@ -8,7 +8,11 @@ write_bundle_info() {
   case "${SUPERA_PREVIEW:-0}" in
     0) cp "$source" "$output" ;;
     1) cp "$source" "$output"
-       plutil -insert SuperAPreview -bool YES "$output" ;;
+       plutil -insert SuperAPreview -bool YES "$output" || return 1
+       if [[ -n ${SUPERA_PREVIEW_BUILD:-} ]]; then
+         [[ $SUPERA_PREVIEW_BUILD =~ ^[1-9][0-9]{0,8}$ ]] || { echo 'Invalid preview build number.' >&2; return 1; }
+         plutil -insert SuperAPreviewBuild -integer "$SUPERA_PREVIEW_BUILD" "$output" || return 1
+       fi ;;
     *) echo 'SUPERA_PREVIEW must be 0 or 1.' >&2; return 1 ;;
   esac
 }
@@ -97,7 +101,7 @@ for size in 16 32 128 256 512; do
   done
 done
 iconutil -c icns "$work/SuperA.iconset" -o "$resources/SuperARoute.icns"
-xcrun swiftc -O -target "$arch-apple-macosx14.0" mac/main.swift mac/WorkspaceWindow.swift mac/Pairing.swift mac/Updater.swift mac/Language.swift mac/RunPreview.swift mac/QuickDraft.swift mac/TaskStatus.swift mac/WorkspaceTools.swift -o "$contents/MacOS/SuperA"
+xcrun swiftc -O -target "$arch-apple-macosx14.0" mac/main.swift mac/WorkspaceWindow.swift mac/Pairing.swift mac/Updater.swift mac/UpdateFeed.swift mac/UpdateInstaller.swift mac/Language.swift mac/RunPreview.swift mac/QuickDraft.swift mac/TaskStatus.swift mac/WorkspaceTools.swift -o "$contents/MacOS/SuperA"
 codesign --force --sign - "$work/SuperA.app"
 codesign --verify --deep --strict "$work/SuperA.app"
 # Keep symlinks and mode bits without adding account IDs to the preview.

@@ -206,7 +206,7 @@ export function turnPresentation(row, brief, approvalInSide) {
   // Completed turns can hold hundreds of command details. Keep their
   // immutable snapshot references instead of serializing them each frame.
   const trace = !brief && !running ? { steps: row.steps, progress: row.progress, summary: row.summary } : null;
-  const signature = JSON.stringify([brief, Boolean(conversation.relay), Boolean(conversation.shared), row.status, row.syncing, row.handoff?.stamp, row.approval, approvalInSide, row.session?.revision,
+  const signature = JSON.stringify([brief, Boolean(conversation.shared), row.status, row.syncing, row.handoff?.stamp, row.approval, approvalInSide, row.session?.revision, row.session?.createdAt,
     row.approval && Boolean(conversation.approval), row.note, row.session?.harness, row.session?.category,
     row.session?.title, row.session?.cwd, !hideReply && row.durationMs, row.reason, row.startedAt]);
   return { running, hideReply, signature, trace };
@@ -681,6 +681,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const keys = new Set(rows.map(row => row.key));
     for (const [key, view] of cache) if (!keys.has(key)) { view.node.remove(); cache.delete(key); }
     const brief = !inDetail && conversation.compact;
+    const relay = Boolean(conversation.relay);
     for (const [index, row] of rows.entries()) {
       row.approval = row.status === 'inProgress' && snapshots.get(row.session?.id)?.status === 'approval';
       row.syncing = row.status === 'unconfirmed' && syncing.has(row.session.id);
@@ -698,7 +699,20 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         view?.node.replaceWith(node);
         view = { node, signature };
         cache.set(row.key, view);
+      } else if (view.relay !== relay) {
+        // A late renderer changes only marked prompts. Rebuilding the turn
+        // would inspect the same approval again and dismiss an open reader.
+        let bodies, prompt = 0;
+        for (const message of row.messages) {
+          if (message.role !== 'user') continue;
+          if (message.text?.startsWith('<hc')) {
+            bodies ??= view.node.querySelectorAll(':scope > .chat-message.user > .chat-message-body');
+            bodies[prompt].replaceWith(chatMessageBody(message.text, true, row.session));
+          }
+          prompt++;
+        }
       }
+      view.relay = relay;
       view.messages = row.messages;
       view.trace = trace;
       if (running && !brief) {

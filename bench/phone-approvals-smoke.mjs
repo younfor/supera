@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import { setTimeout as delay } from 'node:timers/promises';
 import { startLan } from '../mac/lan.mjs';
 import { serve } from './serve.mjs';
 
@@ -26,7 +27,7 @@ const approval = { token: 'a'.repeat(64), command, reason: 'This is a synthetic 
   cwd: session.cwd, decisions: ['cancel', 'decline', 'accept'] };
 const assets = await serve();
 const actions = [], errors = [];
-let browser, bridge, site, unsupported;
+let browser, bridge, site, unsupported, relay;
 const upstream = createServer(async (req, res) => {
   const path = req.url.split('?')[0];
   const json = (value, code = 200) => res.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
@@ -52,6 +53,11 @@ const upstream = createServer(async (req, res) => {
         .end(req.url === '/?ssh' ? html.replace('</head>', sshMarker + '</head>') : html);
     }
     if (!path.startsWith('/api/')) {
+      // Keep the optional renderer behind the first inspection even on slow CI.
+      if (path === '/extensions/relay.mjs' && relay) {
+        await relay.promise;
+        await delay(260);
+      }
       const result = await fetch(assets.url + path.slice(1));
       return res.writeHead(result.status, { 'Content-Type': result.headers.get('content-type') || 'text/plain' })
         .end(Buffer.from(await result.arrayBuffer()));
@@ -67,6 +73,10 @@ async function check(width, en, source) {
   approval.command = command;
   approval.token = 'a'.repeat(64);
   const paired = source === 'phone';
+  relay = en && paired ? Promise.withResolvers() : null;
+  chat.timeline[0].messages = relay ? [...messages, {
+    role: 'user', id: 'relayed', text: '<hc from="t2">Example message</hc>',
+  }] : messages;
   if (paired) bridge = await startLan({ origin: site, address: '127.0.0.1' }, ip => peer => peer === ip);
   const page = await browser.newPage({
     viewport: { width, height: 750 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce', serviceWorkers: 'block',
@@ -78,7 +88,7 @@ async function check(width, en, source) {
     localStorage.setItem('supera.view', en ? 'inbox' : 'follow');
     if (!paired) localStorage.setItem('supera.extension.phone-approvals', 'on');
   }, { en, paired });
-  await page.goto(paired ? bridge.url : site + (source === 'ssh' ? '/?ssh' : '/'));
+  await page.goto(paired ? bridge.url : site + (source === 'ssh' ? '/?ssh' : '/'), { waitUntil: 'domcontentloaded' });
   const toggle = page.locator('#extension-phone-approvals');
   const card = page.locator('.approval-slot .command-card');
   const badge = card.locator('.phone-command-location');
@@ -117,9 +127,21 @@ async function check(width, en, source) {
     assert.ok(await dialog.locator('div').evaluate(el => el.scrollWidth <= el.clientWidth));
   };
   const initial = actions.length;
+  assert.equal(initial, 1);
   await flip();
   await verifyLayout();
   await checkReader();
+  if (relay) {
+    const originalCard = await card.elementHandle();
+    const relayed = page.locator('#hub-thread .relay-card');
+    assert.equal(await relayed.count(), 0);
+    relay.resolve();
+    await relayed.waitFor({ state: 'attached' });
+    await page.locator('#hub-log .relay-card').waitFor({ state: 'attached' });
+    assert.equal(actions.length, initial, 'Loading message cards must not inspect the same approval again');
+    assert.ok(await originalCard.evaluate(el => el.isConnected), 'Approval card replaced during review');
+    assert.ok(await dialog.isVisible());
+  }
   if (process.env.PHONE_SHOTS) {
     await page.screenshot({ path: process.env.PHONE_SHOTS + '/reader-' + width + '.png' });
   }
@@ -206,6 +228,7 @@ try {
   assert.deepEqual(errors, []);
   console.log('Paired approval cards passed in ' + engine + ' ' + browser.version());
 } finally {
+  relay?.resolve();
   await browser?.close();
   await bridge?.close();
   upstream.closeAllConnections();

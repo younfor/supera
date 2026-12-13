@@ -27,7 +27,11 @@ The bundled runtime looks for agent CLIs in `~/.local/bin`, `/opt/homebrew/bin`,
 
 Run `bash mac/dmg.sh --no-build` after building to package the local app. Preview downloads are ad hoc signed. For stable releases see [signing and notarization](signing.md).
 
-Use **SuperA → 检查更新…** to check GitHub for a compatible stable release. Automatic checks start disabled. The updater verifies the download before opening the disk image for manual installation. If no stable build is available, choose **查看发布页** to open the [public releases](https://github.com/younfor/supera/releases). Preview-to-preview updates are manual. Mac preview builds marked with `SUPERA_PREVIEW=1` can also detect a stable release with the same version number.
+Choose **SuperA → Check for Updates…** or turn on **Check for Updates Automatically** in the Mac app. The daily check is opt-in. It reads [public release metadata](https://github.com/younfor/supera/releases) while the app is active. No login or Mac-to-phone pairing is needed. The prompt shows the new version and download size. Choose **Later** or Esc to keep working. Nothing downloads before you choose **Download**.
+
+- Numbered Mac previews check the 20 most recent releases for this Mac’s architecture. A stable build takes precedence over previews with the same version number. Unnumbered previews check for a compatible stable build. Stable installations stay on the stable channel.
+- SuperA checks the file size and SHA-256 digest, then asks again. Preview disk images need manual installation. Keep your Mac’s security checks enabled.
+- For a stable update, **Install and Relaunch** requires a writable, user-owned SuperA.app in Applications or ~/Applications. The disk image and app must pass Developer ID, notarization and version checks. If the installed app has a signing team, it must match. Save unsent drafts before confirming. SuperA waits for its local service to exit, swaps the apps and keeps the previous one in a hidden `.SuperA-backup-<UUID>` folder beside the new app. In Finder press ⇧⌘. to show it. If the system rejects the launch and no instance has started, SuperA attempts to restore the previous app.
 
 For a downloaded preview, compare `shasum -a 256 SuperA-arm64.dmg` (Intel uses `SuperA-x86_64.dmg`) with the matching entry in the release’s `SHA256SUMS`. Drag SuperA into Applications and launch it. If the developer cannot be verified and you trust the source, see [Apple’s instructions](https://support.apple.com/102445). Stop if the checksum differs or macOS reports malware or damage.
 

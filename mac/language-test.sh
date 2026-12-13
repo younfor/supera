@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 target="$(uname -m)-apple-macosx14.0"
-xcrun swiftc -target "$target" -typecheck main.swift WorkspaceWindow.swift Language.swift Pairing.swift Updater.swift RunPreview.swift QuickDraft.swift TaskStatus.swift WorkspaceTools.swift
+xcrun swiftc -target "$target" -typecheck main.swift WorkspaceWindow.swift Language.swift Pairing.swift Updater.swift UpdateFeed.swift UpdateInstaller.swift RunPreview.swift QuickDraft.swift TaskStatus.swift WorkspaceTools.swift
 
 # Run the real WKUserScript on a synthetic document, without loading a server,
 # touching a user profile, opening a window or starting a LAN connection.
