@@ -37,7 +37,7 @@ async function check(browser, url, language) {
     const path = new URL(req.url()).pathname;
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: html });
     if (path.startsWith('/extensions/extension-timing.')) loads.push(path);
-    if (path === '/extensions/focus-mode.mjs') {
+    if (path === '/extensions/paired.mjs') {
       await importing.promise;
       return route.fulfill({ contentType: 'text/javascript', body: `
         export async function activate() {
@@ -45,7 +45,7 @@ async function check(browser, url, language) {
           delete window.completeActivation;
         }` });
     }
-    if (path === '/extensions/resources.mjs') return route.fulfill({
+    if (path === '/extensions/deliverables.mjs') return route.fulfill({
       contentType: 'text/javascript', body: 'export function activate() { throw Error("private-test-error"); }',
     });
     if (!path.startsWith('/api/')) return route.continue();
@@ -91,15 +91,15 @@ async function check(browser, url, language) {
   await dialog.waitFor({ state: 'detached' });
   assert.equal(await open.evaluate(el => document.activeElement === el), true);
 
-  await page.click('#extension-focus-mode');
+  await page.click('#extension-paired');
   await open.click();
-  assert.equal(await time('focus-mode', 'loading'), '…');
+  assert.equal(await time('paired', 'loading'), '…');
   await delay(75);
   importing.resolve();
   await page.waitForFunction(() => Boolean(window.completeActivation));
   await delay(75);
   await page.evaluate(() => window.completeActivation());
-  const measured = await time('focus-mode', 'active');
+  const measured = await time('paired', 'active');
   assert.ok(parseFloat(measured) >= 140, measured);
 
   // Simulate another window changing preferences while the table is open.
@@ -108,13 +108,13 @@ async function check(browser, url, language) {
   await other.goto(url);
   const set = (id, value) => other.evaluate(([key, value]) => localStorage.setItem(key, value),
     ['supera.extension.' + id, value]);
-  await set('resources', 'on');
-  assert.equal(await time('resources', 'paused'), untimed);
+  await set('deliverables', 'on');
+  assert.equal(await time('deliverables', 'paused'), untimed);
   assert.doesNotMatch(await dialog.innerText(), /private-test-error/);
-  await set('resources', 'off');
-  await set('focus-mode', 'off');
-  assert.equal(await time('focus-mode', 'off'), measured);
-  await set('focus-mode', 'on');
+  await set('deliverables', 'off');
+  await set('paired', 'off');
+  assert.equal(await time('paired', 'off'), measured);
+  await set('paired', 'on');
   await page.waitForFunction(() => Boolean(window.completeActivation));
   await set('extension-timing', 'off');
   await open.waitFor({ state: 'detached' });
@@ -123,8 +123,8 @@ async function check(browser, url, language) {
   await set('extension-timing', 'on');
   await open.click();
   await page.evaluate(() => window.completeActivation());
-  assert.equal(await time('focus-mode', 'active'), untimed);
-  await set('focus-mode', 'off');
+  assert.equal(await time('paired', 'active'), untimed);
+  await set('paired', 'off');
   await other.close();
 
   // A saved opt-in covers the early built-ins, not only modules loaded later.
@@ -133,7 +133,7 @@ async function check(browser, url, language) {
   await open.click();
   assert.match(await time('compact', 'active'), / ms$/);
   assert.match(await time('extension-filter', 'active'), / ms$/);
-  assert.equal(await dialog.locator('tr[data-id="focus-mode"]').count(), 0);
+  assert.equal(await dialog.locator('tr[data-id="paired"]').count(), 0);
   await page.setViewportSize({ width: 360, height: 530 });
   assert.ok(await dialog.locator(':scope > div').evaluate(el =>
     el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight));

@@ -19,7 +19,7 @@ export function activate({ host, signal }) {
   css.rel = 'stylesheet';
   css.href = '/extensions/available-terminals.css';
   document.head.append(css);
-  const menu = document.getElementById('rail-choices');
+  const menu = document.getElementById('workspace-choices');
   const option = node('button', 'choice-row');
   option.id = 'show-available-terminals';
   option.role = 'menuitem';
@@ -119,7 +119,7 @@ export function activate({ host, signal }) {
 
   option.addEventListener('click', () => {
     menu.hidePopover();
-    document.getElementById('rail-view')?.focus({ preventScroll: true });
+    document.getElementById('workspace-tools')?.focus({ preventScroll: true });
     document.body.append(dialog);
     dialog.showModal();
     load();

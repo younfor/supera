@@ -1,4 +1,3 @@
-import { icon } from '../controls.mjs';
 import { ui } from '../i18n.mjs';
 
 export const apiVersion = 1;
@@ -36,20 +35,17 @@ function guide() {
   return help;
 }
 
-export function activate({ signal, list }) {
+export function activate({ signal, list, block }) {
   if (signal.aborted || !['127.0.0.1', 'localhost'].includes(location.hostname) ||
       document.querySelector('script[src="/_phone.mjs"],script[data-supera-ssh]')) return;
   const css = node('link');
   css.rel = 'stylesheet';
   css.href = '/extensions/devices.css';
   document.head.append(css);
-  const menu = document.getElementById('rail-choices');
-  const option = node('button', 'choice-row');
+  const option = node('button', 'feature-action', '管理设备', 'Manage devices');
   option.id = 'show-devices';
-  option.role = 'menuitem';
   option.setAttribute('aria-haspopup', 'dialog');
-  option.append(icon('shell'), node('span', '', 'SSH 设备', 'SSH devices'));
-  menu.append(option);
+  block.querySelector('.feature-head').append(option);
 
   const dialog = node('dialog', 'session-dialog devices-dialog');
   const header = node('header');
@@ -147,7 +143,7 @@ export function activate({ signal, list }) {
   dialog.onclose = () => {
     if (dialog.open) return;
     clear();
-    if (!signal.aborted) document.getElementById('rail-view')?.focus({ preventScroll: true });
+    if (!signal.aborted) option.focus({ preventScroll: true });
   };
   signal.addEventListener('abort', () => {
     clear();

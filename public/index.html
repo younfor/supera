@@ -73,6 +73,10 @@
         </span>
         <span>本地工作区</span>
         <span id="local-activity" hidden></span>
+        <button id="workspace-tools" type="button" class="button subtle icon-button" popovertarget="workspace-choices" aria-haspopup="menu" aria-expanded="false" title="工作区工具" aria-label="工作区工具">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 8 4 4-4 4m6 0h4"/></svg>
+        </button>
+        <div id="workspace-choices" class="choice-menu" popover role="menu" aria-label="工作区工具"></div>
         <button id="open-settings" class="button subtle icon-button" type="button" aria-label="设置" aria-haspopup="dialog" aria-controls="settings-dialog" title="设置">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.7 2.5 2 .9 2.3-1.2 2 3.5-1.9 1.8v2.3l1.9 1.8-2 3.5-2.3-1.2-2 .9L14 21h-4l-.7-2.5-2-.9-2.3 1.2-2-3.5 1.9-1.8v-2.3L3 8.7l2-3.5 2.3 1.2 2-.9z"/><circle cx="12" cy="12" r="3"/></svg>
         </button>
@@ -380,16 +384,25 @@
         <button type="button" id="extensions-tab" role="tab" aria-selected="false" aria-controls="extensions-settings" tabindex="-1">扩展</button>
       </div>
       <section id="extensions-settings" role="tabpanel" aria-labelledby="extensions-tab" hidden>
-        <p class="archive-description">标注表示功能参与聊天的环节。内置后随应用启动，可在「外观与偏好」管理。</p>
-        <div id="workspace-extensions" role="group" aria-labelledby="workspace-extensions-heading">
-          <h3 id="workspace-extensions-heading">工作区共享</h3>
+        <p class="archive-description">标有「共享」的设置对整个工作区生效，其余只在当前设备生效。</p>
+        <div id="extensions-routing" role="group" aria-labelledby="extensions-routing-heading">
+          <h3 id="extensions-routing-heading">会话与路由</h3>
+        </div>
+        <div id="extensions-collab" role="group" aria-labelledby="extensions-collab-heading">
+          <h3 id="extensions-collab-heading">协作与接续</h3>
           <div class="setting-block">
             <label class="settings-option"><span>跨工具接续</span><input type="checkbox" role="switch" id="toggle-handoff" aria-describedby="handoff-note" disabled></label>
             <p id="handoff-note" class="archive-description" role="status"></p>
           </div>
         </div>
-        <div id="browser-extensions" role="group" aria-labelledby="browser-extensions-heading">
-          <h3 id="browser-extensions-heading">当前浏览器</h3>
+        <div id="extensions-project" role="group" aria-labelledby="extensions-project-heading">
+          <h3 id="extensions-project-heading">项目与终端</h3>
+        </div>
+        <div id="extensions-devices" role="group" aria-labelledby="extensions-devices-heading">
+          <h3 id="extensions-devices-heading">设备与权限</h3>
+        </div>
+        <div id="extensions-general" role="group" aria-labelledby="extensions-general-heading">
+          <h3 id="extensions-general-heading">输入与偏好</h3>
         </div>
       </section>
       <section id="routing-settings" class="route-settings" role="tabpanel" aria-labelledby="routing-tab">
@@ -466,6 +479,11 @@
               <input class="sr-only" type="radio" name="appearance-theme" value="dusk">
               <span class="theme-swatch" data-preview="dusk" aria-hidden="true"></span>
               <span>暮紫</span>
+            </label>
+            <label class="theme-option">
+              <input class="sr-only" type="radio" name="appearance-theme" value="gallery">
+              <span class="theme-swatch" data-preview="gallery" aria-hidden="true"></span>
+              <span>画册白</span>
             </label>
             <label class="theme-option">
               <input class="sr-only" type="radio" name="appearance-theme" value="herdr-yellow">

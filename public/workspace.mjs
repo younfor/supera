@@ -10,7 +10,7 @@ export function chatReadDelay({ pending, status, unchanged, failed }) {
   return 1500;
 }
 
-const appearanceThemes = new Set(['dsh', 'fjord', 'graphite', 'pine', 'dusk', 'herdr-yellow', 'mint']);
+const appearanceThemes = new Set(['dsh', 'fjord', 'graphite', 'pine', 'dusk', 'gallery', 'herdr-yellow', 'mint']);
 
 export function appearanceTheme(value) {
   // Keep stored legacy values intact; the old Codex/black setting now renders as graphite.

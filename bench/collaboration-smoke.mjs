@@ -67,9 +67,9 @@ async function check(browser, url, language) {
   const open = async () => {
     const drawer = page.locator('#drawer-open');
     if (en && await drawer.getAttribute('aria-expanded') === 'false') await drawer.click();
-    await page.locator('#rail-view').click();
+    await page.locator('#workspace-tools').click();
     await option.waitFor();
-    await page.waitForFunction(() => document.activeElement?.closest('#rail-choices'));
+    await page.waitForFunction(() => document.activeElement?.closest('#workspace-choices'));
     await option.press('Enter');
     await panel.waitFor();
   };

@@ -23,6 +23,10 @@ Check the browser tab and the bottom of the sidebar before running a command. Bo
 
 Press **Enter** or **Ctrl+C** in the connecting terminal to revoke the link and close the tunnel, including active WebSockets. Closing the browser tab alone does not stop the connection. The remote workspace keeps running. Use `supera ssh remove studio` to forget a saved alias. Remove and re-add it to change the remote SuperA port.
 
+### Manage saved devices
+
+On the local computer, open **Settings → Extensions → Devices & access → SSH devices**. Enable the extension and choose **Manage devices**. Refresh after adding a device with the CLI. The list reads aliases and remote SuperA ports from the same state directory as the workspace. Copy the command and run it in the terminal to connect. Opening the list does not start SSH or check whether a device is online.
+
 ### If the connection drops
 
 - If SSH is still connected, restart the remote SuperA workspace on the same port and choose **Reconnect**. Keep the tab open to preserve unsent text. Reconnect checks the remote landing page, without resending your draft or starting a polling loop.
@@ -45,6 +49,10 @@ Press **Enter** or **Ctrl+C** in the connecting terminal to revoke the link and 
 4. 两分钟内在**本机浏览器**打开一次性链接。配对后可查看远端会话、操作终端和访问文件。请勿分享链接或录屏。连接多台设备时，每台单独开一个终端。
 5. 执行命令前，核对浏览器标签和侧栏底部的设备名，例如 **SSH · studio**。远程页面隐藏「在 Mac 打开」入口。
 6. 在对应终端按回车或 Ctrl+C 撤销授权并关闭连接。只关网页会保留连接，最长授权一小时。断开后远端服务继续运行。用 `supera ssh remove studio` 删除本机记录，不影响已建立的连接。调整端口时先移除再添加。
+
+### 管理已登记的设备
+
+在本机打开「设置 → 扩展 → 设备与权限 → SSH 设备」，开启后点「管理设备」。用命令行登记后，点「刷新」查看与当前工作区共用状态目录的别名和远端 SuperA 端口。复制连接命令，在终端执行即可连接。打开列表不会启动 SSH 或检测设备是否在线。
 
 ### 断线后如何恢复
 

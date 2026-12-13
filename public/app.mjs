@@ -459,7 +459,6 @@ function visibleSessions() {
 const paintSessionList = keepPressTarget(list, renderSessionList);
 
 function renderSessions(force = false) {
-  conversation.services?.update();
   conversation.permissions?.main(selected);
   conversation.paired?.update();
   paintSessionList(force);
@@ -572,7 +571,6 @@ async function refreshSessions() {
         const changed = selected.state !== before.state || selected.updatedAt !== before.updatedAt;
         if (changed) {
           conversation.sessionMessage?.(activeChat);
-          conversation.compare?.();
           refreshChat();
         }
         if (changed || mode === 'terminal' || !activeModelState?.checked || Date.now() - activeModelState.checked >= 30000) {
@@ -588,7 +586,6 @@ async function refreshSessions() {
   } catch (error) {
     if (requestId !== listRequest) return;
     engineIndicator.dataset.ready = 'false';
-    conversation.taskStatus?.();
     routeModel.dataset.configured = 'false';
     ui(routeModel, '无法读取路由配置');
     routeModel.removeAttribute('title');
@@ -1277,7 +1274,6 @@ function renderSessionTool() {
 }
 
 function renderSessionHeader() {
-  conversation.resumeNative?.();
   handoffUI.render();
   byId('temporary-label').hidden = !selected.temporary || selected.title === '临时会话';
   renderTitle(byId('active-title'), selected);
@@ -1387,7 +1383,6 @@ function stopTerminal() {
   if (old) stopRoutePrefill(old);
   attachment = null;
   conversation.runPreview?.update();
-  conversation.services?.update();
   if (!old) return;
   old.resize.disconnect();
   cancelAnimationFrame(old.resizeFrame);
@@ -1514,7 +1509,6 @@ function focusSessionInput(terminal = selected?.harness === 'shell') {
 
 function renderTerminalInput() {
   conversation.runPreview?.update();
-  conversation.services?.update();
   const view = attachment;
   const enabled = canUseTerminal(view);
   if (view) view.terminal.options.disableStdin = !enabled;
@@ -1687,7 +1681,6 @@ function renderMode() {
   chatCount.hidden = mode === 'terminal' || !chatCount.textContent;
   renderTerminalInput();
   renderDraftActions();
-  conversation.compare?.();
 }
 
 function switchMode(next, moveFocus = false) {
@@ -3009,7 +3002,6 @@ async function readChat(view) {
     view.checked = checking;
     changed = !view.verified || view.snapshot !== snapshot;
     if (!changed) {
-      conversation.compare?.();
       return;
     }
     if (view.snapshot && snapshot.threadId !== view.snapshot.threadId) {
@@ -3029,7 +3021,6 @@ async function readChat(view) {
     if (activeChat !== view || view.read !== read) return;
     view.verified = false;
     conversation.sessionMessage?.(view);
-    conversation.compare?.();
     view.readError = error.message;
   } finally {
     if (activeChat === view && view.read === read) {
@@ -3245,7 +3236,6 @@ function renderChat(view) {
   }
   view.messages = current;
   conversation.sessionMessage?.(view);
-  conversation.compare?.();
   if (view.partial) paintPartial(view);
   renderTurnNav(view, prompts);
   const steps = turns.flatMap(turn => turn.steps).reduce((total, step) => total + step.count, 0);
@@ -3345,11 +3335,9 @@ function renderChatStatus(view) {
 }
 
 document.addEventListener('conversation-settings', () => {
-  conversation.resumeNative?.();
   if (activeChat && activeChat.relay !== conversation.relay) renderChat(activeChat);
   else if (activeChat) renderChatStatus(activeChat);
   conversation.sessionMessage?.(activeChat);
-  conversation.compare?.();
   renderSessions(true);
   syncSubtasks();
 });
@@ -4199,6 +4187,7 @@ document.addEventListener('keydown', event => {
 const railView = byId('rail-view');
 const railChoices = byId('rail-choices');
 bindPopover(railView, railChoices, 'rail');
+bindPopover(byId('workspace-tools'), byId('workspace-choices'), 'rail');
 function setSessionFilter(value) {
   sessionFilter = value;
   for (const option of railChoices.querySelectorAll('[data-filter]')) {
@@ -4242,7 +4231,6 @@ function noteSessionActivity() {
   dot.hidden = waiting.length === 0;
   badge.title = waiting.map(session => session.temporary ? translateLabel('临时会话') : session.title).join('，');
   conversation.attention?.();
-  conversation.taskStatus?.();
   notificationWatcher?.observe(sessions);
 }
 
@@ -4473,16 +4461,6 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
     open: (session, task) => conversation.subtasks?.open(session, task),
     relay: () => Boolean(conversation.relay),
   },
-  templateEditor() {
-    if (routeBusy || routeComposing || routeDraftSession || routePrefill || creating || draftScope ||
-        isTemporary() || handoffUI.pending || routeImages.length) return null;
-    if (composingNew && (!harnessPicker.value || harnessPicker.value === 'shell')) return null;
-    if (selected && (mode === 'terminal' || !ordinaryTask(selected) || !availableTarget(selected))) return null;
-    const target = editorRecipient();
-    if (target && (!ordinaryTask(target) || !availableTarget(target))) return null;
-    return JSON.stringify([draftKeyFor(selected), draftKeyFor(target), composingNew, workingDirectory,
-      harnessPicker.value, routeHarness.value, followsTask(), routeEditorRevision, viewRevision]);
-  },
   currentEditor() {
     if (routeBusy || routeComposing || routeDraftSession || routePrefill || creating || composingNew || draftScope ||
         handoffUI.pending || routeImages.length || (selected && mode === 'terminal')) return null;
@@ -4505,14 +4483,11 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
     current: () => mode === 'chat' && selected && ordinaryTask(selected) && activeChat?.verified &&
       sameRecipient(selected, activeChat.session) && availableTarget(selected)
       ? { session: selected, snapshot: activeChat.snapshot, rendered: activeChat.messages, checked: activeChat.checked } : null,
-    paired: () => inbox.pairedAnswers(),
     choices: () => sessions.filter(ordinaryTask).map(s => ({ ...s, threadId: chatSnapshots.get(s)?.threadId })),
     refresh: refreshSessions,
   },
   request, activeSession: detail => detail && inbox.pairedId() ? inbox.detailSession() :
     selected || sessions.find(item => item.id === inbox.selectedId()),
-  resumeSession: () => !handoffUI.pending && !composingNew && selected &&
-    sessions.find(s => sameRecipient(s, selected) && s.createdAt === selected.createdAt),
   attentionHost: {
     sessions: () => sessions,
     label: session => toolLabel(session.harness),
@@ -4566,17 +4541,6 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
       railCollapsed = collapsed;
       setDrawer(false);
       panelSizes.restore(panels);
-      return true;
-    },
-  },
-  servicesHost: {
-    sessions: () => sessions,
-    owner: () => detailTerminal || selected,
-    open(session) {
-      if (!canChangeWorkspace() || composingNew || session.temporary || session.revision || !availableTarget(session)) return false;
-      setDrawer(false);
-      if (selected && sameRecipient(selected, session)) focusNativeTerminal(session);
-      else openRouteTarget(session, { terminal: true });
       return true;
     },
   },

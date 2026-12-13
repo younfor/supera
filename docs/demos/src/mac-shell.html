@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      :root {
+        color-scheme: dark;
+        font:
+          14px/1.48 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          sans-serif;
+        color: #fbfbfb;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        overflow: hidden;
+        background: #17273b;
+      }
+      #coast,
+      .layer {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      nav {
+        height: 31px;
+        padding: 0 14px;
+        display: flex;
+        gap: 3px;
+        align-items: center;
+        background: #0a0f1c66;
+        border-bottom: 1px solid #ffffff15;
+        position: absolute;
+        inset: 0 0 auto;
+        font-size: 14px;
+        letter-spacing: 0.01em;
+        font-weight: 500;
+      }
+      nav span {
+        height: 27px;
+        display: flex;
+        align-items: center;
+        padding: 0 10px;
+        border-radius: 6px;
+      }
+      nav #active {
+        font-weight: 680;
+      }
+      nav .chosen {
+        background: #ffffff36;
+      }
+      nav svg {
+        width: 18px;
+        height: 18px;
+      }
+      nav .apple {
+        width: 17px;
+        margin: 0 8px 0 6px;
+      }
+      nav .right {
+        margin-left: auto;
+        gap: 14px;
+        display: flex;
+        align-items: center;
+      }
+      #stage {
+        position: fixed;
+        inset: 55px 28px 23px;
+        overflow: hidden;
+        border-radius: 16px;
+        box-shadow:
+          0 15px 38px #04070faa,
+          0 0 0 1px #d5dfff4f;
+        background: #17181c;
+      }
+      #app {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      .dots {
+        position: absolute;
+        left: 13px;
+        top: 14px;
+        display: flex;
+        gap: 8px;
+      }
+      .dots i {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: #ff5d57;
+        box-shadow: inset 0 0 1px #0003;
+      }
+      .dots i:nth-child(2) {
+        background: #ffbd2e;
+      }
+      .dots i:nth-child(3) {
+        background: #27c940;
+      }
+      #glass {
+        position: absolute;
+        inset: 0;
+        background: #0c101650;
+        backdrop-filter: blur(1px);
+      }
+      .pop {
+        position: absolute;
+        background: #37383bed;
+        backdrop-filter: blur(35px) saturate(150%);
+        border: 1px solid #d5dfff3d;
+        box-shadow:
+          0 16px 44px #080b1499,
+          0 3px 5px #0002,
+          0 0 0 1px #05070f73;
+        border-radius: 18px;
+      }
+      .mid {
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+      }
+      .action {
+        font-size: 14px;
+        font-weight: 500;
+        color: white;
+        border-radius: 8px;
+        background: #ffffff30;
+        box-shadow:
+          inset 0 1px 0 #fff2,
+          0 2px 5px #0003;
+        padding: 6px 14px;
+      }
+      .menu {
+        top: 32px;
+        padding: 5px;
+        border-radius: 13px;
+        min-width: 230px;
+        line-height: 1.25;
+        background: #2a2c35e6;
+      }
+      .menu div {
+        height: 29px;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 0 12px 0 25px;
+        border-radius: 7px;
+      }
+      .menu span {
+        margin-left: auto;
+        color: #c0c0c8;
+        font-variant-numeric: tabular-nums;
+      }
+      .menu .hover {
+        color: white;
+        background: #1376ee;
+      }
+      .menu hr {
+        border: 0;
+        border-top: 1px solid #ffffff21;
+        margin: 5px 8px;
+      }
+      #reader {
+        background: #18191c;
+        width: 535px;
+        height: 532px;
+        right: 48px;
+        top: 111px;
+        overflow: hidden;
+        box-shadow:
+          0 22px 55px #000b,
+          0 2px 11px #0008;
+      }
+      #reader header {
+        height: 40px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #26272b;
+        color: #e0e0e4;
+        font-size: 13px;
+        font-weight: 590;
+        border-bottom: 1px solid #ffffff14;
+      }
+      #reader header svg {
+        position: absolute;
+        right: 15px;
+      }
+      #reader iframe {
+        width: 100%;
+        height: calc(100% - 40px);
+        border: 0;
+      }
+      .alert {
+        width: 355px;
+        border-radius: 25px;
+        text-align: center;
+        padding: 20px 22px 18px;
+        background: #343538f5;
+      }
+      .alert > img {
+        width: 65px;
+        height: 65px;
+        object-fit: contain;
+        border-radius: 15px;
+        margin-bottom: 3px;
+        filter: drop-shadow(0 2px 3px #0004);
+      }
+      .alert b {
+        display: block;
+        font-size: 17px;
+        font-weight: 630;
+      }
+      .alert p {
+        margin: 6px 4px 18px;
+        color: #e5e5eb;
+        font-size: 14px;
+        line-height: 1.6;
+      }
+      .alert footer {
+        display: flex;
+        gap: 9px;
+      }
+      .alert .action {
+        border-radius: 11px;
+        flex: 1;
+        white-space: nowrap;
+        padding: 8px;
+      }
+      .progress {
+        background: #ffffff2e;
+        border-radius: 5px;
+        margin: 12px 8px 22px;
+        height: 6px;
+      }
+      .progress::before {
+        content: '';
+        display: block;
+        width: 46%;
+        background: #358fff;
+        height: 100%;
+        border-radius: 5px;
+        margin-left: 19%;
+      }
+    </style>
+  </head>
+  <body>
+    <svg xmlns="http://www.w3.org/2000/svg" id="coast" width="1120" height="700" viewBox="0 0 1120 700">
+      <defs>
+        <linearGradient id="sky" x2="0.05" y2="1">
+          <stop stop-color="#172942" />
+          <stop offset=".42" stop-color="#4d668a" />
+          <stop offset=".67" stop-color="#ab8990" />
+          <stop offset=".95" stop-color="#edac8d" />
+        </linearGradient>
+        <linearGradient id="ocean" x1=".75" y1=".1" x2=".9" y2="1">
+          <stop stop-color="#a89da1" />
+          <stop offset=".7" stop-color="#637d96" />
+          <stop offset="1" stop-color="#395277" />
+        </linearGradient>
+        <linearGradient id="left" x1=".4" y1="0" x2=".7" y2=".98">
+          <stop stop-color="#465877" />
+          <stop offset=".5" stop-color="#2f3956" />
+          <stop offset=".95" stop-color="#212841" />
+        </linearGradient>
+        <linearGradient id="deep" x1=".5" y1="0" x2=".5" y2=".95">
+          <stop stop-color="#202e46" />
+          <stop offset="1" stop-color="#111d31" />
+        </linearGradient>
+        <radialGradient id="glow">
+          <stop stop-color="#ffd4ad" stop-opacity=".8" />
+          <stop offset="1" stop-color="#ff9561" stop-opacity="0" />
+        </radialGradient>
+        <linearGradient id="back" x1="1" x2="0" y2=".2">
+          <stop stop-color="#323f5c" />
+          <stop offset="1" stop-color="#766576" />
+        </linearGradient>
+      </defs>
+      <path fill="url(#sky)" d="M0 0H1120V505H0Z" />
+      <ellipse cx="823" cy="410" rx="445" ry="310" fill="url(#glow)" />
+      <circle cx="823" cy="410" r="36" fill="#ffdeb2" />
+      <path fill="url(#ocean)" d="M0 501H1120V700H0Z" />
+      <path fill="url(#back)" d="M1120 334c-120 9-182 124-313 124-58 0-144 20-213 46h526Z" />
+      <path fill="#505670" d="M1120 433c-90 0-157 55-242 58l-81 7-21 10h344Z" />
+      <path fill="url(#left)" d="M0 229c70 0 235 130 394 151 145 19 250 119 299 129L0 551Z" />
+      <path fill="#32405a" d="M0 329c108-5 215 64 318 70 81 4 163 82 219 103l57 17-594 20Z" />
+      <path
+        fill="url(#deep)"
+        d="M0 342c99 8 190 106 278 116 152 18 168 62 253 41l100 37c57 7 170 7 223 16L0 700Z"
+      />
+      <path fill="#182436" d="M1120 466c-92 16-94 73-228 76-131 4-358 61-412 64L0 631v69h1120Z" />
+      <path fill="#0f1a2c" d="M0 459c65 60 204 42 359 110 65 28 226 81 386 67s272-10 375 23v41H0Z" />
+      <path fill="#223049" d="M1120 562c-94-23-232 63-433 78-153 12-230 54-291 60h724Z" />
+    </svg>
+    <section id="stage">
+      <img id="app" />
+      <div class="dots"><i></i><i></i><i></i></div>
+    </section>
+    <nav></nav>
+    <section id="layer"></section>
+  </body>
+</html>

@@ -1,5 +1,5 @@
 import { isAbsolute, join } from 'node:path';
-import { codexActivity } from './activity.mjs';
+import { artifactName, codexActivity } from './activity.mjs';
 import { openCodex } from './codex-rpc.mjs';
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -80,7 +80,7 @@ function publishedSummary(turn) {
 }
 const publicStates = new Set(['completed', 'inProgress', 'failed', 'interrupted', 'declined']);
 
-function activitySteps(turn) {
+function activitySteps(turn, files) {
   const steps = [];
   const progress = [];
   for (const item of turn.items || []) {
@@ -94,6 +94,7 @@ function activitySteps(turn) {
     const activity = codexActivity(item);
     if (!activity) continue;
     const status = publicStates.has(item.status) ? item.status : null;
+    if (files && activity.kind === 'edit' && status === 'completed') appendPatch(files, item);
     const previous = progress.at(-1)?.after === steps.length ? null : steps.at(-1);
     if (previous?.kind === activity.kind && previous.status === status && previous.detail === activity.detail) previous.count++;
     else steps.push({ ...activity, status, count: 1 });
@@ -101,29 +102,30 @@ function activitySteps(turn) {
   return { steps, ...(progress.length && { progress }) };
 }
 
-// The unified feed groups replies by native turn. File entries are names
-// from completed patches only. Never read file contents or expose raw diffs.
+// Share the same projection between the chat and inbox. Only names of
+// completed patches, never the patch text, directories or shell commands.
+function appendPatch(files, item) {
+  if (!Array.isArray(item.changes)) return;
+  for (const change of item.changes) {
+    if (files.length >= 40) break;
+    const path = change?.kind?.move_path || change?.path;
+    const kind = change?.kind?.type;
+    if (typeof path !== 'string' || !['add', 'update', 'delete'].includes(kind)) continue;
+    const name = artifactName(path);
+    if (name) files.push({ name, kind });
+  }
+}
+
 function inboxHistory(turns) {
   const timeline = [];
   for (const turn of turns) {
     if (!turn.id) continue;
     const files = [];
-    for (const item of turn.items || []) {
-      if (item.type !== 'fileChange' || item.status !== 'completed' || !Array.isArray(item.changes)) continue;
-      for (const change of item.changes) {
-        if (files.length >= 40) break;
-        const path = change?.kind?.move_path || change?.path;
-        const kind = change?.kind?.type;
-        if (typeof path !== 'string' || !['add', 'update', 'delete'].includes(kind)) continue;
-        const name = path.split(/[\\/]/).at(-1);
-        if (!name || name.length > 255 || /\p{C}/u.test(name) || name === '.' || name === '..') continue;
-        files.push({ name, kind });
-      }
-    }
+    const activity = activitySteps(turn, files);
     const messages = displayMessages(turn);
     if (!messages.length && !files.length) continue;
     timeline.push({
-      id: turn.id, messages, files, ...activitySteps(turn), ...publishedSummary(turn),
+      id: turn.id, messages, files, ...activity, ...publishedSummary(turn),
       startedAt: Number.isFinite(turn.startedAt) && turn.startedAt > 0 && turn.startedAt < 1e11
         ? Math.floor(turn.startedAt * 1000) : null,
       durationMs: Number.isSafeInteger(turn.durationMs) && turn.durationMs >= 0 ? turn.durationMs : null,
@@ -139,7 +141,8 @@ function displayHistory(turns) {
   for (const turn of turns) {
     const visible = displayMessages(turn);
     messages.push(...visible);
-    const activity = activitySteps(turn);
+    const files = turn.status === 'completed' ? [] : null;
+    const activity = activitySteps(turn, files);
     const status = publicStates.has(turn.status) ? turn.status : null;
     const durationMs = Number.isSafeInteger(turn.durationMs) && turn.durationMs >= 0 ? turn.durationMs : null;
     const startedAt = Number.isFinite(turn.startedAt) && turn.startedAt > 0 && turn.startedAt < 1e11
@@ -148,7 +151,8 @@ function displayHistory(turns) {
     if (!published.summary && !activity.progress && !activity.steps.length && !status && !startedAt && durationMs === null) continue;
     const prompt = visible.find(message => message.role === 'user');
     const answer = visible.findLast(message => message.role === 'assistant');
-    trace.push({ promptId: prompt?.id, answerId: answer?.id, status, startedAt, durationMs, ...activity, ...published });
+    trace.push({ promptId: prompt?.id, answerId: answer?.id, status, startedAt, durationMs,
+      ...activity, ...published, ...(files?.length && { files }) });
   }
   return trace.length ? { messages, trace } : { messages };
 }

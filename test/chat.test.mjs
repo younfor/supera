@@ -779,3 +779,25 @@ test('published updates stay with their operations, separate from the answer in 
   assert.deepEqual(chatView.messages, inbox.messages);
   assert.deepEqual(inbox.messages.map(m => m.text), ['运行测试', '全部通过']);
 });
+
+test('chat uses successful patch names in the same read and never projects paths, diffs or secret names', async () => {
+  const changes = [
+    { kind: { type: 'add' }, path: '/private/output.md', diff: 'private' },
+    { kind: { type: 'update', move_path: 'docs/guide.md' }, path: 'old.md' },
+    { kind: { type: 'add' }, path: '.ssh/config' },
+    { kind: { type: 'add' }, path: '.env.local' },
+    { kind: { type: 'add' }, path: 'sk-abcdefghij.txt' },
+  ];
+  const { chat, calls } = fixture({ turns: [{
+    id: 'turn', status: 'completed', items: [
+      { id: 'u', type: 'userMessage', content: [{ type: 'text', text: 'Write' }] },
+      { type: 'fileChange', status: 'completed', changes },
+      { type: 'fileChange', status: 'failed', changes: [{ kind: { type: 'add' }, path: 'failed.md' }] },
+      { id: 'a', type: 'agentMessage', text: 'Done' },
+    ],
+  }] });
+  const snapshot = await chat.read('/managed.sock');
+  assert.deepEqual(snapshot.trace[0].files, [{ kind: 'add', name: 'output.md' }, { kind: 'update', name: 'guide.md' }]);
+  assert.doesNotMatch(JSON.stringify(snapshot), /private|docs\//);
+  assert.equal(calls.filter(({ method }) => method === 'thread/turns/list').length, 1);
+});

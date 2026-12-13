@@ -14,7 +14,7 @@
     <a href="https://github.com/younfor/supera/releases/download/android-v0.2.4/SuperA.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
     <a href="devices/README.md#iphone--ipad"><img alt="iOS · PWA" src="docs/brand/ios.svg" width="101"></a>
   </p>
-  <sub><a href="README.md">English</a> · 简体中文 &nbsp; · &nbsp; <a href="#install">安装说明与 ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.75">预览版 75 · 全部下载</a> &nbsp; · &nbsp; <a href="#features">功能</a></sub>
+  <sub><a href="README.md">English</a> · 简体中文 &nbsp; · &nbsp; <a href="#install">安装说明与 ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.75">预览版 75 · 全部下载</a> &nbsp; · &nbsp; <a href="https://younfor.github.io/supera/"><b>在线体验 41 项功能</b></a> &nbsp; · &nbsp; <a href="#features">功能</a></sub>
 </div>
 
 <a id="npm"></a>
@@ -29,7 +29,7 @@ supera
 <div align="center">
   <a href="https://raw.githubusercontent.com/younfor/supera/main/docs/tour/supera.mp4"><img src="docs/tour/preview.webp" width="100%" alt="从结账慢聊到深色模式，再一句话回到运费缓存，切到原生终端运行测试"></a>
   <br>
-  <sub><a href="https://raw.githubusercontent.com/younfor/supera/main/docs/tour/supera.mp4"><b>▶ 34 秒看懂 SuperA · 1080p MP4</b></a> &nbsp; · &nbsp; 双语动画演示 &nbsp; · &nbsp; <a href="docs/tour/">视频源码</a></sub>
+  <sub><a href="https://raw.githubusercontent.com/younfor/supera/main/docs/tour/supera.mp4"><b>▶ 34 秒看懂 SuperA · 1080p MP4</b></a> &nbsp; · &nbsp; 双语动画演示 &nbsp; · &nbsp; <a href="docs/demos/README.zh-CN.md"><b>41 支功能演示 GIF</b></a> &nbsp; · &nbsp; <a href="docs/tour/">视频源码</a></sub>
 </div>
 
 <a id="features"></a>

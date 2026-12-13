@@ -1,5 +1,5 @@
 import { isClaudeProcess } from './native-submit.mjs';
-import { claudeActivity } from './activity.mjs';
+import { artifactName, claudeActivity } from './activity.mjs';
 import { randomUUID } from 'node:crypto';
 import { rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -39,7 +39,10 @@ export async function recordHook(file) {
   await rename(tmp, file);
 }
 
-export function claudeConversation(entries) {
+export function claudeConversation(entries, { artifacts = false } = {}) {
+  // Only local chat needs the write receipts. Do not add them to summaries,
+  // handoffs, routing input or persisted state.
+  const pending = artifacts ? new Map() : null;
   const turns = [];
   const seen = new Set();
   for (const entry of entries) {
@@ -48,17 +51,33 @@ export function claudeConversation(entries) {
         !['assistant', 'user'].includes(type) || message?.role !== type) continue;
     seen.add(id);
     const parts = message.content;
-    if (Array.isArray(parts) && type === 'user' && parts.some(p => p?.type === 'tool_result')) continue;
+    if (Array.isArray(parts) && type === 'user' && parts.some(p => p?.type === 'tool_result')) {
+      if (pending?.size) for (const part of parts) {
+        if (part?.type !== 'tool_result') continue;
+        const file = pending.get(part.tool_use_id);
+        pending.delete(part.tool_use_id);
+        if (file && part.is_error === false && turns.at(-1).files.length < 40) turns.at(-1).files.push(file);
+      }
+      continue;
+    }
     const text = typeof parts === 'string' ? parts : Array.isArray(parts)
       ? parts.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n') : '';
     if (type === 'user') {
       if (!text.trim() || /^<(?:system-reminder|local-command-|command-name|task-notification|teammate-message)/.test(text)) continue;
+      pending?.clear();
       turns.push({ id, messages: [], files: [], steps: [], status: 'completed', startedAt: Date.parse(entry.timestamp) || null });
     }
     const turn = turns.at(-1);
     if (!turn) continue;
     if (type === 'assistant' && Array.isArray(parts)) {
-      for (const part of parts) if (part?.type === 'tool_use') turn.steps.push({ ...claudeActivity(part), count: 1, status: null });
+      for (const part of parts) {
+        if (part?.type !== 'tool_use') continue;
+        const activity = claudeActivity(part);
+        turn.steps.push({ ...activity, count: 1, status: null });
+        if (!pending || activity.kind !== 'edit' || typeof part.id !== 'string' || !part.id) continue;
+        const name = artifactName(part.input?.file_path);
+        if (name) pending.set(part.id, { name, kind: part.name === 'Write' ? 'write' : 'update' });
+      }
     }
     if (text.trim()) turn.messages.push({ id, role: type, text });
   }
@@ -84,11 +103,12 @@ export async function readClaudeChat(terminal, file, { inbox, detail, claudeHome
   const state = terminal.status?.state;
   const status = ['blocked', 'waiting'].includes(state) ? 'approval' :
     state === 'working' || (!['idle', 'done'].includes(state) && marker.event === 'UserPromptSubmit') ? 'busy' : 'ready';
-  const timeline = claudeConversation(session.entries).slice(inbox && !detail ? -12 : -24);
+  const timeline = claudeConversation(session.entries, { artifacts: !inbox }).slice(inbox && !detail ? -12 : -24);
   if (timeline.length && status !== 'ready') timeline.at(-1).status = 'inProgress';
   const view = { threadId: session.id, status, ...(status === 'approval' && { message: '请在 Claude Code 终端中处理。' }) };
   if (inbox) return { ...view, timeline };
-  const trace = timeline.map(({ id, messages, steps, startedAt, status }) => ({
+  const trace = timeline.map(({ id, messages, files, steps, startedAt, status }) => ({
+    ...(status === 'completed' && files.length && { files }),
     promptId: id, answerId: messages.findLast(m => m.role === 'assistant')?.id, steps, startedAt, status,
   }));
   return { ...view, messages: timeline.flatMap(turn => turn.messages), trace };

@@ -292,7 +292,6 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   // "active" belongs exclusively to the merged feed. A pinned task in
   // follow mode must never start history reads or rendering for other tasks.
   let paired;
-  let pairedCheck;
   const visible = () => active || Boolean(paired);
   const watching = id => active || Boolean(paired && paired.id === id);
   let pending = null;
@@ -335,8 +334,6 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       detailKey = undefined;
     }
     paired = undefined;
-    pairedCheck = undefined;
-    conversation.compare?.();
   }
 
   function panelState(opened) {
@@ -376,7 +373,6 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     chatTab.setAttribute('aria-pressed', String(visible && !terminal));
     terminalTab.setAttribute('aria-pressed', String(visible && terminal));
     byId('hub-activity-tab').setAttribute('aria-pressed', String(!visible));
-    if (paired && (!visible || terminal)) conversation.compare?.();
     schedule();
   }
 
@@ -920,7 +916,6 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     returningTo = null;
     const anchor = !pinned && detailPosition.capture();
     renderTurns(rows, thread, detailViews, true);
-    if (paired) conversation.compare?.();
     const target = link && !preview && sameSession(link.session, task) &&
       link.thread === snapshot?.threadId && detailViews.get(link.key)?.node;
     if (target && conversation.turnLinks?.locate(target)) detailPosition.measure();
@@ -1095,8 +1090,6 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       const controller = new AbortController();
       inflight.set(id, controller);
       const scope = panel && id === detailId ? 'detail' : 'inbox';
-      const pin = paired?.id === id && scope === 'detail' && paired;
-      const checked = pin && allowed.get(id);
       readChatSnapshot('/api/sessions/' + encodeURIComponent(id) + '/chat?view=' + scope, snapshots.get(id), controller.signal)
         .then(snapshot => {
           if (controller.signal.aborted) return;
@@ -1113,10 +1106,6 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
             }
           }
           snapshots.set(id, snapshot);
-          if (pin && pin === paired) {
-            pairedCheck = checked;
-            if (conversation.compare && old === snapshot) schedule();
-          }
           checks.read(snapshot);
           if (old !== snapshot && watching(id)) {
             const turn = conversation.replies?.completedReply(old, snapshot);
@@ -1578,19 +1567,6 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       return Boolean(draftId && (draft.value || state?.sending || state?.unsent?.length));
     },
     pairedId() { return paired?.id; },
-    // Expose only the displayed, pinned native thread. No overview rows,
-    // synthetic receipts or extra reads when the comparison opens.
-    pairedAnswers() {
-      if (!paired || active || !panel || childPanel || terminalMode || detail.hidden || thread.hidden ||
-          detailId !== paired.id) return null;
-      const session = allowed.get(paired.id);
-      if (!sameRecipient(paired, session)) return null;
-      return { session, checked: pairedCheck, snapshot: snapshots.get(paired.id), mounted(turn) {
-        const view = detailViews.get(session.id + '/' + turn.id);
-        return Boolean(view && view.messages === turn.messages && view.node.isConnected &&
-          view.node.parentNode === thread && view.node.querySelector(':scope > .hub-answer'));
-      } };
-    },
     unpair() {
       if (!paired) return;
       unpair();

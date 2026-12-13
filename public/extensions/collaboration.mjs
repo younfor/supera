@@ -127,7 +127,7 @@ export function activate({ host, signal, register }) {
   css.rel = 'stylesheet';
   css.href = '/extensions/collaboration.css';
   document.head.append(css);
-  const menu = document.getElementById('rail-choices');
+  const menu = document.getElementById('workspace-choices');
   const option = element('button', 'choice-row');
   option.id = 'show-collaboration';
   option.role = 'menuitem';
@@ -207,7 +207,7 @@ export function activate({ host, signal, register }) {
 
   option.addEventListener('click', () => {
     menu.hidePopover();
-    document.getElementById('rail-view')?.focus({ preventScroll: true });
+    document.getElementById('workspace-tools')?.focus({ preventScroll: true });
     document.body.append(dialog);
     dialog.showModal();
     update();

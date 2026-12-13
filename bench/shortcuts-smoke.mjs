@@ -90,17 +90,15 @@ async function check(browser, url, language) {
   await page.click('#extensions-tab');
   await filter.fill(query);
 
-  // Emulate native host flags, without registering any global shortcut.
+  // Show native menu shortcuts in the desktop host, including narrow windows.
   await page.evaluate(() => { document.documentElement.dataset.superaMac = 'true'; });
   await open.click();
   assert.match(await dialog.innerText(), /⌘/);
   assert.doesNotMatch(await dialog.innerText(), /⌥/);
   await dialog.locator('header button').click();
-  await page.evaluate(() => { document.documentElement.dataset.macTools = '10'; });
-  await page.waitForFunction(() => typeof window.superaInsertQuickDraft === 'function');
   await page.setViewportSize({ width: 540, height: 420 });
   await open.click();
-  assert.match(await dialog.innerText(), /⌥/);
+  assert.match(await dialog.innerText(), /⌘/);
   assert.equal(await dialog.locator(':scope > div').evaluate(el =>
     el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight), true);
   // A second window can turn the extension off with the reference still open.

@@ -14,7 +14,7 @@
     <a href="https://github.com/younfor/supera/releases/download/android-v0.2.4/SuperA.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
     <a href="devices/README.md#english"><img alt="iOS · PWA" src="docs/brand/ios.svg" width="101"></a>
   </p>
-  <sub>English · <a href="README.zh-CN.md">简体中文</a> &nbsp; · &nbsp; <a href="#install">Setup & ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.75">Preview 75 · All downloads</a> &nbsp; · &nbsp; <a href="#features">Features</a></sub>
+  <sub>English · <a href="README.zh-CN.md">简体中文</a> &nbsp; · &nbsp; <a href="#install">Setup & ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.75">Preview 75 · All downloads</a> &nbsp; · &nbsp; <a href="https://younfor.github.io/supera/"><b>Watch all 41 demos</b></a> &nbsp; · &nbsp; <a href="#features">Features</a></sub>
 </div>
 
 <a id="npm"></a>
@@ -29,7 +29,7 @@ supera
 <div align="center">
   <a href="https://raw.githubusercontent.com/younfor/supera/main/docs/tour/supera.mp4"><img src="docs/tour/preview.webp" width="100%" alt="Route checkout to Codex, fix dark mode with Claude Code, then return to shipping rates and run tests in the same terminal"></a>
   <br>
-  <sub><a href="https://raw.githubusercontent.com/younfor/supera/main/docs/tour/supera.mp4"><b>▶ SuperA in 34 seconds · 1080p MP4</b></a> &nbsp; · &nbsp; Illustrated tour · EN / 中文 &nbsp; · &nbsp; <a href="docs/tour/">Video source</a></sub>
+  <sub><a href="https://raw.githubusercontent.com/younfor/supera/main/docs/tour/supera.mp4"><b>▶ SuperA in 34 seconds · 1080p MP4</b></a> &nbsp; · &nbsp; Illustrated tour · EN / 中文 &nbsp; · &nbsp; <a href="docs/demos/"><b>41 feature GIFs</b></a> &nbsp; · &nbsp; <a href="docs/tour/">Video source</a></sub>
 </div>
 
 <a id="features"></a>

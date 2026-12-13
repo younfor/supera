@@ -6,6 +6,10 @@ SuperA loads browser features from a fixed catalog. Add a file under `public/ext
 
 Use an optional entry for a feature with its own switch. Users can choose **Pin** to move it to **Appearance & preferences** and prioritize it at the next startup. Moving it back preserves the switch. Both locations enforce compatibility and permission checks.
 
+Set the optional entry’s `group` to `routing` (Sessions & routing), `collab` (Collaboration & handoff), `project` (Projects & terminals), `devices` (Devices & access) or `general` (Input & preferences). See the [extension groups](guide.md#optional-tools).
+
+可选扩展的 `group` 决定它在[扩展设置](guide.zh-CN.md#可选扩展)中的位置。会话与路由用 `routing`，协作与接续用 `collab`，项目与终端用 `project`，设备与权限用 `devices`，输入与偏好用 `general`。
+
 Entries marked `core: true` provide [standard features](guide.md#standard-features). They have no switch or pin control. Old pins are ignored. An explicit `off` from a previous version still applies until the user restores these features in **Appearance & preferences**. The extension filter is always available and loads on the first visit to **Extensions**.
 
 [常用功能](guide.zh-CN.md#常用功能)在目录中标记为 `core: true`，默认可用，没有独立开关，旧版中点过「内置」的常用功能也不再单列。旧版明确关闭的功能保留原偏好，可在「外观与偏好」中一并恢复。「扩展筛选」始终可用，首次打开「扩展」时才加载。可选扩展仍有开关，点「内置」可移到「外观与偏好」并优先加载。
@@ -44,10 +48,10 @@ The indicator uses existing conversation updates and runs locally. The detail pa
 
 ## Conversation references
 
-Enable **Settings → Extensions → References in combined chat**. In Overview, choose **Reference** under a recent reply. You can also ask to refer to another conversation. Review the source, destination, excerpt, message and attachment count. Sending without the excerpt uses the original routing choice. Cancel to keep editing.
+Enable **Settings → Extensions → Sessions & routing → References in combined chat**. In Overview, choose **Reference** under a recent reply. You can also ask to refer to another conversation. Review the source, destination, excerpt, message and attachment count. Sending without the excerpt uses the original routing choice. Cancel to keep editing.
 
 The extension starts off. It considers one visible, completed exchange from the last 30 minutes. The receiving session must be an existing Codex chat in the same working directory. Questions are limited to 120 characters and replies to 320. Review the text yourself, since filtering cannot identify every sensitive detail. The source turn is checked again on confirmation. The excerpt goes to the receiving agent and can persist in its native history. No extra model call is required.
 
-在 **设置 → 扩展 → 汇总对话引用** 开启。进入汇总模式，在回复下点「引用」，或明确提到要参考另一个会话。发送前可核对来源、接收会话、摘录、消息和图片数量。选择「不附引用」会沿用原来的发送方式，取消可继续编辑。
+在 **设置 → 扩展 → 会话与路由 → 汇总对话引用** 开启。进入汇总模式，在回复下点「引用」，或明确提到要参考另一个会话。发送前可核对来源、接收会话、摘录、消息和图片数量。选择「不附引用」会沿用原来的发送方式，取消可继续编辑。
 
 默认关闭。每次只引用最近 30 分钟内的一段可见、已完成的问答，接收方限同工作目录下已有的 Codex 会话。问题最多 120 字，回复最多 320 字。请自行核对敏感信息。确认时会重新核对来源，摘录会发给目标助手，并可能保留在目标会话的原生记录中。引用本身无需额外调用模型。
