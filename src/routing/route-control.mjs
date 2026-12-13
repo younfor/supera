@@ -1,4 +1,5 @@
 import { bypassWorkspaceShortcut, continuation } from './continuation.mjs';
+import { checkTemporaryCreation, checkTemporaryReference, routeVisible, TEMPORARY_TITLE } from '../sessions/temporary.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 
 const PLAN_LIFETIME_MS = 10 * 60_000;
@@ -51,7 +52,7 @@ function routeImages(value, count) {
   return { images, key: hash.digest('hex') };
 }
 
-export function createRouteControl({ router, score, localReady, sampleRetrieval, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, prepareDraft, remember, saveCategory, readProject, canReference, readReference, workspaceRouting }) {
+export function createRouteControl({ router, score, localReady, sampleRetrieval, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, prepareDraft, remember, saveCategory, readProject, canReference, readReference, workspaceRouting, canCreateTemporary }) {
   const jobs = new Map();
   const allowedHarnesses = harnesses.filter(item => item.executable && item.id !== 'shell');
 
@@ -107,7 +108,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
 
   const liveAgent = s => !s.archived && s.state !== 'finished' && allowedHarnesses.some(h => h.id === s.harness);
 
-  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, createOnly = false, title, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, local = true, localOnly = false }, signal) {
+  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, createOnly = false, temporary = false, reference, title, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, local = true, localOnly = false }, signal) {
     const start = Date.now();
     signal?.throwIfAborted();
     const classifier = resolveRouter(provider);
@@ -117,6 +118,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
     if (typeof createOnly !== 'boolean' || (createOnly && (currentOnly || !inbox || currentSessionId))) {
       throw routeError(400, '请选择新会话或已有会话。');
     }
+    checkTemporaryCreation(temporary, canCreateTemporary, createOnly);
     if (createOnly && !allowedHarnesses.some(tool => tool.id === defaultHarness)) throw routeError(400, '所选工具不可用。');
     if (title !== undefined && (typeof title !== 'string' || Array.from(title).length > 80)) throw routeError(400, '会话名称过长。');
     if (typeof inbox !== 'boolean' || typeof currentOnly !== 'boolean') throw routeError(400, '无效的会话选择。');
@@ -133,19 +135,22 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
     jobs.set(id, { inProgress: true });
     try {
       const typed = Boolean(text.trim());
-      const canCategorize = Boolean(inbox && !currentOnly && typed && !skipCategory && !localOnly && saveCategory && categoryModel.configured);
+      const canCategorize = Boolean(inbox && !temporary && !currentOnly && typed && !skipCategory && !localOnly && saveCategory && categoryModel.configured);
       // An explicit new chat has no existing destination to validate. Only
       // its optional folder suggestion needs the current workspace inventory.
       const source = createOnly && !canCategorize ? { sessions: [] }
         : await inventory({ currentSessionId, includeRecaps: typed && !createOnly && !currentOnly && !localOnly && classifier === router });
       signal?.throwIfAborted();
-      let eligible = source.sessions.filter(session => (!cwd || session.cwd === cwd) && liveAgent(session));
+      let eligible = source.sessions.filter(session => routeVisible(session, currentSessionId, currentOnly) &&
+        (!cwd || session.cwd === cwd) && liveAgent(session));
       let foreground = eligible.find(session => session.id === currentSessionId);
+      const temporaryTarget = temporary || Boolean(foreground?.temporary);
+      checkTemporaryReference(temporaryTarget, reference);
       // A stale tab may be talking to a different workspace at the same
       // origin. Check the browser's binding before making a new snapshot or
       // asking any model. Older tabs cannot prove a native terminal's age.
       if (currentOnly || currentRevision !== undefined || currentCreatedAt !== undefined || currentHarness !== undefined) {
-        if (!foreground || foreground.createdAt !== currentCreatedAt ||
+        if (!foreground || (foreground.temporary && foreground.cwd !== cwd) || foreground.createdAt !== currentCreatedAt ||
             (foreground.createdAt !== undefined && (currentRevision === undefined || currentHarness === undefined))) {
           throw routeError(409, '会话已变化，请重新选择。草稿已保留。');
         }
@@ -205,7 +210,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         // The plus button always starts an independent thread, even for a short follow-up.
         decision = { mode: 'model', action: 'create', harness: preferred,
           ...(first && { source: 'first', reason: '没有可接续的会话，直接使用默认工具。' }),
-          title: (createOnly && title?.trim()) || routeSummary(text, 28) || '图片消息', candidates: [] };
+          title: (createOnly && title?.trim()) || (temporary ? TEMPORARY_TITLE : routeSummary(text, 28)) || '图片消息', candidates: [] };
       } else if (currentOnly || followup || (!typed && foreground)) {
         decision = { mode: 'model', action: 'continue', match: 'followup', sessionId: followup?.id || foreground.id,
           ...(followup && { source: followup.source }),
@@ -269,6 +274,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         cwd: s.cwd, harness: s.harness, createdAt: s.createdAt, revision: s.revision,
       }]));
       jobs.set(id, { text, imageCount, inbox, currentOnly, decision, preferred, targets, workspace, scope: cwd, cwd: cwd || foreground?.cwd,
+        temporary: temporaryTarget,
         categorize, skipCategory, named: createOnly && Boolean(title?.trim()), expiresAt: Date.now() + PLAN_LIFETIME_MS });
       return { routeId: id, ...decision, ...(workspace && { workspace: true }), ...(inbox && { durationMs: Date.now() - start }),
         ...(inbox && (followup || byWorkspace || timing.modelMs !== undefined) && { timing }) };
@@ -297,6 +303,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
     const job = jobs.get(body.routeId);
     if (!job?.decision) throw routeError(404, '这条归线已过期，请用保留的原文重新归线。');
     const target = pick(job, body);
+    checkTemporaryReference(job.temporary, body.reference);
     if (body.reference !== undefined && !(job.inbox && job.currentOnly && !target.create && canReference?.())) {
       throw routeError(409, '仅能向选定的会话发送引用。');
     }
@@ -317,23 +324,26 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
     // called, only the adapter knows whether it reached the write boundary.
     let submitting = false;
     job.result = (async () => {
+      if (target.create) checkTemporaryCreation(job.temporary, canCreateTemporary);
       const current = target.create && !job.workspace ? [] : (await inventory()).sessions;
       if (job.workspace) {
         const { matchWorkspace } = await import('./workspace-match.mjs');
-        const match = workspaceRouting() && matchWorkspace(job.text, current.filter(liveAgent));
+        const candidates = current.filter(s => !s.temporary && liveAgent(s));
+        const match = workspaceRouting() && matchWorkspace(job.text, candidates);
         const directory = target.create ? job.scope : job.targets.get(target.sessionId)?.cwd;
         if (!directory || !match?.paths?.includes(directory) || match.paths.length !== job.workspace.paths.length ||
-            (job.decision.source === 'workspace' && current.filter(s => liveAgent(s) && s.cwd === directory).length !== 1)) {
+            (job.decision.source === 'workspace' && candidates.filter(s => s.cwd === directory).length !== 1)) {
           throw routeError(409, '工作区已变化，请重新选择。');
         }
       }
       const session = target.create
         ? await launch(
-          { harness: target.harness, title: target.title, cwd: job.cwd, category: target.category },
-          { automaticTitle: !job.named, ...(job.workspace && { verifyDirectory: true }), ...((job.categorize || job.skipCategory) && { separateCategory: true }) },
+          { harness: target.harness, title: target.title, cwd: job.cwd, category: target.category, ...(job.temporary && { temporary: true }) },
+          { automaticTitle: !job.named && !job.temporary, ...(job.workspace && { verifyDirectory: true }), ...((job.categorize || job.skipCategory) && { separateCategory: true }) },
         )
         : current.find(item => item.id === target.sessionId && item.state !== 'finished');
       if (!session) throw routeError(409, '目标会话已经结束，请重新归线。');
+      if (Boolean(session.temporary) !== job.temporary) throw routeError(409, '目标会话已变化，请重新发送。');
 
       if (!target.create) {
         const expected = job.targets.get(session.id);
@@ -349,7 +359,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       if (referenceKey) {
         // Never pass the excerpt through planning, classification, summaries or terminal input.
         const { validateReference, matchesNativeReference } = await import('../../public/extensions/context-excerpt.mjs');
-        const source = current.find(item => item.id === body.reference?.source);
+        const source = current.find(item => !item.temporary && item.id === body.reference?.source);
         reference = validateReference(body.reference, source, session, job.text);
         const stale = () => routeError(409, '引用已失效，原文未发送。');
         if (!reference || !canReference() || !readReference) throw stale();
@@ -383,7 +393,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         else if (images.length) result = await deliver(session, job.text, images);
         else result = await deliver(session, job.text);
       }
-      if (result.delivery === 'sent' && result.queued !== true) {
+      if (!job.temporary && result.delivery === 'sent' && result.queued !== true) {
         const textSummary = routeSummary(job.text, 130) || (job.imageCount ? '图片消息' : '');
         const savedSummary = [session.summary?.slice(-110), textSummary].filter(Boolean).join(' · ');
         const category = job.inbox && !session.category && job.decision.category;

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 // Only built-in modules. State belongs to this private SuperA workspace,
 // and disabled tools cannot be invoked by a tab with stale preferences.
 const catalog = {
+  temporary: null,
   'codex-http': null,
   'shared-context': null,
   changes: async ({ cwd }, body, signal) => {

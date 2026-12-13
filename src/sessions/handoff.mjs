@@ -3,6 +3,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isTemporary } from './temporary.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const tool = terminal => terminal?.labels?.['supera.harness'];
@@ -184,7 +185,7 @@ export async function createHandoff({ home, list, read, launch, send, available,
   }
 
   async function setup(root, id, get) {
-    if (!enabled || root.labels['supera.parent'] || archived(root)) fail('无法连接目标工具。');
+    if (!enabled || root.labels['supera.parent'] || archived(root) || isTemporary(root)) fail('无法连接目标工具。');
     const target = id === root.address ? root : await get(id);
     if (target.cwd !== root.cwd || (id !== root.address && target.labels['supera.parent'] !== key(root)) ||
         !key(root) || tool(target) !== other[linkOf(root)?.active || tool(root)]) fail('目标工具不属于当前会话。');
@@ -196,6 +197,7 @@ export async function createHandoff({ home, list, read, launch, send, available,
     const terminals = await list();
     const root = terminals.find(t => t.address === id && !t.labels['supera.parent']);
     if (!root || archived(root) || archiving.has(id)) fail('会话不可用，请检查归档状态。');
+    if (isTemporary(root)) fail('临时对话不支持跨工具接续。');
     const link = linkOf(root);
     const source = active(root, terminals);
     const from = tool(source);
