@@ -147,6 +147,8 @@ jobs:
           path: android/build/release
       - run: test "$(uname -m)" = "${{ matrix.arch }}"
       - run: bash mac/update-test.sh
+      - run: bash mac/update-feed-test.sh
+      - run: bash mac/install-test.sh
       - run: bash mac/language-test.sh
       - run: bash mac/window-lifecycle-test.sh
       - run: bash mac/quick-draft-test.sh
@@ -157,6 +159,7 @@ jobs:
       - if: github.ref_type != 'tag'
         env:
           SUPERA_PREVIEW: '1'
+          SUPERA_PREVIEW_BUILD: ${{ github.run_number }}
         run: npm run build:dmg
       - if: github.ref_type == 'tag'
         name: Sign and notarize both the Mac app and disk image

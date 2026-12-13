@@ -101,6 +101,6 @@ private extension SuperA {
 }
 SWIFT
 xcrun swiftc -parse-as-library -target "$(uname -m)-apple-macosx14.0" \
-    "$tmp/main.swift" WorkspaceWindow.swift Language.swift Pairing.swift Updater.swift RunPreview.swift QuickDraft.swift TaskStatus.swift WorkspaceTools.swift -o "$tmp/window-check"
+    "$tmp/main.swift" WorkspaceWindow.swift Language.swift Pairing.swift Updater.swift UpdateFeed.swift UpdateInstaller.swift RunPreview.swift QuickDraft.swift TaskStatus.swift WorkspaceTools.swift -o "$tmp/window-check"
 ulimit -c 0
 "$tmp/window-check"
