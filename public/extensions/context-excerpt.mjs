@@ -19,6 +19,8 @@ function safe(text) {
     !text.includes(marker) && !sensitive.some(pattern => pattern.test(text));
 }
 
+export { safe as safeReferenceText };
+
 function excerpt(text, size) {
   // Bound code-point expansion even for long, non-BMP replies.
   const chars = Array.from(text.trim().replace(/\s+/gu, ' ').slice(0, size * 2 + 1));

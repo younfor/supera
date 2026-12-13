@@ -3047,6 +3047,7 @@ function chatMessageBody(text, user, session) {
     if (session?.id) {
       relay.dataset.recipient = session.id;
       relay.dataset.recipientRevision = session.revision || '';
+      relay.dataset.recipientCreated = String(session.createdAt);
       conversation.subtasks?.link(relay);
     }
     body.append(relay);
@@ -3320,6 +3321,7 @@ document.addEventListener('conversation-settings', () => {
 function syncSubtasks() {
   conversation.subtasks?.update(sessions, selected?.id || inbox.selectedId() ||
     (!composingNew && !followsTask() && inbox.context()), mode === 'terminal' && Boolean(selected));
+  conversation.collaboration?.update();
 }
 
 const directoryLocation = byId('directory-location');
@@ -4416,6 +4418,21 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
     };
   },
   referenceRows: () => inbox.references(),
+  collaborationHost: {
+    sessions: () => sessions,
+    available: () => Boolean(conversation.subtasks?.open),
+    open: (session, task) => conversation.subtasks?.open(session, task),
+    relay: () => Boolean(conversation.relay),
+  },
+  currentEditor() {
+    if (routeBusy || routeComposing || routeDraftSession || routePrefill || creating || composingNew || draftScope ||
+        handoffUI.pending || routeImages.length || (selected && mode === 'terminal')) return null;
+    const target = editorRecipient() || selected;
+    if (!target || !ordinaryTask(target) || !availableTarget(target)) return null;
+    if (selected && !sameRecipient(target, selected)) return null;
+    return JSON.stringify([draftKeyFor(target), draftKeyFor(selected), draftKeyFor(editorRecipient()),
+      routeHarness.value, routeEditorRevision, viewRevision]);
+  },
   temporaryHost: {
     install(render) {
       renderTemporary = render;

@@ -47,6 +47,18 @@ The target smoke test checks the shared composer in Chinese and English. It capt
 
 The detail test keeps two failed messages while sending a third, changes tasks, then swaps and discards individual drafts. It checks a narrow layout and confirms that a replacement terminal cannot inherit the old draft.
 
+## Session boundaries and collaboration
+
+With `playwright-core` and Chrome available, run each of these scripts with Node. They serve the production interface with simulated sessions.
+
+- `bench/temporary-smoke.mjs` checks draft and attachment isolation, explicit creation and direct replies.
+- `bench/related-smoke.mjs` checks grouping, narrow layouts, partial failures and retry.
+- `bench/reference-smoke.mjs` checks drag and touch selection, preview and explicit delivery.
+- `bench/text-import-smoke.mjs` checks that dropping text requires preview and never submits.
+- `bench/collaboration-smoke.mjs` checks live updates, keyboard access, task selection and unloading.
+
+For native checks, set `SUPERA_HC` to your local executable. Run `node bench/related-native.mjs` and `node bench/collaboration-native.mjs`. These use isolated directories and real PTYs running local test commands. They check grouping, parent and descendant identities, archival and extension switches without contacting a model.
+
 ## Native terminal inventory
 
 Set `SUPERA_HC` to the absolute path of herdr-core. On a Mac after building, run
