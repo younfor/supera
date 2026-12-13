@@ -694,18 +694,19 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 .chat-state[data-state="approval"] { color: var(--warn); }
 .chat-footer[data-draft]:has(#chat-state[data-state="starting"]) { display: none; }
 .chat-error { color: var(--danger); }
+/* Return controls live in the heading, outside the text selection area. */
 .button.chat-jump {
-  position: absolute;
-  bottom: 5px;
-  right: max(calc(var(--main-gutter) + 16px), calc((100% - var(--content-width)) / 2));
-  width: 36px;
-  height: 36px;
-  border: 1px solid var(--hover);
-  border-radius: 50%;
-  background: var(--composer);
-  padding: 0;
+  flex: none;
+  gap: 4px;
+  height: 30px;
+  padding: 0 7px;
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 500;
 }
-.chat-jump:hover { border-color: var(--line-strong); }
+@container main-area (max-width: 505px) {
+  .chat-jump span { display: none; }
+}
 .route-panel {
   grid-area: 3 / 1;
   display: grid;
@@ -1349,7 +1350,7 @@ label.settings-option { cursor: pointer; }
   .message-actions .button { min-width: 32px; }
   .chat-message.user:has(+ .user) { margin-bottom: 0; }
   .chat-message.user:has(+ .user):not(:has(.turn-details)) time { display: none; }
-  .button.chat-jump { right: calc(50% - 18px); }
+  .button.chat-jump { min-width: var(--touch); }
   .route-panel {
     grid-template-rows: 0 minmax(0, 1fr) auto;
     margin-top: 7px;

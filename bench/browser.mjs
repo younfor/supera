@@ -132,6 +132,18 @@ export async function runBenchmark() {
   const linked = query('#hub-thread [data-key="' + key + '"]');
   const offset = linked?.getBoundingClientRect().top - thread.getBoundingClientRect().top;
   check(offset >= 0 && offset <= 19 && visible(query('#hub-detail-jump')), 'Lost linked exchange');
+  // The two return actions must stay outside the text and scroll independently.
+  const overview = query('#hub-scroll');
+  overview.scrollTop = 0;
+  overview.dispatchEvent(new Event('scroll'));
+  await nextFrame();
+  const latest = query('#hub-jump');
+  check(visible(latest) && latest.getBoundingClientRect().bottom <= overview.getBoundingClientRect().top,
+    'Overview return control overlaps the transcript');
+  const detailTop = thread.scrollTop;
+  latest.click();
+  await nextFrame();
+  check(thread.scrollTop === detailTop && document.activeElement === overview, 'Scrolled the wrong pane');
   check(input.value === expected, 'Navigating to an exchange changed the draft');
   return {
     readyMs, switchMs: stats(switches), inputMs: stats(inputs), frameMs: stats(frames),
