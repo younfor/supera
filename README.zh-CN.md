@@ -11,7 +11,7 @@
     <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-windows-amd64.zip"><img alt="Windows · WSL2" src="docs/brand/win.svg" width="146"></a>
     <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-linux-amd64.tar.gz"><img alt="Linux" src="docs/brand/linux.svg" width="80"></a>
     <a href="#npm"><img alt="Web · npm" src="docs/brand/web.svg" width="105"></a>
-    <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-debug.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
+    <a href="https://github.com/younfor/supera/releases/download/android-v0.2.4/SuperA.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
     <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-iOS-simulator.zip"><img alt="iOS Simulator" src="docs/brand/ios.svg" width="101"></a>
   </p>
   <sub><a href="README.md">English</a> · 简体中文 &nbsp; · &nbsp; <a href="#install">安装说明与 ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.67">预览版 67 · 全部下载</a> &nbsp; · &nbsp; <a href="#features">功能</a></sub>
@@ -62,7 +62,7 @@ supera
 | **网页版** | 在 macOS 或 Linux 上[用 npm 安装](#npm)，打开 <http://127.0.0.1:4317>。[固定版本和升级](docs/guide.zh-CN.md#启动) |
 | **Windows** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-windows-amd64.zip) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-windows-arm64.zip)。在 WSL2 内安装 Node.js 22+、hc 和助手，解压后打开 `SuperA.exe`。 |
 | **Linux** | [x64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-linux-amd64.tar.gz) · [ARM64](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-linux-arm64.tar.gz)。准备 Node.js 22+、hc 和助手，解压后运行 `./SuperA.sh`。[启动器指南](desktop/README.md#中文版) |
-| **Android 8+** | [下载 APK](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-debug.apk) · [配对与更新](android/README.md)。扫码后在浏览器里连接 Mac，可选从 GitHub 检查更新。 |
+| **Android 8+** | [下载 APK](https://github.com/younfor/supera/releases/download/android-v0.2.4/SuperA.apk) · [配对与更新](android/README.md)。首次改用正式签名版需卸载手机上的旧调试版。可选从 GitHub 检查更新。 |
 | **iPhone 和 iPad** | [用 Safari 扫码连接](devices/README.md)。[iOS 安装包](https://github.com/younfor/supera/releases/download/v0.2.0-preview.67/SuperA-iOS-simulator.zip)仅适用于 [Xcode 模拟器](ios/README.md)。 |
 
 **第一次打开**，在「设置 → 智能路由」选路由模型。「外观与偏好 → 界面语言」可切换中文和 English。按 **⌘N** 打开新对话，发送前可选项目目录。

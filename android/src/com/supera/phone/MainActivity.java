@@ -131,11 +131,6 @@ public final class MainActivity extends Activity implements Scanner.Listener, An
     private void home(String message) {
         reset();
         brand();
-        ImageView glyph = new ImageView(this);
-        glyph.setImageResource(R.drawable.scan);
-        glyph.setBackground(shape(0xff26272b, 30));
-        glyph.setPadding(dp(22), dp(22), dp(22), dp(22));
-        add(glyph, dp(104), dp(104), 28);
         text(getString(R.string.home_title), 25, INK, true, 26);
         text(getString(R.string.home_help), 15, MUTED, false, 12);
         if (message != null) text(message, 14, GOLD, false, 20);
