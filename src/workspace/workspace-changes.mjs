@@ -62,7 +62,18 @@ function entries(output, cwd, prefix) {
   return { directory: basename(cwd), branch, files, skipped };
 }
 
-export async function readChanges(cwd, file, signal) {
+// The session ID in the route can survive a handoff or be reused. Check
+// the original target for every read, including explicit refreshes.
+export async function reviewChanges(terminal, body, signal) {
+  if (!body || !Number.isSafeInteger(body.createdAt) || body.createdAt !== terminal.created_ms ||
+      typeof body.harness !== 'string' || body.harness !== terminal.labels?.['supera.harness'] ||
+      body.revision !== (terminal.link?.info.stamp || '')) fail('会话已变化，请重新预览。');
+  if (body.cwd !== terminal.cwd) fail('工作目录已变化，请重新打开会话。');
+  return readChanges(terminal.cwd, body.file, signal, body.resume);
+}
+
+export async function readChanges(cwd, file, signal, resume) {
+  if (resume !== undefined && (file !== undefined || typeof resume !== 'string' || !/^[a-f0-9]{64}$/.test(resume))) fail('请从改动列表选择文件。', 400);
   if (file !== undefined && (typeof file !== 'string' || !/^[a-f0-9]{64}$/.test(file))) fail('请从改动列表选择文件。', 400);
   if (await realpath(cwd).catch(() => null) !== cwd) fail('工作目录已变化，请重新打开会话。');
   // A repository may define external clean filters even for status. Do not
@@ -76,10 +87,26 @@ export async function readChanges(cwd, file, signal) {
   const output = await git(cwd, ['status', '--porcelain=v1', '-z', '--branch', '--no-renames',
     '--ignore-submodules=all', '--untracked-files=normal', '--', '.'], signal);
   const snapshot = entries(output, cwd, prefix);
+  // A user refresh with an open diff needs just one status snapshot.
+  if (resume) {
+    const previous = snapshot.files.find(item => item.id === resume);
+    if (previous && ['staged', 'working'].includes(previous.group)) {
+      try {
+        snapshot.preview = await diff(cwd, previous, signal);
+      } catch (error) {
+        if (signal?.aborted || !error.status) throw error;
+        snapshot.preview = { error: error.message };
+      }
+    }
+  }
   if (file === undefined) return snapshot;
   const entry = snapshot.files.find(item => item.id === file);
   if (!entry) fail('改动列表已变化，请刷新后重新选择。');
   if (!['staged', 'working'].includes(entry.group)) fail('仅可预览已跟踪且没有冲突的文件。');
+  return diff(cwd, entry, signal);
+}
+
+async function diff(cwd, entry, signal) {
   const patch = await git(cwd, ['diff', ...(entry.group === 'staged' ? ['--cached'] : []),
     '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--ignore-submodules=all',
     '--relative', '--unified=3', '--', entry.name], signal, maxPatchBytes);

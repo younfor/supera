@@ -8,6 +8,17 @@ After installing the optional dependencies with `npm ci`, make `playwright-core`
 
 ## Interface
 
+With Chrome and `playwright-core` available, run the following checks separately from the repository root. These use synthetic conversations and local fixtures.
+
+| Command | What it checks |
+| --- | --- |
+| `node bench/session-message-smoke.mjs` | Preview, confirmation, stale session rejection and preserving the main draft |
+| `node bench/native-templates-smoke.mjs` | Inserting a template into a draft without sending it |
+| `node bench/subtask-lifecycle-smoke.mjs` | Waiting, idle and finished children, lazy history and keyboard focus |
+| `node bench/compare-smoke.mjs` | Comparing previously displayed replies without an extra request |
+| `node bench/changes-smoke.mjs` | Filtering files, jumping between hunks and refreshing a diff |
+
+- Run `node bench/changes-native.mjs` with `SUPERA_HC` set and Git installed to check the same preview endpoint in a temporary repository with a native terminal.
 - Run `node bench/available-terminals.mjs --browser` with Chrome, `playwright-core` and `SUPERA_HC` pointing to the native core. The test connects to a temporary PTY, checks input, disconnects and verifies that the process and labels are unchanged.
 - Run `node bench/paired-smoke.mjs` with Chrome and `playwright-core` for independent drafts, terminal input, switching and stacked panes. Run `SUPERA_TEST_NATIVE=1 node --test test/paired.test.mjs` with the native core installed to check two isolated PTYs and stale connections.
 - On a Mac, run `npm run bench:mac`. This compiles a small Swift harness and opens three temporary WebKit windows in succession. Leave the windows visible until they close.
