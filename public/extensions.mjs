@@ -155,6 +155,11 @@ const catalog = [
     load: () => import('./extensions/changes.mjs'),
   },
   {
+    id: 'project-files', title: '项目文件', apiVersion: 1, workspace: true, defaultOn: false,
+    note: '从会话的工作目录浏览 Git 已跟踪的文本文件。仅本机，只读。',
+    load: () => import('./extensions/project-files.mjs'),
+  },
+  {
     id: 'desktop', apiVersion: 1, title: '在 Mac 打开', defaultOn: true,
     note: '开启后，点侧栏底部的「本地工作区」即可在客户端继续工作。',
     load: () => import('./extensions/desktop.mjs'),
@@ -282,6 +287,7 @@ export const chatImpact = Object.freeze({
   'subtask-lifecycle': ['会话刷新', '按已有状态整理子任务，不增加请求。'],
   'available-terminals': ['按需', '打开时读取列表，选择后连接，不参与路由。'],
   'run-preview': ['按需', '只在当前终端有输出时检查可见行，不扫描端口。'],
+  'project-files': ['按需', '点击目录或文件才读取，不参与聊天和路由。'],
   'session-message': ['按需', '只在预览和发送时核对两个会话，不自动共享记录。'],
   collaboration: ['按需', '只在打开概览时整理已有任务和页面上的消息标记。'],
   'relay-notes': ['消息收发', '处理跨会话消息来源和回执。'],
@@ -375,7 +381,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
   if (handoff) placement({ id: 'handoff', title: '跨工具接续', workspace: true },
     handoff.closest('.setting-block'), handoff, readPreference(builtinKey('handoff')) === 'on');
   for (const { entry, pinned } of bootPlan()) {
-    if (entry.id === 'run-preview' && (!['127.0.0.1', 'localhost'].includes(location.hostname) ||
+    if (['run-preview', 'project-files'].includes(entry.id) && (!['127.0.0.1', 'localhost'].includes(location.hostname) ||
         document.querySelector('script[src="/_phone.mjs"], script[data-supera-ssh]'))) continue;
     if (entry.id === 'available-terminals' && (!['127.0.0.1', 'localhost'].includes(location.hostname) ||
         document.querySelector('script[src="/_phone.mjs"]'))) continue;
@@ -495,7 +501,8 @@ export function mountExtensions(container, { request, activeSession, draftState,
           activeSession,
           invoke(session, body, signal) {
             return request('/api/sessions/' + encodeURIComponent(session.id) + '/extensions/' + entry.id, {
-              method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+              method: 'POST', signal, headers: { 'Content-Type': 'application/json',
+                ...(entry.id === 'project-files' && { 'X-SuperA-Local': '1' }) }, body: JSON.stringify(body),
             }, entry.timeout ?? 16000);
           },
         }),
@@ -564,7 +571,8 @@ export function mountExtensions(container, { request, activeSession, draftState,
         try {
           const data = await request('/api/settings/extensions/' + entry.id, {
             method: 'PATCH', body: JSON.stringify({ enabled }),
-            headers: { 'Content-Type': 'application/json', ...(entry.id === 'available-terminals' && { 'X-SuperA-Local': '1' }) },
+            headers: { 'Content-Type': 'application/json',
+              ...(['available-terminals', 'project-files'].includes(entry.id) && { 'X-SuperA-Local': '1' }) },
           });
           apply(data[entry.id] ? 'on' : 'off');
         } catch (error) {
