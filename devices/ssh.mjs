@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { constants } from 'node:fs';
-import { chmod, link, lstat, mkdir, mkdtemp, open, readdir, rm, unlink, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { chmod, link, lstat, mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { probeSsh, startSshBridge } from '../mac/lan.mjs';
+import { DeviceError, directory, filename, invalid, listDevices, readDevice, registryPath, stateHome, validate } from '../src/workspace/ssh-devices.mjs';
+
+export { listDevices };
 
 const usage = [
   'SuperA · SSH 设备',
@@ -32,60 +33,15 @@ const usageEn = [
   'A paired browser can read and change the remote workspace and use its terminal. Press Enter or Ctrl+C to disconnect.',
 ].join('\n');
 
-class DeviceError extends Error {
-  constructor(zh, en) { super(zh); this.en = en; }
-}
-const invalid = () => new DeviceError('参数无效。请运行 supera ssh --help 查看用法。', 'Invalid arguments. Run supera ssh --help.');
 const failed = () => new DeviceError('SSH 连接失败。请检查 OpenSSH、主机密钥、免交互登录和转发权限。',
   'SSH failed. Check OpenSSH, the host key, noninteractive login and forwarding permissions.');
 const cleanupError = () => new DeviceError('未能完整清理 SSH 连接。请检查本机 SSH 进程和临时目录。',
   'SSH cleanup was incomplete. Check local SSH processes and the temporary directory.');
 
-function validate(alias, port = 4317) {
-  if (typeof alias !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$/.test(alias)) {
-    throw new DeviceError('请输入有效的 SSH 别名。用户名、登录端口和密钥请在 SSH 配置中设置。',
-      'Use a valid SSH alias. Set the username, SSH port and identity in your SSH configuration.');
-  }
-  if (!Number.isInteger(port) || port < 1024 || port > 65535) {
-    throw new DeviceError('远端 SuperA 端口应为 1024 到 65535 之间的整数。', 'Choose a SuperA port between 1024 and 65535.');
-  }
-  return { alias, port };
-}
-
-function stateHome() {
-  return process.env.SUPERA_HOME || join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'supera');
-}
-
-async function directory(home, create = false) {
-  const dir = join(home, 'ssh-devices');
-  if (create) await mkdir(dir, { recursive: true, mode: 0o700 });
-  const stat = await lstat(dir);
-  if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077)) {
-    throw new DeviceError('SSH 设备目录须为当前用户的私有目录。请检查目录权限。', 'The SSH devices directory must be private and owned by you.');
-  }
-  return dir;
-}
-
-function filename(alias) {
-  return validate(alias).alias.toLowerCase() + '.json';
-}
-
-async function readDevice(dir, name) {
-  const file = await open(join(dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const stat = await file.stat();
-    if (!stat.isFile() || stat.size > 512 || stat.uid !== process.getuid() || (stat.mode & 0o077)) throw invalid();
-    const { alias, port } = JSON.parse(await file.readFile('utf8'));
-    if (filename(alias) !== name || port === undefined) throw invalid();
-    return validate(alias, port);
-  } finally {
-    await file.close();
-  }
-}
-
 export async function addDevice(alias, port, home = stateHome()) {
   const device = validate(alias, port);
-  const dir = await directory(home, true);
+  await mkdir(registryPath(home), { recursive: true, mode: 0o700 });
+  const dir = await directory(home);
   // Publish without overwriting a record concurrently created in another terminal.
   const temp = await mkdtemp(join(dir, '.add-'));
   try {
@@ -95,19 +51,6 @@ export async function addDevice(alias, port, home = stateHome()) {
     await rm(temp, { recursive: true, force: true });
   }
   return device;
-}
-
-export async function listDevices(home = stateHome()) {
-  let dir;
-  try { dir = await directory(home); }
-  catch (error) {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  }
-  const entries = (await readdir(dir)).filter(name => name.endsWith('.json')).sort();
-  const devices = [];
-  for (const name of entries) devices.push(await readDevice(dir, name));
-  return devices;
 }
 
 export async function removeDevice(alias, home = stateHome()) {

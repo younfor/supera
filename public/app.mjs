@@ -244,6 +244,7 @@ let drawerOpen = false;
 let drawerSwipe = null;
 
 const handoffUI = createHandoffUI({
+  scope: () => conversation.handoffScope,
   request, selected: () => selected?.temporary ? null : selected, busy: () => routeBusy || creating, feedback: showRouteFeedback,
   start: startHandoff, cancelSetup: () => { if (selected) openSession(selected, null, { animate: false }); },
   change() {

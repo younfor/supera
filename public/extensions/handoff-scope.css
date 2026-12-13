@@ -1,0 +1,36 @@
+.handoff-scope {
+  flex: 1; min-width: 0; container-type: inline-size;
+  font-size: 12px; line-height: 1.5; color: var(--secondary);
+  padding-bottom: 4px; margin-bottom: 4px; border-bottom: 1px solid var(--line);
+}
+.handoff-scope-head { display: flex; align-items: center; gap: 6px 10px; margin-bottom: 3px; }
+.handoff-scope-head > span { font-weight: 500; }
+.handoff-scope-head > bdi {
+  flex: 1; min-width: 0; color: var(--muted); font: 11px/1.6 var(--mono);
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 3.2em; overflow: auto;
+  scrollbar-width: thin; overscroll-behavior: contain;
+}
+.handoff-scope-options {
+  display: flex; width: fit-content; max-width: 100%; flex-wrap: wrap;
+  padding: 2px; gap: 2px; background: var(--shell); border-radius: 9px;
+}
+.handoff-scope-options button {
+  background: transparent; border: none; border-radius: 7px;
+  min-height: 26px; font: inherit; padding: 3px 9px; color: var(--muted); cursor: pointer;
+}
+.handoff-scope-options button:hover { color: var(--ink); }
+.handoff-scope-options button[aria-pressed=true] { color: var(--accent); background: var(--accent-surface); font-weight: 550; }
+.handoff-scope-options button:disabled { opacity: .65; cursor: progress; }
+#handoff-preview .handoff-scope pre {
+  margin: 2px 0 6px; color: var(--secondary); line-height: 1.6;
+  padding: 3px 10px; unicode-bidi: plaintext; max-height: min(115px, 14dvh);
+}
+@container (max-width: 470px) {
+  .handoff-scope-head { flex-wrap: wrap; gap: 3px 8px; }
+  .handoff-scope-head > bdi { flex-basis: 175px; }
+  .handoff-scope-options { flex-basis: 100%; width: auto; background: transparent; padding: 0; }
+  .handoff-scope-options button { min-height: 30px; }
+}
+@media (max-height: 510px) {
+  .handoff-scope { max-height: 32dvh; overflow-y: auto; overscroll-behavior: contain; }
+}

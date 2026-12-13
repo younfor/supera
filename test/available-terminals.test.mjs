@@ -134,6 +134,8 @@ for (const ssh of [false, true]) test((ssh ? 'SSH' : 'LAN') + ' pairing grants n
       headers: { Cookie: cookie, 'X-SuperA-Local': '1' },
     });
     assert.equal(inventory.status, 403);
+    const devices = await fetch(origin + '/api/devices', { headers: { Cookie: cookie, 'X-SuperA-Local': '1' } });
+    assert.equal(devices.status, 403);
     for (const [method, endpoint] of [['PATCH', '/api/settings/extensions/project-files'],
       ['POST', '/api/sessions/t7/extensions/project-files'], ['PATCH', '/api/settings/extensions/worktrees'],
       ['POST', '/api/sessions/t7/extensions/worktrees']]) {
