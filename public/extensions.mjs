@@ -34,12 +34,17 @@ export function needsSetup(tools, sessions) {
 
 const catalog = [
   {
+    id: 'extension-filter', core: true, title: '扩展筛选', apiVersion: 1, defaultOn: true,
+    note: '按名称、用途或启用状态筛选此列表。',
+    load: () => import('./extensions/extension-filter.mjs'),
+  },
+  {
     id: 'first-use', title: '首次使用引导', apiVersion: 1, defaultOn: true,
     note: '未检测到编程助手时，显示终端入口和安装提示。',
     load: () => import('./extensions/first-use.mjs'),
   },
   {
-    id: 'route-flight', title: '跨会话动效', apiVersion: 1, defaultOn: true,
+    id: 'route-flight', core: true, title: '跨会话动效', apiVersion: 1, defaultOn: true,
     note: '跟随模式切换任务时，消息飞向侧栏，再展开目标会话。尊重系统的减少动态效果设置。',
     load: () => import('./extensions/route-flight.mjs'),
   },
@@ -111,6 +116,21 @@ const catalog = [
     load: () => import('./extensions/handoff-scope.mjs'),
   },
   {
+    id: 'quick-draft', mac: 0, local: true, title: 'Mac 快速草稿', apiVersion: 1, defaultOn: false,
+    note: '按 ⌥⇧空格随手记下想法。⌘↩ 带回空白主输入框，不会发送。',
+    load: () => import('./extensions/quick-draft.mjs'),
+  },
+  {
+    id: 'task-status', mac: 1, local: true, title: 'Mac 菜单栏任务', apiVersion: 1, defaultOn: false,
+    note: '在菜单栏查看运行、等待和失败的数量，点开回到工作区。',
+    load: () => import('./extensions/task-status.mjs'),
+  },
+  {
+    id: 'resources', local: true, title: '机器资源概览', apiVersion: 1, defaultOn: false,
+    note: '从分类菜单查看本机负载、内存和工作区服务进程用量。',
+    load: () => import('./extensions/resources.mjs'),
+  },
+  {
     id: 'resume-native', local: true, title: '恢复入口', apiVersion: 1, defaultOn: false,
     note: '在会话菜单复制原生恢复命令和工作目录。已退出时使用工具自带的会话选择器。',
     load: () => import('./extensions/resume-native.mjs'),
@@ -155,27 +175,27 @@ const catalog = [
     note: '为智能体互发的消息标注来源，并向父会话自动发送子任务状态，可能触发新一轮回复。仅影响此工作区。',
   },
   {
-    id: 'relay', title: '跨会话消息卡片', defaultOn: true,
+    id: 'relay', core: true, title: '跨会话消息卡片', defaultOn: true,
     note: '将带来源标记的消息显示为卡片。关闭后显示原文，不改变消息收发。',
     load: () => import('./extensions/relay.mjs'),
   },
   {
-    id: 'compact', title: '精简汇总', defaultOn: true,
+    id: 'compact', core: true, title: '精简汇总', defaultOn: true,
     note: '主栏只展示问题、任务状态和答复。点任务名在右栏查看完整过程。',
     load: async () => ({ activate: ({ signal }) => install('compact', true, signal) }),
   },
   {
-    id: 'delivery-review', title: '重发前核对', apiVersion: 1, defaultOn: true,
+    id: 'delivery-review', core: true, title: '重发前核对', apiVersion: 1, defaultOn: true,
     note: '上次投递结果不明时，再发同一条消息前提醒你检查目标会话。',
     load: () => import('./extensions/delivery-review.mjs'),
   },
   {
-    id: 'new-reply', title: '新回复提示', apiVersion: 1, defaultOn: true,
+    id: 'new-reply', core: true, title: '新回复提示', apiVersion: 1, defaultOn: true,
     note: '回看历史时，点亮的向下箭头可跳到新回复的开头。',
     load: () => import('./extensions/new-reply.mjs'),
   },
   {
-    id: 'turn-links', title: '定位原对话', apiVersion: 1, defaultOn: true,
+    id: 'turn-links', core: true, title: '定位原对话', apiVersion: 1, defaultOn: true,
     note: '在汇总中点任务名，右栏跳到对应问答。点向下箭头回到最新。',
     load: () => import('./extensions/turn-links.mjs'),
   },
@@ -215,22 +235,22 @@ const catalog = [
     load: () => import('./extensions/drafts.mjs'),
   },
   {
-    id: 'directory', title: '显示工作目录', defaultOn: true,
+    id: 'directory', core: true, title: '显示工作目录', defaultOn: true,
     note: '在标题和汇总对话中显示目录，点开可复制完整路径。',
     load: () => import('./extensions/directory.mjs'),
   },
   {
-    id: 'folders', apiVersion: 1, title: '工作区模糊匹配', defaultOn: true,
+    id: 'folders', core: true, apiVersion: 1, title: '工作区模糊匹配', defaultOn: true,
     note: '输入文件夹名或简写，按 Tab 补全路径，回车进入目录。',
     load: () => import('./extensions/folders.mjs'),
   },
   {
-    id: 'images', title: '图片拖放与预览', defaultOn: false,
+    id: 'images', core: true, title: '图片拖放与预览', defaultOn: true,
     note: '将图片拖到主输入框，点缩略图查看原图。',
     load: () => import('./extensions/images.mjs'),
   },
   {
-    id: 'suggestions', title: '会话建议', defaultOn: true,
+    id: 'suggestions', core: true, title: '会话建议', defaultOn: true,
     note: '匹配不明确时，推荐相关任务。点选后发送。',
     load: () => import('./extensions/suggestions.mjs'),
   },
@@ -240,7 +260,7 @@ const catalog = [
     load: () => import('./extensions/route-learning.mjs'),
   },
   {
-    id: 'code', title: '代码块工具', defaultOn: true,
+    id: 'code', core: true, title: '代码块工具', defaultOn: true,
     note: '复制、换行或折叠长代码。',
     load: () => import('./extensions/code.mjs'),
   },
@@ -260,7 +280,7 @@ const catalog = [
     load: () => import('./extensions/native-templates.mjs'),
   },
   {
-    id: 'quote', title: '选文引用', defaultOn: true,
+    id: 'quote', core: true, title: '选文引用', defaultOn: true,
     note: '选中回复中的文字，引用到同一栏的输入框。',
     load: () => import('./extensions/quote.mjs'),
   },
@@ -336,6 +356,10 @@ export const chatImpact = Object.freeze({
   services: ['按需', '与运行预览共用终端输出检测，不探测服务状态。'],
   devices: ['按需', '打开时只读本机设备列表，不自动连接。'],
   'handoff-scope': ['按需', '仅切换工具和调整范围时更新预览。'],
+  'extension-filter': ['按需', '打开扩展设置后才加载。'],
+  'quick-draft': ['按需', '开启后注册系统快捷键，仅在带回时编辑草稿。'],
+  'task-status': ['会话状态', '复用已有会话更新，只同步数量。'],
+  resources: ['按需', '仅在打开或手动刷新时读取，不扫描进程。'],
   'resume-native': ['按需', '点开时核对会话，不自动启动进程。'],
   attention: ['按需', '复用会话状态，不额外轮询。'],
   'phone-approvals': ['等待批准', '只调整已有卡片，不改变批准权限。'],
@@ -370,7 +394,7 @@ function readPreference(key) {
 export function bootPlan(read = readPreference) {
   const builtin = [], optional = [];
   for (const entry of catalog) {
-    const pinned = read(builtinKey(entry.id)) === 'on';
+    const pinned = !entry.core && read(builtinKey(entry.id)) === 'on';
     (pinned ? builtin : optional).push({ entry, pinned });
   }
   return builtin.concat(optional);
@@ -381,6 +405,14 @@ export function mountExtensions(container, { request, activeSession, draftState,
   runPreviewHost, servicesHost, deskHost, worktreeHost, attentionHost, resumeSession }) {
   const shared = new Map();
   const controls = new Map();
+  const legacy = new Set();
+  const restore = document.getElementById('restore-interactions');
+  restore.addEventListener('click', () => {
+    for (const key of [...legacy]) {
+      try { localStorage.removeItem(key); } catch { continue; }
+      controls.get(key)?.(null);
+    }
+  });
   const builtins = document.getElementById('builtins');
   const list = document.getElementById('builtin-list');
   function updateCount() {
@@ -446,26 +478,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
         !['127.0.0.1', 'localhost'].includes(location.hostname) ||
         !navigator.platform?.startsWith('Mac') || navigator.maxTouchPoints > 1)) continue;
     const key = 'supera.extension.' + entry.id;
-    const block = document.createElement('div');
-    block.className = 'setting-block';
-    block.hidden = entry.id === 'desktop' || entry.id === 'first-use';
-    const label = document.createElement('label');
-    label.className = 'settings-option';
-    const title = document.createElement('span');
-    ui(title, entry.title);
-    const toggle = document.createElement('input');
-    toggle.type = 'checkbox';
-    toggle.setAttribute('role', 'switch');
-    toggle.id = 'extension-' + entry.id;
-    const note = document.createElement('p');
-    note.className = 'archive-description';
-    note.id = toggle.id + '-note';
-    note.setAttribute('role', 'status');
-    toggle.setAttribute('aria-describedby', note.id);
-    label.append(title, toggle);
-    block.append(label, note);
-    placement(entry, block, toggle, pinned);
-
+    let block, note;
     const set = lifecycle({
       load: entry.load,
       apiVersion: entry.apiVersion,
@@ -516,6 +529,14 @@ export function mountExtensions(container, { request, activeSession, draftState,
         }),
         ...(entry.id === 'available-terminals' && { host: subtaskHost }),
         ...(entry.id === 'worktrees' && { host: worktreeHost }),
+        ...(entry.id === 'quick-draft' && { editor: templateEditor }),
+        ...(entry.id === 'task-status' && {
+          current: () => document.querySelector('.engine')?.dataset.ready === 'true' ? attentionHost.sessions() : null,
+          register: render => install('taskStatus', guard(render), signal),
+        }),
+        ...(entry.id === 'resources' && {
+          list: signal => request('/api/resources', { signal, headers: { 'X-SuperA-Local': '1' } }),
+        }),
         ...(entry.id === 'devices' && {
           list: signal => request('/api/devices', { signal, headers: { 'X-SuperA-Local': '1' } }),
         }),
@@ -614,16 +635,80 @@ export function mountExtensions(container, { request, activeSession, draftState,
       error(reason) {
         // Keep the saved preference. Otherwise each workspace refresh would
         // see a different switch value and repeatedly load a broken module.
+        if (entry.core) { console.warn('SuperA component paused', entry.id); return; }
         ui(note, reason instanceof IncompatibleExtension
           ? '此扩展与当前版本不兼容，已暂停。请更新 SuperA 后刷新页面。'
           : '此扩展在本页已暂停。关闭后重新开启可重试。');
       },
     });
+    if (entry.id === 'extension-filter') {
+      // Load on the first visit, never on the chat path.
+      const dialog = container.closest('dialog');
+      const observer = new MutationObserver(loadFilter);
+      function loadFilter() {
+        if (container.hidden || !dialog.open) return;
+        observer.disconnect();
+        void set(true);
+      }
+      observer.observe(container, { attributes: true, attributeFilter: ['hidden'] });
+      observer.observe(dialog, { attributes: true, attributeFilter: ['open'] });
+      loadFilter();
+      continue;
+    }
+    if (entry.core) {
+      // Preserve explicit preferences from older versions. Core modules
+      // never create settings, including previously promoted modules.
+      const applyCore = value => {
+        if (value === 'off') legacy.add(key);
+        else legacy.delete(key);
+        restore.hidden = !legacy.size;
+        void set(value !== 'off');
+      };
+      controls.set(key, applyCore);
+      applyCore(readPreference(key));
+      continue;
+    }
+    block = document.createElement('div');
+    block.className = 'setting-block';
+    block.hidden = entry.id === 'desktop' || entry.id === 'first-use';
+    const label = document.createElement('label');
+    label.className = 'settings-option';
+    const title = document.createElement('span');
+    ui(title, entry.title);
+    const toggle = document.createElement('input');
+    toggle.type = 'checkbox';
+    toggle.setAttribute('role', 'switch');
+    toggle.id = 'extension-' + entry.id;
+    note = document.createElement('p');
+    note.className = 'archive-description';
+    note.id = toggle.id + '-note';
+    note.setAttribute('role', 'status');
+    toggle.setAttribute('aria-describedby', note.id);
+    label.append(title, toggle);
+    block.append(label, note);
+    placement(entry, block, toggle, pinned);
+
     function apply(value) {
       toggle.checked = value === null ? entry.defaultOn : value === 'on';
       ui(note, entry.note);
       if (entry.id === 'workspace-routing') document.dispatchEvent(new Event('workspace-routing-change'));
       if (!entry.settingOnly) void set(!block.hidden && toggle.checked);
+    }
+    if (entry.mac != null) {
+      // Only the primary Mac window reports a preference after a trusted
+      // gesture. A failed key binding or a cancelled disable returns the
+      // previous value. The browser never writes native preferences.
+      const root = document.documentElement;
+      const sync = () => {
+        const value = root.dataset.macTools;
+        block.hidden = !/^[01]{2}$/.test(value || '');
+        toggle.disabled = block.hidden;
+        apply(!block.hidden && value[entry.mac] === '1' ? 'on' : 'off');
+        updateCount();
+      };
+      new MutationObserver(sync).observe(root, { attributes: true, attributeFilter: ['data-mac-tools'] });
+      sync();
+      continue;
     }
     if (entry.workspace) {
       toggle.disabled = true;

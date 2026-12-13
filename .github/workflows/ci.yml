@@ -149,6 +149,9 @@ jobs:
       - run: bash mac/update-test.sh
       - run: bash mac/language-test.sh
       - run: bash mac/window-lifecycle-test.sh
+      - run: bash mac/quick-draft-test.sh
+      - run: bash mac/task-status-test.sh
+      - run: bash mac/workspace-tools-test.sh
       - run: bash mac/preview-test.sh
       - run: bash mac/sign-test.sh
       - if: github.ref_type != 'tag'

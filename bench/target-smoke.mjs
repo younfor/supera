@@ -219,13 +219,19 @@ async function check(browser, url, language) {
   assert.equal(plans.length, 13);
   assert.equal(dispatches.length, 12);
   await checkTarget();
-  // Turning off the extension removes the check without changing delivery.
-  await page.locator('#extension-delivery-review').evaluate(toggle => toggle.click());
+  // A legacy opt-out from another tab is honored without an exposed switch.
+  assert.equal(await page.locator('#extension-delivery-review').count(), 0);
+  await page.evaluate(() => {
+    const key = 'supera.extension.delivery-review';
+    localStorage.setItem(key, 'off');
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue: 'off' }));
+  });
   await editor.press('Enter');
   await page.locator('#new-session:enabled').waitFor();
   await checkTarget();
   outcome = 'sent';
   await send();
+  assert.equal(await review.count(), 0);
   assert.equal(plans.length, 15);
   assert.equal(dispatches.length, 14);
 

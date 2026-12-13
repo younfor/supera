@@ -17,7 +17,7 @@ test('the flight goes through the actual sidebar row and ends inside the task, n
   assert.equal(flightPath(input, row, { ...panel, height: 0 }), undefined);
 });
 
-test('route motion is bundled, optional and only on the switch path', async () => {
+test('route motion is built in and only on the switch path', async () => {
   const { entry } = bootPlan(() => null).find(x => x.entry.id === 'route-flight');
   assert.equal(entry.defaultOn, true);
   assert.equal((await entry.load()).activate, activate);
