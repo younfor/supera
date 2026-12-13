@@ -7,6 +7,7 @@ import {
 import { inlinePanelSize } from '../public/controls.mjs';
 import { createRouteControl } from '../src/routing/route-control.mjs';
 import { sameTrace } from '../public/activity-view.mjs';
+import { conversation } from '../public/extensions.mjs';
 
 test('dispatch warnings distinguish an unsent turn from an unacknowledged one', () => {
   for (const [delivery, message] of [['not_sent', '消息未发送。终端暂不可用。'], ['unknown', '请先检查目标会话。']]) {
@@ -210,6 +211,25 @@ test('completed turn signatures skip trace serialization without missing visible
   const running = { ...row, status: 'inProgress' };
   assert.equal(turnPresentation(running, false, false).trace, null);
   assert.ok(turnPresentation({ ...running, approval: true }, false, true).trace);
+});
+
+test('a late relay renderer leaves approvals mounted but a different terminal or approval state invalidates them', () => {
+  const session = { id: 't1', harness: 'codex', createdAt: 1, revision: '' };
+  const row = { session, status: 'inProgress', approval: true };
+  const signature = (next = row, side = false) => turnPresentation(next, false, side).signature;
+  const before = signature();
+  const saved = conversation.relay;
+  try {
+    conversation.relay = () => {};
+    assert.equal(signature(), before);
+    assert.notEqual(signature({ ...row, session: { ...session, createdAt: 2 } }), before);
+    assert.notEqual(signature({ ...row, session: { ...session, revision: 'switched' } }), before);
+    assert.notEqual(signature({ ...row, approval: false }), before);
+    assert.notEqual(signature(row, true), before);
+  } finally {
+    if (saved === undefined) delete conversation.relay;
+    else conversation.relay = saved;
+  }
 });
 
 test('compact running turns ignore hidden assistant fragments but never ignore visible edits', () => {
