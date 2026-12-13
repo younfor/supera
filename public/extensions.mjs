@@ -91,6 +91,11 @@ const catalog = [
     load: () => import('./extensions/run-preview.mjs'),
   },
   {
+    id: 'desks', title: '工作区快照', apiVersion: 1, defaultOn: false,
+    note: '保存当前会话和分栏布局，稍后在本机恢复。聊天记录仍由原工具保管。',
+    load: () => import('./extensions/desks.mjs'),
+  },
+  {
     id: 'session-message', title: '跨会话发送', workspace: true, apiVersion: 1, defaultOn: false,
     note: '在最新答复下点「发给…」，预览后发给同目录的空闲会话。可选附上答复。',
     load: () => import('./extensions/session-message.mjs'),
@@ -288,6 +293,7 @@ export const chatImpact = Object.freeze({
   'available-terminals': ['按需', '打开时读取列表，选择后连接，不参与路由。'],
   'run-preview': ['按需', '只在当前终端有输出时检查可见行，不扫描端口。'],
   'project-files': ['按需', '点击目录或文件才读取，不参与聊天和路由。'],
+  desks: ['按需', '仅在恢复时核对原会话，不启动终端或发送消息。'],
   'session-message': ['按需', '只在预览和发送时核对两个会话，不自动共享记录。'],
   collaboration: ['按需', '只在打开概览时整理已有任务和页面上的消息标记。'],
   'relay-notes': ['消息收发', '处理跨会话消息来源和回执。'],
@@ -323,7 +329,7 @@ export function bootPlan(read = readPreference) {
 }
 
 export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, collaborationHost, pairedHost,
-  categoryHost, temporaryHost, messageHost, referenceRows, currentEditor, templateEditor, inspectDelivery, runPreviewHost }) {
+  categoryHost, temporaryHost, messageHost, referenceRows, currentEditor, templateEditor, inspectDelivery, runPreviewHost, deskHost }) {
   const shared = new Map();
   const controls = new Map();
   const builtins = document.getElementById('builtins');
@@ -381,7 +387,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
   if (handoff) placement({ id: 'handoff', title: '跨工具接续', workspace: true },
     handoff.closest('.setting-block'), handoff, readPreference(builtinKey('handoff')) === 'on');
   for (const { entry, pinned } of bootPlan()) {
-    if (['run-preview', 'project-files'].includes(entry.id) && (!['127.0.0.1', 'localhost'].includes(location.hostname) ||
+    if (['run-preview', 'project-files', 'desks'].includes(entry.id) && (!['127.0.0.1', 'localhost'].includes(location.hostname) ||
         document.querySelector('script[src="/_phone.mjs"], script[data-supera-ssh]'))) continue;
     if (entry.id === 'available-terminals' && (!['127.0.0.1', 'localhost'].includes(location.hostname) ||
         document.querySelector('script[src="/_phone.mjs"]'))) continue;
@@ -460,6 +466,10 @@ export function mountExtensions(container, { request, activeSession, draftState,
           }, signal),
         }),
         ...(entry.id === 'available-terminals' && { host: subtaskHost }),
+        ...(entry.id === 'desks' && {
+          host: deskHost,
+          inventory: signal => request('/api/sessions?view=desks', { signal, headers: { 'X-SuperA-Local': '1' } }),
+        }),
         ...(entry.id === 'run-preview' && {
           host: runPreviewHost,
           register: api => install('runPreview', { update: guard(api.update) }, signal),

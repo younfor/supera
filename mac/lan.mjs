@@ -325,8 +325,9 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
     res.setHeader('X-Frame-Options', 'DENY');
     const deny = () => res.writeHead(403, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' }).end('请在电脑上重新配对。');
     if (!sameOrigin(req, host, site) || closing || Date.now() >= expiresAt) return deny();
-    const path = new URL(site + req.url).pathname;
+    const { pathname: path, searchParams } = new URL(site + req.url);
     if (path === '/api/desktop/open' || path === '/_desktop/proof' ||
+        (path === '/api/sessions' && searchParams.get('view') === 'desks') ||
         path.endsWith('/extensions/project-files') ||
         path === '/api/settings/extensions/available-terminals' || path === '/local-terminal') return deny();
     if (req.url.startsWith('/_android') || path.startsWith('/_android')) {

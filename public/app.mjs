@@ -1458,7 +1458,7 @@ function clearSessionSelection() {
   renderDirectRouteInput();
 }
 
-function openSession(session, source, { animate = true, flight, created = false } = {}) {
+function openSession(session, source, { animate = true, flight, created = false, terminal = false } = {}) {
   if (sessionIsArchived(session)) return;
   if (switchTemporaryDraft(session.temporary ? session : false, created) === false) return;
   if (!session.temporary) temporaryReturn = null;
@@ -1471,7 +1471,7 @@ function openSession(session, source, { animate = true, flight, created = false 
   stopChat();
   stopTerminal();
   sessionMenu.open = false;
-  mode = session.chat ? 'chat' : 'terminal';
+  mode = session.chat && !terminal ? 'chat' : 'terminal';
   if (sessionFilter && !filterSessions([session], sessionFilter, showArchives).length) setSessionFilter('');
   source?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   selected = session;
@@ -4428,6 +4428,12 @@ compactQuery.addEventListener('change', syncVisualViewport);
 syncVisualViewport();
 if (compactQuery.matches) routeInput.rows = 1;
 
+function canChangeWorkspace() {
+  return !routeBusy && !routeComposing && !routeDraftSession && !routePrefill && !creating &&
+    !draftScope && !isTemporary() && !inlineApproval && !handoffUI.pending &&
+    !routeInput.value && !routeImages.length && !inbox.detailBusy();
+}
+
 const syncExtensions = mountExtensions(byId('extensions-settings'), {
   inspectDelivery({ id, revision, createdAt }) {
     const find = () => sessions.find(s => s.id === id && s.revision === revision && s.createdAt === createdAt &&
@@ -4487,6 +4493,30 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
   },
   request, activeSession: detail => detail && inbox.pairedId() ? inbox.detailSession() :
     selected || sessions.find(item => item.id === inbox.selectedId()),
+  deskHost: {
+    current() {
+      if (composingNew || !selected || !ordinaryTask(selected) || !availableTarget(selected) ||
+          handoffUI.pending || inlineApproval) return null;
+      const pair = inbox.pairedId() ? inbox.detailSession() : null;
+      const pairMode = inbox.pairMode();
+      if (inbox.pairedId() && (!pairMode || !pair || !availableTarget(pair))) return null;
+      return { main: selected, mode, pair, pairMode, collapsed: railCollapsed, panels: panelSizes.capture() };
+    },
+    sessions: () => sessions,
+    paired: () => Boolean(conversation.paired),
+    canRestore: canChangeWorkspace,
+    restore({ main, mode, pair, pairMode, collapsed, panels }) {
+      if (!canChangeWorkspace() || !ordinaryTask(main) || !availableTarget(main) ||
+          (pair && (!inbox.canPair(pair) || !availableTarget(pair) || pair.id === main.id))) return false;
+      inbox.unpair();
+      openSession(main, null, { terminal: mode === 'terminal' });
+      if (pair) inbox.pair(pair, pairMode === 'terminal');
+      railCollapsed = collapsed;
+      setDrawer(false);
+      panelSizes.restore(panels);
+      return true;
+    },
+  },
   runPreviewHost: {
     current() {
       const view = attachment, owner = detailTerminal || selected;
@@ -4548,7 +4578,7 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
     },
   },
 });
-resizablePanels(workspace);
+const panelSizes = resizablePanels(workspace);
 const inbox = createInbox({
   hasDraft: () => routeBusy || routeComposing || routeInput.value.trim() || routeImages.length,
   request, element, chatMessageBody, messageActions, durationLabel, activityView, markdown, renderDraft: renderDraftActions, renderRouter,
