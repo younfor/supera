@@ -1,5 +1,7 @@
 # SuperA for iPhone and iPad
 
+**直接在真机上使用**，请看 [Safari 添加到主屏幕（PWA）](../devices/README.md#iphone--ipad)。无需 Xcode 或开发者会员。下文介绍原生客户端。
+
 这个轻量客户端连接同一局域网里运行的 SuperA Mac 版。扫码、配对和连接管理用 SwiftUI 与 AVFoundation 实现。会话、智能路由和终端使用 Mac 当前提供的工作台，在 WKWebView 中运行。手机无需安装模型、命令行工具或第三方 SDK。
 
 ## 连接

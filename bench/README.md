@@ -2,6 +2,10 @@
 
 Run `npm ci` with Node.js 22 or later. These checks run on demand. They do not ship in the app, read your conversations, or send prompts to an agent.
 
+## iPhone pairing and Home Screen
+
+After installing the optional dependencies with `npm ci`, make `playwright-core` and its WebKit browser available and run `node bench/phone-smoke.mjs`. Set `PHONE_ENGINE=chromium` for a second engine, `PHONE_BROWSER` for a matching executable, or `PHONE_SHOTS` for a screenshot directory. The test runs the real pairing endpoint and workspace UI over loopback with synthetic messages and QR images. It simulates standalone mode. Installing the icon and using the physical camera still need a device check.
+
 ## Interface
 
 - On a Mac, run `npm run bench:mac`. This compiles a small Swift harness and opens three temporary WebKit windows in succession. Leave the windows visible until they close.
