@@ -487,5 +487,5 @@ export function activate({ host, invoke, signal, register }) {
     for (const node of [back, chat, terminal]) node.remove();
     pane.remove();
   }, { once: true });
-  register({ update, group, hide, link }, signal);
+  register({ update, group, hide, link, open }, signal);
 }

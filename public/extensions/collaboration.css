@@ -1,0 +1,34 @@
+.collab-dialog { width: min(500px, var(--overlay-width)); padding: 12px 0 10px; }
+.collab-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+.collab-dialog > header { display: flex; align-items: center; justify-content: space-between; padding: 0 12px 6px 19px; }
+.collab-dialog h2 { font-size: 16px; margin: 0; }
+.collab-dialog > header button { color: var(--secondary); font-size: 13px; }
+.collab-body { overflow: auto; overscroll-behavior: contain; padding: 0 18px; }
+.collab-dialog section { padding: 12px 0 8px; }
+.collab-dialog section + section { border-top: 1px solid var(--line); }
+.collab-dialog h3, .collab-child { display: flex; align-items: center; gap: 9px; text-align: start; font-size: 13px; }
+.collab-dialog h3 { font-weight: 600; margin: 0 0 6px; }
+.collab-dialog svg {
+  flex: none; width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.6;
+  stroke-linecap: round; stroke-linejoin: round; color: var(--muted);
+}
+.collab-dialog small { font: 11px var(--mono); color: var(--muted); }
+.collab-dialog bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.collab-children { border-left: 1px solid var(--line-strong); padding-left: 6px; margin-left: 7px; }
+.collab-child {
+  appearance: none; background: transparent; color: var(--ink); border: 0; cursor: pointer;
+  width: 100%; min-height: max(38px, var(--touch, 0px)); padding: 5px 8px; border-radius: 8px;
+}
+.collab-child:hover, .collab-dialog summary:hover { background: var(--hover); }
+.collab-child svg:last-child { width: 13px; height: 13px; }
+.collab-status { margin-left: auto; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.collab-status[data-state="blocked"] { color: var(--warn); }
+.collab-status[data-state="working"] { color: var(--accent-ink); }
+.collab-dialog summary { cursor: pointer; padding: 8px; border-radius: 8px; font-size: 12px; color: var(--secondary); }
+.collab-direction { display: flex; align-items: baseline; gap: 6px; font-size: 13px; padding: 5px 0; }
+.collab-direction span { color: var(--hub-accent); margin-inline: 4px; }
+.collab-dialog p { font-size: 12px; line-height: 1.6; color: var(--muted); margin: 4px 0; }
+.collab-dialog .collab-empty { padding: 34px 0 44px; text-align: center; }
+.collab-empty h3 { justify-content: center; }
+.collab-dialog .collab-notice { padding: 0 18px; color: var(--warn); }
+.collab-notice:empty { display: none; }
