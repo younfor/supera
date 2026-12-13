@@ -53,12 +53,16 @@ const updated = gallery(catalog);
 if (updated !== template) await writeFile('index.html', updated);
 console.log(output, catalog.length, 'demos');
 
-// Keep Pages limited to the catalog, its icon and the recordings it references.
+// Publish only reviewed static assets. Keep editable sources and local captures out.
 const site = 'build/pages';
 await rm(site, { recursive: true, force: true });
 await mkdir(site + '/gif', { recursive: true });
 await writeFile(site + '/index.html', updated.replaceAll(icon, 'supera-mark.png'));
 await copyFile(icon, site + '/supera-mark.png');
+await mkdir(site + '/film', { recursive: true });
+for (const file of ['index.html', 'poster.jpg', 'supera.mp4']) {
+  await copyFile('../tour/' + file, site + '/film/' + file);
+}
 await writeFile(site + '/.nojekyll', '');
 for (const item of catalog) {
   await mkdir(site + '/stills/' + item.label, { recursive: true });

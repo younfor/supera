@@ -1,6 +1,6 @@
 # SuperA · 41 feature demos
 
-[**Open the interactive gallery ↗**](https://younfor.github.io/supera/) · [Source](src/) · [Back to SuperA](../../README.md) · [简体中文](README.zh-CN.md)
+[**Open the interactive gallery ↗**](https://younfor.github.io/supera/) · [Source](src/) · [40-second film](https://younfor.github.io/supera/film/) · [Back to SuperA](../../README.md) · [简体中文](README.zh-CN.md)
 
 Halfway through planning a camping trip, you remember a coffee recipe from an earlier chat. Ask how to make it for two. **Follow** brings back the coffee session with the original ratio.
 
