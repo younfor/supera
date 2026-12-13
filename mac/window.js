@@ -12,7 +12,8 @@
     // even when script clicked the label. Require the matching mouse or
     // space-key gesture in this isolated world, and consume it only once.
     const keyFor = input => input?.matches?.('input[type=checkbox][role=switch]') &&
-      (input.id === 'extension-quick-draft' ? 'quick' : input.id === 'extension-task-status' ? 'status' : null);
+      (input.id === 'extension-quick-draft' ? 'quick' : input.id === 'extension-task-status' ? 'status' :
+        input.id === 'extension-selection-service' ? 'selection' : null);
     let gesture;
     const arm = event => {
       gesture = null;
