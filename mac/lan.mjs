@@ -4,6 +4,7 @@ import { isIPv4, BlockList } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { extensionRequest } from '../src/workspace/extension-access.mjs';
 
 export const PAIR_MS = 120_000;
 const SESSION_MS = 3_600_000;
@@ -326,9 +327,10 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
     const deny = () => res.writeHead(403, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' }).end('请在电脑上重新配对。');
     if (!sameOrigin(req, host, site) || closing || Date.now() >= expiresAt) return deny();
     const { pathname: path, searchParams } = new URL(site + req.url);
+    const extension = extensionRequest(req.method, path);
+    if (extension && extension.access !== 'paired') return deny();
     if (path === '/api/desktop/open' || path === '/_desktop/proof' || path === '/api/devices' || path === '/api/resources' ||
         (path === '/api/sessions' && searchParams.get('view') === 'desks') ||
-        /\/extensions\/(?:available-terminals|project-files|worktrees)$/.test(path) ||
         path === '/local-terminal') return deny();
     if (req.url.startsWith('/_android') || path.startsWith('/_android')) {
       const file = /^\/_android\/([a-f0-9]{64})\/(manifest\.json|SuperA\.apk)$/.exec(req.url);
