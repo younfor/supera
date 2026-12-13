@@ -148,6 +148,8 @@ Open <http://127.0.0.1:4317>. Press **+** for a blank conversation with the curr
 
 ## Language and startup
 
+On the first visit to an empty workspace, SuperA can start a local Codex terminal before you type if Codex is the default tool and supports native chat. The first ordinary message can use that same terminal. Preparation sends no prompt and makes no trust or sign-in decisions. If setup takes longer, the native terminal opens. While you type, choose **Continue setup in Codex** to open it without losing the draft. If your message is still pending after setup, review it and send it once.
+
 Select **设置 → 外观与偏好 → 界面语言 → English** for English. UI text changes without altering messages or terminal output. On Mac the menus and phone panel follow the interface language.
 
 With no eligible conversations, an ordinary first message starts the default tool directly. Explicit agent requests can still use the router. When Claude Code prompts for trust, verify the folder in Terminal. Once ready, choose **Send to this session** to send the saved draft.
