@@ -154,6 +154,7 @@ export function activate({ draftState, signal }) {
   }
 
   offer(main, document.getElementById('route-feedback'), () => {
+    if (draftState.temporary?.()) return;
     for (const key of saved.keys()) if (key === 'main' || key.startsWith('main:')) return key;
   });
   offer(document.getElementById('hub-draft'), document.getElementById('hub-compose-status'), draftState.detailKey);

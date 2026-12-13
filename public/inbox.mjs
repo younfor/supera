@@ -54,7 +54,7 @@ export function explainRoute({ timing, source, reason, durationMs }) {
 export function inboxRows(sessions, snapshots, receipts, pending, now = Date.now()) {
   const rows = new Map();
   for (const session of sessions) {
-    if (session.archived || session.state === 'finished') continue;
+    if (session.temporary || session.archived || session.state === 'finished') continue;
     const snapshot = snapshots.get(session.id);
     for (const turn of snapshot?.timeline || []) {
       const key = session.id + '/' + turn.id;
@@ -77,7 +77,7 @@ export function inboxRows(sessions, snapshots, receipts, pending, now = Date.now
   // Native turn IDs can be UUIDs. A stable tie keeps the actual order
   // within a thread, including snapshots without per-turn timestamps.
   const result = [...rows.values()].sort((a, b) => a.startedAt - b.startedAt || a.session.id.localeCompare(b.session.id));
-  if (pending && !rows.has(pending.key)) result.push(pending);
+  if (pending && !pending.session?.temporary && !rows.has(pending.key)) result.push(pending);
   return result.slice(-80);
 }
 
@@ -101,7 +101,7 @@ export const draftKeyFor = session => session?.id && JSON.stringify([sessionKey(
 
 export function sameSession(target, current) {
   return Boolean(target?.id && target.id === current?.id && target.revision === current.revision &&
-    target.harness === current.harness && target.cwd === current.cwd);
+    target.harness === current.harness && target.cwd === current.cwd && !!target.temporary === !!current.temporary);
 }
 
 // A draft belongs to one incarnation of a session. A label, an ID, or
@@ -113,7 +113,7 @@ export function sameRecipient(a, b) {
 export function draftRecipient(session) {
   if (!session) return null;
   const { id, harness, cwd, revision, createdAt, title, category, stale } = session;
-  return { id, harness, cwd, revision, createdAt, title, category, stale };
+  return { id, harness, cwd, revision, createdAt, title, category, stale, ...(session.temporary && { temporary: true }) };
 }
 
 // First native threads have no revision. A new workspace can reuse the
@@ -1091,7 +1091,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
 
   function update(next) {
     const prev = new Map(sessions.map(s => [s.id, s]));
-    sessions = next.filter(s => !s.archived && s.harness !== 'shell' && s.state !== 'finished')
+    sessions = next.filter(s => !s.temporary && !s.archived && s.harness !== 'shell' && s.state !== 'finished')
       .sort((a, b) => b.updatedAt - a.updatedAt);
     allowed = new Map(sessions.map(s => [s.id, s]));
     for (const id of queue) if (!allowed.get(id)?.chat) queue.delete(id);

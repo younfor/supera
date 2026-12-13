@@ -11,7 +11,7 @@ import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows } from './controls.mjs';
-import { createInbox, categoryColor, deliveryNotice, directRoute, draftRecipient, explainRoute, readChatSnapshot, readReplyStream, recentChats, routeIdentity, sameRecipient, sameSession, sessionKey } from './inbox.mjs';
+import { createInbox, categoryColor, deliveryNotice, directRoute, draftKeyFor, draftRecipient, explainRoute, readChatSnapshot, readReplyStream, recentChats, routeIdentity, sameRecipient, sameSession, sessionKey } from './inbox.mjs';
 
 installLanguage();
 
@@ -36,6 +36,10 @@ const states = new Map([
 const encoder = new TextEncoder();
 const list = byId('session-list');
 let composingNew = false;
+let composingTemporary = false;
+let renderTemporary, temporaryReturn, otherTitle = '';
+const isTemporary = () => composingTemporary || Boolean(selected?.temporary);
+const ordinaryTask = s => !s.temporary && !s.archived && s.state !== 'finished' && s.harness !== 'shell';
 const activeRename = byId('active-rename');
 const activeModel = byId('active-model');
 const activeModelControl = byId('active-model-control');
@@ -240,7 +244,7 @@ let drawerOpen = false;
 let drawerSwipe = null;
 
 const handoffUI = createHandoffUI({
-  request, selected: () => selected, busy: () => routeBusy || creating, feedback: showRouteFeedback,
+  request, selected: () => selected?.temporary ? null : selected, busy: () => routeBusy || creating, feedback: showRouteFeedback,
   start: startHandoff, cancelSetup: () => { if (selected) openSession(selected, null, { animate: false }); },
   change() {
     renderDirectRouteInput();
@@ -321,6 +325,13 @@ function renderToolOptions(harnesses) {
   directory.querySelector('code').textContent = defaultCwd;
 }
 
+function renderTitle(node, session) {
+  // Only translate the built-in placeholder, never a custom title.
+  if (session.temporary && session.title === '临时会话') ui(node, '临时会话');
+  else node.textContent = session.title;
+  return node;
+}
+
 function sessionRow(session) {
   const [state, tone] = stateLabel(session);
   const harness = toolLabel(session.harness);
@@ -340,7 +351,7 @@ function sessionRow(session) {
   ui(row, label, 'title', enLabel);
   ui(row, label, 'aria-label', enLabel);
   const age = sessionAge(session.updatedAt);
-  row.append(element('span', 'row-title', session.title), ui(element('span', 'row-age'), age || harness));
+  row.append(renderTitle(element('span', 'row-title'), session), ui(element('span', 'row-age'), age || harness));
   entry.append(row);
   if (!session.archived) {
     row.type = 'button';
@@ -350,7 +361,7 @@ function sessionRow(session) {
     status.setAttribute('aria-hidden', 'true');
     row.append(status);
     row.addEventListener('click', onCurrent(current => {
-      if (!composingNew && !selected && !followsTask() && current.state !== 'finished' && current.harness !== 'shell') {
+      if (!composingNew && !selected && !followsTask() && ordinaryTask(current)) {
         setDrawer(false);
         inbox.inspect(current.id);
       } else if (selected?.id !== current.id) openSession(current, row);
@@ -379,6 +390,7 @@ function sessionRow(session) {
 
 function sessionFolderKey(session) {
   if (session?.archived) return 'archived';
+  if (session?.temporary) return 'temporary';
   if (session?.state === 'finished') return 'finished';
   return session?.category ? 'category:' + session.category : 'uncategorized';
 }
@@ -478,7 +490,8 @@ function renderSessionList(force) {
   const sessionFolders = new Map();
   for (const session of visible) {
     const key = sessionFolderKey(session);
-    const label = key === 'archived' ? '已归档' : key === 'finished' ? '已退出' : session.category || '默认工作区';
+    const label = key === 'archived' ? '已归档' : key === 'temporary' ? '临时会话'
+      : key === 'finished' ? '已退出' : session.category || '默认工作区';
     const folder = sessionFolders.get(key) ?? { label, items: [] };
     folder.items.push(session);
     sessionFolders.set(key, folder);
@@ -486,7 +499,7 @@ function renderSessionList(force) {
   const folders = [];
   const order = [...sessionFolders.keys()].filter(key => key.startsWith('category:'));
   order.sort((a, b) => a.localeCompare(b, 'zh-CN'));
-  for (const key of [...order, 'uncategorized', 'finished', 'archived']) {
+  for (const key of ['temporary', ...order, 'uncategorized', 'finished', 'archived']) {
     const folder = sessionFolders.get(key);
     if (folder) folders.push(renderSessionFolder(key, folder.label, folder.items, reveal && activeKey === key));
   }
@@ -544,8 +557,11 @@ async function refreshSessions() {
     byId('list-error').hidden = true;
     if (selected) {
       const before = selected;
-      selected = sessions.find(item => item.id === selected.id) ?? selected;
-      if (selected.archived) clearSessionSelection();
+      const current = sessions.find(item => item.id === selected.id);
+      const stale = (before.temporary || current?.temporary) && (!sameRecipient(before, current) || current.archived);
+      if (current && !stale) selected = current;
+      if (stale) leaveTemporary();
+      else if (selected.archived) clearSessionSelection();
       else if (before.revision !== selected.revision && !handoffUI.pending?.sending) reopenTool(selected);
       else {
         renderSessionHeader();
@@ -1253,7 +1269,8 @@ function renderSessionTool() {
 
 function renderSessionHeader() {
   handoffUI.render();
-  byId('active-title').textContent = selected.title;
+  byId('temporary-label').hidden = !selected.temporary || selected.title === '临时会话';
+  renderTitle(byId('active-title'), selected);
   renderSessionTool();
   renderModelTrigger();
   const location = byId('active-cwd');
@@ -1403,8 +1420,9 @@ function playSwitchMotion() {
 }
 
 function showLatestTask(animate = true) {
-  const available = sessions.filter(s => !s.archived && s.state !== 'finished' && s.harness !== 'shell');
-  const latest = available.find(s => s.id === recentTask) ||
+  const available = sessions.filter(ordinaryTask);
+  const prior = isTemporary() && available.find(s => sameRecipient(temporaryReturn, s));
+  const latest = prior || available.find(s => s.id === recentTask) ||
     available.sort((a, b) => b.updatedAt - a.updatedAt)[0];
   if (latest && latest.id !== selected?.id) openSession(latest, null, { animate });
   else if (!latest || !selected) clearSessionSelection();
@@ -1412,6 +1430,8 @@ function showLatestTask(animate = true) {
 }
 
 function clearSessionSelection() {
+  if (switchTemporaryDraft(false) === false) return;
+  temporaryReturn = null;
   if (!routeBusy) endWait();
   handoffUI.reset();
   if (composingNew) setNewView(false);
@@ -1419,7 +1439,7 @@ function clearSessionSelection() {
   closeModelPicker(false);
   stopChat();
   stopTerminal();
-  const previous = selected?.id;
+  const previous = selected?.temporary ? undefined : selected?.id;
   selected = null;
   void refreshActiveModel();
   byId('active-workspace').hidden = true;
@@ -1431,8 +1451,11 @@ function clearSessionSelection() {
   renderDirectRouteInput();
 }
 
-function openSession(session, source, { animate = true, flight } = {}) {
+function openSession(session, source, { animate = true, flight, created = false } = {}) {
   if (sessionIsArchived(session)) return;
+  if (switchTemporaryDraft(session.temporary ? session : false, created) === false) return;
+  if (!session.temporary) temporaryReturn = null;
+  else if (selected && !selected.temporary) temporaryReturn = selected;
   if (!routeBusy) endWait();
   handoffUI.reset();
   if (composingNew) setNewView(false);
@@ -1445,13 +1468,14 @@ function openSession(session, source, { animate = true, flight } = {}) {
   if (sessionFilter && !filterSessions([session], sessionFilter, showArchives).length) setSessionFilter('');
   source?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   selected = session;
-  recentSessionIds = [session.id, ...recentSessionIds.filter(id => id !== session.id)].slice(0, 20);
+  if (!session.temporary) recentSessionIds = [session.id, ...recentSessionIds.filter(id => id !== session.id)].slice(0, 20);
   setDrawer(false);
   renderSessions();
   renderSessionHeader();
   void refreshActiveModel();
   renderMode();
   inbox.setActive(false, !followsTask());
+  if (session.temporary) byId('hub-return').hidden = false;
   byId('empty').hidden = true;
   byId('active-workspace').hidden = false;
   if (mode !== 'terminal') startChat();
@@ -1685,6 +1709,48 @@ function renderRouter(router) {
 
 let newSessionHarness = '';
 let pinnedDraft;
+// Ordinary conversations share one editor. A temporary chat has its own
+// in-memory buffer, including attachments, failed sends and their recipients.
+// Even with the extension turned off, never put that buffer in tab storage.
+const parkedDrafts = new Map();
+let draftScope = '';
+function switchTemporaryDraft(next, created = false) {
+  const scope = next === true ? 'new' : next?.temporary ? draftKeyFor(next) : '';
+  if (scope === draftScope) return true;
+  // Only the receipt of this launch can adopt the temporary launcher's
+  // buffer. A sidebar click during startup must never inherit its text.
+  if (created && draftScope === 'new' && next?.temporary) {
+    draftScope = scope;
+    return true;
+  }
+  if (routeDraftSession || routeBusy || creating || routeComposing || routeImages.some(image => !image.url)) {
+    if (!routeFeedback.dataset.delivery) showRouteFeedback(routeDraftSession
+      ? '请先处理或取消待提交的消息。' : '请等当前操作结束后再切换临时会话。', 'notice');
+    return false;
+  }
+  if (routeInput.value || routeImages.length || routeKept.childElementCount || editorRecipient() || routeFeedback.dataset.delivery) {
+    parkedDrafts.set(draftScope, {
+      text: routeInput.value, images: routeImages, kept: [...routeKept.children],
+      pin: pinnedDraft, reply: inbox.replyTarget(), delivery: routeFeedback.dataset.delivery,
+      warning: routeFeedback.dataset.delivery && original(routeFeedbackText),
+    });
+  }
+  const saved = parkedDrafts.get(scope);
+  parkedDrafts.delete(scope);
+  draftScope = scope;
+  ++routeEditorRevision;
+  routeHistoryCursor = null;
+  routeInput.value = saved?.text ?? '';
+  routeImages = saved?.images ?? [];
+  routeKept.replaceChildren(...(saved?.kept ?? []));
+  routeKept.hidden = !routeKept.childElementCount;
+  pinnedDraft = saved?.pin ?? null;
+  inbox.restoreReply(saved?.reply ?? null);
+  draftWarning(saved?.warning || '', saved?.delivery);
+  showRouteImageStatus('');
+  renderRouteImages();
+  return true;
+}
 function trackPinnedDraft(retarget = false) {
   const previous = pinnedDraft;
   if (inbox.replyTarget() || (!routeInput.value.trim() && !routeImages.length)) pinnedDraft = null;
@@ -1693,6 +1759,7 @@ function trackPinnedDraft(retarget = false) {
 }
 
 routeHarness.addEventListener('change', () => {
+  if (selected?.temporary) return renderDirectRouteInput();
   const direct = routeHarness.value === 'current';
   if (!direct && modelPickerKind() !== 'managed') newSessionHarness = routeHarness.value;
   if (selected) {
@@ -1708,8 +1775,13 @@ function renderDirectRouteInput() {
   const option = routeHarness.querySelector('option[value="current"]');
   const canSend = selected && selected.harness !== 'shell' && !selected.archived && selected.state !== 'finished';
   // A closed pinned session must not silently revert to cloud routing.
-  const direct = selected && currentOnly.has(selected.id);
-  if (option) option.disabled = option.hidden = !canSend && !direct;
+  const direct = selected && (selected.temporary || currentOnly.has(selected.id));
+  if (option) {
+    option.disabled = option.hidden = !canSend && !direct;
+    option.textContent = selected?.temporary ? '仅此会话' : '仅当前会话';
+  }
+  workspace.toggleAttribute('data-temporary', isTemporary());
+  routeHarness.disabled = Boolean(selected?.temporary);
   // Managed threads expose the tool preference alongside the native model.
   const managed = modelPickerKind() === 'managed';
   for (const tool of routeHarness.options) if (tool.value && tool !== option) tool.hidden = managed;
@@ -1812,6 +1884,7 @@ function endRouteResize(event) {
 function renderRouteControls() {
   const shell = composingNew && harnessPicker.value === 'shell';
   const busy = routeBusy || creating;
+  renderTemporary?.(composingTemporary, busy);
   chooseDirectory.disabled = byId('harness-button').disabled = byId('session-title').disabled = busy;
   byId('new-session').disabled = busy || !harnessPicker.value;
   byId('launch').hidden = !composingNew;
@@ -2376,12 +2449,12 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     if (delivery === 'sent') {
       // A new send supersedes the old reading position, even on a cold read.
       if (!unified) chatPositions.delete(session.id);
-      recentTask = session.id;
+      if (!session.temporary) recentTask = session.id;
       if (!result.queued) notificationWatcher?.sent(session);
       if (activeChat?.sessionId === session.id) refreshChat();
       const recalled = textWithoutImages(text, images.length);
-      if (unified) rememberInput(routeInputHistory, 'inbox', recalled, { delivery, queued: result.queued });
-      rememberInput(routeInputHistory, sessionKey(session), recalled, { delivery, queued: result.queued });
+      if (unified && !session.temporary) rememberInput(routeInputHistory, 'inbox', recalled, { delivery, queued: result.queued });
+      if (!session.temporary) rememberInput(routeInputHistory, sessionKey(session), recalled, { delivery, queued: result.queued });
       if (routeInput.value === text && editorRevision === routeEditorRevision && !routeComposing) routeInput.value = '';
       clearRouteOriginal(text, session.id, images);
       if (images.length) removeRouteImages(images);
@@ -2400,7 +2473,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     }
     renderSessions();
     if (!alreadyActive && canNavigate) {
-      openRouteTarget(session, { animate: true, flight });
+      openRouteTarget(session, { animate: true, flight, created: plan.action === 'create' });
     } else {
       if (alreadyActive) {
         selected = session;
@@ -2456,7 +2529,7 @@ function routeChoices(targets, choose, pending, text = '', reason = '', options 
   const elapsed = byId('wait-time');
   waitBox.dataset.pending = String(pending);
   ui(elapsed, '');
-  const candidates = targets.filter(s => s && !s.archived && s.state !== 'finished' && s.harness !== 'shell');
+  const candidates = targets.filter(s => s && ordinaryTask(s));
   const previous = options.learning?.previous;
   if (previous) {
     // Stable suggestion ranking still puts better topic matches first.
@@ -2523,7 +2596,7 @@ function routeChoices(targets, choose, pending, text = '', reason = '', options 
 }
 
 function startHandoff() {
-  if (routeBusy) return;
+  if (routeBusy || isTemporary()) return;
   endWait();
   sessionMenu.open = false;
   closeModelPicker(false);
@@ -2612,15 +2685,19 @@ async function planRoute(resume = false, chosen, choiceTicket) {
   noteRoutePrefillActivity();
   // An expanded task is a temporary inspection view in the combined feed.
   endWait();
-  if (selected && !followsTask() && !resume && routeHarness.value !== 'current') {
+  if (selected && !selected.temporary && !followsTask() && !resume && routeHarness.value !== 'current') {
     const previous = selected.id;
     clearSessionSelection();
     inbox.useContext(previous);
   }
   const fresh = composingNew;
   const unified = !fresh && !selected && !followsTask();
-  const current = !fresh && routeHarness.value === 'current';
+  const current = !fresh && (selected?.temporary || routeHarness.value === 'current');
   let target = replyTarget || chosen || (resume && routeDraftSession) || (current && selected);
+  if ((selected?.temporary || target?.temporary) && !sameRecipient(selected, target)) {
+    showRouteFeedback('临时对话只能直接发送，请重新选择会话。', 'notice');
+    return;
+  }
   if ((current && !target) || (target && !availableTarget(target))) {
     showRouteFeedback('会话已变化，原文未发送。请重新点击「追问」或取消追问。', 'notice');
     return;
@@ -2650,18 +2727,18 @@ async function planRoute(resume = false, chosen, choiceTicket) {
   const direct = fresh || Boolean(target);
   showRouteFeedback('');
   if (!unified) showProgress(direct ? '正在投递…' : '正在匹配 · ' + (text.trim().slice(0, 80) || '图片'));
-  const profile = inbox.routeProfile();
+  const profile = isTemporary() ? null : inbox.routeProfile();
   // The very first task has no competing destinations. A router isn't
   // required just to start the selected local agent.
   const firstTool = !direct && !selected && !inbox.context() &&
-    !sessions.some(s => !s.archived && s.state !== 'finished' && s.harness !== 'shell') &&
+    !sessions.some(ordinaryTask) &&
     (newSessionHarness || [...tools.values()].find(t => t.available && t.id !== 'shell')?.id);
   const localOnly = !direct && !profile && !firstTool && byId('extension-workspace-routing')?.checked;
   if (!direct && !profile && !firstTool && !localOnly) {
     showProgress('');
     routeBusy = false;
     renderRouteControls();
-    if (suggestions.render && sessions.some(s => !s.archived && s.state !== 'finished' && s.harness !== 'shell')) {
+    if (suggestions.render && sessions.some(ordinaryTask)) {
       const latest = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
       routeChoices(latest, choice => {
         if (editorRevision === routeEditorRevision && routeInput.value === text) void planRoute(false, choice);
@@ -2678,7 +2755,8 @@ async function planRoute(resume = false, chosen, choiceTicket) {
     body.defaultHarness = harnessPicker.value;
     const title = byId('session-title').value.trim();
     if (title) body.title = title;
-    if (!profile) Object.assign(body, inbox.categoryProfile());
+    if (composingTemporary) body.temporary = true;
+    else if (!profile) Object.assign(body, inbox.categoryProfile());
   } else if (firstTool && !profile) {
     Object.assign(body, inbox.categoryProfile(), { createOnly: true, defaultHarness: firstTool });
   } else if (target) Object.assign(body, directRoute(target));
@@ -2736,7 +2814,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
       if (!target && !direct && plan.candidates?.length && editorRevision === routeEditorRevision && !routeComposing) {
         if (unified) inbox.cancel();
         restorePendingText(text, editorRevision);
-        const choices = plan.candidates.map(c => candidates.find(s => s.id === c.id)).filter(s => s && availableTarget(s));
+        const choices = plan.candidates.map(c => candidates.find(s => s.id === c.id)).filter(s => s && !s.temporary && availableTarget(s));
         if (choices.length && routeInput.value === text) {
           const learning = plan.mode === 'manual' && plan.action === 'clarify' && plan.ambiguous === true &&
             choices.length === plan.candidates.length && conversation.routeLearning?.prepare(choices, text);
@@ -3611,8 +3689,10 @@ async function toggleArchive(target, undo = false) {
     if (session?.id !== id || session.archived !== archived) throw new Error('服务未确认归档状态。');
     ++listRequest;
     sessions = sessions.map(item => item.id === id ? { ...item, archived, archiveScope: session.archiveScope } : item);
-    if (archived && selected?.id === id) clearSessionSelection();
-    else inbox.update(sessions);
+    if (archived && selected?.id === id) {
+      if (selected.temporary) leaveTemporary();
+      else clearSessionSelection();
+    } else inbox.update(sessions);
     renderRouteTarget();
     renderDraftActions();
     ui(label, (archived ? '已归档' : '已恢复') + ' · ' + title);
@@ -3635,8 +3715,26 @@ async function toggleArchive(target, undo = false) {
   }
 }
 
+function leaveTemporary() {
+  if (followsTask()) showLatestTask();
+  else clearSessionSelection();
+}
+
+function toggleTemporary() {
+  if (!composingNew || routeBusy || creating || (!composingTemporary && !renderTemporary)) return;
+  if (switchTemporaryDraft(!composingTemporary) === false) return;
+  composingTemporary = !composingTemporary;
+  const title = byId('session-title');
+  [title.value, otherTitle] = [otherTitle, title.value];
+  byId('hub-return').hidden = !composingTemporary;
+  renderDirectRouteInput();
+  renderRouteControls();
+}
+
 function setNewView(open) {
   composingNew = open;
+  composingTemporary = false;
+  otherTitle = '';
   routeHandoff.toggleAttribute('data-new-draft', open && Boolean(routeDraftSession));
   workspace.toggleAttribute('data-new', open);
   for (const id of ['new-heading', 'choose-directory', 'new-tool', 'new-intro']) byId(id).hidden = !open;
@@ -3654,10 +3752,13 @@ function setNewView(open) {
 
 function showCreate(harness) {
   if (routeBusy || creating) return;
+  if (composingTemporary) toggleTemporary();
+  if (composingTemporary || (!composingNew && switchTemporaryDraft(false) === false)) return;
   endWait();
   handoffUI.reset();
   if (!composingNew) {
-    const context = selected || sessions.find(s => s.id === inbox.selectedId());
+    if (selected && !selected.temporary) temporaryReturn = selected;
+    const context = (selected?.temporary ? temporaryReturn : selected) || sessions.find(s => s.id === inbox.selectedId());
     const preferred = [harness, newSessionHarness, context?.harness, 'codex']
       .map(id => tools.get(id)).find(tool => tool?.available) || [...tools.values()].find(tool => tool.available);
     setWorkingDirectory(context?.cwd || defaultCwd);
@@ -3694,7 +3795,8 @@ byId('launch').addEventListener('click', async () => {
   if (!composingNew || creating || routeBusy || directoryDialog.open) return;
   const revision = viewRevision;
   const title = byId('session-title').value.trim();
-  const body = { harness: harnessPicker.value, cwd: workingDirectory, ...(title && { title }) };
+  const body = { harness: harnessPicker.value, cwd: workingDirectory, ...(title && { title }),
+    ...(composingTemporary && { temporary: true }) };
   creating = true;
   renderRouteControls();
   try {
@@ -3704,7 +3806,7 @@ byId('launch').addEventListener('click', async () => {
     ++listRequest;
     sessions = [session, ...sessions.filter(item => item.id !== session.id)];
     if (revision === viewRevision) {
-      openSession(session);
+      openSession(session, null, { created: true });
       if (mode !== 'terminal') switchMode('terminal', false);
     }
     void refreshSessions();
@@ -4264,7 +4366,7 @@ function historyEligible(direction) {
   return selectionStart === value.length && selectionEnd === value.length;
 }
 routeInput.addEventListener('keydown', event => {
-  if (event.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey) return;
+  if (isTemporary() || event.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey) return;
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
   const direction = event.key === 'ArrowUp' ? 'up' : 'down';
   const scope = sessionKey(selected) || 'inbox';
@@ -4307,13 +4409,21 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
     return () => {
       const session = find();
       if (!session) return;
-      if (!selected && !composingNew && !followsTask()) inbox.inspect(id);
+      if (!session.temporary && !selected && !composingNew && !followsTask()) inbox.inspect(id);
       else if (!sameRecipient(session, selected)) openRouteTarget(session);
       else if (session.chat) switchMode('chat', false);
       else focusNativeTerminal(session);
     };
   },
-  categoryHost: { sessions: () => sessions, model: () => inbox.categoryModel(), refresh: refreshSessions },
+  temporaryHost: {
+    install(render) {
+      renderTemporary = render;
+      if (!render && composingTemporary) toggleTemporary();
+      else render?.(composingTemporary, routeBusy || creating);
+    },
+    toggle: toggleTemporary,
+  },
+  categoryHost: { sessions: () => sessions.filter(s => !s.temporary), model: () => inbox.categoryModel(), refresh: refreshSessions },
   request, activeSession: () => selected || sessions.find(item => item.id === inbox.selectedId()),
   subtaskHost: {
     chatMessageBody, messageActions, activityView, sessionAge, makeTerminal, terminalTheme, fitGrid,
@@ -4329,13 +4439,22 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
   imageInput: { available: () => !routeBusy && canAddImages(), add: addImages },
   draftState: {
     detailKey: () => inbox.draftKey(),
-    recipient: editorRecipient,
-    targets: () => sessions.filter(s => !s.archived && s.state !== 'finished' && s.harness !== 'shell'),
+    temporary: () => Boolean(draftScope),
+    recipient: () => draftScope ? parkedDrafts.get('')?.reply || parkedDrafts.get('')?.pin : editorRecipient(),
+    targets: () => sessions.filter(ordinaryTask),
     swap: (text, recipient) => swapEditorDraft(text, [], recipient),
     separate: () => Boolean(editorRecipient() || routeImages.length || routeFeedback.dataset.delivery || routeHarness.value === 'current'),
-    blocked: () => routeBusy || creating || routeComposing || routeDraftSession || handoffUI.pending || composingNew,
+    blocked: () => draftScope || routeBusy || creating || routeComposing || routeDraftSession || handoffUI.pending || composingNew,
     entries() {
       const entries = inbox.unsentDrafts();
+      if (draftScope) {
+        const normal = parkedDrafts.get('');
+        if (normal) {
+          const text = textWithoutImages(normal.text, normal.images.length);
+          if (text.trim()) entries.unshift(['main', text, normal.reply || normal.pin]);
+        }
+        return entries;
+      }
       const submitting = routeBusy && (submittedRevision === routeEditorRevision || routeImages.length || handoffUI.pending);
       if (!submitting && !creating && !routePrefill?.sent && !routeInput.readOnly) {
         const text = textWithoutImages(routeInput.value, routeImages.length);
