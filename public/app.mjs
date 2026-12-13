@@ -5,6 +5,7 @@ import {
 } from './workspace.mjs';
 
 import { conversation, lifecycle, mountExtensions, needsSetup, suggestions } from './extensions.mjs';
+import { choiceFolders } from './choice-folders.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
@@ -1462,8 +1463,8 @@ function openSession(session, source, { animate = true, flight } = {}) {
   if (!compactQuery.matches) focusSessionInput();
 }
 
-function focusSessionInput() {
-  if (selected?.harness !== 'shell') return routeInput.focus({ preventScroll: true });
+function focusSessionInput(terminal = selected?.harness === 'shell') {
+  if (!terminal) return routeInput.focus({ preventScroll: true });
   // The attachment handshake transfers focus from the surface to xterm.
   // Never capture command text in a pending chat draft.
   if (canUseTerminal(attachment)) attachment.terminal.focus();
@@ -1640,10 +1641,14 @@ function renderMode() {
   renderDraftActions();
 }
 
-function switchMode(next, moveFocus = true) {
+function switchMode(next, moveFocus = false) {
   if (!selected || (next !== 'terminal' && !selected.chat)) return;
+  // The Mac shortcuts activate the same tabs as a click. Keep automatic
+  // switches passive, and don't bring up a keyboard on a compact touch UI.
+  const focus = moveFocus && (!compactQuery.matches || document.documentElement.dataset.superaMac === 'true' ||
+    matchMedia('(pointer: fine)').matches);
   if (next === mode) {
-    if (moveFocus) focusSessionInput();
+    if (focus) focusSessionInput(next === 'terminal');
     return;
   }
   rememberChatPosition();
@@ -1662,7 +1667,7 @@ function switchMode(next, moveFocus = true) {
     else attachTerminal(selected);
   }
   playSwitchMotion();
-  if (moveFocus && !compactQuery.matches) routeInput.focus({ preventScroll: true });
+  if (focus) focusSessionInput(next === 'terminal');
 }
 
 function renderRouter(router) {
@@ -1680,8 +1685,10 @@ function renderRouter(router) {
 let newSessionHarness = '';
 let pinnedDraft;
 function trackPinnedDraft(retarget = false) {
+  const previous = pinnedDraft;
   if (inbox.replyTarget() || (!routeInput.value.trim() && !routeImages.length)) pinnedDraft = null;
   else if (retarget || !pinnedDraft) pinnedDraft = routeHarness.value === 'current' ? selected : null;
+  if (previous !== pinnedDraft) routeInput.dispatchEvent(new Event('draft-context'));
 }
 
 routeHarness.addEventListener('change', () => {
@@ -2039,6 +2046,31 @@ function draftWarning(warning, label) {
   if (warning) routeFeedback.dataset.delivery = label;
 }
 
+function swapEditorDraft(text, images, recipient, label = '上次草稿', warning = '') {
+  if (routeDraftSession || routeBusy || creating || routeComposing || handoffUI.pending || routeInput.readOnly || routeImages.some(image => !image.url)) {
+    showRouteFeedback('请在输入框可用后恢复', 'notice');
+    return false;
+  }
+  if (!recipient && routeHarness.value === 'current') {
+    showRouteFeedback('请先切回自动路由，再恢复这条草稿。', 'notice');
+    return false;
+  }
+  const previous = routeInput.value;
+  const attachments = routeImages;
+  const previousRecipient = draftRecipient(editorRecipient());
+  const previousState = routeFeedback.dataset.delivery;
+  const previousWarning = previousState ? original(routeFeedbackText) : '';
+  routeInput.value = text;
+  routeImages = images.slice();
+  restoreRecipient(recipient);
+  if (previous || attachments.length) keepDraft(previous, attachments, previousRecipient, previousState || '上次草稿', previousWarning);
+  draftWarning(warning, label);
+  renderRouteImages();
+  routeInput.dispatchEvent(new Event('input', { bubbles: true }));
+  routeInput.focus({ preventScroll: true });
+  return true;
+}
+
 // If the user started a second message, preserve it verbatim. Switching
 // between drafts swaps both recipients, including an unbound auto-route.
 // No model, terminal input, route token or external storage is involved.
@@ -2071,28 +2103,7 @@ function keepDraft(text, images, recipient, label = '上次草稿', warning = ''
   };
   discard.addEventListener('click', remove);
   restore.addEventListener('click', () => {
-    if (routeDraftSession || routeBusy || creating || routeComposing || handoffUI.pending || routeInput.readOnly || routeImages.some(image => !image.url)) {
-      showRouteFeedback('请在输入框可用后恢复', 'notice');
-      return;
-    }
-    if (!recipient && routeHarness.value === 'current') {
-      showRouteFeedback('请先切回自动路由，再恢复这条草稿。', 'notice');
-      return;
-    }
-    const previous = routeInput.value;
-    const attachments = routeImages;
-    const previousRecipient = draftRecipient(editorRecipient());
-    const previousState = routeFeedback.dataset.delivery;
-    const previousWarning = previousState ? original(routeFeedbackText) : '';
-    remove();
-    routeInput.value = text;
-    routeImages = images.slice();
-    restoreRecipient(recipient);
-    if (previous || attachments.length) keepDraft(previous, attachments, previousRecipient, previousState || '上次草稿', previousWarning);
-    draftWarning(warning, label);
-    renderRouteImages();
-    routeInput.dispatchEvent(new Event('input', { bubbles: true }));
-    routeInput.focus({ preventScroll: true });
+    if (swapEditorDraft(text, images, recipient, label, warning)) remove();
   });
 }
 
@@ -2455,12 +2466,15 @@ function routeChoices(targets, choose, pending, text = '', reason = '') {
     choose(target);
   }
   const valid = candidates.slice(0, 2);
+  const folders = choiceFolders(pending ? valid : candidates);
   if (valid.length) waitOptions.append(ui(element('span', ''), '直接发给'));
   for (const target of valid) {
-    const button = element('button', 'wait-target', target.title);
+    const folder = folders.get(target.id);
+    const button = element('button', 'wait-target', folder ? folder + ' · ' + target.title : target.title);
     button.type = 'button';
-    ui(button, '将刚才的消息发给「' + target.title + '」', 'title');
-    ui(button, original(button, 'title'), 'aria-label');
+    const label = '将刚才的消息发给「' + target.title + '」';
+    ui(button, folder ? label + ' · ' + (target.cwd || folder) : label, 'title');
+    ui(button, folder ? label + ' · ' + folder : label, 'aria-label');
     button.style.setProperty('--task-hue', categoryColor(target.category));
     button.addEventListener('click', () => {
       if (!waitOptions.contains(button)) return;
@@ -2472,7 +2486,7 @@ function routeChoices(targets, choose, pending, text = '', reason = '') {
   if (!pending) {
     ui(title, '还没发送。选一个会话，或补充话题后重试。');
     closeSuggestions = suggestions.render?.({
-      targets: candidates, text, reason, title, container: waitOptions, categoryColor, toolLabel,
+      targets: candidates, folders, text, reason, title, container: waitOptions, categoryColor, toolLabel,
       choose: chooseVisible,
       create() { endWait(); showCreate(); },
     });
@@ -3676,7 +3690,7 @@ byId('launch').addEventListener('click', async () => {
 byId('chat-check-terminal').addEventListener('click', () => {
   if (selected) focusNativeTerminal(selected);
 });
-for (const [name, tab] of modes) tab.addEventListener('click', () => switchMode(name));
+for (const [name, tab] of modes) tab.addEventListener('click', () => switchMode(name, true));
 byId('mode-tabs').addEventListener('keydown', event => {
   if (!selected || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
   const order = [...modes.keys()].filter(name => !modes.get(name).hidden);
@@ -4283,13 +4297,18 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
   imageInput: { available: () => !routeBusy && canAddImages(), add: addImages },
   draftState: {
     detailKey: () => inbox.draftKey(),
-    blocked: () => routeBusy || creating || routeComposing || Boolean(routePrefill?.sent),
+    recipient: editorRecipient,
+    targets: () => sessions.filter(s => !s.archived && s.state !== 'finished' && s.harness !== 'shell'),
+    swap: (text, recipient) => swapEditorDraft(text, [], recipient),
+    separate: () => Boolean(editorRecipient() || routeImages.length || routeFeedback.dataset.delivery || routeHarness.value === 'current'),
+    blocked: () => routeBusy || creating || routeComposing || routeDraftSession || handoffUI.pending || composingNew,
     entries() {
       const entries = inbox.unsentDrafts();
       const submitting = routeBusy && (submittedRevision === routeEditorRevision || routeImages.length || handoffUI.pending);
       if (!submitting && !creating && !routePrefill?.sent && !routeInput.readOnly) {
         const text = textWithoutImages(routeInput.value, routeImages.length);
-        if (text.trim()) entries.unshift(['main', text]);
+        if (text.trim()) entries.unshift(['main', text, editorRecipient() ||
+          (composingNew || handoffUI.pending || routeDraftSession ? { stale: true } : null)]);
       }
       return entries;
     },
