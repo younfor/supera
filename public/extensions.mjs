@@ -96,6 +96,11 @@ const catalog = [
     load: () => import('./extensions/subtasks.mjs'),
   },
   {
+    id: 'subtask-lifecycle', title: '子任务收纳', apiVersion: 1, defaultOn: false,
+    note: '优先展示等待输入的子任务，收起空闲和已结束的任务。需要开启「原生子任务」。',
+    load: () => import('./extensions/subtask-lifecycle.mjs'),
+  },
+  {
     id: 'relay-notes', title: '跨会话消息与通知', workspace: true, settingOnly: true,
     note: '为智能体互发的消息标注来源，并向父会话自动发送子任务状态，可能触发新一轮回复。仅影响此工作区。',
   },
@@ -263,6 +268,7 @@ export const chatImpact = Object.freeze({
   retrieval: ['发送前', '本机检索，命中时跳过路由模型。'],
   'workspace-routing': ['发送前', '本机比对项目名，唯一命中时跳过路由模型。'],
   subtasks: ['会话刷新', '会话列表包含子任务，并订阅任务变化。'],
+  'subtask-lifecycle': ['会话刷新', '按已有状态整理子任务，不增加请求。'],
   'available-terminals': ['按需', '打开时读取列表，选择后连接，不参与路由。'],
   'session-message': ['按需', '只在预览和发送时核对两个会话，不自动共享记录。'],
   collaboration: ['按需', '只在打开概览时整理已有任务和页面上的消息标记。'],
@@ -442,8 +448,12 @@ export function mountExtensions(container, { request, activeSession, draftState,
           host: collaborationHost,
           register: api => install('collaboration', { update: guard(api.update) }, signal),
         }),
+        ...(entry.id === 'subtask-lifecycle' && {
+          register: plan => install('subtaskLifecycle', guard(plan), signal),
+        }),
         ...(entry.id === 'subtasks' && {
           host: subtaskHost,
+          organize: tasks => conversation.subtaskLifecycle?.(tasks),
           register: api => install('subtasks', {
             update: guard(api.update), hide: guard(api.hide), link: guard(api.link), open: guard(api.open),
             group: guard(api.group, () => document.createDocumentFragment()),
