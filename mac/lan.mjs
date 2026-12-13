@@ -327,6 +327,7 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
     if (!sameOrigin(req, host, site) || closing || Date.now() >= expiresAt) return deny();
     const path = new URL(site + req.url).pathname;
     if (path === '/api/desktop/open' || path === '/_desktop/proof' ||
+        path.endsWith('/extensions/project-files') ||
         path === '/api/settings/extensions/available-terminals' || path === '/local-terminal') return deny();
     if (req.url.startsWith('/_android') || path.startsWith('/_android')) {
       const file = /^\/_android\/([a-f0-9]{64})\/(manifest\.json|SuperA\.apk)$/.exec(req.url);
