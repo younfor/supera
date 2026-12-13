@@ -8,6 +8,7 @@ After installing the optional dependencies with `npm ci`, make `playwright-core`
 
 ## Interface
 
+- Run `node bench/paired-smoke.mjs` with Chrome and `playwright-core` for independent drafts, terminal input, switching and stacked panes. Run `SUPERA_TEST_NATIVE=1 node --test test/paired.test.mjs` with the native core installed to check two isolated PTYs and stale connections.
 - On a Mac, run `npm run bench:mac`. This compiles a small Swift harness and opens three temporary WebKit windows in succession. Leave the windows visible until they close.
 - For a browser, run `npm run bench:web` and open the printed loopback URL. Use a viewport of 1180 × 780 at 2× scale for comparison. Inspect `window.__superaBench` in the console after the run. Reload for independent samples and stop the server with Ctrl+C.
 

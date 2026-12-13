@@ -70,6 +70,8 @@ const assets = new Map([
   ['/extensions/context-excerpt.mjs', ['public/extensions/context-excerpt.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/reference-drag.mjs', ['public/extensions/reference-drag.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/child-terminal.mjs', ['public/extensions/child-terminal.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/paired.mjs', ['public/extensions/paired.mjs', 'text/javascript; charset=utf-8']],
+  ['/extensions/paired.css', ['public/extensions/paired.css', 'text/css; charset=utf-8']],
   ['/extensions/subtasks.mjs', ['public/extensions/subtasks.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/collaboration.mjs', ['public/extensions/collaboration.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/collaboration.css', ['public/extensions/collaboration.css', 'text/css; charset=utf-8']],
@@ -1573,6 +1575,11 @@ export async function createSuperA({
             const live = setup ? await handoff.setup(root, setup, get) : await handoff.resolve(root, get);
             if (revision !== null && revision !== (handoff.linkOf(root)?.info.stamp || '')) {
               throw new RequestError(409, '工具已切换，正在更新会话。');
+            }
+            const createdAt = url.searchParams.get('createdAt');
+            if (createdAt !== null && (createdAt !== String(live.created_ms) || isTemporary(live) ||
+                handoff.busy(id) || archiveState(live) || archiving.has(id))) {
+              throw new RequestError(409, '会话已变化。');
             }
             attached = live.address;
             return live;

@@ -71,6 +71,11 @@ const catalog = [
     load: () => import('./extensions/related.mjs'),
   },
   {
+    id: 'paired', title: '并排查看', apiVersion: 1, defaultOn: false,
+    note: '从侧栏或会话「…」固定另一个任务。两栏可以分别对话或查看终端。',
+    load: () => import('./extensions/paired.mjs'),
+  },
+  {
     id: 'collaboration', title: '协作概览', apiVersion: 1, defaultOn: false,
     note: '从侧栏分类菜单查看各会话的子任务和消息方向。需要开启「原生子任务」。',
     load: () => import('./extensions/collaboration.mjs'),
@@ -232,6 +237,7 @@ export function lifecycle({ load, apiVersion, context, error }) {
 
 // Static impact descriptions describe where a hook runs, not benchmark estimates.
 export const chatImpact = Object.freeze({
+  paired: ['按需', '只同步固定的会话。收起后断开它的终端连接，任务继续运行。'],
   related: ['按需', '只在打开时匹配标题，不读取聊天记录，不调用模型。'],
   temporary: ['新建会话', '仅在创建时标记会话，后续消息直发。'],
   'delivery-review': ['发送前', '只在当前页比对未确认的消息，不读取历史或请求模型。'],
@@ -274,7 +280,7 @@ export function bootPlan(read = readPreference) {
   return builtin.concat(optional);
 }
 
-export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, collaborationHost,
+export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, collaborationHost, pairedHost,
   categoryHost, temporaryHost, referenceRows, currentEditor, inspectDelivery }) {
   const shared = new Map();
   const controls = new Map();
@@ -394,6 +400,12 @@ export function mountExtensions(container, { request, activeSession, draftState,
         }),
         ...(entry.id === 'category-review' && { host: categoryHost }),
         ...(entry.id === 'related' && { refresh: categoryHost.refresh }),
+        ...(entry.id === 'paired' && {
+          host: pairedHost,
+          register: api => install('paired', {
+            row: guard(api.row), update: guard(api.update), terminal: guard(api.terminal),
+          }, signal),
+        }),
         ...(entry.id === 'temporary' && { host: temporaryHost }),
         ...(entry.id === 'shared-context' && {
           referenceRows,

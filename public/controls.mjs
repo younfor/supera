@@ -459,8 +459,12 @@ export function resizablePanels(workspace) {
         else localStorage.removeItem(key);
       } catch { /* Sizing still works in this tab. */ }
     }
+    function availableHeight() {
+      if (!panel.dataset.paired || !container.classList.contains('main-area')) return container.clientHeight;
+      return Math.max(0, container.clientHeight - byId('session-bar').offsetHeight - byId('route-panel').offsetHeight);
+    }
     function bounds() {
-      if (stacked) return inlinePanelSize(container.clientHeight, Number(preference));
+      if (stacked) return inlinePanelSize(availableHeight(), Number(preference));
       const fraction = left ? workspace.dataset.panel === 'true' ? .30 : .4 : .35;
       return { min: left ? 196 : 250, max: Math.min(left ? 440 : 540, Math.floor(innerWidth * fraction)) };
     }
@@ -476,7 +480,7 @@ export function resizablePanels(workspace) {
         const { min, max } = bounds();
         if (!max) return;
         const size = Math.round(Math.max(min, Math.min(value, max)));
-        preference = stacked ? String(size / container.clientHeight) : size + 'px';
+        preference = stacked ? String(size / availableHeight()) : size + 'px';
       }
       apply();
     }
@@ -496,7 +500,7 @@ export function resizablePanels(workspace) {
       handle.setAttribute('aria-valuemin', min);
       handle.setAttribute('aria-valuemax', max);
       handle.setAttribute('aria-valuenow', measure());
-      if (stacked) handle.setAttribute('aria-valuetext', Math.round(measure() / container.clientHeight * 100) + '%');
+      if (stacked) handle.setAttribute('aria-valuetext', Math.round(measure() / Math.max(1, availableHeight()) * 100) + '%');
     });
     observer.observe(panel);
     observer.observe(container);

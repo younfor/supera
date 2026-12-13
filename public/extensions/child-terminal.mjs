@@ -3,12 +3,20 @@ import { codexWheel } from '../controls.mjs';
 // Child and parent can be visible concurrently. They share appearance and
 // stream framing, but never share keystrokes, routing or composer state.
 export function mountChildTerminal(container, host, owner, task, snapshot, disconnected) {
+  return mount(container, host, owner, task, snapshot, disconnected);
+}
+
+export function mountSessionTerminal(container, host, session, disconnected) {
+  return mount(container, host, session, null, null, disconnected);
+}
+
+function mount(container, host, owner, task, snapshot, disconnected) {
   const { terminal, fit } = host.makeTerminal();
   const surface = document.createElement('div');
   surface.className = 'terminal-surface';
   container.replaceChildren(surface);
   terminal.open(surface);
-  if (task.tool === 'codex') codexWheel(terminal);
+  if ((task ? task.tool : owner.harness) === 'codex') codexWheel(terminal);
   host.fitGrid(terminal, fit);
   let socket, ready = false, frame, stopped = false;
   function send(message) {
@@ -33,17 +41,18 @@ export function mountChildTerminal(container, host, owner, task, snapshot, disco
     terminal.dispose();
     surface.remove();
   }
-  if (task.finished) {
+  if (task?.finished) {
     terminal.options.convertEol = true;
     terminal.options.cursorBlink = false;
     terminal.write('\x1b[?25l' + snapshot.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, ''));
     return dispose;
   }
 
-  const url = new URL('/child-terminal', location.href);
+  const url = new URL(task ? '/child-terminal' : '/terminal', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const target = task ? { child: task.id, created: task.created } : { createdAt: owner.createdAt };
   url.search = new URLSearchParams({ sessionId: owner.id, revision: owner.revision || '',
-    child: task.id, created: task.created, cols: terminal.cols, rows: terminal.rows });
+    ...target, cols: terminal.cols, rows: terminal.rows });
   socket = new WebSocket(url);
   socket.binaryType = 'arraybuffer';
   function input(bytes) {
