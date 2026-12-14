@@ -293,7 +293,7 @@
                 <select id="hub-provider" aria-label="路由模型"></select>
               </div>
               <span id="active-model-control" class="session-model-control" hidden>
-                <span id="active-model" class="session-model" role="status" hidden><span id="active-model-name" class="session-model-name"></span><span id="active-model-source" class="session-model-source" hidden></span></span>
+                <span id="active-model" class="session-model" role="status" hidden><span id="active-tool"></span><span id="active-model-name" class="session-model-name"></span><span id="active-model-source" class="session-model-source" hidden></span></span>
                 <button id="active-model-toggle" class="session-model-toggle" type="button" aria-label="切换当前会话模型" aria-haspopup="dialog" aria-controls="model-picker" aria-expanded="false" title="切换当前会话模型" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
               </span>
               <button id="route-cancel" class="button" type="button" hidden title="取消归线，保留输入" aria-label="取消归线，保留输入">
@@ -348,6 +348,7 @@
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a7 7 0 1 1 2 5M5 6v6h6"/></svg>
   </template>
   <dialog id="model-picker" class="model-picker" aria-labelledby="model-picker-title">
+    <div class="picker-main">
     <div id="quick-catalog" hidden>
       <div class="quick-toolbar">
         <label class="model-picker-search">
@@ -402,9 +403,20 @@
     </section>
     <div id="model-picker-native" class="model-picker-native" hidden>
       <button id="model-picker-native-open" class="button primary" type="button">打开原生选择器</button>
-      <button id="native-handoff" type="button" class="button subtle" hidden>用 Codex 接续</button>
       <p id="model-picker-native-note" class="model-picker-native-note"></p>
     </div>
+    </div>
+    <aside id="picker-tools" hidden>
+      <div class="picker-session">
+        <span class="picker-caption">当前会话</span>
+        <div id="picker-current-tool"></div>
+        <button id="native-handoff" type="button" hidden><span>用 Codex 接续</span></button>
+      </div>
+      <div class="picker-defaults">
+        <span id="picker-tools-label" class="picker-caption">新任务默认工具</span>
+        <div id="picker-tool-list" role="group" aria-labelledby="picker-tools-label"></div>
+      </div>
+    </aside>
   </dialog>
   <dialog id="settings-dialog" class="session-dialog settings-dialog" aria-labelledby="settings-heading">
     <form method="dialog">
