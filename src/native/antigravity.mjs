@@ -62,10 +62,13 @@ export function readAgyModel(screen) {
   return match ? { model: match[2].trim(), effort: match[3].toLowerCase() } : null;
 }
 
-export function canSubmitAgy(terminal, text) {
-  return agyForeground(terminal) && terminal.status.state === 'idle' &&
-    typeof text === 'string' && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(text) &&
+export function agyMessage(text) {
+  return typeof text === 'string' && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(text) &&
     /^[^/!\s]/u.test(text.trimStart());
+}
+
+export function canSubmitAgy(terminal, text) {
+  return agyForeground(terminal) && terminal.status.state === 'idle' && agyMessage(text);
 }
 
 export function hasEmptyAgyPrompt(terminal, screen) {
