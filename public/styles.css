@@ -894,6 +894,9 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 #route-send, #route-cancel, #route-image-pick { flex: none; width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 0; }
 #route-image-pick { width: 28px; height: 28px; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); }
 #route-image-pick:hover { background: var(--hover); }
+@media (pointer: fine) {
+  #route-image-pick { display: none; }
+}
 #route-cancel { background: var(--ink); color: var(--shell); }
 #route-cancel:hover { opacity: .88; }
 #route-send:disabled { background: color-mix(in srgb, var(--accent) 38%, var(--composer)); color: color-mix(in srgb, var(--muted) 55%, var(--composer)); }
