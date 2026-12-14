@@ -192,3 +192,30 @@ test('new Pi sessions wait for an actual prompt and discard no attachments on st
   assert.equal((await f.send()).delivery, 'sent');
   assert.deepEqual(f.writes, [paste(files[0]), '\r']);
 });
+
+test('Claude queues an image follow-up once with a running agent and leaves real drafts untouched', async () => {
+  for (const line of ['❯', '❯ unsent', '❯ [Image #1]']) {
+    const writes = [];
+    const f = fixture('claude', [], { query: async (method, params) => {
+      if (method === 'terminal.read') return { complete: true, how: 'screen',
+        text: [rule, line, rule, claudeHint + ' · esc to interrupt · ← 1 agent'].join('\n') };
+      if (method === 'terminal.get') return f.t;
+      writes.push([method, params]);
+      return { status: 'working', started: false };
+    } });
+    f.t.status.state = 'working';
+    const result = await f.send('请看图片', 1);
+    if (line === '❯') {
+      assert.equal(result.delivery, 'sent');
+      assert.equal(result.queued, true);
+      assert.deepEqual(writes, [['terminal.send', {
+        terminal: f.t.address, text: '请看图片 @' + files[0], if: 'working', force: false, wait: false,
+      }]]);
+    } else {
+      assert.equal(result.delivery, 'draft');
+      assert.equal(result.nativeInput, '请看图片 @' + files[0]);
+      assert.deepEqual(writes, []);
+    }
+    assert.equal(f.lock.size, 0);
+  }
+});

@@ -353,3 +353,22 @@ test('verified native submission keeps the idle guard and distinguishes an unkno
   assert.deepEqual(calls, [guardedSend, guardedSend]);
   assert.equal(pending.size, 0);
 });
+
+test('a working prompt recognizes the agent count after the interrupt hint without accepting an edited line', () => {
+  const busy = footer + ' · esc to interrupt';
+  const active = busy + ' · ← 1 agent';
+  const frame = (status, line = '❯') => screen([ruler, line, ruler, status]);
+  for (const hint of [active, busy + ' · ← 2 agents', busy + ' · ← 14 agents    ' + clipboardHint]) {
+    assert.equal(hasEmptyClaudePrompt(workingTerminal, frame(hint)), true, hint);
+    assert.equal(hasEmptyClaudePrompt(terminal, frame(hint)), false, hint);
+    assert.equal(hasEmptyClaudePrompt(workingTerminal, frame(hint, '❯ 已有草稿')), false);
+    assert.equal(hasEmptyClaudePrompt(workingTerminal, frame(hint, '❯ Press up to edit queued messages')), false);
+  }
+  for (const hint of [agentFooter, agentFooter + ' · esc to interrupt', active + ' · unknown',
+    active + '    Accept?', busy + ' · ← 0 agents', busy + ' · ← 02 agents',
+    busy + ' · ← 1 agents', busy + ' · ← 2 agent', busy + ' · ← 1 agent · ← 2 agents']) {
+    assert.equal(hasEmptyClaudePrompt(workingTerminal, frame(hint)), false, hint);
+  }
+  assert.equal(hasEmptyClaudePrompt(workingTerminal, { ...frame(active), complete: false }), false);
+  assert.equal(hasEmptyClaudePrompt(workingTerminal, screen([ruler, '❯', ruler, active, 'Allow this tool?'])), false);
+});

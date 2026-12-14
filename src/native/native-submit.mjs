@@ -1,9 +1,14 @@
 const CLAUDE_EXECUTABLES = new Set(['claude', 'claude.exe']);
 const CLAUDE_FOOTER_PREFIX = /^(?:⏵⏵? (?:bypass permissions on|accept edits on|plan mode on|auto mode on) \(shift\+tab to cycle\)|\? for shortcuts)/u;
 const CLAUDE_IDLE_HINT = /^(?: · ← for agents)?(?: {2,}[◐◑◒◓●○◔◕] [\w-]+ · \/effort)?$/u;
-const CLAUDE_AGENT_COUNT = /^ · ← (?:1 agent|(?:[2-9]|[1-9]\d+) agents)( {2,}\S.*)?$/u;
+const CLAUDE_AGENT_COUNT = String.raw` · ← (?:1 agent|(?:[2-9]|[1-9]\d+) agents)`;
+const CLAUDE_COUNTED_HINT = new RegExp(String.raw`^${CLAUDE_AGENT_COUNT}( {2,}\S.*)?$`, 'u');
 const CLAUDE_CLIPBOARD_HINT = /^(?: {2,}Image in clipboard · ctrl\+v to paste)?$/u;
-const CLAUDE_WORKING_HINT = /^(?: · \/tasks to see subagents)?(?: · esc to interrupt)?(?: · ↓ to manage)?(?: {2,}Image in clipboard · ctrl\+v to paste)?$/u;
+// While Claude is busy, the agent count follows the interrupt hint. A
+// standalone count belongs to the idle footer and cannot confirm a queue.
+const CLAUDE_WORKING_HINT = new RegExp(
+  String.raw`^(?: · /tasks to see subagents)?(?: · esc to interrupt(?:${CLAUDE_AGENT_COUNT})?)?` +
+  String.raw`(?: · ↓ to manage)?(?: {2,}Image in clipboard · ctrl\+v to paste)?$`, 'u');
 const TERMINAL_CONTROLS_OR_LINE_BREAKS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
 const CLAUDE_PREFILL_FOOTER = /^(?:(?:(?:⏵⏵?|⏸) (?:bypass permissions on|accept edits on|plan mode on|auto mode on) \(shift\+tab to cycle\)|⏸ manual mode on)(?: · \? for shortcuts)?|\? for shortcuts)(.*)$/u;
 const CLAUDE_PREFILL_HINT = /^(?: · ← for agents)?(?: {2,}\S.*)?$/u;
@@ -30,7 +35,7 @@ export function canSubmitClaude(terminal, text) {
 
 // Counted footers allow only known right-hand hints, even during prefill.
 function hasCountedAgentHint(suffix, prefill = false) {
-  const match = CLAUDE_AGENT_COUNT.exec(suffix);
+  const match = CLAUDE_COUNTED_HINT.exec(suffix);
   if (!match) return false;
   const right = match[1];
   return !right || CLAUDE_IDLE_HINT.test(right) || (prefill && CLAUDE_CLIPBOARD_HINT.test(right));
