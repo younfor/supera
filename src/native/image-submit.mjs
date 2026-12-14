@@ -44,10 +44,12 @@ export function imagePlan(harness, paths, text) {
   }
   if (!['pi', 'claude', 'gemini'].includes(harness)) return null;
   // Pi's own clipboard handler inserts an absolute path. Claude and
-  // Gemini expand @file references. End Gemini's last completion token.
+  // Gemini expand @file references. End the last completion token so that
+  // Enter submits the message instead of selecting a file suggestion.
   const nativeInput = combine(harness === 'pi' ? paths : paths.map(p => '@' + p));
-  if (harness === 'gemini') return { nativeInput, steps: [{ paste: nativeInput + ' ', echo: combine(paths.map(geminiChip)) }] };
-  return { nativeInput, steps: [{ paste: nativeInput, echo: nativeInput }] };
+  const paste = harness === 'pi' ? nativeInput : nativeInput + ' ';
+  const echo = harness === 'gemini' ? combine(paths.map(geminiChip)) : nativeInput;
+  return { nativeInput, steps: [{ paste, echo }] };
 }
 
 function foreground(t, harness) {
@@ -145,7 +147,7 @@ export async function submitNativeImages(terminal, plan, { newClient, available,
   try {
     await client.connect();
     // Core may report a running process well before its first input frame.
-    const startup = Date.now() + (created ? 9000 : 800);
+    const startup = Date.now() + (created ? 9000 : 1600);
     let ready;
     for (;;) {
       const screen = await read();

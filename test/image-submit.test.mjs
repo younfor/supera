@@ -78,7 +78,7 @@ for (const id of ['pi', 'gemini', 'trae', 'claude']) {
       const refs = paths.map(path => id === 'pi' ? path : '@' + path);
       const chips = ['[Image ...1234567890.png]', '[Image ...9876543210.webp]'].slice(0, count);
       const expected = id === 'trae' ? [...paths, text].filter(Boolean) :
-        [[text, ...refs].filter(Boolean).join(' ') + (id === 'gemini' ? ' ' : '')];
+        [[text, ...refs].filter(Boolean).join(' ') + (id === 'pi' ? '' : ' ')];
       const frames = id === 'trae' ? ['[Image #1]', '[Image #1] [Image #2]', '[Image #1] [Image #2] ' + text] :
         [id === 'gemini' ? [text, ...chips].filter(Boolean).join(' ') :
           text ? text + ' ' + refs[0] + '\n' + (id === 'claude' ? '  ' : '') + refs[1] : refs[0]];
