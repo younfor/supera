@@ -24,24 +24,45 @@ function period(minutes) {
 }
 
 export function currentGroups(data, now) {
-  return (data?.groups || []).map(({ name, windows }) => ({
-    name, windows: windows.filter(w => !w.resetsAt || w.resetsAt > now),
+  return (data?.groups || []).map(({ windows, ...group }) => ({
+    ...group, windows: windows.filter(w => !w.resetsAt || w.resetsAt > now),
   })).filter(group => group.windows.length);
 }
 
-function meter({ minutes, remaining, resetsAt }) {
+function meter({ minutes, name, remaining, resetsAt, unlimited, amount }) {
   const row = node('div');
   row.toggleAttribute('data-low', remaining <= 10);
   const label = node('div', 'quota-label');
   const [zh, en] = period(minutes);
-  label.append(ui(node('span'), zh, '', en), ui(node('b'), '剩余 ' + remaining + '%', '', remaining + '% left'));
+  label.append(name ? node('span', '', name) : ui(node('span'), zh, '', en));
+  row.append(label);
+  if (unlimited) {
+    label.append(ui(node('b'), '不限量', '', 'Unlimited'));
+    return row;
+  }
+  const value = (amount ? amount + ' · ' : '') + remaining + '%';
+  label.append(ui(node('b'), '剩余 ' + value, '', value + ' left'));
   const track = node('div', 'quota-track');
   const fill = node('span');
   fill.style.width = remaining + '%';
   track.append(fill);
-  row.append(label, track);
+  row.append(track);
   if (resetsAt) row.append(ui(node('small', 'quota-reset'), stamp(resetsAt) + ' 重置', '', 'Resets ' + stamp(resetsAt)));
   return row;
+}
+
+function magpieSection(group) {
+  const section = node('section');
+  section.dataset.provider = 'magpie';
+  const heading = node('div', 'quota-title');
+  const title = node('strong', '', group.name);
+  if (group.plan) title.append(node('span', 'quota-plan', ' · ' + group.plan));
+  heading.append(title);
+  if (group.remote) heading.append(ui(node('small', 'quota-badge'), '远端', '', 'Remote'));
+  if (group.recent) heading.append(ui(node('small', 'quota-badge'), '最近使用', '', 'Last used'));
+  heading.append(node('small', 'quota-time', stamp(group.checkedAt)));
+  section.append(heading, ...group.windows.map(meter));
+  return section;
 }
 
 export function installSubscription(request) {
@@ -50,8 +71,14 @@ export function installSubscription(request) {
   const summary = document.getElementById('subscription-summary');
   const contents = document.getElementById('subscription-data');
   const refresh = document.getElementById('subscription-refresh');
+  const sources = document.getElementById('subscription-sources');
+  const magpie = document.getElementById('quota-magpie');
+  const local = document.getElementById('quota-local');
   const position = bindPopover(trigger, panel, 'rail', () => update());
   let pending = false, nextRead = 0, tools, snapshot;
+  let preferMagpie = true;
+  magpie.addEventListener('click', () => { preferMagpie = true; contents.scrollTop = 0; render(); });
+  local.addEventListener('click', () => { preferMagpie = false; contents.scrollTop = 0; render(); });
 
   function render() {
     const now = Date.now();
@@ -90,7 +117,18 @@ export function installSubscription(request) {
         summary.toggleAttribute('data-low', remaining <= 10);
       }
     }
-    contents.replaceChildren(...sections);
+    const cards = currentGroups(snapshot?.magpie, now);
+    const showMagpie = cards.length > 0 && (preferMagpie || !sections.length);
+    trigger.hidden = !cards.length && !sections.length;
+    if (trigger.hidden) panel.hidePopover();
+    sources.hidden = !cards.length;
+    local.hidden = !sections.length;
+    magpie.textContent = 'Magpie · ' + cards.length;
+    magpie.setAttribute('aria-pressed', String(showMagpie));
+    local.setAttribute('aria-pressed', String(!showMagpie));
+    panel.toggleAttribute('data-magpie', showMagpie);
+    if (cards.length && !summary.childElementCount) summary.append(node('span', '', magpie.textContent));
+    contents.replaceChildren(...(showMagpie ? cards.map(magpieSection) : sections));
     position();
   }
 
@@ -104,6 +142,7 @@ export function installSubscription(request) {
       nextRead = snapshot.expiresAt;
     } catch {
       nextRead = Date.now() + minute;
+      sources.hidden = true;
       summary.replaceChildren();
       contents.replaceChildren(ui(node('p'), '暂时无法读取额度，请稍后刷新。', '', 'Could not read limits. Try refreshing later.'));
       position();
@@ -115,7 +154,7 @@ export function installSubscription(request) {
   refresh.addEventListener('click', () => update(true));
   return available => {
     tools = available;
-    trigger.hidden = !Object.keys(names).some(id => tools.get(id)?.available);
-    if (!trigger.hidden) void update();
+    if (!snapshot) trigger.hidden = !Object.keys(names).some(id => tools.get(id)?.available);
+    void update();
   };
 }

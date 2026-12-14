@@ -118,6 +118,29 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
 [data-provider="claude"] .quota-track span { background: var(--category-orange); }
 #subscription-data [data-low] .quota-track span { background: var(--warn); }
 .quota-reset { display: block; margin-top: 4px; }
+#subscription-panel[data-magpie] { width: min(360px, calc(100vw - 16px)); }
+#subscription-panel:is(:popover-open, [data-popup="open"]) { display: flex; flex-direction: column; }
+#subscription-panel > :not(#subscription-data) { flex: none; }
+#subscription-data { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+#subscription-sources {
+  display: flex; gap: 2px; padding: 3px; margin: 9px 0 4px; background: var(--line); border-radius: 9px;
+}
+#subscription-sources button {
+  flex: 1; border-radius: 7px; border: 0; background: transparent; color: var(--secondary); padding: 6px; font-size: 12px;
+}
+#subscription-sources button[aria-pressed="true"] { color: var(--ink); background: var(--composer); box-shadow: 0 1px 3px #0002; }
+#subscription-data [data-provider="magpie"] { padding-top: 10px; margin-top: 12px; }
+#subscription-data [data-provider="magpie"]:first-child { border: none; padding-top: 2px; }
+[data-provider="magpie"] .quota-label { margin-block: 7px 4px; flex-wrap: wrap; overflow-wrap: anywhere; }
+[data-provider="magpie"] .quota-label b { margin-left: auto; }
+[data-provider="magpie"] .quota-track { height: 4px; }
+[data-provider="magpie"] .quota-reset { margin-top: 2px; font-size: 11px; }
+.quota-time { margin-left: auto; }
+.quota-plan { font-weight: normal; text-transform: capitalize; color: var(--secondary); }
+#subscription-data .quota-badge {
+  font-size: 10px; color: var(--category-green); border-radius: 4px; padding: 1px 4px;
+  background: color-mix(in srgb, var(--category-green) 10%, transparent);
+}
 .rail-footer .engine-indicator { inset: auto -2px 0 auto; }
 .rail-footer > :is(.desktop-workspace, .engine + span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #workspace-tools:not(:has(+ #workspace-choices button)) { display: none; }
