@@ -19,6 +19,7 @@ import { terminalListReader } from './src/native/terminal-list.mjs';
 import { hookArgs, hookFile, readClaudeChat } from './src/native/claude-hook.mjs';
 import { chatSocket, createChat } from './src/native/chat.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
+import { subscriptionReader } from './src/native/subscription.mjs';
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
 import { createLocalModel } from './src/routing/local-jev.mjs';
@@ -134,6 +135,7 @@ const assets = new Map([
   ['/inbox.mjs', ['public/inbox.mjs', 'text/javascript; charset=utf-8']],
   ['/inbox.css', ['public/inbox.css', 'text/css; charset=utf-8']],
   ['/app.mjs', ['public/app.mjs', 'text/javascript; charset=utf-8']],
+  ['/subscription.mjs', ['public/subscription.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-links.mjs', ['public/terminal-links.mjs', 'text/javascript; charset=utf-8']],
   ['/codex-startup.mjs', ['public/codex-startup.mjs', 'text/javascript; charset=utf-8']],
   ['/i18n.mjs', ['public/i18n.mjs', 'text/javascript; charset=utf-8']],
@@ -788,6 +790,11 @@ export async function createSuperA({
     ['shell', 'Shell', process.env.SHELL || '/bin/sh'],
   ].map(async ([id, label, name]) => ({ id, label, executable: await findExecutable(name, path) })));
   const chat = createChat();
+  const readSubscription = subscriptionReader({
+    cwd: home,
+    codex: harnesses.find(item => item.id === 'codex').executable,
+    claude: harnesses.find(item => item.id === 'claude').executable,
+  });
   // Resolve executables and endpoints on the server. The browser can only
   // select a named profile, never supply a shell command, key or URL.
   const installedDsh = await findExecutable(process.env.SUPERA_DSH || 'dsh', path) ||
@@ -1412,6 +1419,10 @@ export async function createSuperA({
       response.writeHead(200, { 'Content-Type': type });
       response.end(content);
       return;
+    }
+    if (request.method === 'GET' && pathname === '/api/subscription') {
+      if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
+      return sendJson(response, 200, await readSubscription(searchParams.get('refresh') === '1'));
     }
     if (request.method === 'GET' && pathname === '/api/devices') {
       if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
