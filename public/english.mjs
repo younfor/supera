@@ -1,6 +1,7 @@
 // Interface strings only. The Chinese source labels are the fallback.
 export const english = {
   "订阅额度": "Plan limits",
+  "最低剩余": "Lowest left",
   "本机订阅": "Local plans",
   "刷新额度": "Refresh limits",
   "正在读取额度…": "Checking limits…",

@@ -4,10 +4,23 @@ import { mkdtemp, rm, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { claudeLimits, codexLimits, subscriptionReader } from '../src/native/subscription.mjs';
-import { currentGroups } from '../public/subscription.mjs';
+import { currentGroups, lowestWindow } from '../public/subscription.mjs';
 
 const now = 1800000000000;
 const hour = 3600000;
+
+test('the overview keeps the limiting window and its own reset, ignoring expired and unlimited entries', () => {
+  const unlimited = { name: 'Basic', unlimited: true };
+  const weekly = { name: 'Weekly', remaining: 7.5, resetsAt: now + 2 * hour };
+  const daily = { name: 'Daily', remaining: 0, resetsAt: now + hour };
+  const data = { groups: [{ windows: [unlimited, weekly, daily] }] };
+  const summary = date => lowestWindow(currentGroups(data, date)[0].windows);
+  assert.equal(summary(now), daily);
+  assert.equal(summary(now + hour), weekly);
+  assert.equal(summary(now + 2 * hour), unlimited);
+  assert.equal(lowestWindow([weekly, unlimited, { ...weekly, name: 'Tie' }]), weekly);
+});
+
 const primary = { usedPercent: 20, windowDurationMins: 300, resetsAt: (now + hour) / 1000 };
 const secondary = { usedPercent: 100, windowDurationMins: 10080, resetsAt: (now + 3 * hour) / 1000 };
 const config = {
