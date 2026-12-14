@@ -1,4 +1,5 @@
 import { monitorCodex } from './codex-startup.mjs';
+import { agyVisiblePrompt } from './antigravity-prompt.mjs';
 import { installSubscription } from './subscription.mjs';
 import { attachTerminalLinks } from './terminal-links.mjs';
 import { installLanguage, ui, original, translateLabel } from './i18n.mjs';
@@ -218,6 +219,7 @@ let routeDraftImages = [];
 let routeDraftNativeInput = '';
 let routeDraftFillUnknown = false;
 let routeDraftReason = '';
+let trustDraft = null;
 let routePrefill = null;
 let routePrefillActivity = 0;
 let routeEditorRevision = 0;
@@ -1714,6 +1716,17 @@ function attachTerminal(session) {
 
   terminal.onData(data => input(view, data));
   terminal.onBinary(data => input(view, data, true));
+  terminal.onKey(({ key, domEvent }) => {
+    // Observe the user's own confirmation. Never select an option or
+    // synthesize a confirmation key, even when "Yes" is the default.
+    if (!trustDraft || !canUseTerminal(view)) return;
+    trustDraft.confirmed = null;
+    if (key === '\r' && domEvent.isTrusted && document.activeElement === terminal.textarea &&
+        !routeBusy && !routeComposing && !view.setup && sameRecipient(routeDraftSession, detailTerminal || selected) &&
+        agyVisiblePrompt(terminal) === 'yes') {
+      trustDraft.confirmed = { view, deadline: performance.now() + 10000, revision: routeEditorRevision };
+    }
+  });
   terminal.textarea?.addEventListener('focus', () => {
     if (!canUseTerminal(view)) return;
     ++viewRevision;
@@ -2204,7 +2217,7 @@ async function routeRequest(endpoint, body, signal) {
   }, 28000);
 }
 
-function saveRouteOriginal(text, session, images, nativeInput, reason, recipient, fillUnknown) {
+function saveRouteOriginal(text, session, images, nativeInput, reason, recipient, fillUnknown, waitingFor) {
   routeOriginal.textContent = text;
   ui(byId('route-copy-status'), '');
   routeDraftReason = reason;
@@ -2212,6 +2225,8 @@ function saveRouteOriginal(text, session, images, nativeInput, reason, recipient
   routeDraftRecipient = recipient;
   routeDraftImages = images;
   routeDraftFillUnknown = fillUnknown === true;
+  trustDraft = !routeDraftFillUnknown && session.harness === 'antigravity' && waitingFor === 'workspace-trust'
+    ? { confirmed: null } : null;
   routeDraftNativeInput = images.length && images.every(image => routeImages.includes(image)) && typeof nativeInput === 'string'
     ? nativeInput : '';
   routeHandoff.toggleAttribute('data-new-draft', composingNew);
@@ -2228,6 +2243,7 @@ function clearRouteOriginal(text, sessionId, images = []) {
   routeDraftImages = [];
   routeDraftNativeInput = '';
   routeDraftFillUnknown = false;
+  trustDraft = null;
   routeDraftReason = '';
   routeOriginal.textContent = '';
   routeHandoff.hidden = true;
@@ -2369,19 +2385,24 @@ function renderDraftActions() {
     /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|^\s*[!/]/u.test(original);
   const canResume = !composingNew && (!selected || here);
   const claudeIdle = canResume && target.harness === 'claude' && session?.state === 'idle' && !terminalOnly;
-  const agyIdle = canResume && target.harness === 'antigravity' && session?.state === 'idle' && !terminalOnly;
+  const agy = target.harness === 'antigravity';
+  const visible = agy && sameRecipient(target, detailTerminal || selected) && canUseTerminal(attachment) && !attachment.setup;
+  const prompt = visible && agyVisiblePrompt(attachment.terminal);
+  const trust = trustDraft && prompt !== 'ready';
+  const agyIdle = canResume && agy && session?.state === 'idle' && !terminalOnly;
   const retryImages = nativeImages && canResume && !terminalOnly && ['live', 'idle', 'done'].includes(session?.state);
-  const ready = agyIdle || (canResume && target.chat && (claudeIdle || target.harness === 'codex') && (selected
+  const ready = (agyIdle && prompt === 'ready') || (canResume && target.chat && (claudeIdle || target.harness === 'codex') && (selected
     ? sameSession(target, activeChat?.session) && activeChat.verified && activeChat.snapshot?.status === 'ready'
     : inbox.ready(target.id)));
   const sameState = target.state === session?.state && target.updatedAt === session?.updatedAt;
-  const reason = (sameState && !prefillOffers.has(target) && routeDraftReason) ||
+  const reason = (sameState && !trustDraft && !prefillOffers.has(target) && routeDraftReason) ||
     (terminalOnly ? '请在终端中发送多行消息或命令。' : '');
   const blocked = ['blocked', 'waiting'].includes(session?.state) ||
     (here && activeChat?.verified && activeChat.snapshot?.status === 'approval');
   const { phase, title, hint } = pendingDraftState({
     writing: routePrefill?.sent, unknown: routeDraftFillUnknown, sending: routeBusy, available, unchanged,
     ready, blocked, canFill: Boolean(pasteTarget()), inTerminal, reason, claudeIdle, retryImages,
+    trust, retryNative: agyIdle && !ready,
     connected: inTerminal && canUseTerminal(attachment) && !attachment.setup && attachment.sessionId === target.id,
   });
   const busy = routeBusy || creating || routeComposing || phase === 'writing';
@@ -2407,7 +2428,22 @@ function renderDraftActions() {
     : '复制原文');
   routeFill.hidden = phase !== 'fill';
   routeFill.disabled = busy;
-  routeOpenTerminal.hidden = !available || inTerminal || !['waiting', 'unknown'].includes(phase);
+  routeOpenTerminal.hidden = phase === 'trust' ? visible && document.activeElement === attachment.terminal.textarea
+    : !available || inTerminal || !['waiting', 'unknown'].includes(phase);
+  ui(routeOpenTerminal, phase === 'trust' ? '去确认' : '打开终端');
+  const confirmation = trustDraft?.confirmed;
+  if (confirmation) {
+    if (!visible || confirmation.view !== attachment || !unchanged || !available || routeBusy ||
+        confirmation.revision !== routeEditorRevision || performance.now() > confirmation.deadline ||
+        document.hidden || document.querySelector('dialog[open]') || routeComposing || creating || composingNew) {
+      trustDraft.confirmed = null;
+    } else if (prompt === 'ready' && !routeResume.hidden && !routeResume.disabled) {
+      // Consume before re-rendering. planRoute(true) pins this exact session
+      // and the server checks the foreground and prompt again before writing.
+      trustDraft.confirmed = null;
+      void planRoute(true);
+    }
+  }
 }
 
 function showRouteResult(result, text, plan, target = null, imageCount = 0) {
@@ -2614,7 +2650,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
       restorePendingText(text, editorRevision, recipient);
       const reason = result.starting ? '请先在终端完成 Codex 启动设置，草稿已保留。'
         : !images.length && !['codex', 'antigravity'].includes(session.harness) && plan.action === 'create' ? '' : result.message;
-      saveRouteOriginal(text, session, images, result.nativeInput, reason, recipient, result.fillUnknown);
+      saveRouteOriginal(text, session, images, result.nativeInput, reason, recipient, result.fillUnknown, result.waitingFor);
     }
     renderSessions();
     const needsSetup = delivery === 'draft' && session.harness === 'codex' && session.chat &&

@@ -20,7 +20,7 @@ import { hookArgs, hookFile, readClaudeChat } from './src/native/claude-hook.mjs
 import { chatSocket, createChat } from './src/native/chat.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
-import { agyCatalog, agyForeground, agyMessage, agyRedrawing, canSubmitAgy, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
+import { agyCatalog, agyForeground, agyMessage, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
 import { imageCaptionAllowed, imagePlan, submitNativeImages } from './src/native/image-submit.mjs';
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
@@ -138,6 +138,7 @@ const assets = new Map([
   ['/inbox.mjs', ['public/inbox.mjs', 'text/javascript; charset=utf-8']],
   ['/inbox.css', ['public/inbox.css', 'text/css; charset=utf-8']],
   ['/app.mjs', ['public/app.mjs', 'text/javascript; charset=utf-8']],
+  ['/antigravity-prompt.mjs', ['public/antigravity-prompt.mjs', 'text/javascript; charset=utf-8']],
   ['/subscription.mjs', ['public/subscription.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-links.mjs', ['public/terminal-links.mjs', 'text/javascript; charset=utf-8']],
   ['/codex-startup.mjs', ['public/codex-startup.mjs', 'text/javascript; charset=utf-8']],
@@ -641,6 +642,11 @@ export async function prefillNativeClaude(id, text, request, ready, write, nativ
 }
 
 export async function deliverNative(terminal, text, query, nativeSubmitting, images) {
+  if (terminal.status?.state === 'blocked' && owned(terminal) && agyForeground(terminal) &&
+      (images ? imageCaptionAllowed(text) : agyMessage(text))) {
+    const screen = await query('terminal.read', { terminal: terminal.address, lines: 0 }, 1000).catch(() => null);
+    if (agyTrustChoice(screen)) return agyTrustDraft();
+  }
   if (!images) return deliverText(terminal, text, query, nativeSubmitting);
   const id = terminal.address;
   const harness = terminal.labels?.['supera.harness'];
@@ -701,6 +707,7 @@ async function deliverText(terminal, text, query, nativeSubmitting, available = 
         terminal = resized;
         screen = await read();
       }
+      if (agy && agyTrustChoice(screen)) return agyTrustDraft();
       if (agy ? !matchesAgyPrompt(terminal, screen) : !hasEmptyClaudePrompt(terminal, screen)) {
         return draft(agy ? '未确认 Antigravity 输入框为空。原文已保留。' : '未确认 Claude 输入框为空。原文已保留。');
       }
@@ -1398,7 +1405,7 @@ export async function createSuperA({
           if (terminal.status?.app && terminal.status.app !== 'antigravity') break;
           if (agyForeground(terminal)) {
             const screen = await query('terminal.read', { terminal: session.id, lines: 0 }, 1000).catch(() => null);
-            if (!screen || readAgyModel(screen) || screen.text?.includes('Do you trust the contents of this project?')) break;
+            if (!screen || readAgyModel(screen) || agyTrustChoice(screen)) break;
           }
           await delay(250);
           terminal = await ownedSession(session.id).catch(() => null);

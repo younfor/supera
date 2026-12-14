@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { coreEnvironment, createSuperA, deliverNative } from '../server.mjs';
 import { HerdrClient } from '../src/native/herdr.mjs';
 import { agyCatalog, matchesAgyPrompt, parseAgyModels, readAgyModel } from '../src/native/antigravity.mjs';
+import { agyTrustChoice, agyVisiblePrompt } from '../public/antigravity-prompt.mjs';
 
 const terminal = {
   address: 't1', state: 'live', cwd: '/example', created_ms: 1, pid: 42, cols: 115, rows: 35,
@@ -34,6 +35,54 @@ test('agy model discovery only accepts catalog rows, and reads the active model 
   assert.equal(readAgyModel({ ...screen(), complete: false }), null);
   const trust = screen('>', 'Do you trust the contents of this project?\n  ↑/↓ Navigate · enter Confirm\n    Gemini 4 Neon · high');
   assert.deepEqual(readAgyModel(trust), { model: 'Gemini 4 Neon', effort: 'high' });
+});
+
+function trustScreen(yes = true) {
+  return { how: 'screen', complete: true, text: [
+    'Accessing workspace:', '/example', 'Do you trust the contents of this project?',
+    'Antigravity CLI requires permission to read, edit, and execute commands.',
+    yes ? '> Yes, I trust this folder' : '  Yes, I trust this folder',
+    yes ? '  No, exit' : '> No, exit', '', '  ↑/↓ Navigate · enter Confirm', '     Gemini 4 Neon · high',
+  ].join('\n') };
+}
+
+test('the live viewport distinguishes a trust choice from an earlier question and the actual prompt', () => {
+  const visible = snapshot => {
+    const lines = snapshot.text.split('\n');
+    return agyVisiblePrompt({ cols: terminal.cols, rows: lines.length + 1, buffer: { active: {
+      baseY: 50, getLine: index => ({ translateToString: () => lines[index - 50] || '' }),
+    } } });
+  };
+  assert.equal(visible(trustScreen()), 'yes');
+  assert.equal(visible(trustScreen(false)), 'no');
+  assert.equal(agyTrustChoice({ ...trustScreen(), complete: false }), null);
+  assert.equal(agyTrustChoice({ ...trustScreen(), how: 'tail' }), null);
+  const history = { ...screen(), text: trustScreen().text + '\n' + screen().text };
+  assert.equal(agyTrustChoice(history), null);
+  assert.equal(visible(history), 'ready');
+  assert.equal(visible(screen('> unsent')), null);
+  assert.equal(visible(imageScreen(1)), null);
+});
+
+test('folder trust takes precedence over idle, including on image sends, without writing any keys', async () => {
+  for (const state of ['idle', 'blocked']) for (const yes of [true, false]) for (const image of [true, false]) {
+    const t = { ...terminal, status: { ...terminal.status, state } };
+    const calls = [];
+    const query = async method => {
+      calls.push(method);
+      return method === 'terminal.read' ? trustScreen(yes) : t;
+    };
+    const lock = new Set();
+    const result = await deliverNative(t, image ? '' : 'hello', query, lock, image ? {
+      files: ['/tmp/test.png'], available: () => true,
+      newClient: () => ({ async connect() {}, request: query, close() {}, attach() { calls.push('attach'); } }),
+    } : undefined);
+    assert.equal(result.delivery, 'draft');
+    assert.equal(result.waitingFor, 'workspace-trust');
+    assert.equal(result.fillUnknown, undefined);
+    assert.ok(calls.every(name => ['terminal.get', 'terminal.read'].includes(name)));
+    assert.equal(lock.size, 0);
+  }
 });
 
 test('Antigravity submits only to a verified empty prompt and never retries an ambiguous send', async () => {
@@ -195,6 +244,20 @@ test('SuperA launches agy separately from Gemini, pins chosen model and keeps th
   assert.equal((await api('sessions', { harness: 'antigravity' })).status, 201);
   assert.deepEqual(runs[1], [exe]);
 
+  view = trustScreen();
+  const start = await api('route/plan', { text: 'asi 和 rsi 的区别', createOnly: true,
+    defaultHarness: 'antigravity', inbox: true, cwd: home, skipCategory: true });
+  const waiting = await api('route/dispatch', { routeId: start.routeId });
+  assert.equal(waiting.waitingFor, 'workspace-trust');
+  assert.equal(waiting.session.state, 'idle');
+  assert.deepEqual(sends, ['看一下测试']);
+  view = screen();
+  const resume = await api('route/plan', { text: 'asi 和 rsi 的区别', currentOnly: true,
+    currentSessionId: waiting.session.id, currentCreatedAt: waiting.session.createdAt, currentRevision: '',
+    currentHarness: 'antigravity', inbox: true, cwd: home });
+  for (let n = 0; n < 2; n++) assert.equal((await api('route/dispatch', { routeId: resume.routeId })).delivery, 'sent');
+  assert.deepEqual(sends, ['看一下测试', 'asi 和 rsi 的区别']);
+
   const png = { type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' };
   const writes = [];
   t.mock.method(HerdrClient.prototype, 'attach', async (id, opts) => {
@@ -224,5 +287,5 @@ test('SuperA launches agy separately from Gemini, pins chosen model and keeps th
     for (const path of paths) assert.equal(await readFile(path, 'base64'), png.data);
     assert.deepEqual(writes, [paths.join(' '), text].filter(Boolean).map(s => '\x1b[200~' + s + '\x1b[201~').concat('\r'));
   }
-  assert.deepEqual(sends, ['看一下测试']);
+  assert.deepEqual(sends, ['看一下测试', 'asi 和 rsi 的区别']);
 });

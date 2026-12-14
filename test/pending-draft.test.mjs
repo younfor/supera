@@ -5,6 +5,20 @@ import { translateLabel } from '../public/i18n.mjs';
 
 const eligible = { available: true, unchanged: true, ready: true, canFill: true };
 
+test('directory confirmation always wins over idle, retry and fill controls', () => {
+  const draft = { ...eligible, trust: true, retryImages: true };
+  for (const blocked of [false, true]) {
+    const state = pendingDraftState({ ...draft, blocked });
+    assert.equal(state.phase, 'trust');
+    assert.match(state.title, /目录确认/);
+    assert.doesNotMatch(translateLabel(state.hint), /\p{Script=Han}/u);
+  }
+  assert.equal(pendingDraftState({ ...draft, unknown: true }).phase, 'unknown');
+  assert.equal(pendingDraftState({ ...draft, unchanged: false }).phase, 'edited');
+  assert.equal(pendingDraftState({ ...draft, available: false }).phase, 'unavailable');
+  assert.equal(pendingDraftState({ ...eligible, ready: false, retryNative: true }).phase, 'review');
+});
+
 test('image retry preserves the reason and does not imply readiness or override an unknown send', () => {
   const draft = { ...eligible, ready: false, retryImages: true, reason: 'waiting for login' };
   assert.deepEqual(pendingDraftState(draft), { phase: 'review', title: '消息未发送', hint: draft.reason });

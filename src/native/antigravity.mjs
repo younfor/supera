@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { agyFooter } from '../../public/antigravity-prompt.mjs';
+export { matchesAgyPrompt, agyTrustChoice } from '../../public/antigravity-prompt.mjs';
 
 const execute = promisify(execFile);
 const modelId = /^[a-z0-9][a-z0-9_.:/+-]{0,119}$/i;
@@ -45,16 +47,8 @@ export function agyForeground(terminal) {
     terminal.foreground?.pid === terminal.pid && ['agy', 'agy.exe'].includes(terminal.foreground.name);
 }
 
-// The shortcut hint disappears while composing. Only relax that check
-// when matching a known caption and its attachment row, or the trust UI.
-function agyFooter(screen, allowTrust = false, composing = false) {
-  if (screen?.how !== 'screen' || screen.complete !== true || typeof screen.text !== 'string') return null;
-  const rows = screen.text.trimEnd().split('\n');
-  const footer = rows.at(-1);
-  const trust = allowTrust && rows.at(-2)?.trim() === '↑/↓ Navigate · enter Confirm' &&
-    rows.some(line => line.trim() === 'Do you trust the contents of this project?');
-  if (!trust && !composing && !footer.startsWith('? for shortcuts  ')) return null;
-  return /^(?:\? for shortcuts)? {2,}(auto · )?((?:Gemini|Claude|GPT)[\w .+()-]{1,64}?) · (none|low|medium|high|xhigh|max)$/i.exec(footer);
+export function agyTrustDraft() {
+  return { delivery: 'draft', waitingFor: 'workspace-trust', message: '请在 Antigravity 终端确认是否信任工作目录。' };
 }
 
 export function readAgyModel(screen) {
@@ -75,30 +69,4 @@ export function agyMessage(text) {
 
 export function canSubmitAgy(terminal, text) {
   return agyForeground(terminal) && terminal.status.state === 'idle' && agyMessage(text);
-}
-
-// The media row is outside the prompt border. An empty text field alone
-// must never authorize sending an attachment the user already staged.
-export function matchesAgyPrompt(terminal, screen, count = 0, text = '') {
-  const footer = agyFooter(screen, false, Boolean(text));
-  if (!footer || !Number.isSafeInteger(terminal.cols) || terminal.cols < 20) return false;
-  const rows = screen.text.trimEnd().split('\n');
-  const [top, input, bottom] = rows.slice(-4);
-  if (rows.length < 4) return false;
-  const rule = top.trimEnd();
-  if (rule.length !== terminal.cols || !/^─+$/.test(rule) || bottom?.trimEnd() !== rule) return false;
-  const media = rows.at(-5)?.trim() || '';
-  if (count) {
-    const match = /^▸ 📎 (\d+) media attached(?: \(file, [^()]+, image\/(?:png|jpeg|webp)\))? +\(ctrl\+o to expand\)$/.exec(media);
-    if (Number(match?.[1]) !== count) return false;
-  } else {
-    // A past answer can mention attachments. Check the row directly
-    // above the frame and also account for an expanded media list.
-    if (/📎|media attached|ctrl\+o to (?:expand|collapse)/i.test(media) ||
-        rows.some(row => /^\s*▾\s*📎/.test(row))) return false;
-  }
-  const prompt = input.trimEnd();
-  if (text) return prompt === '> ' + text.trimEnd();
-  return prompt === '>' || Boolean(footer[1] &&
-    prompt === '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)');
 }
