@@ -35,16 +35,15 @@ export function lowestWindow(windows) {
     (next.remaining ?? Infinity) < (lowest.remaining ?? Infinity) ? next : lowest);
 }
 
-function windowLabel({ name, minutes, resetsAt }, compact = false) {
-  const [zh, en] = name ? [name, name] : period(minutes);
+function windowLabel({ name, minutes, resetsAt, unlimited }) {
+  const [zh, en] = unlimited && /^limit$/i.test(name) ? ['订阅额度', 'Plan limits'] :
+    name ? [name, name] : period(minutes);
   const label = node('span', 'quota-window');
   label.append(ui(node('span'), zh, '', en));
   if (resetsAt) {
     const time = stamp(resetsAt);
     label.append(ui(node('span'), time + ' 重置', '', 'Resets ' + time));
   }
-  if (compact) ui(label, zh + (resetsAt ? ' · ' + stamp(resetsAt) + ' 重置' : ''), 'title',
-    en + (resetsAt ? ' · Resets ' + stamp(resetsAt) : ''));
   return label;
 }
 
@@ -80,16 +79,19 @@ function providerSection(group, provider, index) {
   mark.append(icon(mark.dataset.icon));
   const info = node('span', 'quota-info');
   const title = node('span', 'quota-title');
-  title.append(node('strong', '', group.name));
+  const remoteName = group.remote && /^(.+?) · Remote (.+)$/i.exec(group.name);
+  const name = remoteName ? remoteName[1] : group.name;
+  title.append(node('strong', '', name.replace(/^traex-cn$/i, 'TraeX CN')));
   if (group.plan) title.append(node('span', 'quota-plan', group.plan));
   if (group.remote) {
     const remote = ui(node('span', 'quota-remote'), '远端', 'title', 'Remote');
     remote.append(icon('cloud'));
+    if (remoteName) remote.append(node('span', '', remoteName[2]));
     title.append(remote);
   }
   if (group.recent) title.append(ui(node('span', 'quota-recent'), '最近使用', 'title', 'Last used'));
   const lowest = lowestWindow(group.windows);
-  info.append(title, windowLabel(lowest, true));
+  info.append(title, windowLabel(lowest));
   button.title = group.name;
   button.append(mark, info, value(lowest, true), icon('down'));
 
@@ -136,6 +138,12 @@ export function installSubscription(request) {
     button.setAttribute('aria-expanded', String(open));
     button.nextElementSibling.hidden = !open;
   }
+  panel.addEventListener('beforetoggle', event => {
+    if (event.newState !== 'open') return;
+    const open = contents.querySelector('[aria-expanded="true"]');
+    if (open) expand(open, false);
+    contents.scrollTop = 0;
+  });
   contents.addEventListener('click', event => {
     const button = event.target.closest('.quota-row');
     if (!button) return;
@@ -152,6 +160,7 @@ export function installSubscription(request) {
   function render() {
     const now = Date.now();
     const sections = [];
+    const open = contents.querySelector('[aria-expanded="true"]');
     summary.replaceChildren();
     summary.removeAttribute('data-low');
     for (const [id, name] of Object.entries(names)) {
@@ -190,7 +199,13 @@ export function installSubscription(request) {
     if (cards.length && !summary.childElementCount) summary.append(node('span', '', 'Magpie · ' + cards.length));
     const rows = showMagpie ? cards.map((group, i) => providerSection(group, 'magpie', i)) : sections;
     caption.hidden = !rows.some(row => row.dataset.provider);
+    // A background refresh must not collapse the account being inspected.
+    const previous = open && rows.find(row => row.dataset.provider === open.parentElement.dataset.provider &&
+      row.firstElementChild.title === open.title);
+    const focused = open && document.activeElement === open;
+    if (previous) expand(previous.firstElementChild, true);
     contents.replaceChildren(...rows);
+    if (focused) (previous?.firstElementChild || refresh).focus({ preventScroll: true });
     position();
   }
 
