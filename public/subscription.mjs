@@ -2,7 +2,7 @@ import { bindPopover, icon } from './controls.mjs';
 import { ui } from './i18n.mjs';
 
 const minute = 60_000;
-const names = { codex: 'Codex', claude: 'Claude Code' };
+const names = { codex: 'Codex', claude: 'Claude Code', gemini: 'Gemini' };
 const node = (tag, cls = '', text = '') => {
   const el = document.createElement(tag);
   el.className = cls;
@@ -83,6 +83,7 @@ function providerSection(group, provider, index) {
   const name = remoteName ? remoteName[1] : group.name;
   title.append(node('strong', '', name.replace(/^traex-cn$/i, 'TraeX CN')));
   if (group.plan) title.append(node('span', 'quota-plan', group.plan));
+  if (provider === 'gemini') title.append(node('span', 'quota-plan', 'Antigravity'));
   if (group.remote) {
     const remote = ui(node('span', 'quota-remote'), '远端', 'title', 'Remote');
     remote.append(icon('cloud'));
@@ -131,6 +132,7 @@ export function installSubscription(request) {
   const local = document.getElementById('quota-local');
   const position = bindPopover(trigger, panel, 'rail', () => update());
   let pending = false, nextRead = 0, tools, snapshot;
+  let gemini, pendingGemini = false, nextGemini = 0;
   const caption = document.getElementById('quota-caption');
   let preferMagpie = true;
 
@@ -164,15 +166,22 @@ export function installSubscription(request) {
     summary.replaceChildren();
     summary.removeAttribute('data-low');
     for (const [id, name] of Object.entries(names)) {
-      if (!tools.get(id)?.available) continue;
-      const data = snapshot?.[id];
+      // Gemini quota comes from agy, independent of the Gemini CLI harness.
+      if (id === 'gemini' ? !snapshot?.geminiAvailable : !tools.get(id)?.available) continue;
+      const data = id === 'gemini' ? gemini : snapshot?.[id];
       const groups = currentGroups(data, now);
       if (!groups.length) {
         const section = node('section');
         section.append(node('strong', '', name));
-        section.append(id === 'codex'
-          ? ui(node('p'), '暂无额度数据。请在 Codex 终端用 /status 核对登录和套餐。', '', 'No limits available. Check your sign-in and plan with /status in Codex.')
-          : ui(node('p'), '本机暂无额度缓存。可在 Claude Code 终端用 /usage 查看。', '', 'No cached limits. Run /usage in Claude Code to check your plan.'));
+        if (id === 'gemini') {
+          section.append(pendingGemini
+            ? ui(node('p'), '正在读取 Antigravity 额度…', '', 'Checking Antigravity limits…')
+            : ui(node('p'), '暂无额度。请运行 agy usage 检查版本和登录状态。', '', 'No limits available. Run agy usage to check your version and sign-in.'));
+        } else {
+          section.append(id === 'codex'
+            ? ui(node('p'), '暂无额度数据。请在 Codex 终端用 /status 核对登录和套餐。', '', 'No limits available. Check your sign-in and plan with /status in Codex.')
+            : ui(node('p'), '本机暂无额度缓存。可在 Claude Code 终端用 /usage 查看。', '', 'No cached limits. Run /usage in Claude Code to check your plan.'));
+        }
         sections.push(section);
         continue;
       }
@@ -209,14 +218,36 @@ export function installSubscription(request) {
     position();
   }
 
+  async function updateGemini(manual) {
+    if (!snapshot?.geminiAvailable || pendingGemini || (!manual && Date.now() < nextGemini)) return;
+    pendingGemini = true;
+    refresh.setAttribute('aria-busy', 'true');
+    if (!pending && !gemini) render();
+    try {
+      const data = await request('/api/subscription?source=gemini' + (manual ? '&refresh=1' : ''),
+        { headers: { 'X-SuperA-Local': '1' } }, 38000);
+      gemini = data.gemini;
+      nextGemini = data.expiresAt;
+    } catch {
+      gemini = null;
+      nextGemini = Date.now() + minute;
+    } finally {
+      pendingGemini = false;
+      if (!pending) refresh.removeAttribute('aria-busy');
+      render();
+    }
+  }
+
   async function update(manual = false) {
-    if (pending || !tools || document.hidden || (!manual && Date.now() < nextRead)) return;
+    if (pending || !tools || document.hidden) return;
+    if (!manual && Date.now() < nextRead) return updateGemini(false);
     pending = true;
     refresh.setAttribute('aria-busy', 'true');
     try {
       snapshot = await request('/api/subscription' + (manual ? '?refresh=1' : ''), { headers: { 'X-SuperA-Local': '1' } });
-      render();
       nextRead = snapshot.expiresAt;
+      void updateGemini(manual);
+      render();
     } catch {
       nextRead = Date.now() + minute;
       sources.hidden = caption.hidden = true;
@@ -225,13 +256,13 @@ export function installSubscription(request) {
       position();
     } finally {
       pending = false;
-      refresh.removeAttribute('aria-busy');
+      if (!pendingGemini) refresh.removeAttribute('aria-busy');
     }
   }
   refresh.addEventListener('click', () => update(true));
   return available => {
     tools = available;
-    if (!snapshot) trigger.hidden = !Object.keys(names).some(id => tools.get(id)?.available);
+    if (!snapshot) trigger.hidden = !tools.get('codex')?.available && !tools.get('claude')?.available;
     void update();
   };
 }
