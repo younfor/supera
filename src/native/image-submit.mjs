@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { basename, extname } from 'node:path';
 import { agyForeground, agyRedrawing, agyTrustChoice, agyTrustDraft, matchesAgyPrompt } from './antigravity.mjs';
 import { readPiModel } from './native-model.mjs';
-import { isClaudeProcess, hasClaudeImageFooter } from './native-submit.mjs';
+import { claudeEditor, isClaudeProcess, hasClaudeImageFooter } from './native-submit.mjs';
 
 const changed = '目标终端状态已变化。原文已保留。';
 const review = '未确认终端中的图片或文字，请先核对，避免重复发送。';
@@ -112,12 +112,20 @@ export function matchesImagePrompt(t, screen, step) {
     return exactEcho(rows.slice(top + 1, -3), step?.echo ?? '');
   }
   if (harness === 'claude') {
-    if (!['idle', 'done'].includes(t.status?.state) || rows.length < 4 ||
-        rows.at(-2) !== rule || !hasClaudeImageFooter(footer)) return false;
-    if (!step) return rows.at(-4) === rule && /^ {0,2}❯$/u.test(rows.at(-3));
-    const top = rows.lastIndexOf(rule, rows.length - 4);
-    if (top < 0 || !/^ {0,2}❯[ \u00a0]/u.test(rows[top + 1])) return false;
-    const body = rows.slice(top + 1, -2);
+    let body;
+    if (t.status?.state === 'working') {
+      const editor = claudeEditor(t, screen);
+      if (!editor || !step) return editor?.empty === true;
+      body = editor.body;
+    } else {
+      if (!['idle', 'done'].includes(t.status?.state) || rows.length < 4 ||
+          rows.at(-2) !== rule || !hasClaudeImageFooter(footer)) return false;
+      if (!step) return rows.at(-4) === rule && /^ {0,2}❯$/u.test(rows.at(-3));
+      const top = rows.lastIndexOf(rule, rows.length - 4);
+      if (top < 0) return false;
+      body = rows.slice(top + 1, -2);
+    }
+    if (!/^ {0,2}❯[ \u00a0]/u.test(body[0])) return false;
     body[0] = body[0].replace(/^ {0,2}❯[ \u00a0]/u, '');
     return exactEcho(body, step.echo, '  ');
   }
@@ -153,8 +161,10 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
   const read = () => client.request('terminal.read', { ...target, lines: 0 }, 1000);
   const same = t => t?.address === terminal.address && t.state === 'live' && t.pid === terminal.pid &&
     t.created_ms === terminal.created_ms && t.cwd === terminal.cwd && available(t);
-  const unchanged = t => same(t) && t.turn === terminal.turn && foreground(t, harness) &&
-    (!t.status?.state || ['idle', 'done'].includes(t.status.state));
+  const queueing = !created && harness === 'claude' && terminal.status?.state === 'working';
+  const writable = t => queueing ? t.status?.state === 'working' :
+    !t.status?.state || ['idle', 'done'].includes(t.status.state);
+  const unchanged = t => same(t) && t.turn === terminal.turn && foreground(t, harness) && writable(t);
   let writing = false, submitted = false;
   try {
     await client.connect();
@@ -168,12 +178,13 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
           (!created && (t.status_ms !== terminal.status_ms || t.status?.state !== terminal.status?.state))) return draft(changed);
       if (harness === 'antigravity' && agyForeground(t) && agyTrustChoice(screen)) return agyTrustDraft();
       if (t.status?.state === 'blocked') return draft('目标终端在等待确认。原文已保留。');
-      if (t.status?.state && !['idle', 'done'].includes(t.status.state)) return draft(changed);
+      if (!writable(t)) return draft(changed);
       if (created && harness === 'claude' && setupPrompt.test(screen?.text || '')) return draft(waitForPrompt);
       if (unchanged(t) && matchesImagePrompt(t, screen)) {
         ready = t;
         break;
       }
+      if (queueing) return draft('未确认 Claude 输入框为空。原文已保留。');
       if (Date.now() >= startup || (!created && !agyRedrawing(screen) && harness === 'antigravity') ||
           setupPrompt.test(screen?.text || '')) {
         return draft(waitForPrompt);
@@ -185,13 +196,17 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
     const stream = await client.attach(terminal.address, {
       cols: ready.cols, rows: ready.rows, verify, onData() {}, onClose() {},
     });
+    let previousQueue;
     async function check(step) {
       const deadline = Date.now() + (step ? 2000 : 750);
       do {
         const screen = await read();
         if (!verify(await current())) return false;
         if (!step && created && harness === 'claude' && setupPrompt.test(screen?.text || '')) return false;
-        if (matchesImagePrompt(ready, screen, step)) return true;
+        if (matchesImagePrompt(ready, screen, step)) {
+          if (queueing && !step) previousQueue = claudeEditor(ready, screen).queue;
+          return true;
+        }
         if (!step && !agyRedrawing(screen)) return false;
         await delay(60);
       } while (Date.now() < deadline);
@@ -210,6 +225,19 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       await delay(100);
       const t = await current();
       if (!same(t) || !foreground(t, harness)) break;
+      if (queueing) {
+        // 'working' already described the old turn. Require the editor to
+        // clear and the native queue to show this new entry after Enter.
+        if (t.status?.state !== 'working') break;
+        const queue = claudeEditor(t, await read())?.queue;
+        if (queue && queue.join('\n') !== previousQueue?.join('\n')) {
+          const last = queue.findLastIndex(line => /^❯[ \u00a0]/u.test(line));
+          if (last >= 0 && exactEcho([queue[last].slice(2), ...queue.slice(last + 1)], plan.steps.at(-1).echo)) {
+            return { delivery: 'sent', queued: true, message: '等待 Claude 处理。' };
+          }
+        }
+        continue;
+      }
       if (t.status?.state === 'working' || t.turn > terminal.turn) return { delivery: 'sent' };
       // Pi, Gemini and TRAE can lack core turn tracking. An exact, verified
       // draft followed by a restored empty prompt is a terminal receipt only.
