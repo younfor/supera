@@ -9,6 +9,16 @@ const review = '未确认终端中的图片或文字，请先核对，避免重�
 const waitForPrompt = '请先在终端完成登录或确认，清空输入框后再发送。';
 const draft = (message, fillUnknown = false) => ({ delivery: 'draft', message, ...(fillUnknown && { fillUnknown }) });
 
+// TRAE rotates examples in the empty editor. Its shortcuts hint also has
+// to be visible, since a user could type exactly the same text.
+const traeEmptyRows = new Set([
+  '❯', '❯ Explain this codebase', '❯ Summarize recent commits', '❯ Implement {feature}',
+  '❯ Find and fix a bug in @filename', '❯ Write tests for @filename',
+  '❯ Improve documentation in @filename', '❯ Run /review on my current changes',
+  '❯ Use /skills to list available skills', '❯ Check recently modified functions for compatibility',
+  '❯ How many files have been modified?', '❯ Will this algorithm scale well?',
+]);
+
 // Only a single ordinary line may be submitted automatically. Never place
 // terminal controls, slash commands or shell escapes into a paste.
 export function imageCaptionAllowed(text) {
@@ -123,8 +133,7 @@ export function matchesImagePrompt(t, screen, step) {
   }
   if (harness === 'trae') {
     if (!/ · Context \d+% left$/.test(rows.at(-2)) || !footer.includes('(shift+tab to cycle)')) return false;
-    if (!step) return footer.includes('? for shortcuts') && body.length === 1 &&
-      /^❯(?: (?:Write tests for @filename|Implement \{feature\}|Summarize recent commits|Find and fix a bug in @filename|Explain this codebase|Improve documentation in @filename|Review my current changes|Run \/review on my current changes))?$/u.test(body[0]);
+    if (!step) return footer.includes('? for shortcuts') && body.length === 1 && traeEmptyRows.has(body[0]);
     while (body[0] === '') body.shift();
     if (!/^❯ \[Image #1\]/u.test(body[0] || '') || footer.includes('? for shortcuts')) return false;
     body[0] = body[0].slice(2);
