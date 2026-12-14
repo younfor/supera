@@ -2204,14 +2204,14 @@ async function routeRequest(endpoint, body, signal) {
   }, 28000);
 }
 
-function saveRouteOriginal(text, session, images, nativeInput, reason, recipient) {
+function saveRouteOriginal(text, session, images, nativeInput, reason, recipient, fillUnknown) {
   routeOriginal.textContent = text;
   ui(byId('route-copy-status'), '');
   routeDraftReason = reason;
   routeDraftSession = session;
   routeDraftRecipient = recipient;
   routeDraftImages = images;
-  routeDraftFillUnknown = false;
+  routeDraftFillUnknown = fillUnknown === true;
   routeDraftNativeInput = images.length && images.every(image => routeImages.includes(image)) && typeof nativeInput === 'string'
     ? nativeInput : '';
   routeHandoff.toggleAttribute('data-new-draft', composingNew);
@@ -2360,13 +2360,15 @@ function renderDraftActions() {
   const unchanged = sameEditorDraft(routeOriginal.textContent, routeDraftImages) &&
     sameRecipient(routeDraftRecipient, editorRecipient());
   const inTerminal = here && mode === 'terminal';
+  const original = routeMessageText(routeOriginal.textContent, routeDraftImages.length);
   // Native agents handle multi-line input and slash commands in the terminal.
+  // agy receives paths separately. Their leading "/" isn't a command.
+  const input = target.harness === 'antigravity' ? original : routeDraftNativeInput || routeOriginal.textContent;
   const terminalOnly = ['claude', 'antigravity'].includes(target.harness) &&
-    /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|^\s*[!/]/u.test(routeDraftNativeInput || routeOriginal.textContent);
+    /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|^\s*[!/]/u.test(input);
   const canResume = !composingNew && (!selected || here);
   const claudeIdle = canResume && target.harness === 'claude' && session?.state === 'idle' && !terminalOnly;
-  const agyIdle = canResume && target.harness === 'antigravity' && session?.state === 'idle' &&
-    !terminalOnly && !routeDraftImages.length;
+  const agyIdle = canResume && target.harness === 'antigravity' && session?.state === 'idle' && !terminalOnly;
   const ready = agyIdle || (canResume && target.chat && (claudeIdle || target.harness === 'codex') && (selected
     ? sameSession(target, activeChat?.session) && activeChat.verified && activeChat.snapshot?.status === 'ready'
     : inbox.ready(target.id)));
@@ -2386,7 +2388,9 @@ function renderDraftActions() {
   const name = toolLabel(target.harness) + ' · ' + routeSessionTitle(session || target);
   const caption = byId('route-draft-target');
   if (caption.textContent !== name) caption.textContent = caption.title = name;
-  ui(byId('route-draft-hint'), hint);
+  const agyHint = target.harness === 'antigravity' &&
+    (phase === 'unknown' ? routeDraftReason : phase === 'ready' && reason);
+  ui(byId('route-draft-hint'), agyHint || hint);
   ui(routeDismiss, routeDraftFillUnknown ? '已核对' : '取消等待');
   ui(routeDismiss, routeDraftFillUnknown ? '已核对终端，保留草稿' : '取消等待，保留草稿', 'title');
   routeDismiss.disabled = busy;
@@ -2394,11 +2398,10 @@ function renderDraftActions() {
   routeResume.disabled = cannotSubmitDraft();
   routeSend.disabled = routeResume.hidden || routeResume.disabled;
   ui(routeSend, routeResume.hidden ? '发送' : '发送到此会话', 'title');
-  const original = routeMessageText(routeOriginal.textContent, routeDraftImages.length);
   routeCopy.hidden = ['writing', 'unknown', 'sending'].includes(phase) ||
     (!routeDraftNativeInput && (!original || (unchanged && !inTerminal)));
   ui(routeCopy, routeDraftNativeInput
-    ? (original ? '复制原文和图片路径' : '复制图片路径')
+    ? (original && target.harness !== 'antigravity' ? '复制原文和图片路径' : '复制图片路径')
     : '复制原文');
   routeFill.hidden = phase !== 'fill';
   routeFill.disabled = busy;
@@ -2607,8 +2610,8 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     if (delivery === 'draft') {
       restorePendingText(text, editorRevision, recipient);
       const reason = result.starting ? '请先在终端完成 Codex 启动设置，草稿已保留。'
-        : session.harness !== 'codex' && plan.action === 'create' && (!images.length || result.nativeInput) ? '' : result.message;
-      saveRouteOriginal(text, session, images, result.nativeInput, reason, recipient);
+        : !['codex', 'antigravity'].includes(session.harness) && plan.action === 'create' && (!images.length || result.nativeInput) ? '' : result.message;
+      saveRouteOriginal(text, session, images, result.nativeInput, reason, recipient, result.fillUnknown);
     }
     renderSessions();
     const needsSetup = delivery === 'draft' && session.harness === 'codex' && session.chat &&

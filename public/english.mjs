@@ -258,6 +258,7 @@ export const english = {
   "跟随终端": "Terminal default",
   "Antigravity 模型不可用，请重新选择。": "Antigravity model unavailable. Choose another.",
   "未确认 Antigravity 输入框为空。原文已保留。": "Couldn’t verify that the Antigravity input is empty. Your draft is safe.",
+  "未确认终端中的图片或文字，请先核对，避免重复发送。": "Couldn’t verify the attachments or text. Check the terminal before sending again.",
   "Antigravity 未确认投递结果。请先查看目标终端，原文已保留。": "Delivery to Antigravity is unconfirmed. Check the target terminal. Your draft is safe.",
   "直接打开终端": "Open terminal directly",
   "发送方式与新会话工具": "Delivery and tool for new sessions",

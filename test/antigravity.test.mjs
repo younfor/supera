@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -17,6 +17,12 @@ const footer = '? for shortcuts     Gemini 4 Neon · medium';
 const screen = (prompt = '>', hint = footer) => ({
   how: 'screen', complete: true, text: [rule, prompt, rule, hint, ''].join('\n'),
 });
+function imageScreen(count, text = '') {
+  const view = text ? screen('> ' + text, '      auto · Gemini 4 Neon · high') : screen();
+  const detail = count === 1 ? ' (file, 68 B, image/png)' : '';
+  view.text = '  ▸ 📎 ' + count + ' media attached' + detail + '  (ctrl+o to expand)\n' + view.text;
+  return view;
+}
 
 test('agy model discovery only accepts catalog rows, and reads the active model from its footer', async () => {
   assert.deepEqual(await agyCatalog(null, '.')(), []);
@@ -41,7 +47,7 @@ test('Antigravity submits only to a verified empty prompt and never retries an a
       return receipt;
     }, new Set());
   const placeholder = '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)';
-  for (const view of [screen('> unsent'), screen('>\n>'), screen('Trust this folder?'), screen(placeholder),
+  for (const view of [screen('> unsent'), screen('>\n>'), screen('Trust this folder?'), screen(placeholder), imageScreen(1),
     screen('>', '? for shortcuts   login'), { ...screen(), how: 'tail' }, { ...screen(), complete: false }]) {
     assert.equal((await deliver(view)).delivery, 'draft');
   }
@@ -58,6 +64,41 @@ test('Antigravity submits only to a verified empty prompt and never retries an a
   assert.deepEqual(sent, [{ terminal: 't1', text: '继续', if: 'idle', force: false, wait: false }]);
   await assert.rejects(deliver(screen(), '进展如何', terminal, { started: false }), /Antigravity 未确认/);
   assert.equal(sent.length, 2);
+});
+
+test('Antigravity stops on a busy or changed prompt and never repeats a partial paste or Enter', async () => {
+  const paths = '/tmp/one.png /tmp/two.png';
+  for (const scenario of ['pending', 'command', 'multiline', 'blocked', 'changed', 'wrong count', 'edited', 'lost']) {
+    const writes = [], lock = new Set();
+    const text = scenario === 'command' ? '/model' : scenario === 'multiline' ? 'a\nb' : '看看';
+    let closed = false;
+    const query = async method => {
+      if (method === 'terminal.get') {
+        if (writes.length && scenario === 'blocked') return { ...terminal, status: { ...terminal.status, state: 'blocked' } };
+        if (writes.length && scenario === 'changed') return { ...terminal, pid: 7 };
+        if (writes.length === 3) throw Error('disconnected');
+        return terminal;
+      }
+      assert.equal(method, 'terminal.read');
+      if (!writes.length) return scenario === 'pending' ? imageScreen(1) : screen();
+      if (scenario === 'wrong count') return imageScreen(1);
+      return imageScreen(2, writes.length === 1 ? '' : scenario === 'edited' ? text + 'x' : text);
+    };
+    const client = {
+      connect: async () => {}, request: query, close() { closed = true; },
+      async attach() { return { send: b => writes.push(b.toString()) }; },
+    };
+    const result = await deliverNative(terminal, text, query, lock, {
+      count: 2, paths, newClient: () => client, available: () => true,
+    });
+    assert.equal(lock.size, 0);
+    assert.equal(result.delivery, 'draft');
+    const count = ['pending', 'command', 'multiline'].includes(scenario) ? 0 :
+      scenario === 'lost' ? 3 : scenario === 'edited' ? 2 : 1;
+    assert.deepEqual(writes, ['\x1b[200~' + paths + '\x1b[201~', '\x1b[200~看看\x1b[201~', '\r'].slice(0, count), scenario);
+    assert.equal(result.fillUnknown === true, count > 0);
+    assert.equal(closed, count > 0);
+  }
 });
 
 test('SuperA launches agy separately from Gemini, pins chosen model and keeps the message out of argv', async t => {
@@ -126,4 +167,38 @@ test('SuperA launches agy separately from Gemini, pins chosen model and keeps th
   assert.deepEqual(sends, ['看一下测试']);
   assert.equal((await api('sessions', { harness: 'antigravity' })).status, 201);
   assert.deepEqual(runs[1], [exe]);
+
+  const png = { type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' };
+  const writes = [];
+  let view = screen();
+  t.mock.method(HerdrClient.prototype, 'attach', async (id, opts) => {
+    assert.equal(id, active.address);
+    assert.equal(opts.verify(active), true);
+    return { send(bytes) {
+      const data = bytes.toString();
+      writes.push(data);
+      if (data === '\r') active = { ...active, status: { ...active.status, state: 'working' } };
+      else if (writes.length === 1) view = imageScreen(data.split(' ').length);
+      else view = imageScreen(2, data.slice(6, -6));
+    } };
+  });
+  const request = HerdrClient.prototype.request;
+  t.mock.method(HerdrClient.prototype, 'request', async (method, params) =>
+    method === 'terminal.read' ? view : request(method, params));
+  for (const text of ['', '［图片 1］ 和 ［图片 2］ 有何区别？']) {
+    view = screen();
+    writes.length = 0;
+    const images = text ? [png, png] : [png];
+    const route = await api('route/plan', { text, imageCount: images.length, createOnly: true, inbox: true,
+      defaultHarness: 'antigravity', cwd: home, skipCategory: true });
+    const body = { routeId: route.routeId, images };
+    const reply = await api('route/dispatch', body);
+    assert.equal(reply.delivery, 'sent', JSON.stringify(reply));
+    assert.equal((await api('route/dispatch', body)).delivery, 'sent');
+    const paths = writes[0].slice(6, -6).split(' ');
+    assert.equal(paths.length, images.length);
+    for (const path of paths) assert.equal(await readFile(path, 'base64'), png.data);
+    assert.deepEqual(writes, [paths.join(' '), text].filter(Boolean).map(s => '\x1b[200~' + s + '\x1b[201~').concat('\r'));
+  }
+  assert.deepEqual(sends, ['看一下测试']);
 });
