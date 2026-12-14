@@ -1966,6 +1966,8 @@ export async function createSuperA({
       ready();
     });
   });
+  // A failed bind (including desktop port fallback) must not leave a worker behind.
+  localModel.restore();
   return {
     url: 'http://' + loopback + ':' + server.address().port,
     warmup: terminalReads.warmup,
@@ -1973,7 +1975,7 @@ export async function createSuperA({
       desktopWindow?.close();
       recentIndex.clear();
       terminalReads.close();
-      localModel.toggle(false);
+      localModel.close();
       titles.close();
       subtaskEvents?.close();
       for (const ws of sockets.clients) ws.terminate();

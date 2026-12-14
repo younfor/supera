@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -7,10 +7,16 @@ import { fileURLToPath } from 'node:url';
 const script = fileURLToPath(new URL('./local-jev.py', import.meta.url));
 const idleMs = 5 * 60 * 1000;
 
-// No worker, downloads or listening port until explicitly enabled. A restart
-// always starts disabled. Only verified weights and dependencies are cached.
+// Only an explicit opt-in can start a worker. Cached weights survive opt-out.
 export function createLocalModel(home, launch = spawn) {
   const cache = join(home, 'laya-v1');
+  const preference = join(home, 'edgejev.enabled');
+  function optedIn() {
+    try {
+      const marker = lstatSync(preference, { throwIfNoEntry: false });
+      return marker?.isFile() && marker.size === 0;
+    } catch { return false; }
+  }
   // This hint only controls the label. The worker verifies both hashes before loading.
   const off = () => ({ state: 'off', ...(existsSync(join(cache, 'edgejev.json')) && { cached: true }) });
   let state = off();
@@ -51,10 +57,16 @@ export function createLocalModel(home, launch = spawn) {
     for (const key of ['HOME', 'PATH', 'TMPDIR', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'SSL_CERT_FILE']) {
       if (process.env[key]) env[key] = process.env[key];
     }
-    const worker = child = launch('python3', ['-I', '-u', script, cache], {
-      env, detached: true, shell: false, stdio: ['pipe', 'pipe', 'ignore'],
-    });
     state = { state: 'install' };
+    try {
+      child = launch('python3', ['-I', '-u', script, cache], {
+        env, detached: true, shell: false, stdio: ['pipe', 'pipe', 'ignore'],
+      });
+    } catch {
+      stop('error', 'install');
+      return;
+    }
+    const worker = child;
     const failed = () => { if (child === worker) stop('error', state.state); };
     worker.once('error', failed);
     worker.once('exit', failed);
@@ -74,11 +86,21 @@ export function createLocalModel(home, launch = spawn) {
 
   return {
     status: () => state,
+    restore() {
+      if (optedIn()) start();
+    },
     toggle(enabled) {
-      if (enabled) start();
-      else stop();
+      // Commit the user's choice before starting or stopping the worker.
+      if (enabled) {
+        if (!optedIn()) writeFileSync(preference, '', { flag: 'wx', mode: 0o600 });
+        start();
+      } else {
+        if (optedIn()) rmSync(preference, { force: true });
+        stop();
+      }
       return state;
     },
+    close: () => stop(),
     async infer(text, route, signal, onLocal) {
       if (state.state === 'idle') start();
       if (signal.aborted) return;
