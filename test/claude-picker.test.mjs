@@ -29,9 +29,12 @@ test('Claude catalog exposes only unambiguous labels and safe model IDs from loc
     { model: 'repeat' }, { model: 'repeat', label: 'repeat2' },
     { model: 'bad\nkey' }, { model: 'sk-private' }, { model: '/command' },
     { model: 'safe', label: 'bad\rlabel' }, { model: 'beta' },
+    { model: 'vendor/one', label: 'One · ChatGPT', description: 'via Magpie' },
+    { model: 'two', description: 'Not via Magpie' },
   ];
   await writeFile(join(dir, 'settings.json'), JSON.stringify({ env: { secret: 'private' }, modelPicker: { options } }));
-  assert.deepEqual(await readClaudeChoices(dir), [option, { id: 'beta', label: 'beta' }]);
+  assert.deepEqual(await readClaudeChoices(dir), [option, { id: 'beta', label: 'beta' },
+    { id: 'vendor/one', label: 'One · ChatGPT', magpie: true }, { id: 'two', label: 'two' }]);
   const other = await mkdtemp(join(tmpdir(), 'supera-picker-link-'));
   t.after(() => rm(other, { recursive: true, force: true }));
   await symlink(join(dir, 'settings.json'), join(other, 'settings.json'));

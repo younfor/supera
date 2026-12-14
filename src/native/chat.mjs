@@ -571,10 +571,19 @@ export function createChat({ open = openCodex } = {}) {
         const current = await identifyThread(rpc);
         const thread = requireModelThread(current);
         const provider = thread.modelProvider;
-        const [catalog, config] = await Promise.all([modelCatalog(rpc, provider), readModelConfig(rpc, thread.cwd)]);
+        // An OpenAI provider can use either a plan or an API key. Keep the
+        // account response local and never refresh credentials to open a menu.
+        const [catalog, config, chatgpt] = await Promise.all([
+          modelCatalog(rpc, provider), readModelConfig(rpc, thread.cwd),
+          includePreferences && provider === 'openai' && rpc.request('account/read', { refreshToken: false })
+            .then(data => data?.account?.type === 'chatgpt').catch(() => false),
+        ]);
         checkSignal();
+        const service = config?.model_providers?.[provider];
+        const magpie = /^magpie$/i.test(provider) || /^magpie$/i.test(service?.name);
         return {
           model: nativeModel(thread), effort: nativeEffort(thread.reasoningEffort), provider,
+          ...(magpie ? { magpie: true } : chatgpt && !service?.base_url && !config?.openai_base_url ? { subscription: 'ChatGPT' } : {}),
           ...(includePreferences && current.view.status === 'ready' && await preferences(rpc, thread, catalog).catch(() => ({}))),
           ...modelDefaults(config, provider, catalog),
           models: [...catalog.values()].map(({ id, label, efforts, defaultEffort }) => ({ id, label, efforts: efforts ?? [], defaultEffort })),

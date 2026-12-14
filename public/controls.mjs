@@ -94,9 +94,10 @@ export function matchingModels(models, query, priority = []) {
   const normalize = value => value.toLowerCase().replace(/[\s._/-]+/g, '');
   const terms = query.trim().split(/[\s_/-]+/).map(normalize).filter(Boolean);
   if (terms.length) {
-    const matches = models.filter(({ label, id }) => {
+    const matches = models.filter(({ label, id, source }) => {
       const name = normalize(label), key = normalize(id);
-      return terms.every(term => name.includes(term) || key.includes(term));
+      const origin = source ? normalize(source.name + (source.magpie ? ' magpie' : '')) : '';
+      return terms.every(term => name.includes(term) || key.includes(term) || origin.includes(term));
     });
     // Pasting a complete ID then pressing Enter must not pick a longer prefix match.
     const exact = matches.findIndex(model => model.id === query.trim());
@@ -111,6 +112,43 @@ export function matchingModels(models, query, priority = []) {
     catalog.delete(id);
   }
   return [...pinned, ...catalog.values()];
+}
+
+// The serving account and the gateway are independent. A GPT model name
+// alone says nothing about whether it uses a ChatGPT subscription.
+export function modelSource({ harness, provider, subscription, magpie }, model) {
+  const via = magpie === true || model.magpie === true;
+  const parts = model.label.split(' · ');
+  const channel = parts[1] || '';
+  const configured = model.provider || provider || '';
+  const route = via && /^routing group$/i.test(channel);
+  const plan = subscription || (via && ['Claude Code', 'ChatGPT', 'Gemini CLI', 'Antigravity CLI'].includes(channel) ? channel : '');
+  const name = route ? '自动路由组' : plan || channel || (via ? 'Magpie' : configured || '自定义模型');
+  const detail = parts.slice(2).join(' · ');
+  const kind = route ? 'route' : plan ? 'plan' : 'configured';
+  const brand = { 'Claude Code': 'claude', ChatGPT: 'codex', 'Gemini CLI': 'gemini', 'Antigravity CLI': 'antigravity' };
+  const symbol = route ? 'inbox' : plan ? brand[plan] : !channel && harness === 'codex' ? 'codex' : 'api';
+  return { kind, name, detail, symbol, magpie: via, title: channel ? parts[0] : model.label };
+}
+
+export function modelGroups(models, query, priority, filter = 'all') {
+  const visible = filter === 'all' ? models : models.filter(model => model.source.kind === filter);
+  const matches = matchingModels(visible, query, priority);
+  const groups = new Map();
+  for (const model of matches) {
+    const { name, detail, kind, magpie } = model.source;
+    const key = JSON.stringify([kind, name, detail, magpie]);
+    if (!groups.has(key)) groups.set(key, { source: model.source, models: [] });
+    groups.get(key).models.push(model);
+  }
+  const list = [...groups.values()];
+  // Preserve a pasted ID as the first keyboard target even across groups.
+  if (!query.trim()) {
+    const rank = group => priority.includes(group.models[0].id) ? -1 :
+      ['plan', 'route', 'configured'].indexOf(group.source.kind);
+    list.sort((a, b) => rank(a) - rank(b));
+  }
+  return list;
 }
 
 // A pixel offset alone drifts when a narrower window wraps earlier replies.
@@ -235,14 +273,13 @@ export function choiceControl(select, kind) {
     const english = englishOption(option);
     ui(trigger, label + '，' + text, 'aria-label', translateLabel(label) + ', ' + english);
     trigger.disabled = select.disabled;
-    const newTool = kind === 'target' && select.value && select.value !== 'current';
     if (kind === 'view') ui(name, text.slice(0, 2));
     else {
-      const prefix = newTool ? '新建' : kind === 'router' ? '路由' : '';
+      const prefix = kind === 'router' ? '路由' : '';
       ui(name, prefix ? prefix + ' · ' + text : text, '', prefix ? translateLabel(prefix) + ' · ' + english : english);
     }
     trigger.replaceChildren(...(kind === 'settings' || kind === 'category' || kind === 'view' || kind === 'antigravity' ? [] : [icon(select.value.split(':')[0])]), name, icon('down'));
-    if (kind === 'harness' || newTool) trigger.dataset.harness = select.value;
+    if (kind === 'harness') trigger.dataset.harness = select.value;
     else delete trigger.dataset.harness;
   }
   function heading(text) {
@@ -255,16 +292,11 @@ export function choiceControl(select, kind) {
     menu.replaceChildren();
     if (!select.querySelector('[data-source]')) heading(label);
     let source;
-    let tools = false;
     for (const option of select.options) {
       if (option.disabled || option.hidden) continue;
       if (option.dataset.source && source !== option.dataset.source) {
         source = option.dataset.source;
         heading(source);
-      }
-      if (kind === 'target' && !tools && option.value && option.value !== 'current') {
-        heading('新任务优先使用');
-        tools = true;
       }
       const row = document.createElement('button');
       row.className = 'choice-row';
