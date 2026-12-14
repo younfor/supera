@@ -10,6 +10,42 @@ const sessions = ['codex', 'claude'].map((harness, i) => ({
   id: 't' + i, title: harness, cwd: '/demo', state: 'idle', updatedAt: Date.now(), harness, chat: true,
 }));
 
+async function checkImageInput(page, editor, touch) {
+  const picker = page.locator('#route-image-pick');
+  await editor.waitFor();
+  if (touch) {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), picker.tap()]);
+    assert.equal(await chooser.element().getAttribute('id'), 'route-image-file');
+    await chooser.setFiles([]);
+    return;
+  }
+
+  const viewport = page.viewportSize();
+  for (const width of [390, viewport.width]) {
+    await page.setViewportSize({ ...viewport, width });
+    assert.equal(await picker.evaluate(el => getComputedStyle(el).display), 'none');
+  }
+  await editor.focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await picker.evaluate(el => el === document.activeElement), false);
+
+  const image = await readFile(new URL('../public/icon-180.png', import.meta.url));
+  for (const type of ['paste', 'drop']) {
+    await editor.evaluate((el, { type, png }) => {
+      const data = new DataTransfer();
+      const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+      data.items.add(new File([bytes], 'sample.png', { type: 'image/png' }));
+      const options = { bubbles: true, cancelable: true };
+      el.dispatchEvent(type === 'paste'
+        ? new ClipboardEvent(type, { ...options, clipboardData: data })
+        : new DragEvent(type, { ...options, dataTransfer: data }));
+    }, { type, png: image.toString('base64') });
+    await page.locator('#route-images img').waitFor();
+    await page.locator('#route-images .route-image-remove').click();
+    await page.locator('#route-images img').waitFor({ state: 'detached' });
+  }
+}
+
 async function check(browser, url, touch) {
   const page = await browser.newPage({
     viewport: { width: touch ? 390 : 1100, height: 760 }, hasTouch: touch, isMobile: touch,
@@ -51,6 +87,7 @@ async function check(browser, url, touch) {
   for (const [i, session] of sessions.entries()) {
     if (touch) await click('#drawer-open');
     await click('.session-row[data-session-id="' + session.id + '"]');
+    if (!i) await checkImageInput(page, editor, touch);
     await editor.fill('keep draft');
     await click('#terminal-tab');
     await page.locator(terminal + ':disabled').waitFor({ state: 'attached' });
