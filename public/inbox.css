@@ -572,19 +572,24 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
 .markdown-table a:hover { text-decoration: underline; }
 .markdown :is(ol,ul) .chat-line + .chat-line, .markdown blockquote > * + * { margin-top: .6em; }
 
-.folder-toggle .category-rename { display: none; margin-left: auto; }
-.folder-toggle:is(:hover, :focus-within) .category-rename { display: grid; }
-.folder-toggle:has(.category-rename):is(:hover, :focus-within) .session-count { display: none; }
+.category-actions { display: none; margin-left: auto; gap: 2px; flex: none; }
+.folder-toggle:is(:hover, :focus-within) .category-actions { display: flex; }
+.folder-toggle:has(.category-actions):is(:hover, :focus-within) .session-count { display: none; }
 .category-rename svg { width: 14px; height: 14px; }
 #rename-note { margin-top: 5px; }
 @media (hover: none) {
-  .folder-toggle .category-rename { display: grid; min-width: 32px; min-height: 32px; }
-  .folder-toggle:has(.category-rename) .session-count { display: none; }
+  .category-actions { display: flex; }
+  .category-actions button { min-width: 32px; min-height: 32px; }
+  .folder-toggle:has(.category-actions) .session-count { display: none; }
 }
 
 /* A new session is a draft in the existing workspace, until the first send. */
 [data-new] .title-row { min-height: 56px; }
 #new-heading { display: flex; min-width: 0; align-items: center; gap: 7px; color: var(--muted); }
+#new-category {
+  max-width: 24cqw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: 13px; color: var(--secondary); padding-right: 8px; border-right: 1px solid var(--line-strong);
+}
 #session-title {
   field-sizing: content; min-width: 4.2em; max-width: 60cqw; padding: 4px 0; font: inherit;
   font-size: 14px; font-weight: 530; color: var(--ink); background: none; border: 0;

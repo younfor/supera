@@ -1,4 +1,5 @@
 import { bypassWorkspaceShortcut, continuation } from './continuation.mjs';
+import { categoryLabel } from './router.mjs';
 import { checkTemporaryCreation, checkTemporaryReference, routeVisible, TEMPORARY_TITLE } from '../sessions/temporary.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -108,7 +109,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
 
   const liveAgent = s => !s.archived && s.state !== 'finished' && allowedHarnesses.some(h => h.id === s.harness);
 
-  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, createOnly = false, temporary = false, reference, title, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, local = true, localOnly = false }, signal) {
+  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, createOnly = false, temporary = false, reference, title, category, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, local = true, localOnly = false }, signal) {
     const start = Date.now();
     signal?.throwIfAborted();
     const classifier = resolveRouter(provider);
@@ -119,6 +120,11 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       throw routeError(400, '请选择新会话或已有会话。');
     }
     checkTemporaryCreation(temporary, canCreateTemporary, createOnly);
+    const selectedCategory = categoryLabel(category);
+    if (category !== undefined && (!createOnly || temporary || !selectedCategory)) {
+      throw routeError(400, '请选择已有分类。');
+    }
+    if (selectedCategory) skipCategory = true;
     if (createOnly && !allowedHarnesses.some(tool => tool.id === defaultHarness)) throw routeError(400, '所选工具不可用。');
     if (title !== undefined && (typeof title !== 'string' || Array.from(title).length > 80)) throw routeError(400, '会话名称过长。');
     if (typeof inbox !== 'boolean' || typeof currentOnly !== 'boolean') throw routeError(400, '无效的会话选择。');
@@ -258,7 +264,8 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       const separate = inbox && !currentOnly && (first || createOnly || skipCategory || categoryModel !== classifier);
       if (separate) {
         decision = { ...decision };
-        delete decision.category;
+        if (selectedCategory) decision.category = selectedCategory;
+        else delete decision.category;
       }
       let categorize;
       const greeting = first && /^(?:你好[呀啊]?|您好|嗨|哈[啰喽]|hello|hey|hi)[！。.!…\s]*$/iu.test(text.trim());

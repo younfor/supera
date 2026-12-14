@@ -36,7 +36,9 @@ const states = new Map([
 ]);
 const encoder = new TextEncoder();
 const list = byId('session-list');
+const newSession = byId('new-session');
 let composingNew = false;
+let composingCategory = '';
 let composingTemporary = false;
 let renderTemporary, temporaryReturn, otherTitle = '';
 const isTemporary = () => composingTemporary || Boolean(selected?.temporary);
@@ -421,6 +423,19 @@ function renderSessionFolder(key, label, items, reveal) {
   if (!key.startsWith('category:')) ui(name, label);
   summary.append(icon, name, element('span', 'session-count', items.length));
   if (key.startsWith('category:')) {
+    const actions = element('span', 'category-actions');
+    const create = element('button', 'category-create');
+    create.type = 'button';
+    create.disabled = newSession.disabled;
+    for (const attr of ['title', 'aria-label']) {
+      ui(create, '在「' + label + '」中新建会话', attr, 'New session in “' + label + '”');
+    }
+    create.append(newSession.firstElementChild.cloneNode(true));
+    create.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      showCreate(undefined, label);
+    });
     const edit = element('button', 'session-rename category-rename');
     edit.type = 'button';
     ui(edit, '重命名分类', 'title');
@@ -431,7 +446,8 @@ function renderSessionFolder(key, label, items, reveal) {
       event.stopPropagation();
       showRename({ title: label }, false, label);
     });
-    summary.append(edit);
+    actions.append(create, edit);
+    summary.append(actions);
   }
   const rows = element('div', 'folder-sessions');
   for (const item of items) {
@@ -1906,7 +1922,11 @@ function renderRouteControls() {
   const busy = routeBusy || creating;
   renderTemporary?.(composingTemporary, busy);
   chooseDirectory.disabled = byId('harness-button').disabled = byId('session-title').disabled = busy;
-  byId('new-session').disabled = busy || !harnessPicker.value;
+  const cannotCreate = busy || !harnessPicker.value;
+  if (newSession.disabled !== cannotCreate) {
+    newSession.disabled = cannotCreate;
+    for (const button of list.querySelectorAll('.category-create')) button.disabled = cannotCreate;
+  }
   byId('launch').hidden = !composingNew;
   if (routePanel.hasAttribute('data-new-shell') !== shell) {
     routePanel.toggleAttribute('data-new-shell', shell);
@@ -2753,7 +2773,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
   const direct = fresh || Boolean(target);
   showRouteFeedback('');
   if (!unified) showProgress(direct ? '正在投递…' : '正在匹配 · ' + (text.trim().slice(0, 80) || '图片'));
-  const profile = isTemporary() ? null : inbox.routeProfile();
+  const profile = isTemporary() || (fresh && composingCategory) ? null : inbox.routeProfile();
   // The very first task has no competing destinations. A router isn't
   // required just to start the selected local agent.
   const firstTool = !direct && !selected && !inbox.context() &&
@@ -2776,13 +2796,8 @@ async function planRoute(resume = false, chosen, choiceTicket) {
   if (localOnly) Object.assign(body, { localOnly: true, skipCategory: true });
   if (images.length) body.imageCount = images.length;
   if (fresh) {
-    body.createOnly = true;
-    body.cwd = workingDirectory;
-    body.defaultHarness = harnessPicker.value;
-    const title = byId('session-title').value.trim();
-    if (title) body.title = title;
-    if (composingTemporary) body.temporary = true;
-    else if (!profile) Object.assign(body, inbox.categoryProfile());
+    Object.assign(body, newSessionOptions(), { createOnly: true, defaultHarness: harnessPicker.value });
+    if (!profile && !body.temporary && !body.category) Object.assign(body, inbox.categoryProfile());
   } else if (firstTool && !profile) {
     Object.assign(body, inbox.categoryProfile(), { defaultHarness: firstTool });
     if (firstTool !== 'codex') body.createOnly = true;
@@ -3671,6 +3686,7 @@ byId('rename-form').addEventListener('submit', async event => {
       ++listRequest;
       sessions = sessions.map(s => changed.has(s.id) ? { ...s, category: result.category } : s);
       if (changed.has(selected?.id)) selected = sessions.find(s => s.id === selected.id);
+      if (composingCategory === category) setNewCategory(result.category);
       renameTarget.category = result.category;
       folderStates.set('category:' + result.category, folderStates.get('category:' + category) ?? true);
       inbox.update(sessions);
@@ -3765,6 +3781,7 @@ function toggleTemporary() {
   if (!composingNew || routeBusy || creating || (!composingTemporary && !renderTemporary)) return;
   if (switchTemporaryDraft(!composingTemporary) === false) return;
   composingTemporary = !composingTemporary;
+  byId('new-category').hidden = composingTemporary || !composingCategory;
   const title = byId('session-title');
   [title.value, otherTitle] = [otherTitle, title.value];
   byId('hub-return').hidden = !composingTemporary;
@@ -3775,6 +3792,7 @@ function toggleTemporary() {
 function setNewView(open) {
   composingNew = open;
   composingTemporary = false;
+  if (!open) setNewCategory('');
   otherTitle = '';
   routeHandoff.toggleAttribute('data-new-draft', open && Boolean(routeDraftSession));
   workspace.toggleAttribute('data-new', open);
@@ -3791,10 +3809,27 @@ function setNewView(open) {
   renderRouteControls();
 }
 
-function showCreate(harness) {
+function setNewCategory(category) {
+  composingCategory = category;
+  const label = byId('new-category');
+  label.hidden = composingTemporary || !category;
+  label.title = label.textContent = category;
+}
+
+function newSessionOptions() {
+  const options = { cwd: workingDirectory };
+  const title = byId('session-title').value.trim();
+  if (title) options.title = title;
+  if (composingTemporary) options.temporary = true;
+  else if (composingCategory) options.category = composingCategory;
+  return options;
+}
+
+function showCreate(harness, category = '') {
   if (routeBusy || creating) return;
   if (composingTemporary) toggleTemporary();
   if (composingTemporary || (!composingNew && switchTemporaryDraft(false) === false)) return;
+  setNewCategory(category);
   endWait();
   handoffUI.reset();
   if (!composingNew) {
@@ -3835,9 +3870,7 @@ byId('session-title').addEventListener('keydown', event => {
 byId('launch').addEventListener('click', async () => {
   if (!composingNew || creating || routeBusy || directoryDialog.open) return;
   const revision = viewRevision;
-  const title = byId('session-title').value.trim();
-  const body = { harness: harnessPicker.value, cwd: workingDirectory, ...(title && { title }),
-    ...(composingTemporary && { temporary: true }) };
+  const body = { harness: harnessPicker.value, ...newSessionOptions() };
   creating = true;
   renderRouteControls();
   try {
@@ -4121,7 +4154,7 @@ archiveToggle.addEventListener('change', () => {
   try { localStorage.setItem(archiveVisibilityKey, String(showArchives)); } catch { /* Keep the in-memory preference. */ }
   setSessionFilter('');
 });
-byId('new-session').addEventListener('click', () => showCreate());
+newSession.addEventListener('click', () => showCreate());
 window.addEventListener('pagehide', () => {
   stopChat();
   stopTerminal();

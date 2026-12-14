@@ -417,7 +417,7 @@ html[data-theme="dsh"] .rail {
 .folder-toggle:focus-visible, .session-row:focus-visible { outline-offset: -2px; }
 .folder-sessions { display: grid; gap: 2px; margin-top: 2px; }
 .session-entry { --row-action: 26px; position: relative; min-width: 0; }
-.session-rename, .session-archive {
+.session-rename, .session-archive, .category-create {
   display: grid;
   flex: none;
   place-items: center;
@@ -429,7 +429,7 @@ html[data-theme="dsh"] .rail {
   background: transparent;
   color: var(--muted);
 }
-:is(.session-rename, .session-archive):is(:hover, :focus-visible) { background: var(--accent-surface); color: var(--ink); }
+:is(.session-rename, .session-archive, .category-create):is(:hover, :focus-visible) { background: var(--accent-surface); color: var(--ink); }
 .session-entry > :is(.session-rename, .session-archive) {
   position: absolute;
   inset-inline-end: 2px;
