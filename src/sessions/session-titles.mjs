@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 
-const AGENT_HARNESSES = new Map([['claude', 'Claude Code'], ['codex', 'Codex'], ['pi', 'Pi'], ['trae', 'TRAE CLI'], ['gemini', 'Gemini CLI']]);
+const AGENT_HARNESSES = new Map([['claude', 'Claude Code'], ['codex', 'Codex'], ['pi', 'Pi'], ['trae', 'TRAE CLI'], ['gemini', 'Gemini CLI'], ['antigravity', 'Antigravity CLI']]);
 const TITLE_LEASE = 'supera-title-worker';
 const LEASE_MS = 20_000;
 const PROBE_INTERVAL_MS = 20_000;

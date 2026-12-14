@@ -472,6 +472,7 @@ html[data-theme="dsh"] .rail {
   font: 700 12px var(--mono);
 }
 .tool-symbol[data-tool="claude"] { --tool-ink: var(--claude); }
+.tool-symbol[data-tool="antigravity"] { --tool-ink: color-mix(in srgb, #39b6cd 76%, var(--ink)); }
 .tool-symbol[data-tool="pi"] { --tool-ink: var(--pi); }
 .tool-symbol[data-tool="shell"] { --tool-ink: var(--shell-mark); }
 .row-copy { display: grid; gap: 3px; min-width: 0; }
@@ -1160,6 +1161,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 [data-harness="claude"] { --brand: #e18054; }
 [data-harness="codex"] { --brand: #669eed; }
 [data-harness="pi"] { --brand: #a383df; }
+[data-harness="antigravity"] { --brand: #39b6cd; }
 [data-harness="gemini"] { --brand: #7686ed; }
 [data-harness="trae"] { --brand: #3cba8c; }
 :is(#active-tool, #picker-tools [data-harness], #harness-menu .choice-row, #route-harness-menu .choice-row,

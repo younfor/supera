@@ -5,7 +5,7 @@ import { posix } from 'node:path';
 const generic = new Set((
   'app apps api web test tests home user users work workspace workspaces project projects repo repos code src ' +
   'main master git github desktop documents downloads tmp temp docs demo example examples dev local server client ' +
-  'frontend backend android ios mac mobile ui shell terminal codex claude gemini deepseek trae chat model agent ' +
+  'frontend backend android ios mac mobile ui shell terminal codex claude gemini antigravity agy deepseek trae chat model agent ' +
   'node node_modules build dist lib config settings data login auth debug release fix bug issue readme tools hello thanks yes ' +
   '工作区 项目 仓库 代码 目录 文件 文件夹 工作 测试 开发 桌面 文档 下载 用户 登录 应用 软件 网页 工具 终端 ' +
   '聊天 会话 助手 模型 设置 界面 功能 问题 修复 修改 检查 帮我 看看 继续 这个 那个 今天 之前 你好 谢谢 好的 收到'

@@ -38,7 +38,7 @@ function namesTitle(text, title) {
 const generic = /(?:任务|话题|项目|对话|工作|问题|文件|名字|什么|哪个|那个|上次|之前|刚才|推荐|分析|如何|帮我|一下|功能|内容|测试|修复|设置|优化|实现|设计|使用|安装|继续|代码|修改|方案|提到|名字|叫什|我们|一下|时候|时间|这个|模型|应用|界面|确定|计划|可以|还是|怎么|需要|信息|相关|处理|检查)/gu;
 
 // A tool name or generic workspace title is not evidence of a topic.
-const genericWords = new Set(['codex', 'claude', 'code', 'gemini', 'trae', 'deepseek', 'shell', 'terminal',
+const genericWords = new Set(['codex', 'claude', 'code', 'gemini', 'antigravity', 'agy', 'trae', 'deepseek', 'shell', 'terminal',
   'project', 'work', 'workspace', 'task', 'session', 'conversation', 'discussion', 'continue', 'previous', 'earlier', 'last', 'time', 'back']);
 
 function evidence(title, input, words) {

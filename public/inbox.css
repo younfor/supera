@@ -714,6 +714,7 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
 [data-new] .route-assist:not(:has(.route-result > :not([hidden]), #route-handoff[data-new-draft]:not([hidden]), #route-kept:not([hidden]))) { display: none; }
 #new-intro { text-align: center; margin-bottom: 16px; }
 #new-intro h2 { margin: 0; font-size: clamp(23px, 4.25cqw, 29px); letter-spacing: -.02em; font-weight: 560; }
+#new-agy-model { display: flex; min-width: 0; max-width: 32%; }
 #new-tool { display: flex; min-width: 0; flex: 0 1 auto; }
 #new-tool .choice-trigger svg:first-child { color: var(--hub-accent); }
 #choose-directory { margin-right: auto; max-width: 49%; }

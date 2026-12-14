@@ -20,6 +20,7 @@ import { hookArgs, hookFile, readClaudeChat } from './src/native/claude-hook.mjs
 import { chatSocket, createChat } from './src/native/chat.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
+import { agyCatalog, agyForeground, canSubmitAgy, hasEmptyAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
 import { createLocalModel } from './src/routing/local-jev.mjs';
@@ -649,16 +650,21 @@ export async function deliverNative(terminal, text, query, nativeSubmitting) {
   if (owned(terminal) && canPrefillClaude(terminal, text)) {
     return { ...draft('Claude 已完成上一轮，可以填入原文后按回车发送。'), autoFill: true };
   }
-  if (!owned(terminal) || !canSubmitClaude(terminal, text)) return draft();
+  const agy = terminal.labels?.['supera.harness'] === 'antigravity';
+  const canSubmit = agy ? canSubmitAgy : canSubmitClaude;
+  if (!owned(terminal) || !canSubmit(terminal, text)) return draft();
   if (nativeSubmitting.has(id)) return draft('目标终端已有消息正在提交。原文已保留。');
   nativeSubmitting.add(id);
   try {
     try {
       const screen = await query('terminal.read', { terminal: id, lines: 0 }, 2000);
-      if (!hasEmptyClaudePrompt(terminal, screen)) return draft('未确认 Claude 输入框为空。原文已保留。');
+      if (agy ? !hasEmptyAgyPrompt(terminal, screen) : !hasEmptyClaudePrompt(terminal, screen)) {
+        return draft(agy ? '未确认 Antigravity 输入框为空。原文已保留。' : '未确认 Claude 输入框为空。原文已保留。');
+      }
       const current = await query('terminal.get', { terminal: id }, 2000);
       if (owned(current) && current.status?.state === 'blocked') return blocked;
-      if (!owned(current) || archiveState(current) || !canSubmitClaude(current, text) || current.status.state !== state ||
+      if (!owned(current) || archiveState(current) || !canSubmit(current, text) || current.status.state !== state ||
+          current.cwd !== terminal.cwd || current.created_ms !== terminal.created_ms ||
           current.pid !== terminal.pid || current.foreground.pid !== terminal.foreground.pid || current.turn !== terminal.turn ||
           current.status_ms !== terminal.status_ms || current.cols !== terminal.cols || current.rows !== terminal.rows) return changed;
     } catch {
@@ -672,7 +678,8 @@ export async function deliverNative(terminal, text, query, nativeSubmitting) {
     } catch (error) {
       if (error.kind === 'blocked') return blocked;
       if (['status_mismatch', 'cancelled', 'finished', 'unavailable', 'not_found'].includes(error.kind)) return changed;
-      throw new RequestError(502, 'Claude 未确认投递结果。请先查看目标终端，原文已保留。');
+      throw new RequestError(502, agy ? 'Antigravity 未确认投递结果。请先查看目标终端，原文已保留。'
+        : 'Claude 未确认投递结果。请先查看目标终端，原文已保留。');
     }
     if (state === 'working') {
       if (receipt?.status !== state) throw new RequestError(502, 'Claude 未确认投递结果。请先查看目标终端，原文已保留。');
@@ -680,6 +687,7 @@ export async function deliverNative(terminal, text, query, nativeSubmitting) {
       return { delivery: 'sent', queued: true, message: '等待 Claude 处理。' };
     }
     if (receipt?.started !== true) {
+      if (agy) throw new RequestError(502, 'Antigravity 未确认投递结果。请先查看目标终端，原文已保留。');
       throw new RequestError(502, '已提交到 Claude 终端，但尚未确认开始处理。请先查看目标终端。');
     }
     return { delivery: 'sent' };
@@ -789,10 +797,12 @@ export async function createSuperA({
     ['pi', 'Pi', 'pi'],
     ['trae', 'TRAE CLI', process.env.SUPERA_TRAE || 'traecli'],
     ['gemini', 'Gemini CLI', process.env.SUPERA_GEMINI || 'gemini'],
+    ['antigravity', 'Antigravity CLI', process.env.SUPERA_AGY || 'agy'],
     ['shell', 'Shell', process.env.SHELL || '/bin/sh'],
   ].map(async ([id, label, name]) => ({ id, label, executable: await findExecutable(name, path) })));
   const chat = createChat();
-  const agy = await findExecutable('agy', path);
+  const agy = harnesses.find(item => item.id === 'antigravity').executable;
+  const agyModels = agyCatalog(agy, home);
   const readSubscription = subscriptionReader({
     cwd: home,
     agy,
@@ -846,12 +856,17 @@ export async function createSuperA({
     return true;
   }
   const canCreateTemporary = () => extensions.preferences().temporary;
-  async function launch({ harness, title, cwd, category, temporary = false, reference },
+  async function launch({ harness, title, cwd, category, temporary = false, reference, antigravityModel },
     { automaticTitle = false, separateCategory = false, parent, verifyDirectory = false, startupToken, useStartup } = {}) {
     checkTemporaryCreation(temporary, canCreateTemporary, !parent);
     checkTemporaryReference(temporary, reference);
     const choice = harnesses.find(item => item.id === harness);
     if (!choice?.executable) throw new RequestError(400, '找不到所选工具，请检查安装或选择其他工具。');
+    let agyChoice;
+    if (antigravityModel !== undefined) {
+      agyChoice = harness === 'antigravity' && (await agyModels()).find(option => option.id === antigravityModel);
+      if (!agyChoice) throw new RequestError(400, 'Antigravity 模型不可用，请重新选择。');
+    }
     const directory = await resolveWorkingDirectory(cwd ?? localCwd);
     if (verifyDirectory && directory !== cwd) throw new RequestError(409, '工作区已变化，请重新选择。');
     const suppliedName = title == null ? undefined : cleanSessionTitle(title);
@@ -883,6 +898,8 @@ export async function createSuperA({
     const hook = hookFile(env.XDG_RUNTIME_DIR, labels);
     const argv = socket ? [process.execPath, join(root, 'src/native/codex-native.mjs'), choice.executable, socket]
       : [choice.executable, ...(hook ? hookArgs(hook) : [])];
+    // Interactive agy accepts display names even when it ignores the corresponding catalog ID.
+    if (agyChoice) argv.push('--model', agyChoice.label);
     if (choice.id === 'codex' && extensions.preferences()['codex-http']) {
       await checkHttpMode(directory);
       if (extensions.preferences()['codex-http']) argv.push('--openai-http');
@@ -1068,6 +1085,13 @@ export async function createSuperA({
         case 'pi': {
           const screen = await request('terminal.read', { terminal: id, lines: 0 }, 1000).catch(() => null);
           model = readPiModel(screen);
+          break;
+        }
+        case 'antigravity': {
+          if (!agyForeground(terminal)) break;
+          const screen = await request('terminal.read', { terminal: terminal.address, lines: 0 }, 1000).catch(() => null);
+          const current = readAgyModel(screen);
+          if (current) return { ...current, source };
           break;
         }
       }
@@ -1258,7 +1282,7 @@ export async function createSuperA({
   }
 
   async function prepareImageDraft(session, text, images) {
-    if (!['claude', 'pi', 'gemini', 'trae'].includes(session.harness)) return {};
+    if (!['claude', 'pi', 'gemini', 'trae', 'antigravity'].includes(session.harness)) return {};
     const paths = await stageImages(images);
     const references = session.harness === 'claude' ? paths.map(path => '@' + path) : paths;
     return { nativeInput: [text, ...references].filter(Boolean).join(' ') };
@@ -1328,10 +1352,22 @@ export async function createSuperA({
     launch,
     prepareDraft: prepareImageDraft,
     async deliver(session, text, images = [], { created = false, reference } = {}) {
-      const terminal = await ownedSession(session.id).catch(error => {
+      let terminal = await ownedSession(session.id).catch(error => {
         if (error instanceof RequestError) throw notSent(error.status, error.message);
         throw notSent(503, '暂时无法读取目标会话，请稍后再试。');
       });
+      if (created && session.harness === 'antigravity') {
+        // Wait only for initial detection. Never wait through a trust/approval prompt.
+        const deadline = Date.now() + 4000;
+        const pid = terminal.pid;
+        while (terminal.state === 'live' && !terminal.status?.state && Date.now() < deadline) {
+          await delay(150);
+          terminal = await ownedSession(session.id).catch(() => null);
+          if (!terminal || terminal.pid !== pid || terminal.turn || !sameDestination(terminal, session)) {
+            return { delivery: 'draft', message: '目标终端状态已变化。原文已保留。' };
+          }
+        }
+      }
       if (handoff.busy(session.id) || !sameDestination(terminal, session)) throw notSent(409, '会话或工作目录已变化，请检查后重新发送。');
       if (!owned(terminal) || terminal.state === 'finished') throw notSent(409, '目标会话已经结束，请重新归线。');
       if (archiveState(terminal) || archiving.has(session.id)) throw notSent(409, '目标会话已归档或正在归档，请重新归线。');
@@ -1602,6 +1638,10 @@ export async function createSuperA({
         if (fresh) result.session = sessionView(fresh);
       }
       sendJson(response, 200, result);
+      return;
+    }
+    if (request.method === 'GET' && pathname === '/api/antigravity/models') {
+      sendJson(response, 200, { models: await agyModels() });
       return;
     }
     if (request.method === 'POST' && pathname === '/api/sessions') {
