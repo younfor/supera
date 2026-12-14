@@ -13,6 +13,37 @@ const native = {
 };
 const user = { name: { type: 'user' }, config: {} };
 const unmanaged = { requirements: null };
+const managedHooks = {
+  hooks: { PreToolUse: [] }, featureRequirements: { hooks: true },
+  allowedLoginMethods: ['api', 'chatgpt'], allowLocal: true, network: null,
+};
+const snapshot = { config: native, layers: [user] };
+
+test('HTTP mode accepts managed hooks with only default login and local access', async () => {
+  for (const requirements of [
+    managedHooks, { hooks: {} }, { featureRequirements: { hooks: true } },
+    { hooks: managedHooks.hooks, allowedLoginMethods: ['chatgpt', 'api'] },
+    { featureRequirements: { hooks: true, other: null }, hooks: null, allowLocal: null, allowedLoginMethods: null, other: null },
+  ]) await verifyHttpConfig(snapshot, { requirements });
+});
+
+test('managed hooks cannot override restrictions or unknown policy fields', async () => {
+  for (const policy of [
+    { allowLocal: false }, { allowedLoginMethods: ['api'] }, { allowedLoginMethods: ['chatgpt', 'chatgpt'] },
+    { allowedLoginMethods: ['api', 'chatgpt', 'other'] }, { network: {} }, { unknown: false },
+    { featureRequirements: { hooks: false } }, { featureRequirements: { hooks: true, other: false } },
+  ]) await assert.rejects(verifyHttpConfig(snapshot, { requirements: { ...managedHooks, ...policy } }), { status: 409 });
+});
+
+test('HTTP mode rejects missing, empty and malformed managed requirements', async () => {
+  for (const requirements of [
+    undefined, false, 'hooks', [], {}, { hooks: null, network: null },
+    { allowLocal: true, allowedLoginMethods: ['api', 'chatgpt'] },
+    { hooks: [] }, { hooks: true }, { hooks: 'enabled', featureRequirements: { hooks: true } },
+    { featureRequirements: {} }, { featureRequirements: [] }, { featureRequirements: { hooks: 1 } },
+    { hooks: {}, allowLocal: 1 }, { hooks: {}, allowedLoginMethods: 'api,chatgpt' },
+  ]) await assert.rejects(verifyHttpConfig(snapshot, { requirements }), { status: 409 });
+});
 
 test('HTTP mode requires a verifiable default provider and unrestricted config layers', async () => {
   const check = (config, layers = [user], requirements = unmanaged) =>
@@ -50,8 +81,13 @@ test('only the local OpenAI transport changes and the resulting provider is chec
   const overrides = { model_provider: 'supera_openai_http', model_providers: { supera_openai_http: provider } };
   const layers = [user, { name: { type: 'sessionFlags' }, config: overrides }];
   const config = { ...native, ...structuredClone(overrides) };
-  const check = () => verifyHttpConfig({ config, layers }, unmanaged, true);
+  const check = (requirements = managedHooks) => verifyHttpConfig({ config, layers }, { requirements }, true);
+  await check(null);
   await check();
+  await assert.rejects(check({ ...managedHooks, network: {} }), { status: 409 });
+  config.forced_login_method = 'api';
+  await assert.rejects(check(), { status: 409 });
+  delete config.forced_login_method;
   config.model_providers.supera_openai_http.base_url = 'https://example.invalid';
   await assert.rejects(check(), { status: 409 });
   delete config.model_providers.supera_openai_http.base_url;
@@ -59,7 +95,7 @@ test('only the local OpenAI transport changes and the resulting provider is chec
   await assert.rejects(check(), { status: 409 });
 });
 
-test('workspace opt-in only applies to new Codex launches and rechecks each working directory', async t => {
+test('workspace opt-in accepts managed hooks and rechecks each new Codex launch', async t => {
   const home = await mkdtemp(join(tmpdir(), 'supera-http-'));
   const saved = process.env;
   process.env = {
@@ -77,18 +113,26 @@ test('workspace opt-in only applies to new Codex launches and rechecks each work
   const codex = join(home, 'codex');
   const project = join(home, 'project');
   await mkdir(project);
+  const restricted = join(home, 'restricted');
+  await mkdir(restricted);
   const fixture = [
     '#!' + process.execPath,
     'if (process.argv.includes("--help")) { console.log("unix://PATH"); process.exit(0); }',
     'if (!process.argv.includes("--stdio")) process.exit(1);',
     'const config=' + JSON.stringify(native) + ';',
     'if (process.cwd().endsWith("/project")) config.model_provider="private-provider";',
-    'const reply={initialize:{}, "config/read":{config,layers:[' + JSON.stringify(user) + ']}, "configRequirements/read":{requirements:null}};',
+    'const requirements=' + JSON.stringify(managedHooks) + ';',
+    'if (process.cwd().endsWith("/restricted")) requirements.allowLocal=false;',
+    'const reply={initialize:{}, "config/read":{config,layers:[' + JSON.stringify(user) + ']}, "configRequirements/read":{requirements}};',
     'require("node:readline").createInterface({input:process.stdin}).on("line",line=>{',
     'const {method,id}=JSON.parse(line); if(method==="initialized")return;',
     'if(!reply[method])process.exit(1);console.log(JSON.stringify({id,result:reply[method]}));});',
   ].join('\n');
   await writeFile(codex, fixture, { mode: 0o700 });
+  await t.test('stdio preflight reads managed requirements for the requested directory', async () => {
+    await checkCodexHttp(codex, home);
+    await assert.rejects(checkCodexHttp(codex, restricted), { status: 409 });
+  });
   const launches = [];
   t.mock.method(HerdrClient.prototype, 'connect', async () => {});
   t.mock.method(HerdrClient.prototype, 'request', async (method, params) => {
@@ -114,6 +158,7 @@ test('workspace opt-in only applies to new Codex launches and rechecks each work
   assert.equal((await toggle(true))['codex-http'], true);
   assert.equal((await launch('shell')).status, 201);
   assert.equal((await launch('codex')).status, 201);
+  assert.equal((await launch('codex', restricted)).status, 409);
   const denied = await launch('codex', project);
   assert.equal(denied.status, 409);
   assert.doesNotMatch(denied.error, /private-provider/);

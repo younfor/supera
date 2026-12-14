@@ -154,7 +154,7 @@ Select **设置 → 外观与偏好 → 界面语言 → English** for English. 
 
 With no eligible conversations, an ordinary first message starts the default tool directly. Explicit agent requests can still use the router. When Claude Code prompts for trust, verify the folder in Terminal. Once ready, choose **Send to this session** to send the saved draft.
 
-If Codex keeps retrying its WebSocket connection, **Settings → Extensions → Devices & access → Codex network compatibility** is an opt-in HTTP transport for new Codex sessions. It uses a separate provider ID (`supera_openai_http`) with the default OpenAI connection. It checks configuration at launch and rejects custom providers, proxy environment variables and managed profiles. Existing sessions retain their transport. Use the full session list when resuming across provider IDs.
+If Codex keeps retrying its WebSocket connection, **Settings → Extensions → Devices & access → Codex network compatibility** is an opt-in HTTP transport for new Codex sessions. It uses a separate provider ID (`supera_openai_http`) with the default OpenAI connection. SuperA checks the configuration at launch. Policies that only manage hooks are supported when login methods and local use are unrestricted. Custom providers, proxy environment variables and other managed restrictions block this mode. Existing sessions retain their transport. Use the full session list when resuming across provider IDs.
 
 ## Configuration
 
