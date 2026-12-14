@@ -20,7 +20,7 @@ import { hookArgs, hookFile, readClaudeChat } from './src/native/claude-hook.mjs
 import { chatSocket, createChat } from './src/native/chat.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
-import { agyCatalog, agyForeground, agyMessage, canSubmitAgy, matchesAgyPrompt, readAgyModel, submitAgyImages } from './src/native/antigravity.mjs';
+import { agyCatalog, agyForeground, agyMessage, agyRedrawing, canSubmitAgy, matchesAgyPrompt, readAgyModel, submitAgyImages } from './src/native/antigravity.mjs';
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
 import { createLocalModel } from './src/routing/local-jev.mjs';
@@ -653,17 +653,27 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, agy
   const agy = terminal.labels?.['supera.harness'] === 'antigravity';
   const canSubmit = t => agy ? canSubmitAgy(t, text, Boolean(agyImages)) : canSubmitClaude(t, text);
   if (!owned(terminal) || !canSubmit(terminal)) return draft();
-  const verify = current => owned(current) && !archiveState(current) && canSubmit(current) &&
+  const sameTarget = current => owned(current) && !archiveState(current) && canSubmit(current) &&
     current.address === id && current.status.state === state && current.cwd === terminal.cwd &&
     current.created_ms === terminal.created_ms && current.pid === terminal.pid &&
     current.foreground.pid === terminal.foreground.pid && current.turn === terminal.turn &&
-    current.status_ms === terminal.status_ms && current.cols === terminal.cols && current.rows === terminal.rows &&
-    (!agyImages || agyImages.available(current));
+    current.status_ms === terminal.status_ms && (!agyImages || agyImages.available(current));
+  const verify = current => sameTarget(current) && current.cols === terminal.cols && current.rows === terminal.rows;
   if (nativeSubmitting.has(id)) return draft('目标终端已有消息正在提交。原文已保留。');
   nativeSubmitting.add(id);
   try {
     try {
-      const screen = await query('terminal.read', { terminal: id, lines: 0 }, 2000);
+      const read = () => query('terminal.read', { terminal: id, lines: 0 }, 2000);
+      let screen = await read();
+      // A thumbnail or progress indicator can resize an already open terminal.
+      // Retry only a footer-only repaint, before writing any bytes.
+      for (let attempt = 0; agy && agyRedrawing(screen) && attempt < 8; attempt++) {
+        await delay(100);
+        const resized = await query('terminal.get', { terminal: id }, 1000);
+        if (!sameTarget(resized)) return changed;
+        terminal = resized;
+        screen = await read();
+      }
       if (agy ? !matchesAgyPrompt(terminal, screen) : !hasEmptyClaudePrompt(terminal, screen)) {
         return draft(agy ? '未确认 Antigravity 输入框为空。原文已保留。' : '未确认 Claude 输入框为空。原文已保留。');
       }
