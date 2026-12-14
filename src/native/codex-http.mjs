@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { readCodex } from './codex-stdio.mjs';
 import { lstat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -93,47 +93,9 @@ export async function verifyHttpConfig({ config, layers }, requirements, applied
 export async function checkCodexHttp(executable, cwd, env = process.env) {
   if (!executable) reject('当前 Codex 版本不支持 HTTP 兼容模式。');
   httpServerArgs(env);
-  const child = spawn(executable, ['app-server', '--strict-config', '--stdio'], {
-    cwd, env, stdio: ['pipe', 'pipe', 'ignore'], shell: false,
-  });
-  // A CLI launcher may delegate to a subprocess that keeps stdout open.
-  const stopReading = () => child.stdout.destroy(new CompatibilityError(unavailable));
-  const timer = setTimeout(stopReading, 4500);
-  child.on('error', stopReading);
-  child.stdin.on('error', stopReading);
-  const send = message => child.stdin.write(JSON.stringify(message) + '\n');
-  try {
-    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'supera', version: '0.1.0' } } });
-    let buffer = '', remaining = 2 * 1024 * 1024;
-    let snapshot, requirements;
-    child.stdout.setEncoding('utf8');
-    for await (const chunk of child.stdout) {
-      remaining -= chunk.length;
-      if (remaining < 0) reject();
-      buffer += chunk;
-      const lines = buffer.split('\n');
-      buffer = lines.pop();
-      for (const line of lines) {
-        const { id, result, error } = JSON.parse(line);
-        if (error) reject();
-        if (id === 1 && result) {
-          send({ method: 'initialized' });
-          send({ id: 2, method: 'config/read', params: { includeLayers: true, cwd } });
-          send({ id: 3, method: 'configRequirements/read', params: {} });
-        } else if (id === 2) snapshot = result;
-        else if (id === 3) requirements = result;
-        if (snapshot && requirements) return await verifyHttpConfig(snapshot, requirements);
-      }
-    }
-    reject();
-  } catch (error) {
-    if (error instanceof CompatibilityError) throw error;
-    reject();
-  } finally {
-    clearTimeout(timer);
-    child.stdin.end();
-    child.kill();
-    const force = setTimeout(() => child.kill('SIGKILL'), 1000).unref();
-    child.once('close', () => clearTimeout(force));
-  }
+  const [snapshot, requirements] = await readCodex(executable, cwd, env, [
+    { method: 'config/read', params: { includeLayers: true, cwd } },
+    { method: 'configRequirements/read', params: {} },
+  ], { strict: true }).catch(() => reject());
+  return verifyHttpConfig(snapshot, requirements);
 }

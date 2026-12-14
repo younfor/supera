@@ -45,6 +45,7 @@ To use the light theme from the feature demos, choose **Settings → Appearance 
 
 These features are built in and work by default, without individual switches.
 
+- **Plan limits** at the bottom of the local sidebar shows the lowest remaining percentage across standard windows, prioritizing Codex. Open it to see all reported windows, local reset times, and a refresh button. The foreground workspace checks about every five minutes. Codex uses the local CLI account. Claude Code uses its existing local usage cache only. Refreshing does not contact Claude. If the cache is unavailable, try `/usage` in Claude Code. These figures are separate from API balances and conversation context.
 - **Task transitions** follow the active task. **Compact overview** keeps questions, status and answers in the main pane. Use **Jump to original exchange** to inspect a task’s progress in the detail pane. The **New reply indicator** takes you to the start of an unread answer.
 - **Session suggestions** rank titles and categories locally when routing is uncertain. Choose a session to send or open a new draft. **Check before resending** helps prevent duplicate messages. **Message cards** show source labels on incoming messages. Displaying a card doesn’t turn on cross-session notifications.
 - **Working folder** lets you click a folder name to copy the full path. In the folder picker, **Folder matching** accepts part of a name. Press Tab to complete the path.
