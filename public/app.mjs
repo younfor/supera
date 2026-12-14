@@ -1,4 +1,5 @@
 import { monitorCodex } from './codex-startup.mjs';
+import { installSubscription } from './subscription.mjs';
 import { attachTerminalLinks } from './terminal-links.mjs';
 import { installLanguage, ui, original, translateLabel } from './i18n.mjs';
 import {
@@ -566,6 +567,7 @@ async function refreshSessions() {
     const changed = JSON.stringify([...tools.values()]) !== JSON.stringify(data.harnesses) || defaultCwd !== data.defaultCwd;
     defaultCwd = data.defaultCwd ?? '';
     if (changed) renderToolOptions(data.harnesses);
+    updateSubscription?.(tools);
     inbox.configure(data.router, engineIndicator.dataset.ready === 'false');
     inbox.syncTransfer(data.localTransfer);
     inbox.update(sessions);
@@ -4653,6 +4655,7 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
 });
 const startupLocal = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) &&
   !document.querySelector('script[src="/_phone.mjs"], script[data-supera-ssh]');
+const updateSubscription = startupLocal ? installSubscription(request) : null;
 const startup = monitorCodex({
   request,
   indicate(phase, open) {

@@ -1,5 +1,8 @@
 // Interface strings only. The Chinese source labels are the fallback.
 export const english = {
+  "订阅额度": "Plan limits",
+  "刷新额度": "Refresh limits",
+  "正在读取额度…": "Checking limits…",
   "正在准备 Codex…": "Preparing Codex…",
   "打开 Codex 完成设置 ↗": "Continue setup in Codex ↗",
   "请先在终端完成 Codex 启动设置，草稿已保留。": "Finish setting up Codex in the terminal. Your draft is saved.",
