@@ -227,6 +227,11 @@
       <section id="route-panel" class="route-panel" aria-label="智能归线">
         <div id="new-intro" hidden><h2>今天想做什么？</h2></div>
         <div id="route-resize" class="route-resize" role="separator" tabindex="0" aria-label="调整输入框高度" aria-orientation="horizontal" aria-controls="route-form" title="拖动调整输入框高度，双击恢复默认"></div>
+        <button id="route-fold" type="button" aria-controls="route-form" aria-expanded="true" aria-label="收起输入框" title="收起输入框" aria-describedby="route-fold-status">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg>
+          <span>展开输入框</span>
+          <span id="route-fold-status" role="status"></span>
+        </button>
         <form id="route-form" class="route-composer">
           <div id="route-wait" hidden>
             <div class="wait-caption"><span id="wait-title" role="status"></span><span id="wait-preview"></span><time id="wait-time"></time></div>

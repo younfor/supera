@@ -1,6 +1,6 @@
 // Chrome with a delayed, in-memory terminal. No host clipboard, PTY or agent.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { serve } from './serve.mjs';
 
@@ -16,6 +16,7 @@ async function check(browser, url, touch) {
     serviceWorkers: 'block', reducedMotion: 'reduce',
   });
   page.setDefaultTimeout(5000);
+  await page.addInitScript(lang => localStorage.setItem('supera.language', lang), touch ? 'en' : 'zh-CN');
   const errors = [], sockets = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', route => {
@@ -61,12 +62,53 @@ async function check(browser, url, touch) {
     assert.equal(sockets.length, i + 1);
     sockets[i].send(JSON.stringify({ type: 'status', status: 'attached' }));
     await page.locator(terminal + ':enabled').waitFor({ state: 'attached' });
-    if (touch) {
-      assert.equal(await page.locator('textarea:focus, input:focus').count(), 0);
-      continue;
-    }
-    if (i === 1) assert.equal(await editor.evaluate(el => el === document.activeElement), true);
+    if (touch) assert.equal(await page.locator('textarea:focus, input:focus').count(), 0);
+    else if (i === 1) assert.equal(await editor.evaluate(el => el === document.activeElement), true);
     else assert.equal(await page.locator(terminal + ':focus').count(), 1);
+    if (!i) {
+      if (!touch) await page.locator('#route-resize').press('ArrowUp');
+      await page.locator('#route-image-file').setInputFiles({
+        name: 'image.png', mimeType: 'image/png',
+        buffer: await readFile(new URL('../public/icon-180.png', import.meta.url)),
+      });
+      const thumb = page.locator('#route-images img');
+      await thumb.waitFor();
+      const original = await thumb.getAttribute('src');
+      await editor.evaluate(el => el.setSelectionRange(2, 6));
+      const state = () => editor.evaluate(el => ({
+        text: el.value, selection: [el.selectionStart, el.selectionEnd], height: el.offsetHeight,
+        preference: localStorage.getItem('supera.route-editor-height'),
+      }));
+      const before = await state();
+      if (!touch) assert.ok(before.preference);
+      const fold = page.locator('#route-fold');
+      const height = () => page.locator('#terminal-surface').evaluate(el => el.offsetHeight);
+      const initial = await height();
+      const capture = async name => {
+        if (!process.env.SUPERA_CAPTURE) return;
+        await mkdir('output/playwright', { recursive: true });
+        await page.screenshot({ path: 'output/playwright/' + name + (touch ? '-phone' : '') + '.png' });
+      };
+      await capture('expanded');
+      await click('#route-fold');
+      assert.equal(await fold.getAttribute('aria-expanded'), 'false');
+      assert.ok(await editor.isHidden() && await thumb.isHidden());
+      assert.equal(await page.textContent('#route-fold-status'), touch ? 'Draft' : '有草稿');
+      assert.ok(await height() > initial + 80);
+      await capture('collapsed');
+      if (touch) await click('#route-fold');
+      else await fold.press('Enter');
+      assert.equal(await fold.getAttribute('aria-expanded'), 'true');
+      assert.equal(await editor.evaluate(el => el === document.activeElement), true);
+      assert.deepEqual(await state(), before);
+      assert.ok(await thumb.isVisible());
+      assert.equal(await thumb.getAttribute('src'), original);
+      assert.equal(await height(), initial);
+      assert.equal(input, '');
+      await click('.route-image-remove');
+      await editor.fill('keep draft');
+    }
+    if (touch) continue;
     await editor.focus();
     await activate('#terminal-tab');
     assert.equal(await page.locator(terminal + ':focus').count(), 1);

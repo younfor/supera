@@ -754,7 +754,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 .route-panel {
   grid-area: 3 / 1;
   display: grid;
-  grid-template-rows: 10px minmax(0, 1fr) auto;
+  grid-template-rows: 20px minmax(0, 1fr) auto;
   justify-self: center;
   width: calc(100% - var(--main-gutter) - var(--main-gutter));
   max-width: var(--card-width);
@@ -763,11 +763,49 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   max-height: min(69cqh, max(120px, calc(100cqh - var(--route-view-reserve, 108px))));
   padding-bottom: 4px;
 }
-.route-resize { display: grid; place-items: center; border-radius: 9px; cursor: ns-resize; touch-action: none; user-select: none; }
+.route-resize { grid-area: 1 / 1; margin-inline: 46px; display: grid; place-items: center; border-radius: 9px; cursor: ns-resize; touch-action: none; user-select: none; }
 .route-resize::before { content: ""; width: 28px; height: 2px; border-radius: 2px; background: transparent; }
 .route-resize:is(:hover, :focus-visible, .resizing)::before { background: var(--accent); }
 .route-resize:focus-visible { outline-offset: -2px; border-radius: 4px; }
 
+#route-fold {
+  grid-area: 1 / 1;
+  place-self: start end;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-inline-end: 10px;
+  width: 34px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 99px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 12px;
+}
+#route-fold[aria-expanded="true"] span, #route-fold-status:empty,
+[data-new] #route-fold, #route-panel[data-shell] #route-fold { display: none; }
+.route-panel:has(> #route-form[hidden]) {
+  grid-template-rows: auto;
+  margin-top: 0;
+  padding-block: 4px;
+}
+.route-panel:has(> #route-form[hidden]) :is(.route-resize, .route-status) { display: none; }
+#route-fold[aria-expanded="false"] {
+  justify-self: center;
+  width: auto;
+  height: 30px;
+  margin: 0;
+  padding-inline: 10px 14px;
+  background: var(--composer);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--secondary);
+}
+#route-fold[aria-expanded="false"] svg { transform: rotate(180deg); }
+#route-fold-status { border-inline-start: 1px solid var(--line-strong); padding-inline-start: 8px; margin-inline-start: 2px; color: var(--accent-ink); }
+#route-fold:is(:hover, :focus-visible) { background: var(--hover); color: var(--ink); }
 .route-composer {
   grid-row: 2;
   display: flex;
@@ -1514,11 +1552,13 @@ label.settings-option { cursor: pointer; }
   .chat-message.user:has(+ .user):not(:has(.turn-details)) time { display: none; }
   .button.chat-jump { min-width: var(--touch); }
   .route-panel {
-    grid-template-rows: 0 minmax(0, 1fr) auto;
-    margin-top: 7px;
+    grid-template-rows: 30px minmax(0, 1fr) auto;
+    margin-top: 0;
     max-height: min(74cqh, max(128px, calc(100cqh - var(--route-view-reserve, 108px))));
     padding-bottom: 4px;
   }
+  #route-fold { height: 30px; width: 44px; margin-inline-end: 0; }
+  #route-fold[aria-expanded="false"] { min-height: 36px; }
   .route-entry { gap: 4px; padding: 6px; }
   .route-entry textarea { --route-editor-min: 42px; padding: 10px 8px; font-size: 16px; line-height: 22px; }
   .route-entry textarea::placeholder { font-size: 14px; }
