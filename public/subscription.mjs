@@ -1,4 +1,4 @@
-import { bindPopover } from './controls.mjs';
+import { bindPopover, icon } from './controls.mjs';
 import { ui } from './i18n.mjs';
 
 const minute = 60_000;
@@ -29,39 +29,92 @@ export function currentGroups(data, now) {
   })).filter(group => group.windows.length);
 }
 
-function meter({ minutes, name, remaining, resetsAt, unlimited, amount }) {
-  const row = node('div');
-  row.toggleAttribute('data-low', remaining <= 10);
-  const label = node('div', 'quota-label');
-  const [zh, en] = period(minutes);
-  label.append(name ? node('span', '', name) : ui(node('span'), zh, '', en));
-  row.append(label);
-  if (unlimited) {
-    label.append(ui(node('b'), '不限量', '', 'Unlimited'));
-    return row;
-  }
-  const value = (amount ? amount + ' · ' : '') + remaining + '%';
-  label.append(ui(node('b'), '剩余 ' + value, '', value + ' left'));
-  const track = node('div', 'quota-track');
-  const fill = node('span');
-  fill.style.width = remaining + '%';
-  track.append(fill);
-  row.append(track);
-  if (resetsAt) row.append(ui(node('small', 'quota-reset'), stamp(resetsAt) + ' 重置', '', 'Resets ' + stamp(resetsAt)));
-  return row;
+// Select a real window so the reset time, amount and percentage always match.
+export function lowestWindow(windows) {
+  return windows.reduce((lowest, next) =>
+    (next.remaining ?? Infinity) < (lowest.remaining ?? Infinity) ? next : lowest);
 }
 
-function magpieSection(group) {
+function windowLabel({ name, minutes, resetsAt }, compact = false) {
+  const [zh, en] = name ? [name, name] : period(minutes);
+  const label = node('span', 'quota-window');
+  label.append(ui(node('span'), zh, '', en));
+  if (resetsAt) {
+    const time = stamp(resetsAt);
+    label.append(ui(node('span'), time + ' 重置', '', 'Resets ' + time));
+  }
+  if (compact) ui(label, zh + (resetsAt ? ' · ' + stamp(resetsAt) + ' 重置' : ''), 'title',
+    en + (resetsAt ? ' · Resets ' + stamp(resetsAt) : ''));
+  return label;
+}
+
+function value(limit, compact = false) {
+  if (limit.unlimited) return ui(node('b'), '不限量', '', 'Unlimited');
+  const number = node('b', '', limit.remaining + '%');
+  if (limit.remaining <= 10) number.dataset.level = limit.remaining === 0 ? 'empty' : 'low';
+  if (compact) {
+    const ticks = node('span', 'quota-ticks');
+    ticks.style.setProperty('--remaining', limit.remaining + '%');
+    number.append(ticks);
+  }
+  return number;
+}
+
+function markFor(group, provider) {
+  if (provider !== 'magpie') return provider;
+  if (/^claude/i.test(group.name)) return 'claude';
+  if (/^(chatgpt|codex|openai)/i.test(group.name)) return 'codex';
+  if (/^trae/i.test(group.name)) return 'trae';
+  if (/^minimax/i.test(group.name)) return 'minimax';
+  if (/^gemini/i.test(group.name)) return 'gemini';
+  return group.remote ? 'cloud' : 'api';
+}
+
+function providerSection(group, provider, index) {
   const section = node('section');
-  section.dataset.provider = 'magpie';
-  const heading = node('div', 'quota-title');
-  const title = node('strong', '', group.name);
-  if (group.plan) title.append(node('span', 'quota-plan', ' · ' + group.plan));
-  heading.append(title);
-  if (group.remote) heading.append(ui(node('small', 'quota-badge'), '远端', '', 'Remote'));
-  if (group.recent) heading.append(ui(node('small', 'quota-badge'), '最近使用', '', 'Last used'));
-  heading.append(node('small', 'quota-time', stamp(group.checkedAt)));
-  section.append(heading, ...group.windows.map(meter));
+  section.dataset.provider = provider;
+  const button = node('button', 'quota-row');
+  button.type = 'button';
+  const mark = node('span', 'quota-mark');
+  mark.dataset.icon = markFor(group, provider);
+  mark.append(icon(mark.dataset.icon));
+  const info = node('span', 'quota-info');
+  const title = node('span', 'quota-title');
+  title.append(node('strong', '', group.name));
+  if (group.plan) title.append(node('span', 'quota-plan', group.plan));
+  if (group.remote) {
+    const remote = ui(node('span', 'quota-remote'), '远端', 'title', 'Remote');
+    remote.append(icon('cloud'));
+    title.append(remote);
+  }
+  if (group.recent) title.append(ui(node('span', 'quota-recent'), '最近使用', 'title', 'Last used'));
+  const lowest = lowestWindow(group.windows);
+  info.append(title, windowLabel(lowest, true));
+  button.title = group.name;
+  button.append(mark, info, value(lowest, true), icon('down'));
+
+  const detail = node('div', 'quota-detail');
+  detail.id = 'quota-detail-' + index;
+  detail.hidden = true;
+  button.setAttribute('aria-controls', detail.id);
+  button.setAttribute('aria-expanded', 'false');
+  for (const limit of group.windows) {
+    const row = node('div', 'quota-limit');
+    row.append(windowLabel(limit));
+    if (limit.amount) row.append(node('span', 'quota-amount', limit.amount));
+    row.append(value(limit));
+    detail.append(row);
+  }
+  const meta = node('div', 'quota-meta');
+  meta.append(node('span', '', group.name));
+  if (group.remote) meta.append(ui(node('span'), '远端', '', 'Remote'));
+  if (group.recent) meta.append(ui(node('span'), '最近使用', '', 'Last used'));
+  const time = stamp(group.checkedAt);
+  meta.append(provider === 'claude'
+    ? ui(node('span'), '缓存于 ' + time, '', 'Cached ' + time)
+    : ui(node('span'), '更新于 ' + time, '', 'Updated ' + time));
+  detail.append(meta);
+  section.append(button, detail);
   return section;
 }
 
@@ -76,7 +129,23 @@ export function installSubscription(request) {
   const local = document.getElementById('quota-local');
   const position = bindPopover(trigger, panel, 'rail', () => update());
   let pending = false, nextRead = 0, tools, snapshot;
+  const caption = document.getElementById('quota-caption');
   let preferMagpie = true;
+
+  function expand(button, open) {
+    button.setAttribute('aria-expanded', String(open));
+    button.nextElementSibling.hidden = !open;
+  }
+  contents.addEventListener('click', event => {
+    const button = event.target.closest('.quota-row');
+    if (!button) return;
+    const previous = contents.querySelector('[aria-expanded="true"]');
+    if (previous) expand(previous, false);
+    if (previous !== button) expand(button, true);
+    position();
+    const section = button.parentElement;
+    section.scrollIntoView({ block: section.offsetHeight > contents.clientHeight ? 'start' : 'nearest' });
+  });
   magpie.addEventListener('click', () => { preferMagpie = true; contents.scrollTop = 0; render(); });
   local.addEventListener('click', () => { preferMagpie = false; contents.scrollTop = 0; render(); });
 
@@ -99,18 +168,10 @@ export function installSubscription(request) {
         continue;
       }
       for (const group of groups) {
-        const section = node('section');
-        section.dataset.provider = id;
-        const heading = node('div', 'quota-title');
-        const title = group.name === 'Codex' && data.plan ? 'Codex · ' + data.plan[0].toUpperCase() + data.plan.slice(1) : group.name;
-        const time = stamp(data.checkedAt);
-        heading.append(node('strong', '', title), id === 'claude'
-          ? ui(node('small'), '缓存于 ' + time, '', 'Cached ' + time)
-          : ui(node('small'), '更新于 ' + time, '', 'Updated ' + time));
-        section.append(heading, ...group.windows.map(meter));
-        sections.push(section);
+        const plan = group.name === 'Codex' ? data.plan : null;
+        sections.push(providerSection({ ...group, plan, checkedAt: data.checkedAt }, id, sections.length));
         if (summary.childElementCount || group.name !== name || now - data.checkedAt > 15 * minute) continue;
-        const { remaining, minutes } = group.windows.reduce((a, b) => a.remaining <= b.remaining ? a : b);
+        const { remaining, minutes } = lowestWindow(group.windows);
         const short = period(minutes)[2];
         summary.append(node('span', 'quota-tool', (id === 'claude' ? 'Claude' : name) + ' '),
           node('span', 'quota-period', short && short + ' '), ui(node('span'), '剩 ' + remaining + '%', '', remaining + '% left'));
@@ -123,12 +184,13 @@ export function installSubscription(request) {
     if (trigger.hidden) panel.hidePopover();
     sources.hidden = !cards.length;
     local.hidden = !sections.length;
-    magpie.textContent = 'Magpie · ' + cards.length;
+    magpie.firstElementChild.textContent = cards.length;
     magpie.setAttribute('aria-pressed', String(showMagpie));
     local.setAttribute('aria-pressed', String(!showMagpie));
-    panel.toggleAttribute('data-magpie', showMagpie);
-    if (cards.length && !summary.childElementCount) summary.append(node('span', '', magpie.textContent));
-    contents.replaceChildren(...(showMagpie ? cards.map(magpieSection) : sections));
+    if (cards.length && !summary.childElementCount) summary.append(node('span', '', 'Magpie · ' + cards.length));
+    const rows = showMagpie ? cards.map((group, i) => providerSection(group, 'magpie', i)) : sections;
+    caption.hidden = !rows.some(row => row.dataset.provider);
+    contents.replaceChildren(...rows);
     position();
   }
 
@@ -142,7 +204,7 @@ export function installSubscription(request) {
       nextRead = snapshot.expiresAt;
     } catch {
       nextRead = Date.now() + minute;
-      sources.hidden = true;
+      sources.hidden = caption.hidden = true;
       summary.replaceChildren();
       contents.replaceChildren(ui(node('p'), '暂时无法读取额度，请稍后刷新。', '', 'Could not read limits. Try refreshing later.'));
       position();

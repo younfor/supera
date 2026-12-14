@@ -11,6 +11,8 @@ const shapes = {
   codex: 'M8 8l-4 4 4 4m8-8 4 4-4 4m-2-12-4 16',
   claude: 'M12 2v20M2 12h20M5 5l14 14M19 5 5 19M8 3l8 18M3 16l18-8M3 8l18 8M16 3 8 21',
   trae: 'M3 4h18v5h-6v11H9V9H3z',
+  minimax: 'M2 12h2l3-8 4 16 3-14 3 11 2-5h3',
+  cloud: 'M6 19a5 5 0 0 1-.5-10 7 7 0 0 1 13.4 1.2A4.5 4.5 0 0 1 18 19Z',
   gemini: 'M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z',
   pi: 'M3 8c2-3 4-3 8-3h10M9 5c0 9-2 13-3 15M16 5v12c0 4 4 4 5 1',
   dsh: 'M3 7 12 2l9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5',
@@ -359,8 +361,9 @@ export function bindPopover(trigger, menu, kind, build = () => {}, signal) {
     const rect = trigger.getBoundingClientRect();
     const left = kind === 'rail' ? rect.left : kind === 'view' ? group.parentElement.getBoundingClientRect().left : kind === 'target' ? rect.left - 3 : rect.right - menu.offsetWidth;
     const frame = window.visualViewport;
-    const top = (frame?.offsetTop || 0) + 8;
-    const bottom = top + (frame?.height || innerHeight) - 16;
+    const inset = kind === 'rail' ? parseFloat(getComputedStyle(menu).getPropertyValue('--mac-head')) || 0 : 0;
+    const top = (frame?.offsetTop || 0) + 8 + inset;
+    const bottom = (frame?.offsetTop || 0) + (frame?.height || innerHeight) - 8;
     const above = rect.top - top > bottom - rect.bottom;
     menu.style.maxHeight = Math.max(80, (above ? rect.top - top : bottom - rect.bottom) - 8) + 'px';
     menu.style.left = Math.max(8, Math.min(left, innerWidth - menu.offsetWidth - 8)) + 'px';
@@ -377,7 +380,8 @@ export function bindPopover(trigger, menu, kind, build = () => {}, signal) {
       if (!shown()) return;
       position();
       menu.style.visibility = '';
-      const current = menu.querySelector('[aria-checked="true"]') || menu.querySelector('button');
+      const current = menu.querySelector('[aria-checked="true"]') ||
+        [...menu.querySelectorAll('button:enabled')].find(button => button.getClientRects().length);
       current?.focus({ preventScroll: true });
       current?.scrollIntoView({ block: 'nearest' });
     });
@@ -388,7 +392,10 @@ export function bindPopover(trigger, menu, kind, build = () => {}, signal) {
     menu.showPopover();
   });
   menu.addEventListener('keydown', event => {
-    if (event.key === 'Tab') { menu.hidePopover(); return; }
+    if (event.key === 'Tab') {
+      if (menu.getAttribute('role') !== 'dialog') menu.hidePopover();
+      return;
+    }
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -398,7 +405,7 @@ export function bindPopover(trigger, menu, kind, build = () => {}, signal) {
     }
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    const rows = [...menu.querySelectorAll('button:enabled')];
+    const rows = [...menu.querySelectorAll('button:enabled')].filter(button => button.getClientRects().length);
     const next = rows.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : -1);
     rows[event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : (next + rows.length) % rows.length]?.focus();
   });
