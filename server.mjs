@@ -790,8 +790,10 @@ export async function createSuperA({
     ['shell', 'Shell', process.env.SHELL || '/bin/sh'],
   ].map(async ([id, label, name]) => ({ id, label, executable: await findExecutable(name, path) })));
   const chat = createChat();
+  const agy = await findExecutable('agy', path);
   const readSubscription = subscriptionReader({
     cwd: home,
+    agy,
     codex: harnesses.find(item => item.id === 'codex').executable,
     claude: harnesses.find(item => item.id === 'claude').executable,
   });
@@ -1422,7 +1424,8 @@ export async function createSuperA({
     }
     if (request.method === 'GET' && pathname === '/api/subscription') {
       if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
-      return sendJson(response, 200, await readSubscription(searchParams.get('refresh') === '1'));
+      const limits = await readSubscription(searchParams.get('refresh') === '1', searchParams.get('source'));
+      return sendJson(response, 200, { ...limits, geminiAvailable: !!agy });
     }
     if (request.method === 'GET' && pathname === '/api/devices') {
       if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
