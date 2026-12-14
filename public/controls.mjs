@@ -281,7 +281,17 @@ export function choiceControl(select, kind) {
         ui(detail, option.dataset.detail || (option.value === 'follow' ? '自动切到实际执行的会话' : '汇总消息，自动展开任务详情'));
         text.append(detail);
       }
-      row.append(icon(kind === 'antigravity' ? 'antigravity' : option.value.split(':')[0]), text);
+      if (kind === 'antigravity') {
+        const parts = /^(.+) \((low|medium|high|xhigh|max|none)\)$/i.exec(option.textContent);
+        row.append(text);
+        if (parts) {
+          ui(text, parts[1], '', parts[1]);
+          const effort = document.createElement('small');
+          effort.textContent = parts[2];
+          row.append(effort);
+        }
+        row.title = option.textContent;
+      } else row.append(icon(option.value.split(':')[0]), text);
       if (option.selected) row.append(icon('check'));
       row.addEventListener('click', () => {
         select.value = option.value;
