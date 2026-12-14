@@ -1,8 +1,39 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lifecycle } from '../public/extensions.mjs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { extensionEnabled, lifecycle } from '../public/extensions.mjs';
+import { workspaceExtensions } from '../src/workspace/workspace-extensions.mjs';
 import { quotedDraft } from '../public/extensions/quote.mjs';
 import { chatReadDelay } from '../public/workspace.mjs';
+
+test('new browser extensions start enabled, explicit switches and server decisions take precedence', () => {
+  assert.equal(extensionEnabled({}, null), true);
+  assert.equal(extensionEnabled({}, 'off'), false);
+  assert.equal(extensionEnabled({ defaultOn: true }, 'off'), false);
+  assert.equal(extensionEnabled({ defaultOn: false }, null), false);
+  assert.equal(extensionEnabled({ defaultOn: false }, 'on'), true);
+  assert.equal(extensionEnabled({ workspace: true }, null), false);
+  assert.equal(extensionEnabled({ workspace: true }, 'on'), true);
+});
+
+test('workspace defaults keep both opt-ins and explicit opt-outs across restarts', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'supera-defaults-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const open = () => workspaceExtensions(home, { example: null }, { related: null });
+  const host = await open();
+  assert.equal(host.preferences().example, true);
+  assert.equal(host.preferences().related, false);
+  assert.equal(host.preferences().temporary, false);
+  await host.configure('example', false);
+  await host.configure('temporary', true);
+  const restarted = await open();
+  assert.equal(restarted.preferences().example, false);
+  assert.equal(restarted.preferences().temporary, true);
+  await restarted.configure('example', true);
+  assert.equal((await open()).preferences().example, true);
+});
 
 test('disabled extensions do not load, late imports cannot reactivate a disabled module', async () => {
   const imports = [];

@@ -46,8 +46,17 @@
       grid-row: 1; grid-column: 1; position: static; justify-self: end; align-self: center;
       margin-right: -4px; width: 32px; height: 32px; min-height: 32px;
     }
-    #session-bar .title-row { min-height: var(--mac-head); }
-    .workspace[data-inbox=true] #session-bar .title-row { min-height: var(--mac-head); }
+    /* Keep the native traffic lights and single-row inbox header aligned.
+       Move the whole session row together and retain its gap above the tabs. */
+    .main-area:has(> #active-workspace:not([hidden])) #session-bar {
+      --session-inset: 6px;
+      --session-head: calc(var(--mac-head) + var(--session-inset));
+    }
+    #session-bar .title-row {
+      min-height: var(--session-head, var(--mac-head));
+      padding-top: var(--session-inset, 0px);
+    }
+    #session-bar .session-options { top: var(--session-head, var(--mac-head)); }
     .workspace:not([data-inline=true]) #hub-side header { min-height: calc(var(--mac-head) + 1px); }
     .workspace[data-collapsed=true] #session-bar { padding-left: var(--mac-inset); }
     @media (max-width: 768px) { #session-bar { padding-left: var(--mac-inset); } }
