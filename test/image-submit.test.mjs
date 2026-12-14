@@ -112,6 +112,17 @@ test('drafts, unrelated prompts, busy indicators and incomplete frames never cou
   assert.equal(matchesImagePrompt(terminal('gemini'), screen('gemini', '@' + files[0]), { echo: '[Image ...1234567890.png]' }), false);
 });
 
+test('TRAE rotating placeholders require the empty-editor hint and a known example', () => {
+  const view = screen('trae');
+  for (const example of ['Use /skills to list available skills', 'How many files have been modified?',
+    'Will this algorithm scale well?', 'Check recently modified functions for compatibility']) {
+    const text = view.text.replace('Run /review on my current changes', example);
+    assert.equal(matchesImagePrompt(terminal('trae'), { ...view, text }), true);
+    assert.equal(matchesImagePrompt(terminal('trae'), { ...view, text: text.replace(' · ? for shortcuts', '') }), false);
+  }
+  assert.equal(matchesImagePrompt(terminal('trae'), { ...view, text: view.text.replace('Run /review', 'Draft') }), false);
+});
+
 test('commands, concurrent sends, unauthorised sessions and changing terminal state prevent any paste', async () => {
   for (const text of [' /model', '!pwd', 'a\nb', 'x\x1by', '\u0085']) {
     const f = fixture('pi', []);
