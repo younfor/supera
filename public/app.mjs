@@ -110,6 +110,8 @@ const terminalFrame = byId('terminal-frame');
 const sessionBar = byId('session-bar');
 const routePanel = byId('route-panel');
 const routeResize = byId('route-resize');
+const routeFold = byId('route-fold');
+const routeFoldStatus = byId('route-fold-status');
 const routeForm = byId('route-form');
 const routeAssist = routeForm.querySelector('.route-assist');
 const routeEditor = byId('route-editor');
@@ -1644,6 +1646,7 @@ function clearSessionSelection() {
   if (!routeBusy) endWait();
   handoffUI.reset();
   if (composingNew) setNewView(false);
+  setComposerFolded(false);
   ++viewRevision;
   closeModelPicker(false);
   stopChat();
@@ -1673,6 +1676,7 @@ function openSession(session, source, { animate = true, flight, created = false,
   stopChat();
   stopTerminal();
   sessionMenu.open = false;
+  setComposerFolded(false);
   mode = session.chat && !terminal ? 'chat' : 'terminal';
   if (sessionFilter && !filterSessions([session], sessionFilter, showArchives).length) setSessionFilter('');
   source?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
@@ -1698,7 +1702,10 @@ function openSession(session, source, { animate = true, flight, created = false,
 }
 
 function focusSessionInput(terminal = selected?.harness === 'shell') {
-  if (!terminal) return routeInput.focus({ preventScroll: true });
+  if (!terminal) {
+    setComposerFolded(false);
+    return routeInput.focus({ preventScroll: true });
+  }
   // The attachment handshake transfers focus from the surface to xterm.
   // Never capture command text in a pending chat draft.
   if (canUseTerminal(attachment)) attachment.terminal.focus();
@@ -2076,7 +2083,24 @@ function renderRouteResize({ minimum, maximum } = routeResizeBounds()) {
   routeResize.setAttribute('aria-valuenow', String(routeInput.offsetHeight));
 }
 
+function setComposerFolded(folded) {
+  if (routeForm.hidden === folded) return;
+  // Only change visibility. The pending delivery, image objects and saved height
+  // belong to the same editor throughout a collapse/expand cycle.
+  routeForm.hidden = folded;
+  routeFold.setAttribute('aria-expanded', String(!folded));
+  const label = folded ? '展开输入框' : '收起输入框';
+  ui(routeFold, label, 'title');
+  ui(routeFold, label, 'aria-label');
+  if (folded) renderDraftActions();
+  else {
+    ui(routeFoldStatus, '');
+    refreshRouteResize();
+  }
+}
+
 function refreshRouteResize() {
+  if (routeForm.hidden) return;
   // Leave room for the session header, terminal footer and at least one output row.
   const reserve = Math.max(108, sessionBar.offsetHeight + 74);
   routePanel.style.setProperty('--route-view-reserve', reserve + 'px');
@@ -2477,7 +2501,14 @@ async function resumeAfterTrust(view) {
 
 function renderDraftActions() {
   const target = routeDraftSession;
-  if (!target) return;
+  if (!target) {
+    if (routeForm.hidden) {
+      const draft = routeInput.value || routeImages.length || !routeKept.hidden;
+      ui(routeFoldStatus, planning ? '正在匹配' : routeBusy ? '正在发送…' :
+        routeFeedback.dataset.delivery || (draft ? '有草稿' : ''));
+    }
+    return;
+  }
   const here = sameRecipient(target, selected);
   byId('chat-state').parentElement.toggleAttribute('data-draft', here);
   const session = sessions.find(s => sameRecipient(target, s));
@@ -2519,6 +2550,7 @@ function renderDraftActions() {
   const busy = routeBusy || creating || routeComposing || phase === 'writing';
   routeHandoff.dataset.phase = phase;
   ui(byId('route-draft-state'), title);
+  if (routeForm.hidden) ui(routeFoldStatus, title);
   const name = toolLabel(target.harness) + ' · ' + routeSessionTitle(session || target);
   const caption = byId('route-draft-target');
   if (caption.textContent !== name) caption.textContent = caption.title = name;
@@ -2883,6 +2915,7 @@ function startHandoff() {
   endWait();
   sessionMenu.open = false;
   closeModelPicker(false);
+  setComposerFolded(false);
   void handoffUI.prepare();
 }
 
@@ -4027,6 +4060,7 @@ function toggleTemporary() {
 }
 
 function setNewView(open) {
+  if (open) setComposerFolded(false);
   composingNew = open;
   void updateAgyModels();
   composingTemporary = false;
@@ -4180,6 +4214,13 @@ routeInput.addEventListener('input', () => {
   renderRouteControls();
 });
 routeInput.addEventListener('paste', pasteRouteImages);
+routeFold.addEventListener('click', () => {
+  setComposerFolded(!routeForm.hidden);
+  (routeForm.hidden ? routeFold : routeInput).focus({ preventScroll: true });
+});
+routeInput.addEventListener('draft-context', () => {
+  if (!byId('hub-reply').hidden) setComposerFolded(false);
+});
 routeResize.addEventListener('pointerdown', event => {
   if (event.button !== 0 || !event.isPrimary || routeResizeDrag) return;
   event.preventDefault();
@@ -4969,6 +5010,7 @@ const inbox = createInbox({
   renderSelection: renderSessions, showDetailTerminal, routeRequest,
   submitted: session => notificationWatcher?.sent(session),
   home() {
+    setComposerFolded(false);
     setDrawer(false);
     if (followsTask()) showLatestTask();
     else if (selected || composingNew) clearSessionSelection();

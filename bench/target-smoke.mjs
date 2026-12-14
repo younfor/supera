@@ -178,10 +178,20 @@ async function check(browser, url, language) {
       // choose a second recipient without submitting the original draft.
       await page.locator('#terminal-panel').waitFor();
       await Promise.race([setup.promise, page.waitForTimeout(4000).then(() => assert.fail('No setup terminal'))]);
+      const writes = dispatches.length;
+      await click('#route-fold');
+      assert.equal(await page.textContent('#route-fold-status'), language === 'en' ? 'Not sent' : '消息未发送');
+      assert.ok(await editor.isHidden());
+      await click('#route-fold');
+      await checkTarget();
+      assert.ok(await page.locator('#route-handoff[data-phase="waiting"]').isVisible());
+      assert.equal(dispatches.length, writes);
       await click('#hub-return');
       await checkTarget();
+      await click('#route-fold'); // Asking a different task should reveal the editor.
     }
     await click('#hub-log [data-key="t2/turn"] .hub-ask');
+    assert.ok(await editor.isVisible());
     await editor.fill(second);
     if (scenario === 'waiting') await editor.press('Escape');
     if (scenario === 'cancel') await click('#route-cancel');
