@@ -99,7 +99,7 @@ export async function continuation({ text, sessions, foreground, defaultHarness,
   // winner, leave the decision to the router.
   if (retrieval && (!retrieval.winner || retrieval.conflict)) return;
   const explicit = reference.test(text);
-  const question = /(?:怎么样|进度|多少|几点|哪里|多久|好了没|再来|还要|能否|接下来|如何|怎么|了吗|[呢吗]\s*$|[?？])|\b(?:how|when|what|where|again)\b/iu.test(text);
+  const question = /(?:怎么样|进度|多少|几点|哪里|多久|好了没|再来|还要|还有(?:什么|哪些|啥)(?:要|需要|没|待)|还剩|下一步|能否|接下来|如何|怎么|了吗|[呢吗]\s*$|[?？])|\b(?:how|when|what|where|again)\b/iu.test(text);
   if (!explicit && !(retrieval && question)) return;
   const input = text.normalize('NFKC').toLowerCase();
   const words = new Set(input.split(/[^a-z0-9._-]/));

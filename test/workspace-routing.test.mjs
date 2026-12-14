@@ -113,3 +113,59 @@ test('manual destinations and explicit new chats take precedence, ambiguous inst
   tracker.enabled = false;
   assert.equal((await api.plan(input)).workspace, undefined);
 });
+
+test('a project progress question follows the one named project task among unrelated sessions in the same directory', async () => {
+  const task = { ...app, id: 't3', title: 'SuperA 收件箱验收', category: 'SuperA', harness: 'claude' };
+  const { api, tracker } = fixture([task, { ...app, id: 't4', title: '学习计划' }]);
+  const question = 'superA 还有哪些要做的';
+  const route = await api.plan({ ...input, text: question, localOnly: true });
+  assert.equal(route.sessionId, task.id);
+  assert.equal(route.source, 'workspace');
+  assert.equal(route.action, 'continue');
+  assert.deepEqual(tracker.deliveries, []);
+  await api.dispatch({ routeId: route.routeId });
+  await api.dispatch({ routeId: route.routeId });
+  assert.deepEqual(tracker.deliveries, [[task.id, question]]);
+  assert.deepEqual(tracker.launches, []);
+  assert.deepEqual(tracker.reads, []);
+  for (const text of ['SuperA还有什么没做？', 'supera 的进度怎么样', 'What is left to do on SuperA?']) {
+    assert.equal((await api.plan({ ...input, text })).sessionId, task.id, text);
+  }
+});
+
+test('project follow-ups do not guess between tasks or override an explicit destination', async () => {
+  const task = { ...app, id: 't3', title: 'SuperA 重构', category: 'supera' };
+  const body = { ...input, text: 'superA 还有哪些要做的', localOnly: true };
+  const { api, tracker } = fixture([task]);
+  for (const patch of [{ imageCount: 1 }, { defaultHarness: 'claude' }, { text: 'SuperA 和 bookshop 还有哪些要做的' },
+    { text: 'SuperA 还有哪些要做的，顺便查一下天气' }, { text: '先别管 SuperA，还有哪些要做的' },
+    { text: '给我提交 SuperA 的代码' }, { text: '讲讲 SuperA 还有哪些竞品' }]) {
+    assert.equal((await api.plan({ ...body, ...patch })).mode, 'manual');
+  }
+  assert.equal((await api.plan({ ...body, ...directRoute(other) })).sessionId, other.id);
+  tracker.enabled = false;
+  assert.equal((await api.plan(body)).mode, 'manual');
+  for (const extra of [{ ...task, id: 't4' }, { ...task, id: 't4', cwd: '/fork/supera' }]) {
+    const { api } = fixture([task, extra]);
+    const result = await api.plan(body);
+    assert.equal(result.mode, 'manual');
+    assert.doesNotMatch(result.reason, /路由未配置/);
+  }
+});
+
+test('project matches are checked again at dispatch after a rename, recategorization or a competing task', async () => {
+  const body = { ...input, text: 'SuperA 下一步做什么', localOnly: true };
+  for (const change of [
+    (task) => { task.title = '其他任务'; },
+    (task) => { task.category = '其他分组'; },
+    (task, tasks) => tasks.push({ ...task, id: 't4' }),
+  ]) {
+    const task = { ...app, id: 't3', title: 'SuperA 重构', category: 'supera' };
+    const { api, tracker } = fixture([task]);
+    const route = await api.plan(body);
+    assert.equal(route.sessionId, task.id);
+    change(task, tracker.sessions);
+    await assert.rejects(api.dispatch({ routeId: route.routeId }), { status: 409, delivery: 'not_sent' });
+    assert.deepEqual(tracker.deliveries, []);
+  }
+});
