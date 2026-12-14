@@ -115,13 +115,15 @@ export function jumpToLatest(pane, reduced, onArrival) {
 
 // A prefill writes to the native composer only. Once the write has started,
 // an absent receipt must never expose a second write or a retry action.
-export function pendingDraftState({ writing, unknown, sending, available, unchanged, ready, canFill, inTerminal, blocked, reason, claudeIdle, connected, retryImages }) {
+export function pendingDraftState({ writing, unknown, sending, available, unchanged, ready, canFill, inTerminal, blocked, reason, claudeIdle, connected, retryImages, trust, retryNative }) {
   if (writing) return { phase: 'writing', title: '正在填入终端', hint: '仅填入草稿，不会自动发送。' };
   if (unknown) return { phase: 'unknown', title: '填入结果未确认', hint: '请先检查终端，避免重复发送。' };
   if (sending) return { phase: 'sending', title: '正在发送…', hint: '' };
   if (!available) return { phase: 'unavailable', title: '消息未发送', hint: '原会话已变化，草稿已保留。' };
   if (!unchanged) return { phase: 'edited', title: '原文未发送', hint: '取消等待后可继续编辑，两份草稿都会保留。' };
+  if (trust) return { phase: 'trust', title: '等待目录确认', hint: '请在终端选择是否信任此目录。按回车确认信任后自动发送。' };
   if (blocked) return { phase: 'waiting', title: '消息未发送', hint: '请在终端处理确认请求。' };
+  if (retryNative) return { phase: 'review', title: '消息未发送', hint: reason || '请检查终端输入框，再重试。' };
   if (retryImages) return { phase: 'review', title: '消息未发送', hint: reason || '请先在终端完成登录或确认，清空输入框后再发送。' };
   // The first Claude transcript may not exist until after the first message.
   // Allow a user to verify the connected terminal and request a guarded send.

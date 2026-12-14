@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { basename, extname } from 'node:path';
-import { agyForeground, agyRedrawing, matchesAgyPrompt } from './antigravity.mjs';
+import { agyForeground, agyRedrawing, agyTrustChoice, agyTrustDraft, matchesAgyPrompt } from './antigravity.mjs';
 import { readPiModel } from './native-model.mjs';
 import { isClaudeProcess, hasClaudeImageFooter } from './native-submit.mjs';
 
@@ -165,6 +165,7 @@ export async function submitNativeImages(terminal, plan, { newClient, available,
       const t = await current();
       if (!same(t) || t.turn !== terminal.turn ||
           (!created && (t.status_ms !== terminal.status_ms || t.status?.state !== terminal.status?.state))) return draft(changed);
+      if (harness === 'antigravity' && agyForeground(t) && agyTrustChoice(screen)) return agyTrustDraft();
       if (t.status?.state === 'blocked') return draft('目标终端在等待确认。原文已保留。');
       if (t.status?.state && !['idle', 'done'].includes(t.status.state)) return draft(changed);
       if (unchanged(t) && matchesImagePrompt(t, screen)) {
