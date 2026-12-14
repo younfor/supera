@@ -39,7 +39,7 @@ const catalog = [
     load: () => import('./extensions/extension-filter.mjs'),
   },
   {
-    id: 'first-use', group: 'general', title: '首次使用引导', apiVersion: 1, defaultOn: true,
+    id: 'first-use', group: 'general', title: '首次使用引导', apiVersion: 1,
     note: '未检测到编程助手时，显示终端入口和安装提示。',
     load: () => import('./extensions/first-use.mjs'),
   },
@@ -364,6 +364,12 @@ export const chatImpact = Object.freeze({
 });
 
 const builtinKey = id => 'supera.builtin.' + id;
+export function extensionEnabled(entry, preference) {
+  if (preference != null) return preference === 'on';
+  // Shared entries must first receive the workspace's decision.
+  return !entry.workspace && entry.defaultOn !== false;
+}
+
 function readPreference(key) {
   try { return localStorage.getItem(key); } catch { return null; }
 }
@@ -694,7 +700,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
     placement(entry, block, toggle, pinned);
 
     function apply(value) {
-      toggle.checked = value === null ? entry.defaultOn : value === 'on';
+      toggle.checked = extensionEnabled(entry, value);
       ui(note, entry.note);
       if (entry.id === 'workspace-routing') document.dispatchEvent(new Event('workspace-routing-change'));
       if (!entry.settingOnly) void set(!block.hidden && toggle.checked);

@@ -21,14 +21,18 @@ const catalog = {
   },
 };
 
+// Preserve the original marker polarity for existing readers: an absent
+// .enabled file can also mean the user explicitly switched the feature off.
+const legacyOptIn = new Set(['temporary', 'codex-http', 'shared-context', 'worktrees', 'project-files', 'changes']);
+
 function reject(message, status) {
   throw Object.assign(new Error(message), { status });
 }
 
-export async function workspaceExtensions(home, defaults = {}, optional = {}) {
+export async function workspaceExtensions(home, defaults = {}, optIn = {}) {
   const modules = new Map();
-  for (const [id, run] of Object.entries({ ...catalog, ...optional, ...defaults })) {
-    const defaultOn = Object.hasOwn(defaults, id);
+  for (const [id, run] of Object.entries({ ...catalog, ...optIn, ...defaults })) {
+    const defaultOn = Object.hasOwn(defaults, id) || (!legacyOptIn.has(id) && !Object.hasOwn(optIn, id));
     const path = join(home, 'extension-' + id + (defaultOn ? '.disabled' : '.enabled'));
     const changed = await access(path).then(() => true, error => {
       if (error.code !== 'ENOENT') throw error;

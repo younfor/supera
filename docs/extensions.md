@@ -1,8 +1,12 @@
 # Adding a bundled extension
 
-SuperA loads browser features from a fixed catalog. Add a file under `public/extensions/`, an explicit asset entry in `server.mjs`, and a record in `public/extensions.mjs`. Use a stable ID, a short user-facing title and description, a default and a literal dynamic import. Use `chatImpact` for features on the conversation path. It explains the phase and behavior without guessing the latency. Do not resolve modules from conversation content or user-supplied paths.
+SuperA loads browser features from a fixed catalog. Add a file under `public/extensions/`, an explicit asset entry in `server.mjs`, and a record in `public/extensions.mjs`. Use a stable ID, a short user-facing title and description, and a literal dynamic import. Use `chatImpact` for features on the conversation path. It explains the phase and behavior without guessing the latency. Do not resolve modules from conversation content or user-supplied paths.
 
 ## Standard features and optional extensions
+
+New browser extensions start enabled when the user has no saved preference. Omit `defaultOn` for this behavior. Set `defaultOn: false` for an explicit opt-in. A saved switch always takes precedence.
+
+新增扩展默认开启。用户手动关闭后，重启和升级都会保留选择。已有扩展沿用原有默认值。工作区扩展等待服务器确认开关状态后再加载。
 
 Use an optional entry for a feature with its own switch. Users can choose **Pin** to move it to **Appearance & preferences** and prioritize it at the next startup. Moving it back preserves the switch. Both locations enforce compatibility and permission checks.
 
@@ -26,7 +30,7 @@ An incompatible module, failed import, rejected activation or failed host-regist
 
 A setting that controls server-side behavior needs a server-side check too. Cross-tool handoff keeps its switch in the private workspace directory so all tabs see the same policy. Previously linked turns can still be read when new transfers are disabled.
 
-For optional workspace readers, add an explicit loader to [`src/workspace/workspace-extensions.mjs`](../src/workspace/workspace-extensions.mjs) and set `workspace: true` in the browser catalog. The server persists a private preference per extension. Entries supplied in the server's defaults start enabled. Other entries start disabled. Declare `operation: true` only for modules with a per-session operation. These receive `invoke(session, body, signal)`. Declare `readsSession: true` for modules that need `activeSession()`. Invocations use both the caller’s cancellation signal and the extension’s lifetime signal. The server validates the origin, switch and live session, supplies the working directory and cancels pending calls on disable or disconnect. Resolve paths from the session and validate selections against the current data. Keep responses bounded and avoid background reads. See [`workspace-changes.mjs`](../src/workspace/workspace-changes.mjs) for an example.
+For optional workspace readers, add an explicit loader to [`src/workspace/workspace-extensions.mjs`](../src/workspace/workspace-extensions.mjs) and set `workspace: true` in the browser catalog. The server persists a private preference per extension. New catalog entries and readers passed in the second argument of `workspaceExtensions` start enabled. The third argument is for explicit opt-ins. Keep the existing defaults stable so older preference files retain their meaning. Declare `operation: true` only for modules with a per-session operation. These receive `invoke(session, body, signal)`. Declare `readsSession: true` for modules that need `activeSession()`. Invocations use both the caller’s cancellation signal and the extension’s lifetime signal. The server validates the origin, switch and live session, supplies the working directory and cancels pending calls on disable or disconnect. Resolve paths from the session and validate selections against the current data. Keep responses bounded and avoid background reads. See [`workspace-changes.mjs`](../src/workspace/workspace-changes.mjs) for an example.
 
 Test reload and a narrow viewport. For standard features, check defaults, migration of old preferences and restoration. For optional extensions, test both switch states and fast re-enabling during an import. Verify that disabling an extension removes its controls without changing message text or existing drafts.
 
