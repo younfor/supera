@@ -65,7 +65,7 @@ function fixture(id, frames, options = {}) {
     close() { closed = true; },
   };
   const send = (text = '', count = 1) => deliverNative(t, text, options.query, lock, {
-    ...(count && { files: files.slice(0, count) }), newClient: () => client, available: options.available || (() => true),
+    ...(count && { files: files.slice(0, count) }), newClient: options.requestOnly ? undefined : () => client, available: options.available || (() => true),
     created: options.created,
   });
   return { t, writes, send, lock, closed: () => closed };
@@ -212,7 +212,7 @@ test('an interrupted paste or lost receipt is preserved for review without a sec
 test('a working Claude queues the exact references only while the destination is still available', async () => {
   for (const available of [true, false]) {
     const sent = [];
-    const f = fixture('claude', [], { available: () => available, query: async (method, params) => {
+    const f = fixture('claude', [], { requestOnly: true, available: () => available, query: async (method, params) => {
       if (method === 'terminal.read') return { ...screen('claude'), text: [rule, '❯', rule, claudeHint + ' · esc to interrupt'].join('\n') };
       if (method === 'terminal.get') return f.t;
       sent.push([method, params.text, params.if]);
@@ -228,7 +228,7 @@ test('a working Claude queues the exact references only while the destination is
 
 test('an image can follow an already queued message without changing the original input or pressing Ctrl+Enter', async () => {
   const writes = [];
-  const f = fixture('claude', [], { query: async (method, params) => {
+  const f = fixture('claude', [], { requestOnly: true, query: async (method, params) => {
     if (method === 'terminal.read') return { how: 'screen', complete: true, text: [
       '   ⎿  Queued · ctrl+enter to send now', '', '✻ Working…', '', rule,
       '❯ Press up to edit queued messages', rule, claudeHint + ' · esc to interrupt',
@@ -255,7 +255,7 @@ test('new Pi sessions wait for an actual prompt and discard no attachments on st
 test('Claude queues an image follow-up once with a running agent and leaves real drafts untouched', async () => {
   for (const line of ['❯', '❯ unsent', '❯ [Image #1]']) {
     const writes = [];
-    const f = fixture('claude', [], { query: async (method, params) => {
+    const f = fixture('claude', [], { requestOnly: true, query: async (method, params) => {
       if (method === 'terminal.read') return { complete: true, how: 'screen',
         text: [rule, line, rule, claudeHint + ' · esc to interrupt · ← 1 agent'].join('\n') };
       if (method === 'terminal.get') return f.t;
@@ -275,6 +275,62 @@ test('Claude queues an image follow-up once with a running agent and leaves real
       assert.equal(result.nativeInput, '请看图片 @' + files[0]);
       assert.deepEqual(writes, []);
     }
+    assert.equal(f.lock.size, 0);
+  }
+});
+
+function workingScreen(queue, input = '') {
+  const rows = queue.flatMap(line => ['❯ ' + line]);
+  if (queue.length) rows.push('  ⎿  Queued · ctrl+enter to send now');
+  const editor = input || (queue.length ? 'Press up to edit queued messages' : '');
+  return { how: 'screen', complete: true, text: [
+    ...rows, ...Array(16).fill(''), '✻ Working…', '    ◐ medium · /effort', rule,
+    '❯\u00a0' + editor, rule, '⏸ manual mode on' + (input ? '' : ' · esc to interrupt · ← for agents'),
+  ].join('\n') };
+}
+
+test('the attached Claude stream pastes and presses Enter once, even with another item in the native queue', async () => {
+  for (const count of [0, 1]) {
+    const before = count ? ['first queued message'] : [];
+    const text = '补充说明';
+    const echo = text + (count ? ' @' + files[0] : '');
+    let receipts = 0;
+    const f = fixture('claude', [], {
+      current: t => t,
+      read: (_, writes) => {
+        if (!writes.length) return workingScreen(before);
+        if (writes.length === 1) return workingScreen(before, echo);
+        // Merely seeing 'working' or the previous queue is not a receipt.
+        return workingScreen(++receipts === 1 ? before : [...before, echo]);
+      },
+    });
+    f.t.status.state = 'working';
+    assert.deepEqual(await f.send(text, count), { delivery: 'sent', queued: true, message: '等待 Claude 处理。' });
+    assert.deepEqual(f.writes, [paste(echo + (count ? ' ' : '')), '\r']);
+    assert.equal(receipts, 2);
+    assert.equal(f.lock.size, 0);
+  }
+});
+
+test('busy Claude retains the draft and never presses Enter on an intervening edit, approval or turn change', async () => {
+  for (const scenario of ['draft', 'edited', 'approval', 'changed', 'wrong receipt', 'lost']) {
+    const f = fixture('claude', [], {
+      lost: scenario === 'lost',
+      current: (t, writes) => {
+        if (writes.length && scenario === 'changed') return { ...t, turn: 9 };
+        if (writes.length && scenario === 'approval') return { ...t, status: { ...t.status, state: 'blocked' } };
+        if (writes.length === 2 && scenario === 'wrong receipt') return { ...t, status: { ...t.status, state: 'done' } };
+        return t;
+      },
+      read: (_, writes) => workingScreen([], !writes.length ? scenario === 'draft' ? 'user input' : '' :
+        scenario === 'edited' ? 'another draft' : '继续'),
+    });
+    f.t.status.state = 'working';
+    const result = await f.send('继续', 0);
+    assert.equal(result.delivery, 'draft');
+    assert.equal(Boolean(result.fillUnknown), scenario !== 'draft');
+    assert.deepEqual(f.writes, scenario === 'draft' ? [] :
+      ['lost', 'wrong receipt'].includes(scenario) ? [paste('继续'), '\r'] : [paste('继续')]);
     assert.equal(f.lock.size, 0);
   }
 });

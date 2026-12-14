@@ -54,8 +54,8 @@ export function hasClaudeImageFooter(footer) {
   return suffix !== undefined && (CLAUDE_IDLE_HINT.test(suffix) || hasCountedAgentHint(suffix));
 }
 
-export function hasEmptyClaudePrompt(terminal, screen) {
-  if (screen?.complete !== true || screen.how !== 'screen' || typeof screen.text !== 'string') return false;
+export function claudeEditor(terminal, screen) {
+  if (screen?.complete !== true || screen.how !== 'screen' || typeof screen.text !== 'string') return null;
   const working = terminal?.status?.state === 'working';
   const lines = screen.text.trimEnd().split('\n');
   let end = lines.length;
@@ -65,29 +65,36 @@ export function hasEmptyClaudePrompt(terminal, screen) {
     while (end > limit && /^ {2}◯ \S/u.test(lines[end - 1])) end--;
     if (end !== lines.length) {
       if (end < 6 || lines[end - 1].trimEnd() !== '  ⏺ main' || lines[end - 2].trim() !== '' ||
-          !lines[end - 3].trimEnd().endsWith(' · ↓ to manage')) return false;
+          !lines[end - 3].trimEnd().endsWith(' · ↓ to manage')) return null;
       end -= 2;
     }
   }
-  // Match consecutive physical rows so a multiline draft cannot look like an empty prompt.
-  const [top, prompt, bottom, footer] = lines.slice(Math.max(0, end - 4), end);
-  if (!footer) return false;
-  const rule = top.trimEnd();
-  const hint = footer.trim();
-  const suffix = CLAUDE_FOOTER.exec(hint)?.[1];
-  if (suffix === undefined) return false;
-  // The queue hint occupies the otherwise empty editor. Require the queue's
-  // own receipt above this editor, not a matching line from a previous turn.
-  if (prompt.trim() !== '❯') {
-    if (!working || !CLAUDE_QUEUE_PLACEHOLDER.test(prompt.trim()) || !hint.includes(' · esc to interrupt')) return false;
-    const nearby = lines.slice(Math.max(0, end - 12), end - 4);
-    const marker = nearby.findLastIndex(line => CLAUDE_QUEUE_MARKER.test(line.trim()));
-    if (marker < 0 || nearby.slice(marker + 1).some(line => line.trimEnd() === rule)) return false;
-  }
-  return rule.length === terminal?.cols && /^─+$/.test(rule) && bottom.trimEnd() === rule &&
-    (CLAUDE_CLIPBOARD_HINT.test(suffix) ||
+  // Retain physical rows so we can verify a paste across line wraps. Only
+  // an editor containing a single empty row can accept a new submission.
+  if (end < 4) return null;
+  const rule = lines[end - 2].trimEnd();
+  if (rule.length !== terminal?.cols || !/^─+$/.test(rule)) return null;
+  const top = lines.findLastIndex((line, index) => index <= end - 4 && line.trimEnd() === rule);
+  const footer = lines[end - 1].trim();
+  const suffix = CLAUDE_FOOTER.exec(footer)?.[1];
+  if (top < 0 || suffix === undefined || !(CLAUDE_CLIPBOARD_HINT.test(suffix) ||
       (terminal.status?.state === 'idle' && hasCountedAgentHint(suffix)) ||
-      (!working && CLAUDE_IDLE_HINT.test(suffix)) || (working && CLAUDE_WORKING_HINT.test(suffix)));
+      (!working && CLAUDE_IDLE_HINT.test(suffix)) || (working && CLAUDE_WORKING_HINT.test(suffix)))) return null;
+  const body = lines.slice(top + 1, end - 2);
+  const empty = body.length === 1 && body[0].trim() === '❯';
+  if (!working || body.length !== 1 || !CLAUDE_QUEUE_PLACEHOLDER.test(body[0].trim()) ||
+      !suffix.includes(' · esc to interrupt')) return { body, empty };
+  // Claude can anchor the composer at the bottom, leaving many blank rows
+  // between the queue and the spinner. Only scan the current screen section.
+  const above = lines.slice(0, top).map(row => row.trim()).filter(Boolean);
+  const marker = above.findLastIndex(line => CLAUDE_QUEUE_MARKER.test(line));
+  if (marker < 0 || above.length - marker > 8 || above.slice(marker + 1).includes(rule)) return { body, empty };
+  const queue = above.slice(0, marker);
+  return { body, empty: true, queue };
+}
+
+export function hasEmptyClaudePrompt(terminal, screen) {
+  return claudeEditor(terminal, screen)?.empty === true;
 }
 
 function hasClaudePrefillTerminal(terminal) {

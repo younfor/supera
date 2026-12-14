@@ -652,10 +652,9 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
     if (agyTrustChoice(screen)) return agyTrustDraft();
   }
   const available = t => owned(t) && !archiveState(t) && (!options.available || options.available(t));
-  // Core has an atomic send guard for idle and working, but none for done.
-  // For a completed turn or a cold start, use the same verified paste,
-  // literal echo and single Enter as a native attachment.
-  const claudeText = harness === 'claude' && newClient && (created || state === 'done') && !files;
+  // A working Claude can accept keystrokes even when core's terminal.send
+  // times out waiting for quiet. Choose the transport before writing.
+  const claudeText = harness === 'claude' && newClient && (created || state === 'done' || state === 'working');
   if (!files && !claudeText) return deliverText(terminal, text, query, nativeSubmitting, available);
   if (!owned(terminal)) return { delivery: 'draft', message: '目标终端状态已变化。原文已保留。' };
   const plan = files ? imagePlan(harness, files, text) : { steps: [{ paste: text, echo: text }] };
@@ -665,8 +664,8 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
   if (state === 'blocked') return draft('目标终端在等待确认。原文已保留。');
   if (nativeSubmitting.has(id)) return draft('目标终端已有消息正在提交。原文已保留。');
   let result;
-  if (files && harness === 'claude' && state === 'working' && !created) {
-    // Core can atomically queue Claude's @file references on a running turn.
+  if (!newClient && files && harness === 'claude' && state === 'working' && !created) {
+    // A request-only caller cannot attach. Never use this as a retry.
     result = await deliverText(terminal, plan.nativeInput, query, nativeSubmitting, available);
   } else {
     nativeSubmitting.add(id);
