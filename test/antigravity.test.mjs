@@ -76,6 +76,7 @@ test('SuperA launches agy separately from Gemini, pins chosen model and keeps th
   });
   await writeFile(exe, '#!/bin/sh\n[ "$1" = models ] && printf "neon-medium\\tGemini 4 Neon (Medium)\\n"\n', { mode: 0o700 });
   const runs = [], sends = [];
+  let reads = 0, gets = 0;
   t.mock.method(HerdrClient.prototype, 'connect', async () => {});
   t.mock.method(HerdrClient.prototype, 'request', async (method, params) => {
     if (method === 'terminal.list') return { terminals: active ? [active] : [] };
@@ -84,8 +85,8 @@ test('SuperA launches agy separately from Gemini, pins chosen model and keeps th
       active = { ...terminal, cwd: params.cwd, labels: params.labels };
       return active;
     }
-    if (method === 'terminal.get') return active;
-    if (method === 'terminal.read') return screen();
+    if (method === 'terminal.get') return ++gets === 1 ? { ...active, foreground: null } : active;
+    if (method === 'terminal.read') return ++reads === 1 ? { ...screen(), text: 'Starting…' } : screen();
     if (method === 'terminal.send') {
       sends.push(params.text);
       return { started: true };
@@ -116,6 +117,7 @@ test('SuperA launches agy separately from Gemini, pins chosen model and keeps th
   assert.equal(result.session.chat, false);
   assert.deepEqual(runs, [[exe, '--model', 'Gemini 4 Neon (Medium)']]);
   assert.deepEqual(sends, ['看一下测试']);
+  assert.ok(reads >= 3); // Startup, ready and the final read immediately before submission.
   assert.equal((await api('sessions/t1/model')).model, 'Gemini 4 Neon');
   active.status = { app: 'antigravity', state: 'blocked' };
   const follow = await api('route/plan', { currentOnly: true, currentSessionId: 't1', currentCreatedAt: 1,

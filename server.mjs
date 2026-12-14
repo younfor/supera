@@ -20,7 +20,7 @@ import { hookArgs, hookFile, readClaudeChat } from './src/native/claude-hook.mjs
 import { chatSocket, createChat } from './src/native/chat.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
-import { agyCatalog, agyForeground, canSubmitAgy, hasEmptyAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
+import { agyCatalog, agyForeground, agyMessage, canSubmitAgy, hasEmptyAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
 import { createLocalModel } from './src/routing/local-jev.mjs';
@@ -1356,17 +1356,27 @@ export async function createSuperA({
         if (error instanceof RequestError) throw notSent(error.status, error.message);
         throw notSent(503, '暂时无法读取目标会话，请稍后再试。');
       });
-      if (created && session.harness === 'antigravity') {
-        // Wait only for initial detection. Never wait through a trust/approval prompt.
-        const deadline = Date.now() + 4000;
+      if (created && session.harness === 'antigravity' && agyMessage(text)) {
+        // Core reports idle before the foreground process and the input frame are ready.
+        // Stop on the first rendered prompt, even if it contains an unsent draft.
+        const deadline = Date.now() + 6000;
         const pid = terminal.pid;
-        while (terminal.state === 'live' && !terminal.status?.state && Date.now() < deadline) {
-          await delay(150);
+        while (terminal.state === 'live' && (!terminal.status?.state || terminal.status.state === 'idle') &&
+            !terminal.turn && Date.now() < deadline) {
+          if (terminal.status?.app && terminal.status.app !== 'antigravity') break;
+          if (agyForeground(terminal)) {
+            const screen = await query('terminal.read', { terminal: session.id, lines: 0 }, 1000).catch(() => null);
+            if (!screen || readAgyModel(screen) || screen.text?.includes('Do you trust the contents of this project?')) break;
+          }
+          await delay(250);
           terminal = await ownedSession(session.id).catch(() => null);
-          if (!terminal || terminal.pid !== pid || terminal.turn || !sameDestination(terminal, session)) {
+          if (!terminal || terminal.pid !== pid || terminal.turn || !sameDestination(terminal, session) ||
+              archiveState(terminal) || archiving.has(session.id)) {
             return { delivery: 'draft', message: '目标终端状态已变化。原文已保留。' };
           }
         }
+        session.state = terminal.status?.state || terminal.state;
+        session.updatedAt = terminal.status_ms ?? terminal.created_ms;
       }
       if (handoff.busy(session.id) || !sameDestination(terminal, session)) throw notSent(409, '会话或工作目录已变化，请检查后重新发送。');
       if (!owned(terminal) || terminal.state === 'finished') throw notSent(409, '目标会话已经结束，请重新归线。');
