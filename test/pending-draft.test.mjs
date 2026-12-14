@@ -27,10 +27,20 @@ test('a write or an unconfirmed terminal paste suppresses both send and paste, e
 
 test('draft guidance adapts to the active surface and preserves a native refusal', () => {
   const waiting = { ...eligible, ready: false, canFill: false };
-  assert.match(pendingDraftState(waiting).hint, /终端/);
-  assert.match(pendingDraftState({ ...waiting, inTerminal: true }).hint, /上方/);
   const reason = '终端已有草稿或输入框暂不可确认。原文已保留。';
-  assert.equal(pendingDraftState({ ...waiting, reason }).hint, reason);
+  for (const inTerminal of [false, true]) {
+    const draft = { ...waiting, inTerminal };
+    const state = pendingDraftState(draft);
+    assert.equal(state.phase, 'waiting');
+    assert.match(state.hint, /尚未确认会话是否就绪/);
+    assert.match(state.hint, inTerminal ? /查看上方终端/ : /打开终端检查/);
+    const english = translateLabel(state.hint);
+    assert.match(english, /hasn’t confirmed the session is ready/);
+    assert.match(english, inTerminal ? /Check the terminal above/ : /Open the terminal to check/);
+    assert.doesNotMatch(state.hint + english, /登录|工作目录|sign.in|folder/i);
+    assert.equal(pendingDraftState({ ...draft, reason }).hint, reason);
+    assert.equal(pendingDraftState({ ...draft, blocked: true }).hint, '请在终端处理确认请求。');
+  }
   for (const patch of [{}, { ready: true }, { inTerminal: true }, { canFill: true }, { blocked: true },
     { unchanged: false }, { available: false }, { reason }]) {
     const state = pendingDraftState({ ...waiting, ...patch });

@@ -35,6 +35,7 @@ All notable changes to SuperA are documented here. The format follows [Keep a Ch
 
 ### Fixed
 
+- SuperA recognizes Claude Code prompts with agent counts and gives clearer guidance when it can’t verify session readiness.
 - Terminal web addresses and labeled OSC 8 links now open in the default browser on Mac or a separate tab on the web.
 - Codex network compatibility mode now works with managed hooks when the default connection and login methods are unrestricted.
 

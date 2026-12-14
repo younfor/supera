@@ -131,7 +131,7 @@ export function pendingDraftState({ writing, unknown, sending, available, unchan
   if (ready) return { phase: 'ready', title: '会话已就绪', hint: '消息未发送，确认后继续。' };
   if (canFill) return { phase: 'fill', title: '消息未发送', hint: '填入后，在终端按回车发送。' };
   return { phase: 'waiting', title: '消息未发送', hint: reason ||
-    (inTerminal ? '请完成上方的启动提示。' : '请查看终端是否需要登录或确认工作目录。') };
+    (inTerminal ? '尚未确认会话是否就绪。请查看上方终端。' : '尚未确认会话是否就绪。请打开终端检查。') };
 }
 
 const running = new Set(['live', 'running', 'working']);

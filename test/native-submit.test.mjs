@@ -18,6 +18,7 @@ const terminal = {
 const workingTerminal = { ...terminal, status: { ...terminal.status, state: 'working' } };
 const ruler = '─'.repeat(terminal.cols);
 const footer = '⏵⏵ bypass permissions on (shift+tab to cycle)';
+const agentFooter = '  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent';
 const clipboardHint = 'Image in clipboard · ctrl+v to paste';
 
 function screen(lines) {
@@ -52,6 +53,27 @@ test('empty Claude prompt matches the consecutive framed input and an exact trus
     '⏵⏵ auto mode on (shift+tab to cycle)', '? for shortcuts', `${footer}      ${clipboardHint}`]) {
     assert.equal(hasEmptyClaudePrompt(terminal, screen(['Earlier output', '', ruler, '  ❯  ', ruler, '  ' + mode, '', '  '])), true, mode);
   }
+});
+
+test('idle Claude accepts agent counts only in the agent hint before optional effort', () => {
+  const effort = '    ◐ medium · /effort';
+  for (const hint of [agentFooter, footer + ' · ← 2 agents', footer + ' · ← 10 agents' + effort,
+    footer + ' · ← for agents', footer + ' · ← for agents' + effort, footer + effort]) {
+    assert.equal(hasEmptyClaudePrompt(terminal, screen([ruler, '❯\u00a0', ruler, hint])), true, hint);
+  }
+  for (const hint of ['0 agents', '01 agent', '02 agents', '-1 agent', '1 agents', '2 agent', '12 agent',
+    '1.5 agents', '1 agent · unknown', '2 agents  unknown', '1 agent' + effort + ' extra']) {
+    assert.equal(hasEmptyClaudePrompt(terminal, screen([ruler, '❯', ruler, footer + ' · ← ' + hint])), false, hint);
+  }
+  for (const hint of [footer + ' · 1 agent', footer + effort + ' · ← 1 agent', agentFooter + ' · esc to interrupt',
+    agentFooter + '    ' + clipboardHint]) {
+    assert.equal(hasEmptyClaudePrompt(terminal, screen([ruler, '❯', ruler, hint])), false, hint);
+  }
+  for (const state of ['working', 'blocked', 'done']) {
+    const current = { ...terminal, status: { ...terminal.status, state } };
+    assert.equal(hasEmptyClaudePrompt(current, screen([ruler, '❯', ruler, agentFooter])), false, state);
+  }
+  assert.equal(hasEmptyClaudePrompt(terminal, screen([ruler, '❯ draft', ruler, agentFooter])), false);
 });
 
 test('existing drafts, approval screens, and incomplete or mismatched frames remain unconfirmed', () => {
@@ -125,7 +147,7 @@ test('verified Claude prefill writes one bracketed paste and waits for its liter
   const check = async method => {
     if (method === 'terminal.get') return done;
     assert.equal(method, 'terminal.read');
-    return screen([ruler, written ? '❯ ' + text : '❯', ruler, footer]);
+    return screen([ruler, written ? '❯ ' + text : '❯', ruler, agentFooter]);
   };
   const result = await prefillNativeClaude(done.address, text, check, () => true, bytes => {
     assert.equal(written, undefined);
@@ -290,7 +312,7 @@ test('native delivery keeps a working Claude draft when the current prompt or st
 });
 
 test('native delivery identifies an unverified input frame and changes during the readiness check', async () => {
-  const frame = screen([ruler, '❯', ruler, footer]);
+  const frame = screen([ruler, '❯', ruler, agentFooter]);
   const calls = [];
   const query = method => {
     calls.push(method);
@@ -307,7 +329,8 @@ test('native delivery identifies an unverified input frame and changes during th
 });
 
 test('verified native submission keeps the idle guard and distinguishes an unknown receipt', async () => {
-  const frame = screen([ruler, '❯', ruler, footer]);
+  const frame = screen([ruler, '❯', ruler, agentFooter]);
+  const text = '  看图 @/fixture/screenshot.png  ';
   const calls = [];
   const query = (method, params) => {
     if (method === 'terminal.read') return frame;
@@ -318,12 +341,12 @@ test('verified native submission keeps the idle guard and distinguishes an unkno
   };
   const pending = new Set();
   const guardedSend = ['terminal.send', {
-    terminal: terminal.address, text: '  原样保留  ', if: 'idle', force: false, wait: false,
+    terminal: terminal.address, text, if: 'idle', force: false, wait: false,
   }];
-  assert.deepEqual(await deliverNative(terminal, '  原样保留  ', query, pending), { delivery: 'sent' });
+  assert.deepEqual(await deliverNative(terminal, text, query, pending), { delivery: 'sent' });
   assert.deepEqual(calls, [guardedSend]);
   assert.equal(pending.size, 0);
-  await assert.rejects(deliverNative(terminal, '  原样保留  ', query, pending), {
+  await assert.rejects(deliverNative(terminal, text, query, pending), {
     status: 502,
     message: /Claude 未确认投递结果/,
   });
