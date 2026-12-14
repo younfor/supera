@@ -7,7 +7,7 @@ const MAX_REGISTRY_BYTES = 16 * 1024;
 const MAX_TRANSCRIPT_BYTES = 1024 * 1024;
 const MAX_PI_SCREEN_TAIL = 8 * 1024;
 const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const MODEL_ID = /^[\da-z][\da-z_.:/+-]{0,127}$/i;
+const MODEL_ID = /^[\da-z][\da-z_.:/+-]{0,127}(?:\[1m\])?$/i;
 const UNKNOWN_MODELS = new Set(['no-model', 'none', 'synthetic', 'unknown']);
 const CLAUDE_PICKER_KEYS = new Set(['meta+p', 'alt+p', 'opt+p', 'option+p']);
 const CLAUDE_PROMPT_FOOTER = /^(?:(?:⏵⏵?|⏸) (?:bypass permissions on|accept edits on|plan mode on|auto mode on) \(shift\+tab to cycle\)|⏸ manual mode on|\? for shortcuts)(?=$| · | {2,})/u;

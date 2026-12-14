@@ -27,6 +27,7 @@ import { createRecentIndex, retrieveRecent } from './src/routing/recent-routes.m
 import { localScorer } from './src/routing/continuation.mjs';
 import { createRouteControl } from './src/routing/route-control.mjs';
 import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from './src/native/native-model.mjs';
+import { chooseClaudeModel, claudePickerReceipt, readClaudeChoices } from './src/native/claude-picker.mjs';
 import { isClaudeProcess, canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './src/native/native-submit.mjs';
 import { createProjectReader } from './src/workspace/project-context.mjs';
 import { claudeRecap, createSessionTitles, MANUAL_CATEGORY, MANUAL_TITLE } from './src/sessions/session-titles.mjs';
@@ -349,8 +350,9 @@ function nativeModelShortcut(terminal) {
   if (terminal.state !== 'live' || !foreground || !Number.isInteger(terminal.pid) || foreground.pid !== terminal.pid) return null;
   const harness = terminal.labels['supera.harness'];
   const status = terminal.status;
-  if (harness === 'claude' && isClaudeProcess(terminal) && status?.app === 'claude-code' &&
-      ['idle', 'done'].includes(status.state)) return 'alt+p';
+  // A newly opened Claude prompt may have no status until the first turn.
+  if (harness === 'claude' && isClaudeProcess(terminal) &&
+      (!status || (status.app === 'claude-code' && ['idle', 'done'].includes(status.state)))) return 'alt+p';
   if (harness === 'pi' && ['pi', 'node', 'node.exe'].includes(foreground.name) &&
       (!status || ['idle', 'done'].includes(status.state))) return 'ctrl+l';
   return null;
@@ -1055,6 +1057,9 @@ export async function createSuperA({
         case 'claude': {
           const foreground = terminal.foreground;
           if (isClaudeProcess(terminal)) {
+            const screen = await request('terminal.read', { terminal: terminal.address, lines: 0 }, 1000).catch(() => null);
+            const current = claudePickerReceipt(screen, terminal.cols);
+            if (current) return { model: current, source };
             model = await readClaudeModel(foreground.pid, terminal.cwd);
             source = 'recent';
           }
@@ -1077,31 +1082,65 @@ export async function createSuperA({
     return socket;
   }
 
-  async function openNativeModelPicker(id) {
+  async function claudeCatalog(terminal) {
+    if (terminal.labels['supera.harness'] !== 'claude' || !availableModelSession(terminal)) {
+      throw new RequestError(409, '请等原生终端回到输入界面后再切换模型。');
+    }
+    const models = await readClaudeChoices();
+    const revision = createHash('sha256').update(JSON.stringify([
+      terminal.address, terminal.created_ms, terminal.pid, terminal.cwd, terminal.link?.info.stamp, models,
+    ])).digest('hex');
+    return { models, revision };
+  }
+
+  async function openNativeModelPicker(id, choice = null) {
     if (nativeSubmitting.has(id)) throw new RequestError(409, '此终端有消息正在提交。');
     nativeSubmitting.add(id);
+    let physicalLock;
     try {
       return await withCore(async request => {
         const terminal = await ownedSession(id, request);
+        if (terminal.address !== id) {
+          if (nativeSubmitting.has(terminal.address)) throw new RequestError(409, '此终端有消息正在提交。');
+          physicalLock = terminal.address;
+          nativeSubmitting.add(physicalLock);
+        }
         const shortcut = nativeModelShortcut(terminal);
         if (!availableModelSession(terminal) || !shortcut) throw new RequestError(409, '请等原生终端回到输入界面后再切换模型。');
+        let option;
+        if (choice) {
+          const { models, revision } = await claudeCatalog(terminal);
+          option = models.find(item => item.id === choice.model);
+          if (!option || revision !== choice.revision) throw new RequestError(409, '模型列表已变化，请重新打开。');
+        }
         if (!await usesNativeModelShortcut(terminal.labels['supera.harness'])) {
           throw new RequestError(409, '无法确认当前快捷键，请在终端用 /model 打开模型选择器。');
         }
         const target = { terminal: terminal.address };
-        const screen = await request('terminal.read', { ...target, lines: 0 }, 1000);
-        if (!hasNativeModelPrompt(terminal.labels['supera.harness'], terminal.cols, screen)) {
+        const read = () => request('terminal.read', { ...target, lines: 0 }, 1000);
+        const screen = await read();
+        if (!hasNativeModelPrompt(terminal.labels['supera.harness'], terminal.cols, screen) ||
+            (shortcut === 'alt+p' && screen.text.trimEnd().split('\n').at(-1).includes('esc to interrupt'))) {
           throw new RequestError(409, '原生输入界面暂不可识别。请回到输入界面后再试。');
         }
-        const now = await ownedSession(id, request);
-        if (!availableModelSession(now) || nativeModelShortcut(now) !== shortcut || now.pid !== terminal.pid ||
-            now.cwd !== terminal.cwd || now.turn !== terminal.turn || now.status_ms !== terminal.status_ms ||
-            now.rows !== terminal.rows || now.cols !== terminal.cols) throw new RequestError(409, '终端状态已变化，请重试。');
-        // Open the harness picker with one native shortcut. Never paste text or press Enter here.
-        await request('terminal.keys', { ...target, keys: [shortcut] }, 3000);
+        async function keys(sequence) {
+          const now = await ownedSession(id, request);
+          if (!availableModelSession(now) || nativeModelShortcut(now) !== shortcut || now.pid !== terminal.pid ||
+              now.address !== terminal.address || now.created_ms !== terminal.created_ms ||
+              now.cwd !== terminal.cwd || now.turn !== terminal.turn || now.status_ms !== terminal.status_ms ||
+              now.rows !== terminal.rows || now.cols !== terminal.cols) throw new RequestError(409, '终端状态已变化，请重试。');
+          await request('terminal.keys', { ...target, keys: sequence }, 3000);
+        }
+        if (option) {
+          const confirmed = await chooseClaudeModel({ option, cols: terminal.cols, read, keys });
+          if (!confirmed) throw new RequestError(409, '未收到切换回执，请在终端确认。');
+          return { model: option.id, source: 'current' };
+        }
+        await keys([shortcut]);
         return { requested: true };
       });
     } finally {
+      if (physicalLock) nativeSubmitting.delete(physicalLock);
       nativeSubmitting.delete(id);
     }
   }
@@ -1645,6 +1684,17 @@ export async function createSuperA({
       const socket = await codexModelSocket(modelRoute[1].toLowerCase());
       const result = await chat.setModel(socket, model, { effort, useDefault, signal: AbortSignal.timeout(7500) });
       sendJson(response, 200, { ...result, source: 'current' });
+      return;
+    }
+    const claudeModels = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/claude-models$/i);
+    if (request.method === 'GET' && claudeModels) {
+      sendJson(response, 200, await claudeCatalog(await ownedSession(claudeModels[1].toLowerCase())));
+      return;
+    }
+    if (request.method === 'PATCH' && claudeModels) {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const { model, revision } = await readJson(request, 4096);
+      sendJson(response, 200, await openNativeModelPicker(claudeModels[1].toLowerCase(), { model, revision }));
       return;
     }
     const modelsRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/models$/i);
