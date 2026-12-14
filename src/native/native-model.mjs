@@ -53,6 +53,24 @@ export async function readBounded(path, limit, tail = false) {
   }
 }
 
+// A cached slug is a launch candidate, never proof of a subscription.
+// Do not expose descriptions, instructions or any other cache metadata.
+export async function readCodexChoices(dir = process.env.CODEX_HOME || join(homedir(), '.codex')) {
+  if (!isAbsolute(dir)) return [];
+  try {
+    const { models } = JSON.parse(await readBounded(join(dir, 'models_cache.json'), 8 * 1024 * 1024));
+    const ids = new Set();
+    for (const item of models) {
+      const id = modelId(item?.slug);
+      if (item?.visibility === 'list' && id && !/(?:^|\/)sk-|:\/\//i.test(id)) ids.add(id);
+      if (ids.size >= 200) break;
+    }
+    return [...ids].map(id => ({ id, label: id }));
+  } catch {
+    return [];
+  }
+}
+
 export async function readClaudeSession(pid, cwd, { claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude') } = {}) {
   if (!Number.isSafeInteger(pid) || pid <= 0 || typeof cwd !== 'string' || !isAbsolute(cwd) || cwd.includes('\0')) return null;
   if (typeof claudeHome !== 'string' || !isAbsolute(claudeHome)) return null;

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from '../src/native/native-model.mjs';
+import { hasNativeModelPrompt, readClaudeModel, readCodexChoices, readPiModel, usesNativeModelShortcut } from '../src/native/native-model.mjs';
 
 const pid = 159;
 const cwd = '/work/anomy_wiki';
@@ -118,4 +118,19 @@ test('a customized key does not run an unrelated native action', async t => {
   assert.equal(await usesNativeModelShortcut('pi', { configDir }), true);
   await writeFile(keymap, JSON.stringify({ 'app.model.select': 'ctrl+m', 'app.session.new': 'ctrl+l' }));
   assert.equal(await usesNativeModelShortcut('pi', { configDir }), false);
+});
+
+test('cached Codex choices expose only unique visible IDs and omit cache metadata', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'supera-models-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'models_cache.json');
+  const visible = { slug: 'gpt-demo', visibility: 'list', description: 'private' };
+  await writeFile(path, JSON.stringify({ models: [
+    visible, visible, { slug: 'hidden', visibility: 'hide' }, { slug: '--arg', visibility: 'list' },
+    { slug: 'https://example.invalid', visibility: 'list' }, { slug: 'vendor/sk-test', visibility: 'list' },
+  ] }));
+  assert.deepEqual(await readCodexChoices(dir), [{ id: 'gpt-demo', label: 'gpt-demo' }]);
+  await writeFile(path, '{');
+  assert.deepEqual(await readCodexChoices(dir), []);
+  assert.deepEqual(await readCodexChoices('relative'), []);
 });

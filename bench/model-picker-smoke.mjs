@@ -35,6 +35,11 @@ async function check(browser, url, lang) {
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: html });
     if (!path.startsWith('/api/')) return route.continue();
     const ok = json => route.fulfill({ json });
+    if (path === '/api/sessions' && req.method() === 'POST') {
+      const body = req.postDataJSON();
+      writes.push([path, body]);
+      return ok({ session: sessions.find(s => s.harness === body.harness) });
+    }
     if (path === '/api/sessions') return ok({
       sessions, harnesses, router: { configured: true, provider: 'http', model: 'fixture' },
       extensions: { subtasks: false, approvals: false, changes: false, permissions: false },
@@ -45,6 +50,8 @@ async function check(browser, url, lang) {
       return ok({ model: req.postDataJSON().model, source: 'current' });
     }
     if (path.endsWith('/model')) return ok({ model: models[1].id, source: 'recent' });
+    if (path === '/api/pi/models') return ok({ models: [models[6], { id: 'pi-test', label: 'My default' }] });
+    if (path === '/api/antigravity/models') return ok({ models: [{ id: 'test', label: 'Native model' }] });
     if (path.endsWith('/claude-models')) return ok({ models, revision: 'catalog' });
     if (path.endsWith('/pi-models')) return ok({ models: [models[6]], revision: 'pi' });
     if (path.endsWith('/models')) return ok({ models: [{ id: 'alpha', label: 'Alpha', efforts: ['high'] }],
@@ -73,6 +80,34 @@ async function check(browser, url, lang) {
     assert.equal(await page.locator('#quick-options .model-group').count(), 4);
     assert.equal(await page.locator('#quick-options .magpie-label').count(), 3);
     await capture('models');
+    assert.ok(await page.locator('#model-picker-native-open').evaluate(node =>
+      node.getBoundingClientRect().bottom <= node.closest('dialog').getBoundingClientRect().bottom));
+    assert.ok(await page.locator('#model-harness-list [aria-current] span').evaluate(n => n.scrollWidth <= n.clientWidth));
+    const rail = id => '#model-harness-list [data-harness="' + id + '"]';
+    assert.equal(await page.locator('#model-harness-list button').count(), 6);
+    assert.ok(await page.locator('#model-harnesses').evaluate(n =>
+      n.getBoundingClientRect().right <= document.querySelector('#quick-search').getBoundingClientRect().left));
+    await click(rail('codex'));
+    await page.locator('#source-tabs [data-source="plan"]').waitFor();
+    assert.equal(await page.locator(rail('codex')).getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator(rail('claude')).getAttribute('aria-current'), 'true');
+    assert.equal(await page.locator('#quick-manage').isVisible(), false);
+    await click('#quick-options [role="option"]');
+    assert.equal(await page.locator('#model-launch-note').textContent(), 'Alpha');
+    await capture('other');
+    await click(rail('antigravity'));
+    await page.getByText('Native model', { exact: true }).waitFor();
+    await click(rail('gemini'));
+    await page.locator('#quick-empty').waitFor();
+    assert.equal(await page.locator('#source-tabs').isVisible(), false);
+    await click(rail('pi'));
+    await click('#source-tabs [data-source="configured"]');
+    assert.equal(await page.locator('#quick-options .quick-label').textContent(), 'My default');
+    await click(rail('claude'));
+    await page.locator('#source-tabs [data-source="plan"]').waitFor();
+    assert.equal(await page.locator('#model-launch').isVisible(), false);
+    assert.equal(await page.locator('#active-tool').getAttribute('data-harness'), 'gemini');
+    assert.deepEqual(writes, []);
     await click('#source-tabs [data-source="plan"]');
     const rows = page.locator('#quick-options [role="option"]');
     assert.equal(await rows.count(), 4);
@@ -80,7 +115,7 @@ async function check(browser, url, lang) {
     await search.press('ArrowDown');
     await search.press('ArrowDown');
     assert.ok((await rows.nth(2).getAttribute('class')).includes('highlight'));
-    await click('#source-tabs [data-source="configured"]');
+    await click('#source-tabs [data-source="third"]');
     assert.equal(await rows.count(), 2);
     await search.fill('nothing');
     assert.equal(await rows.count(), 0);
@@ -94,6 +129,10 @@ async function check(browser, url, lang) {
     await click('#active-model-toggle');
     await page.locator('#quick-models [data-key="effort"]:enabled').waitFor();
     await capture('codex');
+    await click('#quick-models [data-key="effort"]');
+    assert.equal(await page.locator('#model-harnesses').isVisible(), false);
+    await click('#quick-models [data-key="back"]');
+    await page.locator('#model-harnesses').waitFor();
     await click('#quick-manage');
     await click('#model-picker-back');
     await page.keyboard.press('Escape');
@@ -110,6 +149,12 @@ async function check(browser, url, lang) {
     assert.ok(await page.locator('#model-picker').evaluate(node =>
       node.getBoundingClientRect().right <= innerWidth && node.scrollWidth <= node.clientWidth));
     assert.equal(writes.length, 1);
+    await click(rail('codex'));
+    await click('#quick-options [role="option"]');
+    await click('#model-create');
+    await page.waitForFunction(() => !document.querySelector('#model-picker').open);
+    assert.deepEqual(writes.slice(1), [['/api/sessions', { harness: 'codex', cwd: '/demo', initialModel: 'alpha' }]]);
+    assert.equal(await page.locator('#route-draft').inputValue(), 'draft');
     assert.deepEqual(errors, []);
   } catch (error) {
     await capture('failure');
