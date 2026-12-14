@@ -35,7 +35,17 @@ async function check(browser, url, language) {
   const errors = [], plans = [], dispatches = [];
   let outcome = 'failed', delayed;
   page.on('pageerror', error => errors.push(error.message));
-  await page.routeWebSocket('**/*', socket => { errors.push('Unexpected terminal'); return socket.close(); });
+  const setup = Promise.withResolvers();
+  await page.routeWebSocket('**/*', socket => {
+    const url = new URL(socket.url());
+    if (outcome !== 'waiting' || url.searchParams.get('sessionId') !== target.id) {
+      errors.push('Unexpected terminal');
+      return socket.close();
+    }
+    socket.onMessage(data => { if (typeof data !== 'string') errors.push('Unexpected terminal input'); });
+    socket.send(JSON.stringify({ type: 'status', status: 'attached' }));
+    setup.resolve();
+  });
   await page.route('**/*', async route => {
     const req = route.request();
     if (!req.url().startsWith(url)) { errors.push('Unexpected origin'); return route.abort(); }
@@ -44,6 +54,7 @@ async function check(browser, url, language) {
     if (!path.startsWith('/api/')) return route.continue();
     const ok = json => route.fulfill({ json });
     const key = req.method() + ' ' + path;
+    if (key === 'GET /api/subscription') return ok({ expiresAt: Date.now() + 60000, groups: [] });
     if (key === 'GET /api/sessions') return ok({
       sessions, harnesses: [{ id: 'codex', label: 'Codex', available: true }],
       router: { configured: true, provider: 'http', model: 'fixture' },
@@ -163,6 +174,12 @@ async function check(browser, url, language) {
     if (scenario === 'waiting') {
       delayed.release.resolve();
       await page.locator('#route-handoff[data-phase="waiting"]').waitFor();
+      // Blocked Codex opens its setup pane. Return to the inbox to
+      // choose a second recipient without submitting the original draft.
+      await page.locator('#terminal-panel').waitFor();
+      await Promise.race([setup.promise, page.waitForTimeout(4000).then(() => assert.fail('No setup terminal'))]);
+      await click('#hub-return');
+      await checkTarget();
     }
     await click('#hub-log [data-key="t2/turn"] .hub-ask');
     await editor.fill(second);
