@@ -130,6 +130,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
            let source = try? String(contentsOf: file, encoding: .utf8) {
             let controller = web.configuration.userContentController
             controller.add(self, contentWorld: .defaultClient, name: "dragWindow")
+            controller.add(self, contentWorld: .defaultClient, name: "terminalLink")
             controller.add(self, contentWorld: .defaultClient, name: "runPreview")
             if !sharedWorkspace {
                 controller.add(self, contentWorld: .defaultClient, name: "sessionWindow")
@@ -167,6 +168,14 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             if reader == nil && !(message.body is NSNull) { reader = SessionWindow(source: web, language: language) }
             reader?.receive(message.body)
         case "dragWindow": window.dragTitle()
+        case "terminalLink":
+            guard let raw = message.body as? String,
+                  !raw.contains("\\"), raw.rangeOfCharacter(from: .controlCharacters) == nil,
+                  raw.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+                  let url = URL(string: raw), let scheme = url.scheme, ["http", "https"].contains(scheme),
+                  raw.hasPrefix("\(scheme)://"), let host = url.host, !host.isEmpty,
+                  url.user == nil, url.password == nil else { return }
+            NSWorkspace.shared.open(url)
         case "runPreview":
             if message.body is NSNull { preview?.window.close(); return }
             guard let raw = message.body as? String, let port = origin?.port,
@@ -219,7 +228,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         waiting?.cancel()
         preview?.window.close()
         reader?.close()
-        for name in ["dragWindow", "language", "runPreview", "sessionWindow"] {
+        for name in ["dragWindow", "language", "runPreview", "sessionWindow", "terminalLink"] {
             web.configuration.userContentController.removeScriptMessageHandler(forName: name, contentWorld: .defaultClient)
         }
         NSWorkspace.shared.notificationCenter.removeObserver(self)

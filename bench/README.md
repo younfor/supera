@@ -46,6 +46,7 @@ Use an installed Google Chrome and optional `playwright-core` 1.48 or later. To 
 driver=$(mktemp -d)
 npm install --prefix "$driver" --no-save --ignore-scripts playwright-core@1
 NODE_PATH="$driver/node_modules" node bench/shell-smoke.mjs
+NODE_PATH="$driver/node_modules" node bench/terminal-links-smoke.mjs
 NODE_PATH="$driver/node_modules" node bench/startup-smoke.mjs
 NODE_PATH="$driver/node_modules" node bench/target-smoke.mjs
 NODE_PATH="$driver/node_modules" node bench/detail-draft-smoke.mjs

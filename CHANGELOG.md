@@ -33,6 +33,7 @@ All notable changes to SuperA are documented here. The format follows [Keep a Ch
 
 ### Fixed
 
+- Terminal web addresses and labeled OSC 8 links now open in the default browser on Mac or a separate tab on the web.
 - Codex network compatibility mode now works with managed hooks when the default connection and login methods are unrestricted.
 
 - Bare URLs in chat no longer swallow trailing full-width punctuation.

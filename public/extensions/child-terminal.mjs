@@ -1,4 +1,5 @@
 import { codexWheel } from '../controls.mjs';
+import { attachTerminalLinks } from '../terminal-links.mjs';
 
 // Child and parent can be visible concurrently. They share appearance and
 // stream framing, but never share keystrokes, routing or composer state.
@@ -23,6 +24,7 @@ function mount(container, host, owner, task, snapshot, disconnected, local) {
   surface.className = 'terminal-surface';
   container.replaceChildren(surface);
   terminal.open(surface);
+  const detachLinks = attachTerminalLinks(terminal);
   if ((task ? task.tool : owner.harness) === 'codex') codexWheel(terminal);
   host.fitGrid(terminal, fit);
   let socket, ready = false, frame, stopped = false;
@@ -45,6 +47,7 @@ function mount(container, host, owner, task, snapshot, disconnected, local) {
     resize.disconnect();
     theme.disconnect();
     socket?.close();
+    detachLinks();
     terminal.dispose();
     surface.remove();
   }
