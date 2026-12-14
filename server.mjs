@@ -20,7 +20,7 @@ import { hookArgs, hookFile, readClaudeChat } from './src/native/claude-hook.mjs
 import { chatSocket, createChat } from './src/native/chat.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
-import { agyCatalog, agyForeground, agyMessage, canSubmitAgy, hasEmptyAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
+import { agyCatalog, agyForeground, agyMessage, canSubmitAgy, matchesAgyPrompt, readAgyModel, submitAgyImages } from './src/native/antigravity.mjs';
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
 import { createLocalModel } from './src/routing/local-jev.mjs';
@@ -639,7 +639,7 @@ export async function prefillNativeClaude(id, text, request, ready, write, nativ
   }
 }
 
-export async function deliverNative(terminal, text, query, nativeSubmitting) {
+export async function deliverNative(terminal, text, query, nativeSubmitting, agyImages) {
   const id = terminal.address;
   const draft = (message = '原文待在终端提交。') => ({ delivery: 'draft', message });
   const blocked = draft('目标终端在等待确认。原文已保留。');
@@ -651,25 +651,29 @@ export async function deliverNative(terminal, text, query, nativeSubmitting) {
     return { ...draft('Claude 已完成上一轮，可以填入原文后按回车发送。'), autoFill: true };
   }
   const agy = terminal.labels?.['supera.harness'] === 'antigravity';
-  const canSubmit = agy ? canSubmitAgy : canSubmitClaude;
-  if (!owned(terminal) || !canSubmit(terminal, text)) return draft();
+  const canSubmit = t => agy ? canSubmitAgy(t, text, Boolean(agyImages)) : canSubmitClaude(t, text);
+  if (!owned(terminal) || !canSubmit(terminal)) return draft();
+  const verify = current => owned(current) && !archiveState(current) && canSubmit(current) &&
+    current.address === id && current.status.state === state && current.cwd === terminal.cwd &&
+    current.created_ms === terminal.created_ms && current.pid === terminal.pid &&
+    current.foreground.pid === terminal.foreground.pid && current.turn === terminal.turn &&
+    current.status_ms === terminal.status_ms && current.cols === terminal.cols && current.rows === terminal.rows &&
+    (!agyImages || agyImages.available(current));
   if (nativeSubmitting.has(id)) return draft('目标终端已有消息正在提交。原文已保留。');
   nativeSubmitting.add(id);
   try {
     try {
       const screen = await query('terminal.read', { terminal: id, lines: 0 }, 2000);
-      if (agy ? !hasEmptyAgyPrompt(terminal, screen) : !hasEmptyClaudePrompt(terminal, screen)) {
+      if (agy ? !matchesAgyPrompt(terminal, screen) : !hasEmptyClaudePrompt(terminal, screen)) {
         return draft(agy ? '未确认 Antigravity 输入框为空。原文已保留。' : '未确认 Claude 输入框为空。原文已保留。');
       }
       const current = await query('terminal.get', { terminal: id }, 2000);
       if (owned(current) && current.status?.state === 'blocked') return blocked;
-      if (!owned(current) || archiveState(current) || !canSubmit(current, text) || current.status.state !== state ||
-          current.cwd !== terminal.cwd || current.created_ms !== terminal.created_ms ||
-          current.pid !== terminal.pid || current.foreground.pid !== terminal.foreground.pid || current.turn !== terminal.turn ||
-          current.status_ms !== terminal.status_ms || current.cols !== terminal.cols || current.rows !== terminal.rows) return changed;
+      if (!verify(current)) return changed;
     } catch {
       return draft('暂时无法检查目标终端。原文已保留。');
     }
+    if (agy && agyImages) return await submitAgyImages(terminal, text, agyImages, verify);
     let receipt;
     try {
       // Core rechecks the exact state and serializes input with human keystrokes. Keep
@@ -1284,6 +1288,7 @@ export async function createSuperA({
   async function prepareImageDraft(session, text, images) {
     if (!['claude', 'pi', 'gemini', 'trae', 'antigravity'].includes(session.harness)) return {};
     const paths = await stageImages(images);
+    if (session.harness === 'antigravity') return { nativeInput: paths.join(' ') };
     const references = session.harness === 'claude' ? paths.map(path => '@' + path) : paths;
     return { nativeInput: [text, ...references].filter(Boolean).join(' ') };
   }
@@ -1356,7 +1361,7 @@ export async function createSuperA({
         if (error instanceof RequestError) throw notSent(error.status, error.message);
         throw notSent(503, '暂时无法读取目标会话，请稍后再试。');
       });
-      if (created && session.harness === 'antigravity' && agyMessage(text)) {
+      if (created && session.harness === 'antigravity' && (agyMessage(text) || (images.length && !text))) {
         // Core reports idle before the foreground process and the input frame are ready.
         // Stop on the first rendered prompt, even if it contains an unsent draft.
         const deadline = Date.now() + 6000;
@@ -1396,6 +1401,13 @@ export async function createSuperA({
           if (error instanceof RequestError) throw notSent(error.status, error.message);
           throw notSent(502, '暂时无法准备图片，原文和图片已保留。');
         });
+        if (session.harness === 'antigravity') {
+          const result = await deliverNative(terminal, text, query, nativeSubmitting, {
+            newClient, paths: draft.nativeInput, count: images.length,
+            available: current => sameDestination(current, session) && !archiving.has(session.id) && !handoff.busy(session.id),
+          });
+          return result.delivery === 'draft' ? { ...result, ...draft } : result;
+        }
         if (session.harness !== 'claude') {
           return { delivery: 'draft', message: draft.nativeInput ? '图片已准备，可填入终端提交。' : '图片已保留，请在原生终端粘贴。', ...draft };
         }

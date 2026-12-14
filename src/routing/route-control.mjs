@@ -387,7 +387,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         if (!canReference() || !matchesNativeReference(body.reference, source, snapshot)) throw stale();
       }
       let result;
-      const managedStart = (session.harness === 'antigravity' && !images.length) ||
+      const managedStart = session.harness === 'antigravity' ||
         (session.harness === 'codex' && session.chat &&
           (images.length || (job.inbox && job.decision.action === 'create' && job.decision.mode === 'model')));
       if (target.create && !managedStart) {
