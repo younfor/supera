@@ -124,7 +124,7 @@ export function pendingDraftState({ writing, unknown, sending, available, unchan
   if (trust) return { phase: 'trust', title: '等待目录确认', hint: '请在终端选择是否信任此目录。按回车确认信任后自动发送。' };
   if (blocked) return { phase: 'waiting', title: '消息未发送', hint: '请在终端处理确认请求。' };
   if (retryNative) return { phase: 'review', title: '消息未发送', hint: reason || '请检查终端输入框，再重试。' };
-  if (retryImages) return { phase: 'review', title: '消息未发送', hint: reason || '请先在终端完成登录或确认，清空输入框后再发送。' };
+  if (retryImages && !ready) return { phase: 'review', title: '消息未发送', hint: reason || '请先在终端完成登录或确认，清空输入框后再发送。' };
   // The first Claude transcript may not exist until after the first message.
   // Allow a user to verify the connected terminal and request a guarded send.
   if (claudeIdle && (!ready || reason)) return {

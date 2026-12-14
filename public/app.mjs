@@ -1722,9 +1722,10 @@ function attachTerminal(session) {
     if (!trustDraft || !canUseTerminal(view)) return;
     trustDraft.confirmed = null;
     if (key === '\r' && domEvent.isTrusted && document.activeElement === terminal.textarea &&
-        !routeBusy && !routeComposing && !view.setup && sameRecipient(routeDraftSession, detailTerminal || selected) &&
+        routeHandoff.dataset.phase === 'trust' && !routeBusy && !routeComposing && !view.setup &&
+        sameRecipient(routeDraftSession, detailTerminal || selected) &&
         agyVisiblePrompt(terminal) === 'yes') {
-      trustDraft.confirmed = { view, deadline: performance.now() + 10000, revision: routeEditorRevision };
+      void resumeAfterTrust(view);
     }
   });
   terminal.textarea?.addEventListener('focus', () => {
@@ -2366,6 +2367,31 @@ function pasteTarget() {
   return offer;
 }
 
+async function resumeAfterTrust(view) {
+  const attempt = trustDraft.confirmed = {};
+  const revision = routeEditorRevision;
+  const deadline = performance.now() + 10000;
+  const active = () => trustDraft?.confirmed === attempt && performance.now() <= deadline &&
+    !routeBusy && !routeComposing && !creating && !composingNew && !document.hidden &&
+    !document.querySelector('dialog[open]') && revision === routeEditorRevision &&
+    canUseTerminal(view) && sameRecipient(routeDraftSession, detailTerminal || selected) && !draftToolChanged() &&
+    sameEditorDraft(routeOriginal.textContent, routeDraftImages) && sameRecipient(routeDraftRecipient, editorRecipient());
+  // The first prompt repaint and core's blocked → idle transition may
+  // arrive in either order. Only inspect after an explicit local Enter.
+  for (const delay of [120, 200, 400, 750, 1200, 2000, 3000]) {
+    await new Promise(resolve => setTimeout(resolve, delay));
+    if (!active()) return;
+    if (agyVisiblePrompt(view.terminal) !== 'ready') continue;
+    await refreshSessions();
+    if (!active() || agyVisiblePrompt(view.terminal) !== 'ready') return;
+    if (routeResume.hidden || routeResume.disabled) continue;
+    // Consume before submitting. planRoute(true) pins this exact session
+    // and the server checks the foreground and prompt again before writing.
+    trustDraft.confirmed = null;
+    return planRoute(true);
+  }
+}
+
 function renderDraftActions() {
   const target = routeDraftSession;
   if (!target) return;
@@ -2388,7 +2414,7 @@ function renderDraftActions() {
   const agy = target.harness === 'antigravity';
   const visible = agy && sameRecipient(target, detailTerminal || selected) && canUseTerminal(attachment) && !attachment.setup;
   const prompt = visible && agyVisiblePrompt(attachment.terminal);
-  const trust = trustDraft && prompt !== 'ready';
+  const trust = trustDraft && (!visible || prompt === 'yes' || prompt === 'no');
   const agyIdle = canResume && agy && session?.state === 'idle' && !terminalOnly;
   const retryImages = nativeImages && canResume && !terminalOnly && ['live', 'idle', 'done'].includes(session?.state);
   const ready = (agyIdle && prompt === 'ready') || (canResume && target.chat && (claudeIdle || target.harness === 'codex') && (selected
@@ -2431,19 +2457,6 @@ function renderDraftActions() {
   routeOpenTerminal.hidden = phase === 'trust' ? visible && document.activeElement === attachment.terminal.textarea
     : !available || inTerminal || !['waiting', 'unknown'].includes(phase);
   ui(routeOpenTerminal, phase === 'trust' ? '去确认' : '打开终端');
-  const confirmation = trustDraft?.confirmed;
-  if (confirmation) {
-    if (!visible || confirmation.view !== attachment || !unchanged || !available || routeBusy ||
-        confirmation.revision !== routeEditorRevision || performance.now() > confirmation.deadline ||
-        document.hidden || document.querySelector('dialog[open]') || routeComposing || creating || composingNew) {
-      trustDraft.confirmed = null;
-    } else if (prompt === 'ready' && !routeResume.hidden && !routeResume.disabled) {
-      // Consume before re-rendering. planRoute(true) pins this exact session
-      // and the server checks the foreground and prompt again before writing.
-      trustDraft.confirmed = null;
-      void planRoute(true);
-    }
-  }
 }
 
 function showRouteResult(result, text, plan, target = null, imageCount = 0) {
