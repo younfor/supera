@@ -46,8 +46,8 @@ export function agyForeground(terminal) {
     terminal.foreground?.pid === terminal.pid && ['agy', 'agy.exe'].includes(terminal.foreground.name);
 }
 
-// Only the CLI footer has both the shortcut hint and the active model. A
-// model name echoed by the conversation or in a menu is not a receipt.
+// The shortcut hint disappears while composing. Only relax that check
+// when matching a known caption and its attachment row, or the trust UI.
 function agyFooter(screen, allowTrust = false, composing = false) {
   if (screen?.how !== 'screen' || screen.complete !== true || typeof screen.text !== 'string') return null;
   const rows = screen.text.trimEnd().split('\n');
@@ -86,7 +86,12 @@ export function matchesAgyPrompt(terminal, screen, count = 0, text = '') {
   if (count) {
     const match = /^▸ 📎 (\d+) media attached(?: \(file, [^()]+, image\/(?:png|jpeg|webp)\))? +\(ctrl\+o to expand\)$/.exec(media);
     if (Number(match?.[1]) !== count) return false;
-  } else if (rows.slice(0, -4).some(row => /📎|media attached|ctrl\+o to (?:expand|collapse)/i.test(row))) return false;
+  } else {
+    // A past answer can mention attachments. Check the row directly
+    // above the frame and also account for an expanded media list.
+    if (/📎|media attached|ctrl\+o to (?:expand|collapse)/i.test(media) ||
+        rows.some(row => /^\s*▾\s*📎/.test(row))) return false;
+  }
   const prompt = input.trimEnd();
   if (text) return prompt === '> ' + text.trimEnd();
   return prompt === '>' || Boolean(footer[1] &&
