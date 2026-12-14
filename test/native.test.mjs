@@ -239,6 +239,9 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
       ...(method === 'PATCH' && { body: JSON.stringify({ model: 'test-model' }) }),
     });
     assert.equal((await modelOperation('/models', 'GET')).status, 409);
+    assert.equal((await modelOperation('/claude-models', 'GET')).status, 409);
+    assert.equal((await modelOperation('/claude-models', 'PATCH')).status, 409);
+    assert.equal((await modelOperation('/claude-models', 'PATCH', 'https://example.invalid')).status, 403);
     assert.equal((await modelOperation('/model', 'PATCH')).status, 409);
     assert.equal((await modelOperation('/model', 'PATCH', 'https://example.invalid')).status, 403);
     assert.equal((await modelOperation('/model-picker', 'POST')).status, 409);

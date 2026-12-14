@@ -647,6 +647,7 @@ function renderActiveModel() {
   renderModelTrigger();
   const view = modelPickerView;
   if (view?.kind === 'native' && modelPickerOwns(view) && view.id === activeModelState.id) {
+    if (view.page === 'home' && view.model === model && view.recent === recent) return;
     view.model = model ?? null;
     view.recent = recent;
     renderModelPicker(view);
@@ -914,15 +915,27 @@ function renderQuickCatalog(view) {
     labels.add(label);
   }
   const options = matches.map(({ id, label }, index) => {
-    const current = id === view.model;
+    const lastUsed = view.harness === 'claude' && view.recent && id === view.model;
+    const current = id === view.model && !lastUsed;
     const option = element('div', 'quick-row');
     option.id = 'quick-option-' + index;
     option.title = label === id ? id : label + ' · ' + id;
     option.setAttribute('role', 'option');
     option.setAttribute('aria-selected', String(current));
-    option.append(element('span', 'quick-label', label));
-    if (duplicates.has(label)) option.append(element('span', 'quick-id', id));
+    if (view.harness === 'claude') {
+      const text = element('span', 'quick-model-name');
+      const [name, ...provider] = label.split(' · ');
+      const title = element('span', 'quick-label', name);
+      if (provider.length) title.append(element('span', 'quick-provider', provider.join(' · ')));
+      text.append(title);
+      if (label !== id) text.append(element('span', 'quick-id', id));
+      option.append(text);
+    } else {
+      option.append(element('span', 'quick-label', label));
+      if (duplicates.has(label)) option.append(element('span', 'quick-id', id));
+    }
     if (current) option.append(element('span', 'quick-check', '✓'));
+    else if (lastUsed) option.append(ui(element('span', 'quick-value'), '最近使用'));
     else if (favorites.includes(id)) option.append(element('span', 'quick-star', '★'));
     else if (recent.includes(id)) option.append(ui(element('span', 'quick-value'), '最近'));
     option.addEventListener('pointermove', event => {
@@ -931,20 +944,20 @@ function renderQuickCatalog(view) {
     option.addEventListener('click', () => {
       if (!modelPickerOwns(view) || view.page !== 'home' || modelAction || view.read) return;
       if (current) return closeModelPicker();
-      void applyManagedModel(view, { model: id }, quickSearch);
+      void applySessionModel(view, { model: id }, quickSearch);
     });
     return option;
   });
   quickManage.disabled = Boolean(modelAction);
   ui(quickSearch, view.models.length ? '搜索 ' + view.models.length + ' 个模型' : '搜索模型或 ID', 'placeholder');
-  ui(quickSearch, ['Codex', view.provider, '搜索名称或模型 ID'].filter(Boolean).join(' · '), 'title');
+  ui(quickSearch, [toolLabel(view.harness), view.provider, '搜索名称或模型 ID'].filter(Boolean).join(' · '), 'title');
   quickSearch.disabled = Boolean(modelAction);
   quickOptions.setAttribute('aria-busy', String(Boolean(view.read || modelAction)));
   quickOptions.replaceChildren(...options);
   quickOptions.scrollTop = 0;
   quickEmpty.hidden = Boolean(matches.length);
   if (!matches.length) ui(quickEmpty, view.read ? '正在读取可用模型…'
-    : view.models.length ? '没有匹配的模型' : '暂无可用模型，可在管理中刷新');
+    : view.models.length ? '没有匹配的模型' : view.harness === 'claude' ? '暂无可用模型' : '暂无可用模型，可在管理中刷新');
   highlightQuickModel(options[0], false);
 }
 
@@ -1017,7 +1030,7 @@ function renderQuickModels(view, busy) {
       const active = effort === view.effort;
       const button = row('option-' + index, effortLabels.get(effort) || effort, trigger => {
         if (active) return closeModelPicker();
-        void applyManagedModel(view, { model: view.model, effort }, trigger);
+        void applySessionModel(view, { model: view.model, effort }, trigger);
       });
       button.setAttribute('aria-current', String(active));
       if (active) button.append(element('span', 'quick-check', '✓'));
@@ -1073,7 +1086,7 @@ modelPicker.addEventListener('keydown', event => {
   } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault();
     const buttons = [...quickModels.querySelectorAll('button:enabled')];
-    if (view.page === 'home') buttons.unshift(quickSearch, quickManage);
+    if (view.page === 'home') buttons.unshift(quickSearch, quickManage.hidden ? modelPickerNativeOpen : quickManage);
     if (!buttons.length) return;
     const step = event.key === 'ArrowDown' ? 1 : -1;
     buttons[(buttons.indexOf(event.target) + step + buttons.length) % buttons.length].focus();
@@ -1083,13 +1096,22 @@ modelPicker.addEventListener('keydown', event => {
 
 function renderModelPicker(view) {
   const quick = view.page !== 'full';
+  const claude = view.harness === 'claude';
   modelPicker.dataset.quick = String(quick);
+  modelPicker.dataset.claude = String(claude);
+  quickManage.hidden = claude;
   quickCatalog.hidden = view.page !== 'home';
   modelPickerBack.hidden = quick || view.kind !== 'managed';
   modelPickerBack.disabled = Boolean(modelAction);
-  quickModels.hidden = !quick;
+  quickModels.hidden = !quick || claude;
   modelPickerManaged.hidden = quick || view.kind !== 'managed';
   modelPickerNative.hidden = view.kind !== 'native';
+  if (claude && quick) {
+    modelPickerNativeOpen.disabled = Boolean(view.read || modelAction);
+    renderQuickCatalog(view);
+    placeModelPicker();
+    return;
+  }
   if (quick) return renderQuickModels(view, Boolean(view.read || modelAction));
   const busy = Boolean(view.read || modelAction);
   const current = view.recent ? '最近使用' : '当前模型';
@@ -1129,14 +1151,16 @@ function renderModelPicker(view) {
 }
 
 async function readModelCatalog(view) {
-  if (!modelPickerOwns(view) || view.kind !== 'managed' || view.read || modelAction) return;
+  const claude = view.harness === 'claude';
+  if (!modelPickerOwns(view) || (!claude && view.kind !== 'managed') || view.read || modelAction) return;
   const pending = new AbortController();
   view.read = pending;
   renderModelPicker(view);
   if (view.page === 'full') setModelPickerStatus('正在读取可用模型…');
   let errorMessage = '';
   try {
-    const data = await request('/api/sessions/' + encodeURIComponent(view.id) + '/models', { signal: pending.signal }, 10000);
+    const path = claude ? '/claude-models' : '/models';
+    const data = await request('/api/sessions/' + encodeURIComponent(view.id) + path, { signal: pending.signal }, 10000);
     if (!modelPickerOwns(view) || view.read !== pending) return;
     const catalog = new Map();
     if (Array.isArray(data.models)) for (const option of data.models) {
@@ -1147,6 +1171,12 @@ async function readModelCatalog(view) {
         id, label: validModelValue(option.label) ? option.label : id, efforts,
         defaultEffort: efforts.includes(option.defaultEffort) ? option.defaultEffort : null,
       });
+    }
+    if (claude) {
+      view.models = [...catalog.values()];
+      view.catalogRevision = data.revision;
+      view.catalogReady = true;
+      return;
     }
     view.provider = validModelValue(data.provider) ? data.provider : null;
     view.model = validModelValue(data.model) ? data.model : null;
@@ -1176,6 +1206,12 @@ async function readModelCatalog(view) {
   } finally {
     if (view.read === pending) view.read = null;
     if (modelPickerOwns(view)) {
+      if (claude && view.catalogReady && !view.models.length) {
+        view.page = 'full';
+        ui(modelPickerNativeNote, '按 s 可只切换当前会话。');
+        void openNativeModelPicker(view);
+        return;
+      }
       setModelPickerStatus(errorMessage, Boolean(errorMessage));
       renderModelPicker(view);
       if (document.activeElement === document.body || document.activeElement === modelPicker) {
@@ -1192,7 +1228,7 @@ function openModelPicker(kind) {
   const view = {
     id: selected.id, harness: selected.harness, revision: ++viewRevision, kind,
     read: null, model: state?.model ?? null, recent: state?.recent ?? false, effort: state?.effort ?? null,
-    page: kind === 'managed' ? 'home' : 'full',
+    page: kind === 'managed' || selected.harness === 'claude' ? 'home' : 'full',
     tab: 'available', provider: null, models: [], catalogReady: false,
     choice: null, chosenEffort: null, defaultModel: null, defaultEffort: null,
   };
@@ -1202,20 +1238,23 @@ function openModelPicker(kind) {
   quickManage.autofocus = kind === 'managed' && matchMedia('(pointer: coarse)').matches;
   modelPicker.scrollTop = 0;
   renderModelPicker(view);
-  if (kind === 'native') ui(modelPickerNativeNote, view.harness === 'claude'
-    ? '按 s 可只切换当前会话。' : '确认后也会更新 Pi 新会话的默认模型。');
+  if (kind === 'native') {
+    ui(modelPickerNativeNote, view.harness === 'claude' ? '仅当前会话' : '确认后也会更新 Pi 新会话的默认模型。');
+    ui(modelPickerNativeOpen, view.harness === 'claude' ? '终端选择器' : '打开原生选择器');
+  }
   modelPickerSearch.value = '';
   setModelPickerStatus('');
   activeModelToggle.focus({ preventScroll: true });
   modelPicker.showModal();
   placeModelPicker();
   renderModelTrigger();
-  if (kind === 'managed') void readModelCatalog(view);
+  if (view.page === 'home') void readModelCatalog(view);
   else modelPickerNativeOpen.focus({ preventScroll: true });
 }
 
-async function applyManagedModel(view, body, trigger) {
-  if (modelAction || !modelPickerOwns(view) || view.kind !== 'managed' || view.read) return;
+async function applySessionModel(view, body, trigger) {
+  const claude = view.harness === 'claude';
+  if (modelAction || !modelPickerOwns(view) || (!claude && view.kind !== 'managed') || view.read) return;
   const state = activeModelState;
   if (!state || state.id !== view.id) return;
   const action = { id: view.id, state };
@@ -1227,10 +1266,12 @@ async function applyManagedModel(view, body, trigger) {
   renderModelTrigger();
   let confirmed = false;
   try {
-    const result = await request('/api/sessions/' + encodeURIComponent(view.id) + '/model', {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    const path = claude ? '/claude-models' : '/model';
+    const payload = claude ? { model: body.model, revision: view.catalogRevision } : body;
+    const result = await request('/api/sessions/' + encodeURIComponent(view.id) + path, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     }, 15000);
-    if (!validModelValue(result?.model) || result.source !== 'current') {
+    if (!validModelValue(result?.model) || result.source !== 'current' || (claude && result.model !== body.model)) {
       throw new Error('未能确认会话模型已切换。');
     }
     const history = modelPickerHistory(view);
@@ -4109,14 +4150,14 @@ modelPickerEffort.addEventListener('change', () => {
 modelPickerApply.addEventListener('click', () => {
   const view = modelPickerView;
   if (!view || modelPickerApply.disabled || !view.choice) return;
-  void applyManagedModel(view, {
+  void applySessionModel(view, {
     model: view.choice, ...(view.chosenEffort && { effort: view.chosenEffort }),
   }, modelPickerApply);
 });
 modelPickerDefault.addEventListener('click', () => {
   const view = modelPickerView;
   if (view && !modelPickerDefault.disabled && view.defaultModel) {
-    void applyManagedModel(view, { useDefault: true }, modelPickerDefault);
+    void applySessionModel(view, { useDefault: true }, modelPickerDefault);
   }
 });
 modelPickerNativeOpen.addEventListener('click', () => {
