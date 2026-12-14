@@ -17,7 +17,8 @@ function terminal(id) {
     address: 't1', state: 'live', cwd: '/work', pid: 42, created_ms: 1, turn: 0, cols, rows: 38,
     labels: { 'supera.owner': 'native', 'supera.harness': id },
     foreground: { pid: 42, name, argv: id === 'pi' ? ['pi', ''] : [name, '/bin/' + id] },
-    status: id === 'claude' ? { app: 'claude-code', state: 'idle' } : null,
+    status: id === 'claude' ? { app: 'claude-code', state: 'idle' } :
+      id === 'trae' ? { app: 'traecli', state: 'idle' } : null,
   };
 }
 
@@ -30,7 +31,7 @@ function screen(id, input = '') {
   const top = '▄'.repeat(cols), bottom = '▀'.repeat(cols);
   if (id === 'gemini') return frame(top, ' > ' + (input || '  Type your message or @path/to/file'), bottom,
     ' workspace (/directory)     sandbox     /model', ' ~/project     untrusted     gemini-2.5-flash');
-  return frame(top, input ? '\n\n\n\n❯ ' + input : '❯ Implement {feature}', bottom,
+  return frame(top, input ? '\n\n\n\n❯ ' + input : '❯ Run /review on my current changes', bottom,
     '  Model · ~/work · Context 100% left', '  ▧ Workspace Edit (shift+tab to cycle)' +
       (input ? '' : ' · ? for shortcuts') + ' · ← for agents');
 }

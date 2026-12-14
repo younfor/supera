@@ -58,7 +58,9 @@ function foreground(t, harness) {
       t.pid <= 0 || fg?.pid !== t.pid) return false;
   if (harness === 'antigravity') return agyForeground(t);
   if (harness === 'claude') return isClaudeProcess(t) && t.status?.app === 'claude-code';
-  if (t.status?.app && t.status.app !== harness) return false;
+  // Core identifies TRAE as "traecli" once onboarding finishes. Its
+  // foreground executable is usually "traex", and SuperA labels it "trae".
+  if (t.status?.app && t.status.app !== harness && !(harness === 'trae' && t.status.app === 'traecli')) return false;
   const name = fg.name?.replace(/\.exe$/i, '');
   if (harness === 'trae') return ['traecli', 'traex'].includes(name);
   if (harness !== 'pi' && harness !== 'gemini') return false;
@@ -122,7 +124,7 @@ export function matchesImagePrompt(t, screen, step) {
   if (harness === 'trae') {
     if (!/ · Context \d+% left$/.test(rows.at(-2)) || !footer.includes('(shift+tab to cycle)')) return false;
     if (!step) return footer.includes('? for shortcuts') && body.length === 1 &&
-      /^❯(?: (?:Write tests for @filename|Implement \{feature\}|Summarize recent commits|Find and fix a bug in @filename|Explain this codebase|Improve documentation in @filename|Review my current changes))?$/u.test(body[0]);
+      /^❯(?: (?:Write tests for @filename|Implement \{feature\}|Summarize recent commits|Find and fix a bug in @filename|Explain this codebase|Improve documentation in @filename|Review my current changes|Run \/review on my current changes))?$/u.test(body[0]);
     while (body[0] === '') body.shift();
     if (!/^❯ \[Image #1\]/u.test(body[0] || '') || footer.includes('? for shortcuts')) return false;
     body[0] = body[0].slice(2);
@@ -147,7 +149,7 @@ export async function submitNativeImages(terminal, plan, { newClient, available,
   try {
     await client.connect();
     // Core may report a running process well before its first input frame.
-    const startup = Date.now() + (created ? 9000 : 1600);
+    const startup = Date.now() + (created ? 9000 : 800);
     let ready;
     for (;;) {
       const screen = await read();
