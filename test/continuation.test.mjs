@@ -155,3 +155,12 @@ test('tool names and repeated two-character terms alone cannot cause a topic swi
   const title = 'ＳｕｐｅｒＡ 主题';
   assert.equal((await check('刚才的 SuperA 呢', { sessions: [{ ...trip, title }] })).id, trip.id);
 });
+
+test('a remaining-work question without punctuation can reach the local scorer with a retrieval candidate', async () => {
+  const retrieval = { ordered: sessions, winner: trip.id, strong: false };
+  let calls = 0;
+  const score = async () => { calls++; return trip.id; };
+  assert.deepEqual(await check('西湖日落还有哪些要准备的', { score, retrieval }), { id: trip.id, source: 'jev' });
+  assert.equal(await check('西湖日落还剩什么', { score, retrieval: { ...retrieval, conflict: true } }), undefined);
+  assert.equal(calls, 1);
+});

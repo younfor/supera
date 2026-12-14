@@ -16,6 +16,18 @@ const competing = /比较(?!好|合适)|对比|同时|分别|另一个项目|两
 const intent = /项目|工作区|仓库|目录|文件夹|工程|切到|切换|回到|进入|打开|继续|检查|分析|排查|修复|[改修]一?下|修改|优化|升级|启动|运行|部署|构建|编译|打包|重构|调试|测试|开发|代码|源码|登录|报错|界面|页面|卡顿|崩溃|闪退|前端|后端|接口|配置|功能|分支|\b(?:project|repo|repository|workspace|folder|directory|switch to|back to|open|continue|fix|check|review|inspect|run|build|deploy|debug|update|implement|refactor|test|login|bug|api|ui|readme)\b/iu;
 const inspect = /^(?:请|帮我|麻烦|再|先|继续|去)*(?:看看|查看|看一?下)(?:我的)?(?:吧|呢)?[。！？]?$/u;
 
+// Match a project-level question after removing the bounded directory name.
+// A feature name or a second request in the remainder needs normal routing.
+const progress = /^(?:进度|进展)(?:怎么样|如何|到哪了)?$|^下一步(?:做什么|做啥|怎么做)?$/u;
+const remaining = /^(?:还有|还剩)(?:哪些|什么|啥|多少)(?:(?:需要|要|没|待)(?:做完?|完成|处理|跟进)的?|待办(?:事项)?|任务|工作)$/u;
+const englishProgress = /^(?:what(?:'s| is) (?:left(?: to do)?|next)(?: (?:on|for|in))?|(?:project )?(?:status|progress|backlog)(?: (?:of|for))?)$/u;
+
+function asksProgress(rest) {
+  const words = rest.trim().replace(/[。.!！?？]+$/u, '').trimEnd().replace(/\s+/gu, ' ');
+  const topic = words.replaceAll(' ', '').replace(/^的?(?:现在|目前|接下来)?/u, '');
+  return progress.test(topic) || remaining.test(topic) || englishProgress.test(words);
+}
+
 function fold(value) {
   return value.normalize('NFC').toLowerCase();
 }
@@ -28,7 +40,7 @@ function bounded(left, right, token) {
   if (/^\p{Script=Han}/u.test(token) && /\p{Script=Han}$/u.test(left) &&
       !/(?:[在到回把给下看查改进和跟与或]|以及|打开|进入|切换|继续|处理|修复|优化|升级|启动|运行|调试|测试|部署|编译|项目|仓库|目录|工作区)$/u.test(left)) return false;
   return !/\p{Script=Han}$/u.test(token) || !/^\p{Script=Han}/u.test(right) ||
-    /^(?:[的里中和跟与或]|以及|项目|仓库|目录|工作区|工程|这个|相关|登录|报错|界面|代码|功能)/u.test(right);
+    /^(?:[的里中和跟与或]|以及|项目|仓库|目录|工作区|工程|这个|相关|登录|报错|界面|代码|功能)/u.test(right) || asksProgress(right);
 }
 
 function mention(text, token) {
@@ -86,9 +98,22 @@ export function matchWorkspace(text, sessions) {
     if (rest === null) continue;
     if (name && fold(name) !== key) return null;
     if (depth) continue;
-    if (rest.trim() && !intent.test(rest) && !inspect.test(rest.trim())) return null;
+    if (rest.trim() && !intent.test(rest) && !inspect.test(rest.trim()) && !asksProgress(rest)) return null;
     name = posix.basename(candidates.values().next().value);
     for (const path of candidates) paths.add(path);
   }
   return name ? { name, paths: [...paths] } : null;
+}
+
+// Only use task metadata inside an already identified directory. When several
+// agents share it, require a unique agreement between the folder and title.
+export function workspaceTarget(text, workspace, sessions) {
+  if (workspace?.paths.length !== 1) return;
+  const tasks = sessions.filter(s => s.cwd === workspace.paths[0]);
+  if (tasks.length === 1) return tasks[0];
+  const name = fold(workspace.name);
+  const rest = mention(fold(text), name);
+  if (rest === null || !asksProgress(rest)) return;
+  const matches = tasks.filter(s => fold(s.category || '') === name && mention(fold(s.title || ''), name) !== null);
+  if (matches.length === 1) return matches[0];
 }

@@ -171,10 +171,10 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       }
       // Validate the original foreground first. An explicit project can then
       // remove it from consideration, including the classifier's context.
-      let workspace;
+      let workspace, targetTask;
       if (inbox && !cwd && !createOnly && !currentOnly && !imageCount && typed &&
           eligible.length && workspaceRouting?.() && text.length <= 512 && !bypassWorkspaceShortcut(text)) {
-        const { matchWorkspace } = await import('./workspace-match.mjs');
+        const { matchWorkspace, workspaceTarget } = await import('./workspace-match.mjs');
         signal?.throwIfAborted();
         workspace = matchWorkspace(text, eligible);
         if (workspace) {
@@ -182,6 +182,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
           eligible = eligible.filter(session => paths.has(session.cwd));
           if (!paths.has(foreground?.cwd)) foreground = undefined;
           if (paths.size === 1) cwd = workspace.paths[0];
+          targetTask = workspaceTarget(text, workspace, eligible);
         }
       }
       const harnessIds = allowedHarnesses.map(harness => harness.id);
@@ -196,8 +197,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       const first = inbox && !createOnly && !currentOnly && !currentSessionId && !eligible.length &&
         (classifier.configured === false || !mentionsTool);
       const ambiguous = workspace?.paths.length > 1;
-      const only = workspace && eligible.length === 1 && eligible[0];
-      const byWorkspace = only && (!defaultHarness || only.harness === defaultHarness) && !mentionsTool;
+      const byWorkspace = targetTask && (!defaultHarness || targetTask.harness === defaultHarness) && !mentionsTool;
       const retrieval = inbox && typed && !first && !createOnly && !currentOnly && !imageCount && !ambiguous && !byWorkspace
         ? source.retrieve?.(text, eligible) : undefined;
       if (retrieval) timing.retrieved = retrieval.candidates;
@@ -214,8 +214,8 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         decision = { mode: 'manual', action: 'clarify', ambiguous: true, reason: '找到同名工作区，选择要继续的会话。',
           candidates: eligible.map(({ id, title, harness }) => ({ id, title, harness })) };
       } else if (byWorkspace) {
-        decision = { mode: 'model', action: 'continue', match: 'topic', sessionId: only.id, source: 'workspace',
-          reason: '项目名匹配唯一的工作区和会话。', candidates: [] };
+        decision = { mode: 'model', action: 'continue', match: 'topic', sessionId: targetTask.id, source: 'workspace',
+          reason: eligible.length === 1 ? '项目名匹配唯一的工作区和会话。' : '项目名与一个会话的分类和标题都匹配。', candidates: [] };
       } else if (createOnly || first) {
         // The plus button always starts an independent thread, even for a short follow-up.
         decision = { mode: 'model', action: 'create', harness: preferred,
@@ -226,7 +226,8 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
           ...(followup && { source: followup.source }),
           reason: followup ? ({ context: '承接上次发送的任务。', title: '追问与唯一任务标题匹配。', retrieval: '近期内容与追问匹配，已在本机接回。', jev: '本机模型与会话线索匹配一致。' })[followup.source] : currentOnly ? '按你的选择直接发到当前会话。' : '图片会发到当前会话。', candidates: [] };
       } else if (localOnly) {
-        decision = { mode: 'manual', action: 'clarify', reason: '路由未配置，选择会话直接发送',
+        decision = { mode: 'manual', action: 'clarify',
+          reason: timing.jevMs !== undefined ? 'EdgeJev 未能确定目标，请选择会话' : '本机匹配未能确定目标，请选择会话',
           candidates: eligible.map(({ id, title, harness }) => ({ id, title, harness })) };
       } else {
         const ranked = retrieval?.ordered || eligible.slice().reverse().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
@@ -341,12 +342,12 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       const selected = job.currentOnly ? { currentSessionId: target.sessionId, currentOnly: true } : undefined;
       const current = target.create && !job.workspace ? [] : (await inventory(selected)).sessions;
       if (job.workspace) {
-        const { matchWorkspace } = await import('./workspace-match.mjs');
+        const { matchWorkspace, workspaceTarget } = await import('./workspace-match.mjs');
         const candidates = current.filter(s => !s.temporary && liveAgent(s));
         const match = workspaceRouting() && matchWorkspace(job.text, candidates);
         const directory = target.create ? job.scope : job.targets.get(target.sessionId)?.cwd;
         if (!directory || !match?.paths?.includes(directory) || match.paths.length !== job.workspace.paths.length ||
-            (job.decision.source === 'workspace' && candidates.filter(s => s.cwd === directory).length !== 1)) {
+            (job.decision.source === 'workspace' && workspaceTarget(job.text, match, candidates)?.id !== target.sessionId)) {
           throw routeError(409, '工作区已变化，请重新选择。');
         }
       }
