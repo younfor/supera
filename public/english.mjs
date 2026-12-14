@@ -581,7 +581,7 @@ export const english = {
   "正在校验模型文件…": "Verifying model files…",
   "正在下载本机模型": "Downloading local model",
   "正在加载模型…": "Loading model…",
-  "已开启。本机优先识别追问，空闲 5 分钟后释放内存。": "On. Matches follow-ups locally and releases memory after 5 minutes of inactivity.",
+  "已开启，重启后自动加载。空闲 5 分钟后释放内存。": "On. Loads automatically on restart and releases memory after 5 minutes of inactivity.",
   "已休眠，需要匹配时自动唤醒。": "Sleeping. Wakes up automatically when needed.",
   "本机匹配异常，仍可使用路由模型。": "Local matching failed. The router is still available.",
   "暂时连不上本机服务，请检查 SuperA 是否正在运行。": "Can’t reach the local service. Check that SuperA is running.",

@@ -1274,13 +1274,13 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       verify: '正在校验模型文件…',
       download: '正在下载本机模型',
       loading: '正在加载模型…',
-      ready: '已开启。本机优先识别追问，空闲 5 分钟后释放内存。',
+      ready: '已开启，重启后自动加载。空闲 5 分钟后释放内存。',
       idle: '已休眠，需要匹配时自动唤醒。',
       error: failures[stage] || '本机匹配异常，仍可使用路由模型。',
       unavailable: '暂时连不上本机服务，请检查 SuperA 是否正在运行。',
     };
     lastState = state;
-    local.checked = working || state === 'ready' || state === 'idle';
+    local.checked = working || failed || state === 'ready' || state === 'idle';
     byId('probe-jev').hidden = state !== 'ready';
     local.indeterminate = disconnected;
     local.disabled = disconnected;
