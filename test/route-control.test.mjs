@@ -308,6 +308,16 @@ test('new chats and native terminals route attachments through guarded delivery 
   }
 });
 
+test('the first Claude text goes through guarded startup once, even on repeated dispatch', async () => {
+  const state = fixture({ mode: 'model', action: 'create', harness: 'claude', title: '检查代码' }, 'sent');
+  const { routeId } = await state.api.plan({ text: '检查代码', defaultHarness: 'claude' });
+  const result = await state.api.dispatch({ routeId });
+  assert.equal(result.delivery, 'sent');
+  assert.deepEqual(await state.api.dispatch({ routeId }), result);
+  assert.equal(state.launches.length, 1);
+  assert.deepEqual(state.deliveries, [{ session: result.session, text: '检查代码', images: [], options: { created: true } }]);
+});
+
 test('attachment staging failure preserves the newly created session and draft receipt', async () => {
   const state = fixture({ mode: 'model', action: 'create', harness: 'pi', title: '识别图片', candidates: [] },
     { delivery: 'draft', message: '会话已新建。暂时无法准备图片，图片和原文已保留。' });

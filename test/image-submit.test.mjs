@@ -65,11 +65,51 @@ function fixture(id, frames, options = {}) {
     close() { closed = true; },
   };
   const send = (text = '', count = 1) => deliverNative(t, text, options.query, lock, {
-    files: files.slice(0, count), newClient: () => client, available: options.available || (() => true),
+    ...(count && { files: files.slice(0, count) }), newClient: () => client, available: options.available || (() => true),
     created: options.created,
   });
   return { t, writes, send, lock, closed: () => closed };
 }
+
+test('Claude first messages and completed turns get one paste and Enter after exact echo', async () => {
+  const text = '帮我看一下';
+  for (const created of [true, false]) {
+    const f = fixture('claude', [text], { created, read: (n, writes) =>
+      created && n === 1 ? { how: 'screen', complete: true, text: 'Loading…' } :
+        screen('claude', writes.length === 1 ? text : '') });
+    if (!created) f.t.status.state = 'done';
+    assert.deepEqual(await f.send(text, 0), { delivery: 'sent' });
+    assert.deepEqual(f.writes, [paste(text), '\r']);
+    assert.equal(f.lock.size, 0);
+  }
+});
+
+test('Claude never types through setup, commands or existing text and never retries after a partial write', async () => {
+  for (const input of [' /help', '!echo', 'first\nsecond', 'a\x1b', '   ', '[Image #1]']) {
+    const f = fixture('claude', [], { created: true });
+    assert.equal((await f.send(input, 0)).delivery, 'draft');
+    assert.deepEqual(f.writes, []);
+  }
+  for (const message of ['Do you trust the contents of this folder?', 'Not logged in · Please run /login']) {
+    const f = fixture('claude', [], { created: true, read: () => ({ ...screen('claude'), text: message + '\n' + screen('claude').text }) });
+    assert.equal((await f.send('继续', 0)).delivery, 'draft');
+    assert.deepEqual(f.writes, []);
+  }
+  for (const scenario of ['blocked', 'archived', 'draft', 'changed', 'lost']) {
+    const f = fixture('claude', ['继续'], {
+      lost: scenario === 'lost', available: () => scenario !== 'archived',
+      current: (t, writes) => scenario === 'changed' && writes.length ? { ...t, turn: 10 } : t,
+      read: (n, writes) => screen('claude', scenario === 'draft' ? '未发送' : writes.length ? '继续' : ''),
+    });
+    f.t.status.state = scenario === 'blocked' ? 'blocked' : 'done';
+    const result = await f.send('继续', 0);
+    assert.equal(result.delivery, 'draft', scenario);
+    assert.equal(result.nativeInput, undefined);
+    assert.equal(Boolean(result.fillUnknown), ['changed', 'lost'].includes(scenario));
+    assert.deepEqual(f.writes, scenario === 'lost' ? [paste('继续'), '\r'] : scenario === 'changed' ? [paste('继续')] : []);
+    assert.equal(f.lock.size, 0);
+  }
+});
 
 for (const id of ['pi', 'gemini', 'trae', 'claude']) {
   test(id + ' sends pure images and mixed messages once, only after a matching echo', async () => {
@@ -184,6 +224,25 @@ test('a working Claude queues the exact references only while the destination is
     assert.deepEqual(sent, available ? [['terminal.send', caption + ' @' + files.join(' @'), 'working']] : []);
     assert.equal(f.lock.size, 0);
   }
+});
+
+test('an image can follow an already queued message without changing the original input or pressing Ctrl+Enter', async () => {
+  const writes = [];
+  const f = fixture('claude', [], { query: async (method, params) => {
+    if (method === 'terminal.read') return { how: 'screen', complete: true, text: [
+      '   ⎿  Queued · ctrl+enter to send now', '', '✻ Working…', '', rule,
+      '❯ Press up to edit queued messages', rule, claudeHint + ' · esc to interrupt',
+    ].join('\n') };
+    if (method === 'terminal.get') return f.t;
+    writes.push([method, params]);
+    return { status: 'working', started: false };
+  } });
+  f.t.status.state = 'working';
+  assert.equal((await f.send('再加一张')).queued, true);
+  assert.deepEqual(writes, [['terminal.send', {
+    terminal: f.t.address, text: '再加一张 @' + files[0], if: 'working', force: false, wait: false,
+  }]]);
+  assert.deepEqual(f.writes, []);
 });
 
 test('new Pi sessions wait for an actual prompt and discard no attachments on startup', async () => {

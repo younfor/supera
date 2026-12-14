@@ -1,16 +1,17 @@
 const CLAUDE_EXECUTABLES = new Set(['claude', 'claude.exe']);
-const CLAUDE_FOOTER_PREFIX = /^(?:⏵⏵? (?:bypass permissions on|accept edits on|plan mode on|auto mode on) \(shift\+tab to cycle\)|\? for shortcuts)/u;
 const CLAUDE_IDLE_HINT = /^(?: · ← for agents)?(?: {2,}[◐◑◒◓●○◔◕] [\w-]+ · \/effort)?$/u;
 const CLAUDE_AGENT_COUNT = String.raw` · ← (?:1 agent|(?:[2-9]|[1-9]\d+) agents)`;
 const CLAUDE_COUNTED_HINT = new RegExp(String.raw`^${CLAUDE_AGENT_COUNT}( {2,}\S.*)?$`, 'u');
 const CLAUDE_CLIPBOARD_HINT = /^(?: {2,}Image in clipboard · ctrl\+v to paste)?$/u;
 // While Claude is busy, the agent count follows the interrupt hint. A
 // standalone count belongs to the idle footer and cannot confirm a queue.
+const CLAUDE_QUEUE_PLACEHOLDER = /^❯[ \u00a0]Press up to edit queued messages$/u;
+const CLAUDE_QUEUE_MARKER = /^(?:⎿\s+)?Queued · ctrl\+enter to send now$/iu;
 const CLAUDE_WORKING_HINT = new RegExp(
-  String.raw`^(?: · /tasks to see subagents)?(?: · esc to interrupt(?:${CLAUDE_AGENT_COUNT})?)?` +
-  String.raw`(?: · ↓ to manage)?(?: {2,}Image in clipboard · ctrl\+v to paste)?$`, 'u');
+  String.raw`^(?: · /tasks to see subagents)?(?: · esc to interrupt(?:${CLAUDE_AGENT_COUNT}| · ← for agents)?)?` +
+  String.raw`(?: · ↓ to manage)?(?: {2,}(?:Image in clipboard · ctrl\+v to paste|[◐◑◒◓●○◔◕] [\w-]+ · /effort|Advisor Tool \(experimental\) is on and may use more tokens · /advisor))?$`, 'u');
 const TERMINAL_CONTROLS_OR_LINE_BREAKS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
-const CLAUDE_PREFILL_FOOTER = /^(?:(?:(?:⏵⏵?|⏸) (?:bypass permissions on|accept edits on|plan mode on|auto mode on) \(shift\+tab to cycle\)|⏸ manual mode on)(?: · \? for shortcuts)?|\? for shortcuts)(.*)$/u;
+const CLAUDE_FOOTER = /^(?:(?:(?:⏵⏵?|⏸) (?:bypass permissions on|accept edits on|plan mode on|auto mode on) \(shift\+tab to cycle\)|⏸ manual mode on)(?: · \? for shortcuts)?|\? for shortcuts)(.*)$/u;
 const CLAUDE_PREFILL_HINT = /^(?: · ← for agents)?(?: {2,}\S.*)?$/u;
 const CLAUDE_DRAFT_PLACEHOLDER = /^(?:\[(?:Pasted text|Image) #\d+\b|Press up to edit queued messages$|[•●*]+$)/iu;
 const UNRELIABLE_DRAFT_CHARACTERS = /[\p{Cf}\p{Cs}\ufffc\ufffd]/u;
@@ -24,13 +25,17 @@ export function isClaudeProcess(terminal) {
     Array.isArray(fg.argv) && /^\/.*\/claude$/.test(fg.argv[0]);
 }
 
+export function claudeMessage(text) {
+  if (typeof text !== 'string' || TERMINAL_CONTROLS_OR_LINE_BREAKS.test(text)) return false;
+  const input = text.trimStart();
+  return input !== '' && !input.startsWith('/') && !input.startsWith('!') && !CLAUDE_DRAFT_PLACEHOLDER.test(input.trimEnd());
+}
+
 export function canSubmitClaude(terminal, text) {
   if (terminal?.state !== 'live' || terminal.labels?.['supera.harness'] !== 'claude' ||
       terminal.status?.app !== 'claude-code' || !['idle', 'working'].includes(terminal.status.state) ||
       !isClaudeProcess(terminal)) return false;
-  if (typeof text !== 'string' || TERMINAL_CONTROLS_OR_LINE_BREAKS.test(text)) return false;
-  const input = text.trimStart();
-  return input !== '' && !input.startsWith('/') && !input.startsWith('!');
+  return claudeMessage(text);
 }
 
 // Counted footers allow only known right-hand hints, even during prefill.
@@ -45,7 +50,7 @@ function hasCountedAgentHint(suffix, prefill = false) {
 // Only ignore these exact hints while matching the image composer's echo.
 export function hasClaudeImageFooter(footer) {
   const hint = footer.trim().replace(/ +(?:Advisor Tool \(experimental\) is on and may use more tokens · \/advisor|Image in clipboard · ctrl\+v to paste)$/u, '');
-  const suffix = CLAUDE_PREFILL_FOOTER.exec(hint)?.[1];
+  const suffix = CLAUDE_FOOTER.exec(hint)?.[1];
   return suffix !== undefined && (CLAUDE_IDLE_HINT.test(suffix) || hasCountedAgentHint(suffix));
 }
 
@@ -69,10 +74,18 @@ export function hasEmptyClaudePrompt(terminal, screen) {
   if (!footer) return false;
   const rule = top.trimEnd();
   const hint = footer.trim();
-  const prefix = CLAUDE_FOOTER_PREFIX.exec(hint);
-  const suffix = prefix && hint.slice(prefix[0].length);
+  const suffix = CLAUDE_FOOTER.exec(hint)?.[1];
+  if (suffix === undefined) return false;
+  // The queue hint occupies the otherwise empty editor. Require the queue's
+  // own receipt above this editor, not a matching line from a previous turn.
+  if (prompt.trim() !== '❯') {
+    if (!working || !CLAUDE_QUEUE_PLACEHOLDER.test(prompt.trim()) || !hint.includes(' · esc to interrupt')) return false;
+    const nearby = lines.slice(Math.max(0, end - 12), end - 4);
+    const marker = nearby.findLastIndex(line => CLAUDE_QUEUE_MARKER.test(line.trim()));
+    if (marker < 0 || nearby.slice(marker + 1).some(line => line.trimEnd() === rule)) return false;
+  }
   return rule.length === terminal?.cols && /^─+$/.test(rule) && bottom.trimEnd() === rule &&
-    prompt.trim() === '❯' && suffix !== null && (CLAUDE_CLIPBOARD_HINT.test(suffix) ||
+    (CLAUDE_CLIPBOARD_HINT.test(suffix) ||
       (terminal.status?.state === 'idle' && hasCountedAgentHint(suffix)) ||
       (!working && CLAUDE_IDLE_HINT.test(suffix)) || (working && CLAUDE_WORKING_HINT.test(suffix)));
 }
@@ -85,10 +98,8 @@ function hasClaudePrefillTerminal(terminal) {
 }
 
 export function canPrefillClaude(terminal, text) {
-  if (!hasClaudePrefillTerminal(terminal) || typeof text !== 'string' || text !== text.trimEnd() ||
-      TERMINAL_CONTROLS_OR_LINE_BREAKS.test(text) || UNRELIABLE_DRAFT_CHARACTERS.test(text)) return false;
-  const input = text.trimStart();
-  if (!input || input.startsWith('/') || input.startsWith('!') || CLAUDE_DRAFT_PLACEHOLDER.test(input)) return false;
+  if (!hasClaudePrefillTerminal(terminal) || !claudeMessage(text) || text !== text.trimEnd() ||
+      UNRELIABLE_DRAFT_CHARACTERS.test(text)) return false;
   // herdr only exposes physical rows, so allow text whose literal echo fits one
   // line. Count non-ASCII characters conservatively and leave room for the cursor.
   let width = 0;
@@ -104,7 +115,7 @@ export function readClaudePrefillPrompt(terminal, snapshot) {
       typeof snapshot.text !== 'string') return null;
   const [top, prompt, bottom, footer] = snapshot.text.trimEnd().split('\n').slice(-4);
   if (!footer || TERMINAL_CONTROLS_OR_LINE_BREAKS.test(footer) || !top || !prompt || !bottom) return null;
-  const suffix = CLAUDE_PREFILL_FOOTER.exec(footer.trim())?.[1];
+  const suffix = CLAUDE_FOOTER.exec(footer.trim())?.[1];
   if (suffix === undefined || !(CLAUDE_PREFILL_HINT.test(suffix) || hasCountedAgentHint(suffix, true))) return null;
   const rule = top.trimEnd();
   if (rule.length !== terminal.cols || !/^─+$/u.test(rule) || bottom.trimEnd() !== rule) return null;

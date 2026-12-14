@@ -2425,10 +2425,12 @@ function renderDraftActions() {
     (terminalOnly ? '请在终端中发送多行消息或命令。' : '');
   const blocked = ['blocked', 'waiting'].includes(session?.state) ||
     (here && activeChat?.verified && activeChat.snapshot?.status === 'approval');
+  const canFill = Boolean(pasteTarget());
   const { phase, title, hint } = pendingDraftState({
     writing: routePrefill?.sent, unknown: routeDraftFillUnknown, sending: routeBusy, available, unchanged,
-    ready, blocked, canFill: Boolean(pasteTarget()), inTerminal, reason, claudeIdle, retryImages,
-    trust, retryNative: agyIdle && !ready,
+    ready, blocked, canFill, inTerminal, reason, claudeIdle, retryImages,
+    trust, retryNative: (agyIdle && !ready) || (canResume && target.harness === 'claude' && !terminalOnly &&
+      ['working', 'done'].includes(session?.state) && !canFill),
     connected: inTerminal && canUseTerminal(attachment) && !attachment.setup && attachment.sessionId === target.id,
   });
   const busy = routeBusy || creating || routeComposing || phase === 'writing';
@@ -2662,7 +2664,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     if (delivery === 'draft') {
       restorePendingText(text, editorRevision, recipient);
       const reason = result.starting ? '请先在终端完成 Codex 启动设置，草稿已保留。'
-        : !images.length && !['codex', 'antigravity'].includes(session.harness) && plan.action === 'create' ? '' : result.message;
+        : !images.length && !['codex', 'antigravity', 'claude'].includes(session.harness) && plan.action === 'create' ? '' : result.message;
       saveRouteOriginal(text, session, images, result.nativeInput, reason, recipient, result.fillUnknown, result.waitingFor);
     }
     renderSessions();

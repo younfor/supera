@@ -6,6 +6,7 @@ import { isClaudeProcess, hasClaudeImageFooter } from './native-submit.mjs';
 
 const changed = '目标终端状态已变化。原文已保留。';
 const review = '未确认终端中的图片或文字，请先核对，避免重复发送。';
+const setupPrompt = /Do you trust the (?:contents|files)|Trust folder|Not logged in|Please run \/login|Sign in to use|Hooks need review|Use Enter to select|Proceed with selected/i;
 const waitForPrompt = '请先在终端完成登录或确认，清空输入框后再发送。';
 const draft = (message, fillUnknown = false) => ({ delivery: 'draft', message, ...(fillUnknown && { fillUnknown }) });
 
@@ -144,7 +145,7 @@ export function matchesImagePrompt(t, screen, step) {
 
 // Check the process, current session generation and prompt again at every
 // transition. A partial paste or unconfirmed Enter is never retried.
-export async function submitNativeImages(terminal, plan, { newClient, available, created = false }) {
+export async function submitNativeInput(terminal, plan, { newClient, available, created = false }) {
   const harness = terminal.labels['supera.harness'];
   const target = { terminal: terminal.address };
   const client = newClient();
@@ -168,12 +169,13 @@ export async function submitNativeImages(terminal, plan, { newClient, available,
       if (harness === 'antigravity' && agyForeground(t) && agyTrustChoice(screen)) return agyTrustDraft();
       if (t.status?.state === 'blocked') return draft('目标终端在等待确认。原文已保留。');
       if (t.status?.state && !['idle', 'done'].includes(t.status.state)) return draft(changed);
+      if (created && harness === 'claude' && setupPrompt.test(screen?.text || '')) return draft(waitForPrompt);
       if (unchanged(t) && matchesImagePrompt(t, screen)) {
         ready = t;
         break;
       }
       if (Date.now() >= startup || (!created && !agyRedrawing(screen) && harness === 'antigravity') ||
-          /Do you trust the contents|Trust folder|Sign in to use|Hooks need review|Use Enter to select|Proceed with selected/i.test(screen?.text || '')) {
+          setupPrompt.test(screen?.text || '')) {
         return draft(waitForPrompt);
       }
       await delay(created ? 180 : 100);
@@ -188,6 +190,7 @@ export async function submitNativeImages(terminal, plan, { newClient, available,
       do {
         const screen = await read();
         if (!verify(await current())) return false;
+        if (!step && created && harness === 'claude' && setupPrompt.test(screen?.text || '')) return false;
         if (matchesImagePrompt(ready, screen, step)) return true;
         if (!step && !agyRedrawing(screen)) return false;
         await delay(60);
@@ -220,5 +223,6 @@ export async function submitNativeImages(terminal, plan, { newClient, available,
   } finally {
     client.close();
   }
-  return draft('终端未确认图片投递结果，请先查看目标终端，避免重复发送。', true);
+  return draft(plan.nativeInput ? '终端未确认图片投递结果，请先查看目标终端，避免重复发送。'
+    : 'Claude 未确认投递结果。请先查看目标终端，原文已保留。', true);
 }
