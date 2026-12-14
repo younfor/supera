@@ -13,6 +13,7 @@ const shapes = {
   trae: 'M3 4h18v5h-6v11H9V9H3z',
   minimax: 'M2 12h2l3-8 4 16 3-14 3 11 2-5h3',
   cloud: 'M6 19a5 5 0 0 1-.5-10 7 7 0 0 1 13.4 1.2A4.5 4.5 0 0 1 18 19Z',
+  antigravity: 'M2 19C6 19 7 4 12 4s6 15 10 15M6 20c3 0 4-5 6-5s3 5 6 5',
   gemini: 'M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z',
   pi: 'M3 8c2-3 4-3 8-3h10M9 5c0 9-2 13-3 15M16 5v12c0 4 4 4 5 1',
   dsh: 'M3 7 12 2l9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5',
@@ -213,7 +214,7 @@ export function choiceControl(select, kind) {
   menu.popover = 'auto';
   menu.setAttribute('role', 'menu');
   const label = kind === 'target' ? '发送方式' : kind === 'view' ? '对话显示方式'
-    : kind === 'harness' ? '执行工具' : kind === 'category' ? '自动分类模型' : '自动路由模型';
+    : kind === 'antigravity' ? 'Antigravity 模型' : kind === 'harness' ? '执行工具' : kind === 'category' ? '自动分类模型' : '自动路由模型';
   ui(menu, label, 'aria-label');
   trigger.setAttribute('aria-controls', menu.id);
   trigger.popoverTargetElement = menu;
@@ -240,7 +241,7 @@ export function choiceControl(select, kind) {
       const prefix = newTool ? '新建' : kind === 'router' ? '路由' : '';
       ui(name, prefix ? prefix + ' · ' + text : text, '', prefix ? translateLabel(prefix) + ' · ' + english : english);
     }
-    trigger.replaceChildren(...(kind === 'settings' || kind === 'category' || kind === 'view' ? [] : [icon(select.value.split(':')[0])]), name, icon('down'));
+    trigger.replaceChildren(...(kind === 'settings' || kind === 'category' || kind === 'view' || kind === 'antigravity' ? [] : [icon(select.value.split(':')[0])]), name, icon('down'));
     if (kind === 'harness' || newTool) trigger.dataset.harness = select.value;
     else delete trigger.dataset.harness;
   }
@@ -280,7 +281,7 @@ export function choiceControl(select, kind) {
         ui(detail, option.dataset.detail || (option.value === 'follow' ? '自动切到实际执行的会话' : '汇总消息，自动展开任务详情'));
         text.append(detail);
       }
-      row.append(icon(option.value.split(':')[0]), text);
+      row.append(icon(kind === 'antigravity' ? 'antigravity' : option.value.split(':')[0]), text);
       if (option.selected) row.append(icon('check'));
       row.addEventListener('click', () => {
         select.value = option.value;

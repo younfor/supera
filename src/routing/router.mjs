@@ -175,7 +175,7 @@ function specificTopic(evidence) {
   const phrase = evidence.normalize('NFKC').trim().replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, '');
   // A composite label such as “Codex · work” still has no topic.
   return phrase.split(/[\p{P}\s]+/u).some(word => word.length >= 2 && /[\p{L}\p{N}]/u.test(word) &&
-    !/^(?:代码|项目|任务|规划|问题|测试|文件|模型|软件|应用|工具|开发|进度|工作区|终端|登录|codex|claude|gemini|trae|pi|shell|deepseek|cli|code|project|workspace|work|task|terminal)$/iu.test(word));
+    !/^(?:代码|项目|任务|规划|问题|测试|文件|模型|软件|应用|工具|开发|进度|工作区|终端|登录|codex|claude|gemini|antigravity|agy|trae|pi|shell|deepseek|cli|code|project|workspace|work|task|terminal)$/iu.test(word));
 }
 
 function clarify(sessions) {
@@ -416,7 +416,8 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
           sessions: eligible,
           project: canGenerateTitle && !separateCategory ? projectDetails(project) : undefined,
         };
-        const prompt = routingPrompt(inbox, separateCategory, data.project);
+        const prompt = routingPrompt(inbox, separateCategory, data.project) +
+          (available.has('antigravity') ? '\nAntigravity CLI (agy) uses harness "antigravity". Gemini CLI uses "gemini".' : '');
         const decision = await complete(prompt, data, { signal, timeoutMs: ROUTE_TIMEOUT_MS, maxTokens: 384 });
         if (decision === undefined) return manual('自动归线暂不可用。');
         return validateDecision(decision, { text, inbox, sessions: sessionMap, workspace, active, harnesses: available, defaultHarness: preferred });

@@ -109,7 +109,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
 
   const liveAgent = s => !s.archived && s.state !== 'finished' && allowedHarnesses.some(h => h.id === s.harness);
 
-  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, createOnly = false, temporary = false, reference, title, category, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, local = true, localOnly = false }, signal) {
+  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, antigravityModel, createOnly = false, temporary = false, reference, title, category, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, local = true, localOnly = false }, signal) {
     const start = Date.now();
     signal?.throwIfAborted();
     const classifier = resolveRouter(provider);
@@ -126,6 +126,10 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
     }
     if (selectedCategory) skipCategory = true;
     if (createOnly && !allowedHarnesses.some(tool => tool.id === defaultHarness)) throw routeError(400, '所选工具不可用。');
+    if (antigravityModel !== undefined && (!createOnly || defaultHarness !== 'antigravity' ||
+        typeof antigravityModel !== 'string' || !antigravityModel || antigravityModel.length > 120)) {
+      throw routeError(400, 'Antigravity 模型不可用，请重新选择。');
+    }
     if (title !== undefined && (typeof title !== 'string' || Array.from(title).length > 80)) throw routeError(400, '会话名称过长。');
     if (typeof inbox !== 'boolean' || typeof currentOnly !== 'boolean') throw routeError(400, '无效的会话选择。');
     if (!Number.isInteger(imageCount) || imageCount < 0 || imageCount > MAX_ROUTE_IMAGES) {
@@ -188,12 +192,12 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       const timing = {};
       // With no destination to choose, avoid a round trip just to generate a
       // title. Explicit tool requests still go to the router for interpretation.
+      const mentionsTool = /(?:codex|claude|gemini|antigravity|\bagy\b|trae|\bpi\b|克劳德|切换工具)/iu.test(text);
       const first = inbox && !createOnly && !currentOnly && !currentSessionId && !eligible.length &&
-        (classifier.configured === false || !/(?:codex|claude|gemini|trae|\bpi\b|克劳德|切换工具)/iu.test(text));
+        (classifier.configured === false || !mentionsTool);
       const ambiguous = workspace?.paths.length > 1;
       const only = workspace && eligible.length === 1 && eligible[0];
-      const byWorkspace = only && (!defaultHarness || only.harness === defaultHarness) &&
-        !/(?:codex|claude|gemini|trae|\bpi\b|克劳德|切换工具)/iu.test(text);
+      const byWorkspace = only && (!defaultHarness || only.harness === defaultHarness) && !mentionsTool;
       const retrieval = inbox && typed && !first && !createOnly && !currentOnly && !imageCount && !ambiguous && !byWorkspace
         ? source.retrieve?.(text, eligible) : undefined;
       if (retrieval) timing.retrieved = retrieval.candidates;
@@ -282,7 +286,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       }]));
       const useStartup = inbox && !createOnly && !currentOnly && !temporaryTarget && !workspace && !currentSessionId &&
         decision.action === 'create' && decision.mode === 'model' && decision.harness === 'codex';
-      jobs.set(id, { text, imageCount, inbox, currentOnly, useStartup, decision, preferred, targets, workspace, scope: cwd, cwd: cwd || foreground?.cwd,
+      jobs.set(id, { text, imageCount, inbox, currentOnly, useStartup, decision, preferred, antigravityModel, targets, workspace, scope: cwd, cwd: cwd || foreground?.cwd,
         temporary: temporaryTarget,
         categorize, skipCategory, named: createOnly && Boolean(title?.trim()), expiresAt: Date.now() + PLAN_LIFETIME_MS });
       return { routeId: id, ...decision, ...(workspace && { workspace: true }), ...(inbox && { durationMs: Date.now() - start }),
@@ -348,7 +352,8 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       }
       const session = target.create
         ? await launch(
-          { harness: target.harness, title: target.title, cwd: job.cwd, category: target.category, ...(job.temporary && { temporary: true }) },
+          { harness: target.harness, title: target.title, cwd: job.cwd, category: target.category,
+            ...(job.antigravityModel && { antigravityModel: job.antigravityModel }), ...(job.temporary && { temporary: true }) },
           { automaticTitle: !job.named && !job.temporary, ...(job.useStartup && { useStartup: true }),
             ...(job.workspace && { verifyDirectory: true }), ...((job.categorize || job.skipCategory) && { separateCategory: true }) },
         )
@@ -382,8 +387,9 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         if (!canReference() || !matchesNativeReference(body.reference, source, snapshot)) throw stale();
       }
       let result;
-      const managedStart = session.harness === 'codex' && session.chat &&
-        (images.length || (job.inbox && job.decision.action === 'create' && job.decision.mode === 'model'));
+      const managedStart = (session.harness === 'antigravity' && !images.length) ||
+        (session.harness === 'codex' && session.chat &&
+          (images.length || (job.inbox && job.decision.action === 'create' && job.decision.mode === 'model')));
       if (target.create && !managedStart) {
         // A newly started native harness may show an authorization or startup dialog.
         result = { delivery: 'draft', message: session.harness === 'claude'

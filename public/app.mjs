@@ -19,7 +19,7 @@ import { createInbox, categoryColor, deliveryNotice, directRoute, draftKeyFor, d
 installLanguage();
 
 const byId = id => document.getElementById(id);
-const toolMarks = { codex: '⌘', claude: '✳', pi: 'π', trae: 'T', gemini: '✦', shell: '›_' };
+const toolMarks = { codex: '⌘', claude: '✳', pi: 'π', trae: 'T', gemini: '✦', antigravity: 'Λ', shell: '›_' };
 const tools = new Map();
 const states = new Map([
   ['live', ['运行中', 'running']],
@@ -92,6 +92,8 @@ const appearanceThemeChoices = settingsDialog.querySelectorAll('input[type="radi
 const archiveToggle = byId('toggle-archives');
 const harnessPicker = byId('harness');
 const syncCreateTool = choiceControl(harnessPicker, 'harness');
+const agyModel = byId('agy-model');
+const syncAgyModel = choiceControl(agyModel, 'antigravity');
 const chooseDirectory = byId('choose-directory');
 const directoryDialog = byId('directory-dialog');
 const directoryList = byId('directory-list');
@@ -185,7 +187,7 @@ try {
 try {
   const history = JSON.parse(localStorage.getItem(modelHistoryStorageKey) || '[]');
   if (Array.isArray(history)) for (const entry of history.slice(-maxModelScopes)) {
-    if (!entry || !['codex', 'claude', 'pi', 'trae', 'gemini'].includes(entry.harness) ||
+    if (!entry || !['codex', 'claude', 'pi', 'trae', 'gemini', 'antigravity'].includes(entry.harness) ||
         (entry.provider !== null && !validModelValue(entry.provider))) continue;
     const { harness, provider } = entry;
     modelHistory.set(JSON.stringify([harness, provider]), {
@@ -317,6 +319,7 @@ function renderToolOptions(harnesses) {
   const routeTools = harnesses.filter(item => item.available && item.id !== 'shell');
   routeHarness.replaceChildren(new Option('自动路由', ''), new Option('仅当前会话', 'current'), ...routeTools.map(item => new Option(item.label, item.id)));
   syncCreateTool();
+  if (previous !== harnessPicker.value) void updateAgyModels();
   renderRouteControls();
   ui(byId('empty-message'), routeTools.length ? '直接输入任务，或选择工具新建会话。'
     : first ? '新建终端，选择工作目录后即可开始。' : '当前没有可用工具。');
@@ -664,7 +667,7 @@ function renderActiveModel() {
 }
 
 async function refreshActiveModel() {
-  const id = selected && ['codex', 'claude', 'pi'].includes(selected.harness) ? selected.id : null;
+  const id = selected && ['codex', 'claude', 'pi', 'antigravity'].includes(selected.harness) ? selected.id : null;
   if ((activeModelState?.id ?? null) !== id) {
     activeModelState?.pending?.abort();
     activeModelState = id ? { id, model: undefined, recent: false, pending: null } : null;
@@ -2357,14 +2360,16 @@ function renderDraftActions() {
   const unchanged = sameEditorDraft(routeOriginal.textContent, routeDraftImages) &&
     sameRecipient(routeDraftRecipient, editorRecipient());
   const inTerminal = here && mode === 'terminal';
-  // Native Claude handles multi-line input and slash commands in the terminal.
-  const terminalOnly = target.harness === 'claude' &&
+  // Native agents handle multi-line input and slash commands in the terminal.
+  const terminalOnly = ['claude', 'antigravity'].includes(target.harness) &&
     /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|^\s*[!/]/u.test(routeDraftNativeInput || routeOriginal.textContent);
   const canResume = !composingNew && (!selected || here);
   const claudeIdle = canResume && target.harness === 'claude' && session?.state === 'idle' && !terminalOnly;
-  const ready = canResume && target.chat && (claudeIdle || target.harness === 'codex') && (selected
+  const agyIdle = canResume && target.harness === 'antigravity' && session?.state === 'idle' &&
+    !terminalOnly && !routeDraftImages.length;
+  const ready = agyIdle || (canResume && target.chat && (claudeIdle || target.harness === 'codex') && (selected
     ? sameSession(target, activeChat?.session) && activeChat.verified && activeChat.snapshot?.status === 'ready'
-    : inbox.ready(target.id));
+    : inbox.ready(target.id)));
   const sameState = target.state === session?.state && target.updatedAt === session?.updatedAt;
   const reason = (sameState && !prefillOffers.has(target) && routeDraftReason) ||
     (terminalOnly ? '请在终端中发送多行消息或命令。' : '');
@@ -3883,6 +3888,7 @@ function toggleTemporary() {
 
 function setNewView(open) {
   composingNew = open;
+  void updateAgyModels();
   composingTemporary = false;
   if (!open) setNewCategory('');
   otherTitle = '';
@@ -3908,8 +3914,28 @@ function setNewCategory(category) {
   label.title = label.textContent = category;
 }
 
+let agyRequest;
+async function updateAgyModels() {
+  agyRequest?.abort();
+  const group = byId('new-agy-model');
+  group.hidden = true;
+  agyModel.replaceChildren(new Option('跟随终端', ''));
+  if (!composingNew || harnessPicker.value !== 'antigravity') return;
+  const pending = agyRequest = new AbortController();
+  try {
+    const { models } = await request('/api/antigravity/models', { signal: pending.signal }, 10000);
+    if (pending.signal.aborted || !models?.length) return;
+    agyModel.append(...models.map(item => new Option(item.label, item.id)));
+    syncAgyModel();
+    group.hidden = false;
+  } catch {
+    // An offline or older CLI can still start with its own default model.
+  }
+}
+
 function newSessionOptions() {
   const options = { cwd: workingDirectory };
+  if (harnessPicker.value === 'antigravity' && agyModel.value) options.antigravityModel = agyModel.value;
   const title = byId('session-title').value.trim();
   if (title) options.title = title;
   if (composingTemporary) options.temporary = true;
@@ -3950,6 +3976,7 @@ function showCreate(harness, category = '') {
 }
 
 harnessPicker.addEventListener('change', () => {
+  void updateAgyModels();
   renderDirectRouteInput();
   renderRouteControls();
 });

@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import { basename } from 'node:path';
 
 const tools = new Map([['claude', 'Claude Code'], ['codex', 'Codex'], ['dsh', 'DeepSeek'],
-  ['gemini', 'Gemini'], ['trae', 'TRAE'], ['pi', 'Pi']]);
+  ['gemini', 'Gemini'], ['agy', 'Antigravity CLI'], ['trae', 'TRAE'], ['pi', 'Pi']]);
 
 function childTool(t) {
   const args = Array.isArray(t.argv) ? t.argv : [];

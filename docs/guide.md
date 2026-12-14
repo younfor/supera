@@ -16,6 +16,7 @@ To use the light theme from the feature demos, choose **Settings → Appearance 
 - **Check before resending.** When a delivery receipt is missing, a second attempt prompts you to check the conversation. Choose **View target session** if it’s still available. **Checked** keeps the draft in the editor until you send it yourself. This page remembers up to 12 uncertain deliveries. Reloading clears those reminders.
 - **Resize the panes.** Drag the divider vertically on narrow screens or horizontally on wide screens. The browser remembers the split ratio and desktop widths separately. Double-click a divider to reset it.
 - **Chat and terminal.** Compatible Codex sessions use native App Server text events with history polling as a fallback. Expand the progress line to see recent searches, page paths, filenames and short command labels. The last six rows appear first. Longer captions expand on click. Codex mouse reporting in full-screen mode uses the displayed row height to translate trackpad deltas. Claude Code uses per-process lifecycle hooks to identify the active local transcript. Native prompts remain interactive in the terminal. Pi, TRAE and Gemini use terminal drafts.
+- **Antigravity CLI.** Choose Antigravity in a new session and optionally select a model from `agy models`. SuperA reads the active model and effort from the native footer when available. Plain single-line messages go to a verified empty, idle prompt. For sign-in, trust, busy terminals and commands, SuperA keeps a draft. Review any prompt in the terminal before resuming.
 - **Terminal links.** Hover over a web address or a labeled terminal link (OSC 8) to check its destination. Click to open it in your default browser on Mac or a new tab on the web. Dragging to select text does not open a link. Only HTTP and HTTPS links without embedded credentials are supported.
 - **Automatic switches.** In Follow mode, the submitted line moves to the destination in the sidebar and that task opens in the center. This only plays on a change of session. The animation respects your system’s Reduce Motion setting.
 - **Model picker.** Search by name or model ID. The current model, favorites and recent choices appear first. The management button stays above the scrolling list.
@@ -25,7 +26,7 @@ To use the light theme from the feature demos, choose **Settings → Appearance 
 - **Workspace routing.** Say “Check the SuperA login issue” while discussing another project. SuperA looks for a matching folder among active assistant sessions. One clear match can resume locally. When several tasks share a folder, routing is scoped to that folder. When two checkouts share a name, choose a session or specify a longer path such as `beta/supera`. The extension is on by default. It skips explicit targets, new chats and image attachments, and never scans your disk. Local matching also works without a configured router.
 
 - **Switching topics.** With **Recent sessions** enabled, “Back to Redis timeout” can distinguish the full task title from “Nginx timeout” locally. A shared word like “timeout” alone is insufficient. For recurring ambiguity, enable **Remember session choices** under **Settings → Extensions → Sessions & routing**. When the same cues and candidates recur, a successful manual choice gets a **Last choice** marker. You still choose before anything is sent. This page keeps up to 16 preferences for 15 minutes without storing the message text. Clear them in settings, turn off the extension, or reload the page.
-- **Image input.** Paste or drop PNG, JPEG or WebP files into the main composer. Click a thumbnail to inspect the image before sending. Arrow keys switch images. Codex receives native images, Claude Code gets file references, Pi, Gemini and TRAE get paths in the draft.
+- **Image input.** Paste or drop PNG, JPEG or WebP files into the main composer. Click a thumbnail to inspect the image before sending. Arrow keys switch images. Codex receives native images, Claude Code gets file references, Pi, Gemini, Antigravity and TRAE get paths in the draft.
 - **Desktop notifications.** Enable **Desktop notifications** under **Settings → Appearance & preferences** to get alerts for completion or input requests while the page is in the background. Only task IDs, revisions, states and timestamps are polled. The browser must allow notifications and keep the tab running. Disabling stops the observer in open tabs.
 - **Recover drafts on reload.** Turn on **Recover drafts** in **Settings → Extensions → Input & preferences** to keep up to eight unsent drafts in this tab for up to 12 hours. This is off by default. Images and in-flight messages are excluded. Restoring never sends a message. Turning the extension off clears the backup and leaves the editor alone.
   A follow-up in the main composer includes a fingerprint to verify its original session, even after a rename. If the session closed, switched tools or can’t be verified, the text stays in the editor and sending is blocked. Click × beside the recipient and select a new target. **Swap draft** keeps the message you’re writing separate. **Append** is available only when neither message has a recipient. Drafts in the task panel appear only for the original task, folder and tool.
@@ -132,7 +133,7 @@ A phone link expires. Scan a new code after the Mac stops sharing.
 - macOS or Linux
 - Node.js 22+
 - [`hc`](https://herdr.dev/core/) (herdr-core CLI) on `PATH` — verified with `hc 0.1.23`
-- At least one harness installed: Codex, Claude Code, Pi, TRAE CLI, Gemini CLI, or a shell
+- At least one harness installed: Codex, Claude Code, Pi, TRAE CLI, Gemini CLI, Antigravity CLI, or a shell
 
 ## Quick start
 
@@ -167,6 +168,7 @@ If Codex keeps retrying its WebSocket connection, **Settings → Extensions → 
 | `SUPERA_HC` | `hc` from `PATH` | Absolute path to herdr-core |
 | `SUPERA_CODEX` | `codex` from `PATH` | Absolute path to the Codex CLI, for machines with several versions |
 | `SUPERA_TRAE`, `SUPERA_GEMINI` | `traecli`, `gemini` | CLI executable paths |
+| `SUPERA_AGY` | `agy` | Antigravity CLI executable for native sessions and quota checks |
 | `SUPERA_CLAUDE_HOOKS` | enabled | Set to `0` to launch new Claude Code sessions without the session hooks |
 | `SUPERA_HOME` | `${XDG_STATE_HOME:-~/.local/state}/supera` | State directory (sessions, sockets, config) |
 | `SUPERA_ROUTE_PROVIDER` | `http` | Default router, one of `dsh`, `codex`, `deepseek`, `http` |
@@ -209,7 +211,7 @@ npm start
 Browser (xterm.js + chat UI)
         │  WebSocket (loopback only)
         ▼
-   SuperA server  ──►  herdr-core  ──►  PTY  ──►  Codex / Claude Code / Pi / TRAE / Gemini / Shell
+   SuperA server  ──►  herdr-core  ──►  PTY  ──►  Codex / Claude Code / Pi / TRAE / Gemini / Antigravity / Shell
         │
         └──►  routing model (Codex CLI or OpenAI-compatible Chat Completions)
 ```
