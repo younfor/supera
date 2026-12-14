@@ -28,7 +28,7 @@ import { createLocalModel } from './src/routing/local-jev.mjs';
 import { createRecentIndex, retrieveRecent } from './src/routing/recent-routes.mjs';
 import { localScorer } from './src/routing/continuation.mjs';
 import { createRouteControl } from './src/routing/route-control.mjs';
-import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from './src/native/native-model.mjs';
+import { hasNativeModelPrompt, readClaudeModel, readCodexChoices, readPiModel, usesNativeModelShortcut } from './src/native/native-model.mjs';
 import { chooseClaudeModel, claudePickerReceipt, readClaudeChoices } from './src/native/claude-picker.mjs';
 import { filterPiPicker, readPiChoices } from './src/native/pi-picker.mjs';
 import { isClaudeProcess, claudeMessage, canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './src/native/native-submit.mjs';
@@ -910,7 +910,26 @@ export async function createSuperA({
     return true;
   }
   const canCreateTemporary = () => extensions.preferences().temporary;
-  async function launch({ harness, title, cwd, category, temporary = false, reference, antigravityModel },
+  // Preview only configuration that can be used to start a separate terminal.
+  // A live Codex catalog is scoped to its workspace. Never return its thread settings.
+  async function launchCatalog(harness, directory) {
+    if (harness === 'claude') return { models: await readClaudeChoices() };
+    if (harness === 'pi') return { models: await readPiChoices() };
+    if (harness !== 'codex') return { models: [] };
+    const terminal = (await ownedTerminals()).find(t => t.cwd === directory && !isTemporary(t) &&
+      t.labels['supera.harness'] === 'codex' && availableModelSession(t) && chatSocket(env.XDG_RUNTIME_DIR, t.labels));
+    if (terminal) {
+      const socket = chatSocket(env.XDG_RUNTIME_DIR, terminal.labels);
+      const data = await chat.listModels(socket, { signal: AbortSignal.timeout(5500), includePreferences: true }).catch(() => null);
+      if (data?.models?.length) {
+        const { models, provider, magpie, subscription } = data;
+        return { models, provider, magpie, subscription };
+      }
+    }
+    return { models: await readCodexChoices(), cached: true };
+  }
+
+  async function launch({ harness, title, cwd, category, temporary = false, reference, antigravityModel, initialModel },
     { automaticTitle = false, separateCategory = false, parent, verifyDirectory = false, startupToken, useStartup } = {}) {
     checkTemporaryCreation(temporary, canCreateTemporary, !parent);
     checkTemporaryReference(temporary, reference);
@@ -922,6 +941,12 @@ export async function createSuperA({
       if (!agyChoice) throw new RequestError(400, 'Antigravity 模型不可用，请重新选择。');
     }
     const directory = await resolveWorkingDirectory(cwd ?? localCwd);
+    if (initialModel !== undefined) {
+      if (typeof initialModel !== 'string' || !/^[a-z0-9][a-z0-9._/:+-]{0,199}(?:\[1m\])?$/i.test(initialModel) ||
+          !(await launchCatalog(harness, directory)).models.some(model => model.id === initialModel)) {
+        throw new RequestError(400, '这个工具的模型列表已变化，请重新选择。');
+      }
+    }
     if (verifyDirectory && directory !== cwd) throw new RequestError(409, '工作区已变化，请重新选择。');
     const suppliedName = title == null ? undefined : cleanSessionTitle(title);
     const name = suppliedName || (temporary ? TEMPORARY_TITLE : defaultSessionTitle(choice.label, directory));
@@ -958,6 +983,7 @@ export async function createSuperA({
       await checkHttpMode(directory);
       if (extensions.preferences()['codex-http']) argv.push('--openai-http');
     }
+    if (initialModel) argv.push('--model', initialModel);
     const params = {
       argv,
       cwd: directory,
@@ -1707,6 +1733,17 @@ export async function createSuperA({
       }
       sendJson(response, 200, result);
       return;
+    }
+    const launchModels = pathname.match(/^\/api\/(claude|pi|codex)\/models$/);
+    if (request.method === 'GET' && launchModels) {
+      if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
+      const harness = launchModels[1];
+      const from = searchParams.get('from');
+      if (!harnesses.some(item => item.id === harness && item.executable)) {
+        throw new RequestError(400, '找不到所选工具，请检查安装或选择其他工具。');
+      }
+      const cwd = harness === 'codex' && /^t[0-9a-z]+$/i.test(from) ? (await ownedSession(from)).cwd : localCwd;
+      return sendJson(response, 200, await launchCatalog(harness, cwd));
     }
     if (request.method === 'GET' && pathname === '/api/antigravity/models') {
       sendJson(response, 200, { models: await agyModels() });

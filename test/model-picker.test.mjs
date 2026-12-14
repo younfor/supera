@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { coreEnvironment, createSuperA } from '../server.mjs';
+import { HerdrClient } from '../src/native/herdr.mjs';
 import { matchingModels, modelSource, modelGroups } from '../public/controls.mjs';
 
 const catalog = [
@@ -50,4 +55,75 @@ test('grouping keeps plan, gateway, route, and custom provenance separate', () =
   assert.equal(modelGroups(models, 'codex/x', [])[0].models[0].id, 'codex/x');
   assert.equal(modelSource({ harness: 'codex', provider: 'openai' }, { label: 'GPT' }).kind, 'configured');
   assert.equal(modelSource({ harness: 'codex', provider: 'openai', subscription: 'ChatGPT' }, { label: 'GPT' }).kind, 'plan');
+});
+
+test('third-party catalogs stay searchable alongside plans, routes and unattributed entries', () => {
+  const models = [
+    { id: 'first', label: 'Alpha · Studio', magpie: true },
+    { id: 'second', label: 'Alpha · Studio' },
+    { id: 'third', label: 'Alpha', magpie: true },
+    { id: 'fourth', label: 'Alpha · Claude Code', magpie: true },
+  ].map(model => ({ ...model, source: modelSource({ harness: 'claude' }, model) }));
+  assert.deepEqual(modelGroups(models, '', []).map(g => g.source.kind), ['plan', 'third', 'third', 'configured']);
+  assert.deepEqual(modelGroups(models, 'studio', [], 'third').map(g => g.source.magpie), [true, false]);
+  assert.equal(modelGroups(models, 'alpha', [], 'plan')[0].models[0].id, 'fourth');
+  assert.equal(modelSource({ harness: 'pi' }, { label: 'Alpha', provider: 'local-lab' }).kind, 'third');
+  assert.equal(modelSource({ harness: 'pi' }, { label: 'Alpha', provider: 'magpie', magpie: true }).kind, 'configured');
+});
+
+test('browsing is read-only and new terminals only accept a current catalog ID for their harness', async t => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'supera-picker-')));
+  const saved = process.env;
+  const env = await coreEnvironment(home);
+  let app;
+  t.after(async () => {
+    process.env = saved;
+    await app?.close();
+    await rm(env.XDG_RUNTIME_DIR, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  });
+  process.env = { HOME: home, PATH: home, CODEX_HOME: home, PI_CODING_AGENT_DIR: home, CLAUDE_CONFIG_DIR: home,
+    SUPERA_HC: process.execPath, SUPERA_CLAUDE_HOOKS: '0', SUPERA_ROUTE_ALTERNATES: '' };
+  for (const name of ['pi', 'codex', 'claude']) {
+    await writeFile(join(home, name), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  }
+  await writeFile(join(home, 'settings.json'), JSON.stringify({
+    modelPicker: { options: [{ model: 'lab/chat', label: 'Chat · Studio', description: 'via Magpie' }] },
+  }));
+  await writeFile(join(home, 'models.json'), JSON.stringify({ providers: { local: { models: [{ id: 'alpha' }] } } }));
+  await writeFile(join(home, 'models_cache.json'), JSON.stringify({ models: [{ slug: 'codex-demo', visibility: 'list' }] }));
+  const runs = [];
+  t.mock.method(HerdrClient.prototype, 'connect', async () => {});
+  t.mock.method(HerdrClient.prototype, 'request', async (method, params) => {
+    if (method === 'terminal.list') return { terminals: [] };
+    assert.equal(method, 'terminal.run');
+    runs.push(params.argv);
+    return { address: 't' + runs.length, state: 'live', cwd: home, labels: params.labels, created_ms: 1, pid: 42 };
+  });
+  app = await createSuperA({ port: 0, home, defaultCwd: home });
+  const api = app.url + '/api/';
+  const launch = (harness, initialModel) => fetch(api + 'sessions', {
+    method: 'POST', headers: { Origin: app.url, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ harness, initialModel }),
+  });
+  assert.equal((await fetch(api + 'pi/models')).status, 403);
+  const choices = { claude: 'lab/chat', pi: 'local/alpha', codex: 'codex-demo' };
+  for (const [harness, id] of Object.entries(choices)) {
+    const response = await fetch(api + harness + '/models', { headers: { 'X-SuperA-Local': '1' } });
+    const data = await response.json();
+    assert.deepEqual(data.models.map(m => m.id), [id]);
+    if (harness === 'claude') assert.equal(data.models[0].magpie, true);
+    if (harness === 'codex') assert.equal(data.cached, true);
+  }
+  assert.equal((await launch('pi', 'lab/chat')).status, 400);
+  assert.equal((await launch('codex', '--help')).status, 400);
+  assert.equal((await launch('shell', 'codex-demo')).status, 400);
+  assert.equal(runs.length, 0);
+  for (const [harness, id] of Object.entries(choices)) {
+    assert.equal((await launch(harness, id)).status, 201);
+    assert.deepEqual(runs.at(-1), [join(home, harness), '--model', id]);
+  }
+  await writeFile(join(home, 'settings.json'), '{}');
+  assert.equal((await launch('claude', 'lab/chat')).status, 400);
+  assert.equal(runs.length, 3);
 });

@@ -125,8 +125,11 @@ export function modelSource({ harness, provider, subscription, magpie }, model) 
   const plan = subscription || (via && ['Claude Code', 'ChatGPT', 'Gemini CLI', 'Antigravity CLI'].includes(channel) ? channel : '');
   const name = route ? '自动路由组' : plan || channel || (via ? 'Magpie' : configured || '自定义模型');
   const detail = parts.slice(2).join(' · ');
-  const kind = route ? 'route' : plan ? 'plan' : 'configured';
   const brand = { 'Claude Code': 'claude', ChatGPT: 'codex', 'Gemini CLI': 'gemini', 'Antigravity CLI': 'antigravity' };
+  // A gateway alone is not a provider. Unattributed entries stay in Other.
+  const thirdParty = (channel && !Object.hasOwn(brand, channel) && !/^(magpie|routing group)$/i.test(channel)) ||
+    (!channel && harness === 'pi' && model.provider && !via);
+  const kind = route ? 'route' : plan ? 'plan' : thirdParty ? 'third' : 'configured';
   const symbol = route ? 'inbox' : plan ? brand[plan] : !channel && harness === 'codex' ? 'codex' : 'api';
   return { kind, name, detail, symbol, magpie: via, title: channel ? parts[0] : model.label };
 }
@@ -145,7 +148,7 @@ export function modelGroups(models, query, priority, filter = 'all') {
   // Preserve a pasted ID as the first keyboard target even across groups.
   if (!query.trim()) {
     const rank = group => priority.includes(group.models[0].id) ? -1 :
-      ['plan', 'route', 'configured'].indexOf(group.source.kind);
+      ['plan', 'third', 'route', 'configured'].indexOf(group.source.kind);
     list.sort((a, b) => rank(a) - rank(b));
   }
   return list;

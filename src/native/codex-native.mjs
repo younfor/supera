@@ -84,7 +84,8 @@ async function main(executable, socketPath) {
       } finally { client.close(); }
       if (signal) return signalExitCode(signal);
     }
-    terminal = launch(executable, ['--remote', endpoint], 'inherit');
+    const model = process.argv.at(-2) === '--model' ? process.argv.slice(-2) : [];
+    terminal = launch(executable, ['--remote', endpoint, ...model], 'inherit');
     const outcome = await terminal.done;
     if (outcome.failed) throw new StartupError('Could not start the native Codex terminal');
     return outcome.signal ? signalExitCode(outcome.signal) : (outcome.code ?? 1);
