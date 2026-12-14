@@ -139,6 +139,40 @@ test('a completed Claude turn offers prefill while a blocked turn keeps the draf
   });
 });
 
+test('a running Claude can take another message when the native queue owns the editor hint', async () => {
+  const busy = footer + ' · esc to interrupt · ← 1 agent';
+  const marker = '  ⎿  Queued · ctrl+enter to send now';
+  const placeholder = '❯\u00a0Press up to edit queued messages';
+  const frame = (line = placeholder, before = marker, hint = busy) =>
+    screen([before, '', '✻ Working… (12s)', '', ruler, line, ruler, hint]);
+  const writes = [];
+  const query = (method, params) => {
+    if (method === 'terminal.read') return frame();
+    if (method === 'terminal.get') return workingTerminal;
+    writes.push([method, params]);
+    return { status: 'working' };
+  };
+  assert.equal((await deliverNative(workingTerminal, '再核对一次', query, new Set())).queued, true);
+  assert.deepEqual(writes, [['terminal.send', { terminal: 't2', text: '再核对一次', if: 'working', force: false, wait: false }]]);
+  for (const invalid of [
+    frame(placeholder + ' edit'), frame(placeholder, 'earlier text'), frame('❯ draft'), frame('❯ [Image #1]'),
+    frame(placeholder, marker, footer), frame(placeholder, marker, busy + ' · Allow?'),
+    frame(placeholder, marker + '\n' + ruler + '\n❯ draft\n' + ruler), { ...frame(), how: 'history' },
+  ]) assert.equal(hasEmptyClaudePrompt(workingTerminal, invalid), false);
+  assert.equal(hasEmptyClaudePrompt(terminal, frame()), false);
+});
+
+test('busy Claude recognizes native right-hand hints without hiding drafts or dialogs', () => {
+  const busy = footer + ' · esc to interrupt';
+  for (const hint of [' · ← for agents', ' · ← 1 agent    ◐ medium · /effort',
+    '  Advisor Tool (experimental) is on and may use more tokens · /advisor']) {
+    const prompt = input => screen([ruler, '❯ ' + input, ruler, busy + hint]);
+    assert.equal(hasEmptyClaudePrompt(workingTerminal, prompt('')), true);
+    assert.equal(hasEmptyClaudePrompt(workingTerminal, prompt('draft')), false);
+    assert.equal(hasEmptyClaudePrompt(workingTerminal, { ...prompt(''), text: prompt('').text + ' Allow?' }), false);
+  }
+});
+
 test('verified Claude prefill writes one bracketed paste and waits for its literal echo', async () => {
   const done = { ...terminal, status: { ...terminal.status, state: 'done' } };
   const text = '  进展怎么样？';

@@ -78,6 +78,10 @@ test('explicit handoff, return to original, and cold restore use native IDs, nev
   await s.send('第二步', first);
   assert.doesNotMatch(sent[0], /@file|\n/);
   assert.equal((await engine.resolve(root, async () => target)).address, 't2');
+  const active = engine.linkOf(root);
+  assert.equal(engine.isActive(active, target), true);
+  assert.equal(engine.isActive(active, root), false);
+  assert.equal(engine.isActive(active, { ...target, labels: {} }), false);
   const projected = engine.project(terminals);
   assert.equal(projected.length, 1);
   assert.equal(projected[0].address, 't1');
@@ -89,6 +93,7 @@ test('explicit handoff, return to original, and cold restore use native IDs, nev
   assert.match(second.excerpt, /第二步/);
   assert.doesNotMatch(second.excerpt, /第一段|SuperA/);
   await s.send('第三步', second);
+  assert.equal(engine.isActive(active, target), false);
   assert.equal(terminals.length, 2);
   assert.equal((await engine.resolve(root)).address, 't1');
   assert.doesNotMatch(sent[1], /第一段/);

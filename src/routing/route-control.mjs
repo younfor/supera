@@ -388,14 +388,12 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         if (!canReference() || !matchesNativeReference(body.reference, source, snapshot)) throw stale();
       }
       let result;
-      // Image adapters check the actual foreground prompt, including on the first turn.
-      const managedStart = images.length > 0 || session.harness === 'antigravity' ||
+      // Only adapters that verify the live prompt may submit a first message.
+      const managedStart = images.length > 0 || ['antigravity', 'claude'].includes(session.harness) ||
         (session.harness === 'codex' && session.chat && job.inbox && job.decision.action === 'create' && job.decision.mode === 'model');
       if (target.create && !managedStart) {
         // A newly started native harness may show an authorization or startup dialog.
-        result = { delivery: 'draft', message: session.harness === 'claude'
-          ? '请在终端核对工作目录和启动提示。就绪后，点「发送到此会话」继续。'
-          : '会话已新建。原文已保留，终端就绪后可以继续。' };
+        result = { delivery: 'draft', message: '会话已新建。原文已保留，终端就绪后可以继续。' };
       } else {
         submitting = true;
         if (reference) result = await deliver(session, job.text, images, { reference });

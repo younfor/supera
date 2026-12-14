@@ -21,7 +21,7 @@ import { chatSocket, createChat } from './src/native/chat.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
 import { agyCatalog, agyForeground, agyMessage, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
-import { imageCaptionAllowed, imagePlan, submitNativeImages } from './src/native/image-submit.mjs';
+import { imageCaptionAllowed, imagePlan, submitNativeInput } from './src/native/image-submit.mjs';
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
 import { createLocalModel } from './src/routing/local-jev.mjs';
@@ -30,7 +30,7 @@ import { localScorer } from './src/routing/continuation.mjs';
 import { createRouteControl } from './src/routing/route-control.mjs';
 import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from './src/native/native-model.mjs';
 import { chooseClaudeModel, claudePickerReceipt, readClaudeChoices } from './src/native/claude-picker.mjs';
-import { isClaudeProcess, canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './src/native/native-submit.mjs';
+import { isClaudeProcess, claudeMessage, canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './src/native/native-submit.mjs';
 import { createProjectReader } from './src/workspace/project-context.mjs';
 import { claudeRecap, createSessionTitles, MANUAL_CATEGORY, MANUAL_TITLE } from './src/sessions/session-titles.mjs';
 import { checkTemporaryCreation, checkTemporaryReference, isTemporary, TEMPORARY, TEMPORARY_TITLE } from './src/sessions/temporary.mjs';
@@ -641,35 +641,42 @@ export async function prefillNativeClaude(id, text, request, ready, write, nativ
   }
 }
 
-export async function deliverNative(terminal, text, query, nativeSubmitting, images) {
-  if (terminal.status?.state === 'blocked' && owned(terminal) && agyForeground(terminal) &&
-      (images ? imageCaptionAllowed(text) : agyMessage(text))) {
-    const screen = await query('terminal.read', { terminal: terminal.address, lines: 0 }, 1000).catch(() => null);
-    if (agyTrustChoice(screen)) return agyTrustDraft();
-  }
-  if (!images) return deliverText(terminal, text, query, nativeSubmitting);
+export async function deliverNative(terminal, text, query, nativeSubmitting, options = {}) {
+  const { files, newClient, created = false } = options;
   const id = terminal.address;
   const harness = terminal.labels?.['supera.harness'];
-  const plan = imagePlan(harness, images.files, text);
-  if (!plan || !owned(terminal)) return { delivery: 'draft', message: '图片已保留，请在原生终端粘贴。' };
-  const draft = message => ({ delivery: 'draft', nativeInput: plan.nativeInput, message });
-  if (!imageCaptionAllowed(text)) return draft('请在终端中发送多行消息或命令。');
-  if (terminal.status?.state === 'blocked') return draft('目标终端在等待确认。原文已保留。');
+  const state = terminal.status?.state;
+  if (state === 'blocked' && owned(terminal) && agyForeground(terminal) &&
+      (files ? imageCaptionAllowed(text) : agyMessage(text))) {
+    const screen = await query('terminal.read', { terminal: id, lines: 0 }, 1000).catch(() => null);
+    if (agyTrustChoice(screen)) return agyTrustDraft();
+  }
+  const available = t => owned(t) && !archiveState(t) && (!options.available || options.available(t));
+  // Core has an atomic send guard for idle and working, but none for done.
+  // For a completed turn or a cold start, use the same verified paste,
+  // literal echo and single Enter as a native attachment.
+  const claudeText = harness === 'claude' && newClient && (created || state === 'done') && !files;
+  if (!files && !claudeText) return deliverText(terminal, text, query, nativeSubmitting, available);
+  if (!owned(terminal)) return { delivery: 'draft', message: '目标终端状态已变化。原文已保留。' };
+  const plan = files ? imagePlan(harness, files, text) : { steps: [{ paste: text, echo: text }] };
+  if (!plan) return { delivery: 'draft', message: '图片已保留，请在原生终端粘贴。' };
+  const draft = message => ({ delivery: 'draft', ...(files && { nativeInput: plan.nativeInput }), message });
+  if (files ? !imageCaptionAllowed(text) : !claudeMessage(text)) return draft('请在终端中发送多行消息或命令。');
+  if (state === 'blocked') return draft('目标终端在等待确认。原文已保留。');
   if (nativeSubmitting.has(id)) return draft('目标终端已有消息正在提交。原文已保留。');
-  const available = t => owned(t) && !archiveState(t) && images.available(t);
   let result;
-  if (harness === 'claude' && terminal.status?.state === 'working') {
+  if (files && harness === 'claude' && state === 'working' && !created) {
     // Core can atomically queue Claude's @file references on a running turn.
     result = await deliverText(terminal, plan.nativeInput, query, nativeSubmitting, available);
   } else {
     nativeSubmitting.add(id);
     try {
-      result = await submitNativeImages(terminal, plan, { ...images, available });
+      result = await submitNativeInput(terminal, plan, { newClient, available, created });
     } finally {
       nativeSubmitting.delete(id);
     }
   }
-  return result.delivery === 'draft' ? { ...result, nativeInput: plan.nativeInput } : result;
+  return files && result.delivery === 'draft' ? { ...result, nativeInput: plan.nativeInput } : result;
 }
 
 async function deliverText(terminal, text, query, nativeSubmitting, available = () => true) {
@@ -1430,7 +1437,15 @@ export async function createSuperA({
         throw notSent(409, '会话已变化，请重新选择。草稿已保留。');
       }
       if (!socket) {
-        if (!images.length) return deliverNative(terminal, text, query, nativeSubmitting);
+        const native = {
+          newClient, created,
+          // Raw core snapshots omit the projected handoff revision. Check
+          // the pinned mapping and physical member before using that revision.
+          available: current => !archiving.has(session.id) && !handoff.busy(session.id) &&
+            (!terminal.link || handoff.isActive(terminal.link, current)) &&
+            sameDestination(terminal.link ? { ...current, link: terminal.link } : current, session),
+        };
+        if (!images.length) return deliverNative(terminal, text, query, nativeSubmitting, native);
         if (session.harness === 'codex' || session.harness === 'shell') {
           return { delivery: 'draft', message: '图片已保留，请在原生终端粘贴。' };
         }
@@ -1442,10 +1457,7 @@ export async function createSuperA({
           if (error instanceof RequestError) throw notSent(error.status, error.message);
           throw notSent(502, '暂时无法准备图片，原文和图片已保留。');
         }
-        return deliverNative(terminal, text, query, nativeSubmitting, {
-          newClient, files, created,
-          available: current => sameDestination(current, session) && !archiving.has(session.id) && !handoff.busy(session.id),
-        });
+        return deliverNative(terminal, text, query, nativeSubmitting, { ...native, files });
       }
       const prepared = startup && terminal.labels['supera.chat'] === startup.token && startup;
       if (prepared) releaseStartup(terminal);

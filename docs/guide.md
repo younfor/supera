@@ -156,7 +156,9 @@ On the first visit to an empty workspace, SuperA can start a local Codex termina
 
 Select **设置 → 外观与偏好 → 界面语言 → English** for English. UI text changes without altering messages or terminal output. On Mac the menus and phone panel follow the interface language.
 
-With no eligible conversations, an ordinary first message starts the default tool directly. Explicit agent requests can still use the router. When Claude Code prompts for trust, verify the folder in Terminal. Once ready, choose **Send to this session** to send the saved draft.
+With no eligible conversations, an ordinary first message starts the default tool directly. Explicit agent requests can still use the router.
+
+When Claude Code is ready, press Enter once in the main composer to send a single-line message or image, including the first message in a new session. Claude queues follow-ups while it works. If the terminal has a draft or needs sign-in or approval, SuperA keeps your message. Resolve the prompt in Terminal, then choose **Send to this session**. If delivery is uncertain, check the terminal before sending again.
 
 If Codex keeps retrying its WebSocket connection, **Settings → Extensions → Devices & access → Codex network compatibility** is an opt-in HTTP transport for new Codex sessions. It uses a separate provider ID (`supera_openai_http`) with the default OpenAI connection. SuperA checks the configuration at launch. Policies that only manage hooks are supported when login methods and local use are unrestricted. Custom providers, proxy environment variables and other managed restrictions block this mode. Existing sessions retain their transport. Use the full session list when resuming across provider IDs.
 

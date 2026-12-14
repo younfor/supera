@@ -309,6 +309,7 @@ export async function createHandoff({ home, list, read, launch, send, available,
 
   return {
     project, resolve, setup, run, linkOf, history, busy: id => locks.has(id),
+    isActive: (link, terminal) => links.get(link.root.key) === link && same(terminal, link.members[link.active]),
     get enabled() { return enabled; },
     async configure(value) {
       if (typeof value !== 'boolean') fail('请选择是否启用接续。', 400);
