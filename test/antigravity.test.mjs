@@ -66,6 +66,23 @@ test('Antigravity submits only to a verified empty prompt and never retries an a
   assert.equal(sent.length, 2);
 });
 
+test('Antigravity waits for the prompt border after resizing, stopping immediately on a real draft', async () => {
+  const resized = { ...terminal, rows: 27 };
+  for (const input of ['>', '> unsent']) {
+    let reads = 0, sends = 0;
+    const result = await deliverNative(terminal, '继续', async method => {
+      if (method === 'terminal.read') return ++reads === 1 ? { ...screen(), text: footer } : screen(input);
+      if (method === 'terminal.get') return resized;
+      assert.equal(method, 'terminal.send');
+      sends++;
+      return { started: true };
+    }, new Set());
+    assert.equal(reads, 2);
+    assert.equal(sends, input === '>' ? 1 : 0);
+    assert.equal(result.delivery, input === '>' ? 'sent' : 'draft');
+  }
+});
+
 test('Antigravity distinguishes native attachments from a mention in the conversation', () => {
   const view = screen();
   view.text = '📎 1 media attached\n\n' + view.text;

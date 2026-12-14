@@ -63,6 +63,12 @@ export function readAgyModel(screen) {
   return match ? { model: match[2].trim(), effort: match[3].toLowerCase() } : null;
 }
 
+// On a height change agy briefly paints just the footer. herdr can mark
+// that one-line frame complete. Never wait out an actual draft or dialog.
+export function agyRedrawing(screen) {
+  return Boolean(agyFooter(screen)) && !screen.text.trimEnd().includes('\n');
+}
+
 export function agyMessage(text) {
   return typeof text === 'string' && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(text) &&
     /^[^/!\s]/u.test(text.trimStart());
@@ -111,7 +117,7 @@ export async function submitAgyImages(terminal, text, { newClient, paths, count 
       const screen = await client.request('terminal.read', { ...target, lines: 0 }, 1000);
       if (!verify(await current())) return false;
       if (matchesAgyPrompt(terminal, screen, expected, caption)) return true;
-      if (!waitMs) return false;
+      if (!expected && !agyRedrawing(screen)) return false;
       await delay(60);
     } while (Date.now() < deadline);
     return false;
@@ -125,7 +131,7 @@ export async function submitAgyImages(terminal, text, { newClient, paths, count 
       cols: terminal.cols, rows: terminal.rows, verify, onData() {}, onClose() {},
     });
     const paste = value => stream.send(Buffer.from('\x1b[200~' + value + '\x1b[201~'));
-    if (!await check(0, '', 0)) return changed;
+    if (!await check(0, '', 750)) return changed;
     writing = true;
     paste(paths);
     if (!await check(count, '', 2000)) return partial;
