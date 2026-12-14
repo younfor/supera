@@ -1,10 +1,12 @@
 const CLAUDE_EXECUTABLES = new Set(['claude', 'claude.exe']);
 const CLAUDE_FOOTER_PREFIX = /^(?:⏵⏵? (?:bypass permissions on|accept edits on|plan mode on|auto mode on) \(shift\+tab to cycle\)|\? for shortcuts)/u;
 const CLAUDE_IDLE_HINT = /^(?: · ← for agents)?(?: {2,}[◐◑◒◓●○◔◕] [\w-]+ · \/effort)?$/u;
+const CLAUDE_AGENT_COUNT = /^ · ← (?:1 agent|(?:[2-9]|[1-9]\d+) agents)( {2,}\S.*)?$/u;
 const CLAUDE_CLIPBOARD_HINT = /^(?: {2,}Image in clipboard · ctrl\+v to paste)?$/u;
 const CLAUDE_WORKING_HINT = /^(?: · \/tasks to see subagents)?(?: · esc to interrupt)?(?: · ↓ to manage)?(?: {2,}Image in clipboard · ctrl\+v to paste)?$/u;
 const TERMINAL_CONTROLS_OR_LINE_BREAKS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
-const CLAUDE_PREFILL_FOOTER = /^(?:(?:(?:⏵⏵?|⏸) (?:bypass permissions on|accept edits on|plan mode on|auto mode on) \(shift\+tab to cycle\)|⏸ manual mode on)(?: · \? for shortcuts)?|\? for shortcuts)(?: · ← for agents)?(?: {2,}\S.*)?$/u;
+const CLAUDE_PREFILL_FOOTER = /^(?:(?:(?:⏵⏵?|⏸) (?:bypass permissions on|accept edits on|plan mode on|auto mode on) \(shift\+tab to cycle\)|⏸ manual mode on)(?: · \? for shortcuts)?|\? for shortcuts)(.*)$/u;
+const CLAUDE_PREFILL_HINT = /^(?: · ← for agents)?(?: {2,}\S.*)?$/u;
 const CLAUDE_DRAFT_PLACEHOLDER = /^(?:\[(?:Pasted text|Image) #\d+\b|Press up to edit queued messages$|[•●*]+$)/iu;
 const UNRELIABLE_DRAFT_CHARACTERS = /[\p{Cf}\p{Cs}\ufffc\ufffd]/u;
 
@@ -24,6 +26,14 @@ export function canSubmitClaude(terminal, text) {
   if (typeof text !== 'string' || TERMINAL_CONTROLS_OR_LINE_BREAKS.test(text)) return false;
   const input = text.trimStart();
   return input !== '' && !input.startsWith('/') && !input.startsWith('!');
+}
+
+// Counted footers allow only known right-hand hints, even during prefill.
+function hasCountedAgentHint(suffix, prefill = false) {
+  const match = CLAUDE_AGENT_COUNT.exec(suffix);
+  if (!match) return false;
+  const right = match[1];
+  return !right || CLAUDE_IDLE_HINT.test(right) || (prefill && CLAUDE_CLIPBOARD_HINT.test(right));
 }
 
 export function hasEmptyClaudePrompt(terminal, screen) {
@@ -50,6 +60,7 @@ export function hasEmptyClaudePrompt(terminal, screen) {
   const suffix = prefix && hint.slice(prefix[0].length);
   return rule.length === terminal?.cols && /^─+$/.test(rule) && bottom.trimEnd() === rule &&
     prompt.trim() === '❯' && suffix !== null && (CLAUDE_CLIPBOARD_HINT.test(suffix) ||
+      (terminal.status?.state === 'idle' && hasCountedAgentHint(suffix)) ||
       (!working && CLAUDE_IDLE_HINT.test(suffix)) || (working && CLAUDE_WORKING_HINT.test(suffix)));
 }
 
@@ -79,8 +90,9 @@ export function readClaudePrefillPrompt(terminal, snapshot) {
   if (!hasClaudePrefillTerminal(terminal) || snapshot?.complete !== true || snapshot.how !== 'screen' ||
       typeof snapshot.text !== 'string') return null;
   const [top, prompt, bottom, footer] = snapshot.text.trimEnd().split('\n').slice(-4);
-  if (!footer || TERMINAL_CONTROLS_OR_LINE_BREAKS.test(footer) || !CLAUDE_PREFILL_FOOTER.test(footer.trim()) ||
-      !top || !prompt || !bottom) return null;
+  if (!footer || TERMINAL_CONTROLS_OR_LINE_BREAKS.test(footer) || !top || !prompt || !bottom) return null;
+  const suffix = CLAUDE_PREFILL_FOOTER.exec(footer.trim())?.[1];
+  if (suffix === undefined || !(CLAUDE_PREFILL_HINT.test(suffix) || hasCountedAgentHint(suffix, true))) return null;
   const rule = top.trimEnd();
   if (rule.length !== terminal.cols || !/^─+$/u.test(rule) || bottom.trimEnd() !== rule) return null;
   const line = prompt.trimEnd();

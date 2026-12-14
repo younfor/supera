@@ -62,6 +62,20 @@ test('prefill recognizes a complete empty Claude prompt in manual, plan and bypa
   }
 });
 
+test('done prefill recognizes counted agents without masking a draft or an unknown hint', () => {
+  const prompt = (footer, line = '❯') => readClaudePrefillPrompt(terminal, screen([ruler, line, ruler, footer]));
+  const single = '  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent';
+  assert.equal(prompt(single), '');
+  assert.equal(prompt(single, '❯ draft'), 'draft');
+  assert.equal(prompt(single + '    ' + clipboard), '');
+  assert.equal(prompt('⏸ manual mode on · ? for shortcuts · ← 2 agents'), '');
+  assert.equal(prompt('? for shortcuts · ← 12 agents    ◐ medium · /effort'), '');
+  for (const hint of ['0 agents', '02 agents', '1 agents', '2 agent', '10 agent', '1 agent · unknown',
+    '2 agents  unknown', '1 agent · ← for agents']) {
+    assert.equal(prompt(bypass + ' · ← ' + hint), null, hint);
+  }
+});
+
 test('prefill reads the exact visible single-line draft, preserving leading spaces', () => {
   for (const input of ['你画得咋样了？', 'ASCII: https://example.com/计划 <3', '  keep my first spaces', 'wide draft' + 'X'.repeat(120)]) {
     assert.equal(readClaudePrefillPrompt(terminal, screen([ruler, '❯ ' + input, ruler, plan])), input);
