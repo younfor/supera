@@ -21,6 +21,7 @@ const shapes = {
   down: 'm6 9 6 6 6-6',
   search: 'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5',
   open: 'M14 4h6v6M10 14 20 4M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
+  handoff: 'M5 5v9a3 3 0 0 0 3 3h12m-5-5 5 5-5 5',
   command: 'M4 5l7 7-7 7m9 0h7',
   file: 'M14 3H6q-1 0-1 1v16q0 1 1 1h12q1 0 1-1V8zM14 3v5h5M9 12h6M9 16h4',
   tool: 'm14 7 3 3 4-4a6 6 0 0 1-7 8l-7 7-4-4 7-7a6 6 0 0 1 8-7z',
@@ -240,6 +241,8 @@ export function choiceControl(select, kind) {
       ui(name, prefix ? prefix + ' · ' + text : text, '', prefix ? translateLabel(prefix) + ' · ' + english : english);
     }
     trigger.replaceChildren(...(kind === 'settings' || kind === 'category' || kind === 'view' ? [] : [icon(select.value.split(':')[0])]), name, icon('down'));
+    if (kind === 'harness' || newTool) trigger.dataset.harness = select.value;
+    else delete trigger.dataset.harness;
   }
   function heading(text) {
     const row = document.createElement('div');
@@ -267,6 +270,7 @@ export function choiceControl(select, kind) {
       row.type = 'button';
       row.tabIndex = -1;
       row.dataset.value = option.value;
+      if (kind === 'harness' || kind === 'target') row.dataset.harness = option.value;
       row.setAttribute('role', 'menuitemradio');
       row.setAttribute('aria-checked', String(option.selected));
       const text = document.createElement('span');

@@ -41,8 +41,11 @@ export function createHandoffUI({ request, selected, busy, change, feedback, sta
   function render() {
     const to = target();
     action.hidden = !to;
-    native.hidden = to !== 'codex';
-    if (to) ui(action.querySelector('span'), '用 ' + names[to] + ' 接续');
+    native.hidden = !to;
+    if (to) {
+      ui(action.querySelector('span'), '用 ' + names[to] + ' 接续');
+      ui(native.querySelector('span'), '用 ' + names[to] + ' 接续');
+    }
     cancel.disabled = Boolean(pending?.sending);
     preview.hidden = !pending;
     if (pending?.panel) {
