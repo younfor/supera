@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { coreEnvironment, createSuperA, deliverNative } from '../server.mjs';
 import { HerdrClient } from '../src/native/herdr.mjs';
-import { agyCatalog, parseAgyModels, readAgyModel } from '../src/native/antigravity.mjs';
+import { agyCatalog, matchesAgyPrompt, parseAgyModels, readAgyModel } from '../src/native/antigravity.mjs';
 
 const terminal = {
   address: 't1', state: 'live', cwd: '/example', created_ms: 1, pid: 42, cols: 115, rows: 35,
@@ -66,6 +66,16 @@ test('Antigravity submits only to a verified empty prompt and never retries an a
   assert.equal(sent.length, 2);
 });
 
+test('Antigravity distinguishes native attachments from a mention in the conversation', () => {
+  const view = screen();
+  view.text = '📎 1 media attached\n\n' + view.text;
+  assert.equal(matchesAgyPrompt(terminal, view), true);
+  assert.equal(matchesAgyPrompt(terminal, view, 1), false);
+  view.text = '  ▾ 📎 1 media attached  (ctrl+o to collapse)\n    one.png\n' + screen().text;
+  assert.equal(matchesAgyPrompt(terminal, view), false);
+  assert.equal(matchesAgyPrompt(terminal, imageScreen(2), 1), false);
+});
+
 test('Antigravity stops on a busy or changed prompt and never repeats a partial paste or Enter', async () => {
   const paths = '/tmp/one.png /tmp/two.png';
   for (const scenario of ['pending', 'command', 'multiline', 'blocked', 'changed', 'wrong count', 'edited', 'lost']) {
@@ -117,7 +127,7 @@ test('SuperA launches agy separately from Gemini, pins chosen model and keeps th
   });
   await writeFile(exe, '#!/bin/sh\n[ "$1" = models ] && printf "neon-medium\\tGemini 4 Neon (Medium)\\n"\n', { mode: 0o700 });
   const runs = [], sends = [];
-  let reads = 0, gets = 0;
+  let reads = 0, gets = 0, view = screen();
   t.mock.method(HerdrClient.prototype, 'connect', async () => {});
   t.mock.method(HerdrClient.prototype, 'request', async (method, params) => {
     if (method === 'terminal.list') return { terminals: active ? [active] : [] };
@@ -127,7 +137,7 @@ test('SuperA launches agy separately from Gemini, pins chosen model and keeps th
       return active;
     }
     if (method === 'terminal.get') return ++gets === 1 ? { ...active, foreground: null } : active;
-    if (method === 'terminal.read') return ++reads === 1 ? { ...screen(), text: 'Starting…' } : screen();
+    if (method === 'terminal.read') return ++reads === 1 ? { ...screen(), text: 'Starting…' } : view;
     if (method === 'terminal.send') {
       sends.push(params.text);
       return { started: true };
@@ -170,7 +180,6 @@ test('SuperA launches agy separately from Gemini, pins chosen model and keeps th
 
   const png = { type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' };
   const writes = [];
-  let view = screen();
   t.mock.method(HerdrClient.prototype, 'attach', async (id, opts) => {
     assert.equal(id, active.address);
     assert.equal(opts.verify(active), true);
@@ -182,15 +191,13 @@ test('SuperA launches agy separately from Gemini, pins chosen model and keeps th
       else view = imageScreen(2, data.slice(6, -6));
     } };
   });
-  const request = HerdrClient.prototype.request;
-  t.mock.method(HerdrClient.prototype, 'request', async (method, params) =>
-    method === 'terminal.read' ? view : request(method, params));
   for (const text of ['', '［图片 1］ 和 ［图片 2］ 有何区别？']) {
     view = screen();
     writes.length = 0;
     const images = text ? [png, png] : [png];
-    const route = await api('route/plan', { text, imageCount: images.length, createOnly: true, inbox: true,
-      defaultHarness: 'antigravity', cwd: home, skipCategory: true });
+    const target = text ? { createOnly: true, defaultHarness: 'antigravity' } :
+      { currentOnly: true, currentSessionId: 't1', currentCreatedAt: 1, currentRevision: '', currentHarness: 'antigravity' };
+    const route = await api('route/plan', { text, imageCount: images.length, ...target, inbox: true, cwd: home, skipCategory: true });
     const body = { routeId: route.routeId, images };
     const reply = await api('route/dispatch', body);
     assert.equal(reply.delivery, 'sent', JSON.stringify(reply));
