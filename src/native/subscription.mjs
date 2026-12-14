@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { readCodex } from './codex-stdio.mjs';
 import { readBounded } from './native-model.mjs';
+import { readMagpie } from './magpie-quota.mjs';
 
 const minute = 60_000;
 const plans = new Set(['free', 'go', 'plus', 'pro', 'prolite', 'team', 'business', 'enterprise', 'edu']);
@@ -70,15 +71,16 @@ export function subscriptionReader({ codex, claude, cwd, env = process.env }) {
     const childEnv = { ...env };
     delete childEnv.SUPERA_ROUTE_API_KEY;
     delete childEnv.DEEPSEEK_API_KEY;
-    const [openai, anthropic] = await Promise.all([
+    const [openai, anthropic, magpie] = await Promise.all([
       codex ? readCodex(codex, cwd, childEnv, [{ method: 'account/rateLimits/read' }], { timeout: 8500 })
         .then(([result]) => codexLimits(result)).catch(() => null) : null,
       claude ? readClaude(env.CLAUDE_CONFIG_DIR || env.HOME || homedir()).catch(() => null) : null,
+      readMagpie(env),
     ]);
     const checkedAt = Date.now();
-    const resets = [openai, anthropic].flatMap(data =>
+    const resets = [openai, anthropic, magpie].flatMap(data =>
       data?.groups.flatMap(g => g.windows.map(w => w.resetsAt).filter(Boolean)) || []);
-    return { codex: openai, claude: anthropic, checkedAt, expiresAt: Math.min(checkedAt + 5 * minute, ...resets) };
+    return { codex: openai, claude: anthropic, magpie, checkedAt, expiresAt: Math.min(checkedAt + 5 * minute, ...resets) };
   }
   return function limits(refresh = false) {
     if (pending) return pending;

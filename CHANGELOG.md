@@ -6,6 +6,7 @@ All notable changes to SuperA are documented here. The format follows [Keep a Ch
 
 ### Added
 
+- Detect a running local Magpie gateway and show provider allowances alongside local plan limits.
 - See remaining Codex and cached Claude Code plan limits and reset times in the local sidebar.
 - Install the web workspace with `npm install -g github:younfor/supera`. Release notes also include a pinned npm command.
 - Switch between Chinese and English in Settings, including Mac menus and the phone connection panel.
