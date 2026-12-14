@@ -14,7 +14,7 @@ import { choiceFolders, workspaceFolders } from './choice-folders.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
-import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows } from './controls.mjs';
+import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, modelGroups, modelSource, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows } from './controls.mjs';
 import { createInbox, categoryColor, deliveryNotice, directRoute, draftKeyFor, draftRecipient, explainRoute, readChatSnapshot, readReplyStream, recentChats, routeIdentity, sameRecipient, sameSession, sessionKey } from './inbox.mjs';
 
 installLanguage();
@@ -49,6 +49,9 @@ const ordinaryTask = s => !s.temporary && !s.archived && s.state !== 'finished' 
 const activeRename = byId('active-rename');
 const activeModel = byId('active-model');
 const activeModelControl = byId('active-model-control');
+const activeTool = byId('active-tool');
+const modelField = byId('session-model-field');
+const sourceTabs = byId('source-tabs');
 const activeModelName = byId('active-model-name');
 const activeModelSource = byId('active-model-source');
 const activeModelToggle = byId('active-model-toggle');
@@ -319,7 +322,7 @@ function renderToolOptions(harnesses) {
   const first = harnesses.find(item => item.available);
   harnessPicker.value = tools.get(previous)?.available ? previous : first?.id ?? '';
   const routeTools = harnesses.filter(item => item.available && item.id !== 'shell');
-  routeHarness.replaceChildren(new Option('自动路由', ''), new Option('仅当前会话', 'current'), ...routeTools.map(item => new Option(item.label, item.id)));
+  routeHarness.replaceChildren(new Option('自动路由', ''), new Option('仅当前会话', 'current'));
   syncCreateTool();
   if (previous !== harnessPicker.value) void updateAgyModels();
   renderRouteControls();
@@ -648,11 +651,6 @@ function renderActiveModel() {
   const source = model && recent ? '最近使用' : (effortLabels.get(effort) || effort || '');
   activeModel.dataset.known = String(Boolean(model));
   const tool = tools.get(selected?.harness)?.label;
-  const badge = byId('active-tool');
-  if (badge.dataset.harness !== selected?.harness || badge.textContent !== tool) {
-    badge.dataset.harness = selected?.harness ?? '';
-    badge.replaceChildren(icon(badge.dataset.harness), element('span', '', tool || ''));
-  }
   if (original(activeModelName) !== text) ui(activeModelName, text, '', model ? text : undefined);
   if (original(activeModelSource) !== source) ui(activeModelSource, source);
   activeModelSource.hidden = !source;
@@ -707,10 +705,31 @@ function modelPickerKind() {
 }
 
 function renderModelTrigger() {
-  activeModelControl.hidden = activeModelState === null;
+  const current = selected?.harness === 'shell' ? null : selected?.harness;
+  const next = !current || (newSessionHarness && newSessionHarness !== current);
+  const harness = newSessionHarness || current || '';
+  const tool = tools.get(harness)?.label || '自动选择';
+  const showTool = !composingNew && [...tools.values()].some(t => t.available && t.id !== 'shell');
+  activeTool.hidden = !showTool;
+  activeTool.disabled = Boolean(modelAction || routeBusy || isTemporary());
+  if (showTool) {
+    const key = JSON.stringify([harness, current, tool, Boolean(next)]);
+    if (activeTool.dataset.key !== key) {
+      activeTool.dataset.key = key;
+      activeTool.dataset.harness = harness;
+      const label = ui(element('span'), tool);
+      if (next && current) label.prepend(ui(element('small'), '新任务'));
+      activeTool.replaceChildren(icon(harness), label, icon('down'));
+      const scope = next ? '新任务默认工具' : '当前会话';
+      ui(activeTool, scope + ' · ' + tool, 'title', translateLabel(scope) + ' · ' + tool);
+      ui(activeTool, '选择执行工具 · ' + tool, 'aria-label', 'Choose harness · ' + tool);
+    }
+  }
+  modelField.hidden = composingNew || activeModelState === null;
+  activeModelControl.hidden = activeTool.hidden && modelField.hidden;
   const kind = modelPickerKind();
   const pending = Boolean(modelAction);
-  const label = hasToolPicker() ? '模型与执行工具' : '切换当前会话模型';
+  const label = '切换当前会话模型';
   activeModelToggle.hidden = !kind;
   activeModelToggle.disabled = pending;
   const title = original(activeModel, 'title');
@@ -750,6 +769,7 @@ function modelPickerOwns(view) {
 }
 
 function closeModelPicker(restoreFocus = true) {
+  pickerTools.hidePopover();
   const view = modelPickerView;
   if (!view) return;
   modelPickerView = null;
@@ -920,12 +940,15 @@ function highlightQuickModel(option, scroll = true) {
   if (scroll) option.scrollIntoView({ block: 'nearest' });
 }
 
-function renderPickerTools(view) {
+function renderPickerTools() {
+  const session = selected;
   const current = byId('picker-current-tool');
-  current.dataset.harness = view.harness;
-  current.replaceChildren(icon(view.harness), element('span', '', toolLabel(view.harness)));
+  current.parentElement.hidden = !session || session.harness === 'shell';
+  if (session) {
+    current.dataset.harness = session.harness;
+    current.replaceChildren(icon(session.harness), element('span', '', toolLabel(session.harness)));
+  }
   pickerHandoff.disabled = Boolean(modelAction || routeBusy || isTemporary());
-  const focused = pickerToolList.contains(document.activeElement) ? document.activeElement.dataset.harness : null;
   const available = [...tools.values()].filter(tool => tool.available && tool.id !== 'shell');
   const choices = [{ id: '', label: '自动选择' }, ...available];
   const rows = choices.map(({ id, label }) => {
@@ -933,73 +956,130 @@ function renderPickerTools(view) {
     button.type = 'button';
     button.dataset.harness = id;
     button.disabled = Boolean(modelAction);
-    button.setAttribute('aria-pressed', String(newSessionHarness === id));
+    button.setAttribute('role', 'menuitemradio');
+    button.setAttribute('aria-checked', String(newSessionHarness === id));
     button.append(icon(id), ui(element('span'), label));
     if (newSessionHarness === id) button.append(icon('check'));
     button.addEventListener('click', () => {
-      if (modelAction || !modelPickerOwns(view)) return;
+      pickerTools.hidePopover();
+      if (modelAction || routeBusy || selected?.id !== session?.id || (id && !tools.get(id)?.available)) return;
       newSessionHarness = id;
       renderDirectRouteInput();
-      renderPickerTools(view);
+      activeTool.focus({ preventScroll: true });
     });
     return button;
   });
   pickerToolList.replaceChildren(...rows);
-  if (focused !== null) rows.find(row => row.dataset.harness === focused)?.focus({ preventScroll: true });
+}
+
+bindPopover(activeTool, pickerTools, 'harness', renderPickerTools);
+pickerHandoff.addEventListener('click', () => pickerTools.hidePopover());
+
+const sourceKinds = { all: '全部', plan: '订阅', route: '路由组', configured: '其他配置' };
+
+function renderSourceTabs(view) {
+  byId('source-gateway').hidden = !view.models.length || !view.models.every(model => model.source.magpie);
+  const tabs = [];
+  for (const [key, label] of Object.entries(sourceKinds)) {
+    const count = key === 'all' ? view.models.length : view.models.filter(item => item.source.kind === key).length;
+    if (!count) continue;
+    const button = element('button');
+    button.type = 'button';
+    button.dataset.source = key;
+    button.append(ui(element('span'), label), element('small', '', count));
+    button.addEventListener('click', () => {
+      if (!modelPickerOwns(view) || modelAction || view.read) return;
+      view.filter = key;
+      renderQuickCatalog(view);
+      if (!matchMedia('(pointer: coarse)').matches) quickSearch.focus({ preventScroll: true });
+      placeModelPicker();
+    });
+    tabs.push(button);
+  }
+  sourceTabs.hidden = tabs.length <= 2;
+  if (sourceTabs.hidden || !tabs.some(button => button.dataset.source === view.filter)) view.filter = 'all';
+  sourceTabs.replaceChildren(...tabs);
+}
+
+function sourceSection({ source, models }, index) {
+  const group = element('div', 'model-group');
+  const heading = element('div', 'source-heading');
+  heading.id = 'model-group-' + index;
+  heading.dataset.harness = source.symbol;
+  const name = element('span', 'source-name', source.name);
+  if (source.kind === 'route' || source.name === '自定义模型') ui(name, source.name);
+  heading.append(icon(source.symbol), name, element('small', 'source-count', models.length));
+  if (source.kind === 'plan') heading.append(ui(element('span', 'plan-label'), '订阅'));
+  if (source.detail) {
+    const detail = element('span', 'source-detail', source.detail);
+    detail.title = source.detail;
+    heading.append(detail);
+  }
+  if (source.magpie && byId('source-gateway').hidden && source.name !== 'Magpie') {
+    heading.append(element('span', 'magpie-label', 'via Magpie'));
+  }
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-labelledby', heading.id);
+  group.append(heading);
+  return group;
 }
 
 function renderQuickCatalog(view) {
   const { favorites, recent } = modelPickerHistory(view);
-  const matches = matchingModels(view.models, quickSearch.value, [view.model, ...favorites, ...recent]);
-  const labels = new Set(), duplicates = new Set();
-  for (const { label } of view.models) {
-    if (labels.has(label)) duplicates.add(label);
-    labels.add(label);
+  for (const tab of sourceTabs.children) {
+    tab.disabled = Boolean(view.read || modelAction);
+    tab.setAttribute('aria-pressed', String(tab.dataset.source === view.filter));
   }
-  const options = matches.map(({ id, label }, index) => {
-    const lastUsed = view.harness === 'claude' && view.recent && id === view.model;
-    const current = id === view.model && !lastUsed;
-    const option = element('div', 'quick-row');
-    option.id = 'quick-option-' + index;
-    option.title = label === id ? id : label + ' · ' + id;
-    option.setAttribute('role', 'option');
-    option.setAttribute('aria-selected', String(current));
-    if (view.harness === 'claude' || duplicates.has(label)) {
-      const text = element('span', 'quick-model-name');
-      const [name, ...provider] = label.split(' · ');
-      const title = element('span', 'quick-label', name);
-      if (provider.length) title.append(element('span', 'quick-provider', provider.join(' · ')));
-      text.append(title);
-      if (label !== id && (duplicates.has(label) || !provider.length)) text.append(element('span', 'quick-id', id));
-      option.append(text);
-    } else {
-      option.append(element('span', 'quick-label', label));
+  const groups = modelGroups(view.models, quickSearch.value, [view.model, ...favorites, ...recent], view.filter);
+  let index = 0;
+  const sections = groups.map((group, i) => {
+    const section = sourceSection(group, i);
+    const seen = new Set(), duplicates = new Set();
+    for (const { source } of group.models) {
+      if (seen.has(source.title)) duplicates.add(source.title);
+      seen.add(source.title);
     }
-    if (current) option.append(icon('check'));
-    else if (lastUsed) option.append(ui(element('span', 'quick-value'), '最近使用'));
-    else if (favorites.includes(id)) option.append(element('span', 'quick-star', '★'));
-    else if (recent.includes(id)) option.append(ui(element('span', 'quick-value'), '最近'));
-    option.addEventListener('pointermove', event => {
-      if (event.pointerType === 'mouse') highlightQuickModel(option, false);
-    });
-    option.addEventListener('click', () => {
-      if (!modelPickerOwns(view) || view.page !== 'home' || modelAction || view.read) return;
-      if (current) return closeModelPicker();
-      void applySessionModel(view, { model: id }, quickSearch);
-    });
-    return option;
+    for (const { id, label, source } of group.models) {
+      const lastUsed = view.harness === 'claude' && view.recent && id === view.model;
+      const current = id === view.model && !lastUsed;
+      const option = element('div', 'quick-row');
+      option.id = 'quick-option-' + index++;
+      option.title = label === id ? id : label + ' · ' + id;
+      option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', String(current));
+      const text = element('span', 'quick-model-name');
+      text.append(element('span', 'quick-label', source.title));
+      if (duplicates.has(source.title)) text.append(element('span', 'quick-id', id));
+      option.append(text);
+      if (current) option.append(icon('check'));
+      else if (lastUsed) option.append(ui(element('span', 'quick-value'), '最近使用'));
+      else if (favorites.includes(id)) option.append(element('span', 'quick-star', '★'));
+      else if (recent.includes(id)) option.append(ui(element('span', 'quick-value'), '最近'));
+      option.addEventListener('pointermove', event => {
+        if (event.pointerType === 'mouse') highlightQuickModel(option, false);
+      });
+      option.addEventListener('click', () => {
+        if (!modelPickerOwns(view) || view.page !== 'home' || modelAction || view.read) return;
+        if (current) return closeModelPicker();
+        if (view.harness === 'pi') return void openNativeModelPicker(view, id);
+        void applySessionModel(view, { model: id }, quickSearch);
+      });
+      section.append(option);
+    }
+    return section;
   });
   quickManage.disabled = Boolean(modelAction);
   ui(quickSearch, view.models.length ? '搜索 ' + view.models.length + ' 个模型' : '搜索模型或 ID', 'placeholder');
   ui(quickSearch, [toolLabel(view.harness), view.provider, '搜索名称或模型 ID'].filter(Boolean).join(' · '), 'title');
   quickSearch.disabled = Boolean(modelAction);
   quickOptions.setAttribute('aria-busy', String(Boolean(view.read || modelAction)));
-  quickOptions.replaceChildren(...options);
+  quickOptions.replaceChildren(...sections);
+  quickOptions.dataset.short = String(!quickSearch.value && index > 0 && index < 5);
   quickOptions.scrollTop = 0;
-  quickEmpty.hidden = Boolean(matches.length);
-  if (!matches.length) ui(quickEmpty, view.read ? '正在读取可用模型…'
-    : view.models.length ? '没有匹配的模型' : view.harness === 'claude' ? '暂无可用模型' : '暂无可用模型，可在管理中刷新');
-  highlightQuickModel(options[0], false);
+  quickEmpty.hidden = Boolean(sections.length);
+  if (!sections.length) ui(quickEmpty, view.read ? '正在读取可用模型…'
+    : view.models.length ? '没有匹配的模型' : view.kind === 'native' ? '暂无可用模型' : '暂无可用模型，可在管理中刷新');
+  highlightQuickModel(quickOptions.querySelector('[role="option"]'), false);
 }
 
 function renderQuickModels(view, busy) {
@@ -1094,21 +1174,18 @@ modelPicker.addEventListener('keydown', event => {
       selected?.click();
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      highlightQuickModel(event.key === 'ArrowDown'
-        ? selected?.nextElementSibling || quickOptions.firstElementChild
-        : selected?.previousElementSibling || quickOptions.lastElementChild);
+      const rows = [...quickOptions.querySelectorAll('[role="option"]')];
+      const index = rows.indexOf(selected) + (event.key === 'ArrowDown' ? 1 : -1);
+      if (rows.length) highlightQuickModel(rows[(index + rows.length) % rows.length]);
     }
     return;
   }
-  if (pickerTools.contains(event.target)) {
-    if (event.key === 'ArrowRight') {
+  if (sourceTabs.contains(event.target)) {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
-      (quickCatalog.hidden ? modelPickerNativeOpen : quickSearch).focus();
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      const rows = [...pickerTools.querySelectorAll('button:enabled:not([hidden])')];
-      const index = rows.indexOf(event.target) + (event.key === 'ArrowDown' ? 1 : -1);
-      rows[(index + rows.length) % rows.length]?.focus();
+      const tabs = [...sourceTabs.children];
+      const index = tabs.indexOf(event.target) + (event.key === 'ArrowRight' ? 1 : -1);
+      tabs[(index + tabs.length) % tabs.length].focus();
     }
     return;
   }
@@ -1131,20 +1208,18 @@ modelPicker.addEventListener('keydown', event => {
 
 function renderModelPicker(view) {
   const quick = view.page !== 'full';
-  const claude = view.harness === 'claude';
-  pickerTools.hidden = view.page !== 'home';
-  modelPicker.dataset.home = String(!pickerTools.hidden);
-  if (!pickerTools.hidden) renderPickerTools(view);
+  const native = view.kind === 'native';
+  modelPicker.dataset.home = String(view.page === 'home');
   modelPicker.dataset.quick = String(quick);
-  modelPicker.dataset.claude = String(claude);
-  quickManage.hidden = claude;
+  modelPicker.dataset.native = String(native);
+  quickManage.hidden = native;
   quickCatalog.hidden = view.page !== 'home';
-  modelPickerBack.hidden = quick || view.kind !== 'managed';
+  modelPickerBack.hidden = quick || native;
   modelPickerBack.disabled = Boolean(modelAction);
-  quickModels.hidden = !quick || claude;
-  modelPickerManaged.hidden = quick || view.kind !== 'managed';
-  modelPickerNative.hidden = view.kind !== 'native';
-  if (claude && quick) {
+  quickModels.hidden = !quick || native;
+  modelPickerManaged.hidden = quick || native;
+  modelPickerNative.hidden = !native;
+  if (native && quick) {
     modelPickerNativeOpen.disabled = Boolean(view.read || modelAction);
     renderQuickCatalog(view);
     placeModelPicker();
@@ -1189,47 +1264,51 @@ function renderModelPicker(view) {
 }
 
 async function readModelCatalog(view) {
-  const claude = view.harness === 'claude';
-  if (!modelPickerOwns(view) || (!claude && view.kind !== 'managed') || view.read || modelAction) return;
+  const native = view.kind === 'native';
+  if (!modelPickerOwns(view) || view.read || modelAction) return;
   const pending = new AbortController();
   view.read = pending;
   renderModelPicker(view);
   if (view.page === 'full') setModelPickerStatus('正在读取可用模型…');
   let errorMessage = '';
   try {
-    const path = claude ? '/claude-models' : '/models';
+    const path = native ? '/' + view.harness + '-models' : '/models';
     const data = await request('/api/sessions/' + encodeURIComponent(view.id) + path, { signal: pending.signal }, 10000);
     if (!modelPickerOwns(view) || view.read !== pending) return;
     const catalog = new Map();
+    view.provider = validModelValue(data.provider) ? data.provider : null;
+    const scope = { harness: view.harness, provider: view.provider, magpie: data.magpie === true,
+      subscription: data.subscription === 'ChatGPT' ? data.subscription : null };
     if (Array.isArray(data.models)) for (const option of data.models) {
       const id = option?.id;
       if (!validModelValue(id) || catalog.has(id)) continue;
       const efforts = modelValues(option.efforts, 20);
+      const label = validModelValue(option.label) ? option.label : id;
+      const source = modelSource(scope, { label, magpie: option.magpie === true,
+        provider: validModelValue(option.provider) ? option.provider : null });
       catalog.set(id, {
-        id, label: validModelValue(option.label) ? option.label : id, efforts,
+        id, label, source, efforts,
         defaultEffort: efforts.includes(option.defaultEffort) ? option.defaultEffort : null,
       });
     }
-    if (claude) {
-      view.models = [...catalog.values()];
+    view.models = [...catalog.values()];
+    renderSourceTabs(view);
+    if (native) {
       view.catalogRevision = data.revision;
       view.catalogReady = true;
       if (activeModelState?.id === view.id) {
-        activeModelState.hasCatalog = Boolean(catalog.size);
         activeModelState.display = catalog.get(view.model);
         renderActiveModel();
         renderDirectRouteInput();
       }
       return;
     }
-    view.provider = validModelValue(data.provider) ? data.provider : null;
     view.model = validModelValue(data.model) ? data.model : null;
     view.approval = data.approval;
     view.fast = data.fast;
     view.effort = validModelValue(data.effort) ? data.effort : null;
     view.defaultModel = validModelValue(data.defaultModel) ? data.defaultModel : null;
     view.defaultEffort = validModelValue(data.defaultEffort) ? data.defaultEffort : null;
-    view.models = [...catalog.values()];
     view.catalogReady = true;
     if (activeModelState?.id === view.id && view.model) {
       activeModelState.pending?.abort();
@@ -1250,9 +1329,9 @@ async function readModelCatalog(view) {
   } finally {
     if (view.read === pending) view.read = null;
     if (modelPickerOwns(view)) {
-      if (claude && view.catalogReady && !view.models.length) {
+      if (native && view.catalogReady && !view.models.length) {
         view.page = 'full';
-        ui(modelPickerNativeNote, '按 s 可只切换当前会话。');
+        if (view.harness === 'claude') ui(modelPickerNativeNote, '按 s 可只切换当前会话。');
         void openNativeModelPicker(view);
         return;
       }
@@ -1272,19 +1351,24 @@ function openModelPicker(kind) {
   const view = {
     id: selected.id, harness: selected.harness, revision: ++viewRevision, kind,
     read: null, model: state?.model ?? null, recent: state?.recent ?? false, effort: state?.effort ?? null,
-    page: kind === 'managed' || selected.harness === 'claude' ? 'home' : 'full',
+    page: 'home', filter: 'all',
     tab: 'available', provider: null, models: [], catalogReady: false,
     choice: null, chosenEffort: null, defaultModel: null, defaultEffort: null,
   };
   modelPickerView = view;
+  const scope = byId('model-scope');
+  scope.dataset.harness = view.harness;
+  scope.replaceChildren(icon(view.harness), element('span', '', toolLabel(view.harness)));
+  renderSourceTabs(view);
   quickSearch.value = '';
   // A tap should show the list before the phone's software keyboard.
   quickManage.autofocus = kind === 'managed' && matchMedia('(pointer: coarse)').matches;
   modelPicker.scrollTop = 0;
   renderModelPicker(view);
+  ui(byId('model-scope-note'), view.harness === 'pi' ? '配置模型' : '仅当前会话');
   if (kind === 'native') {
-    ui(modelPickerNativeNote, view.harness === 'claude' ? '仅当前会话' : '确认后也会更新 Pi 新会话的默认模型。');
-    ui(modelPickerNativeOpen, view.harness === 'claude' ? '终端选择器' : '打开原生选择器');
+    ui(modelPickerNativeNote, view.harness === 'claude' ? '↑↓ 选择　↵ 切换' : '在终端确认后也会更新 Pi 默认模型。');
+    ui(modelPickerNativeOpen, '终端选择器');
   }
   modelPickerSearch.value = '';
   setModelPickerStatus('');
@@ -1345,7 +1429,7 @@ async function applySessionModel(view, body, trigger) {
   }
 }
 
-async function openNativeModelPicker(view) {
+async function openNativeModelPicker(view, piModel) {
   if (modelAction || !modelPickerOwns(view) || view.kind !== 'native') return;
   switchMode('terminal', false);
   view.revision = ++viewRevision;
@@ -1355,10 +1439,15 @@ async function openNativeModelPicker(view) {
   renderModelPicker(view);
   renderModelTrigger();
   try {
-    const result = await request('/api/sessions/' + encodeURIComponent(view.id) + '/model-picker', { method: 'POST' }, 8000);
+    const path = '/api/sessions/' + encodeURIComponent(view.id);
+    const result = piModel ? await request(path + '/pi-models', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: piModel, revision: view.catalogRevision }),
+    }, 8000) : await request(path + '/model-picker', { method: 'POST' }, 8000);
     if (result?.requested !== true) throw new Error('未能确认终端模型选择器已打开。');
     if (!modelPickerOwns(view) || mode !== 'terminal') return;
     closeModelPicker(false);
+    if (piModel && !result.filtered) showRouteFeedback('请在 Pi 选择器里搜索并确认模型。');
     if (canUseTerminal(attachment)) attachment.terminal.focus();
     else surface.focus({ preventScroll: true });
   } catch (error) {
@@ -1902,7 +1991,6 @@ function trackPinnedDraft(retarget = false) {
 routeHarness.addEventListener('change', () => {
   if (selected?.temporary) return renderDirectRouteInput();
   const direct = routeHarness.value === 'current';
-  if (!direct && !hasToolPicker()) newSessionHarness = routeHarness.value;
   if (selected) {
     if (direct) currentOnly.add(selected.id);
     else currentOnly.delete(selected.id);
@@ -1911,11 +1999,6 @@ routeHarness.addEventListener('change', () => {
   trackPinnedDraft(true);
   renderDirectRouteInput();
 });
-
-function hasToolPicker() {
-  const kind = modelPickerKind();
-  return kind === 'managed' || (kind === 'native' && selected.harness === 'claude' && activeModelState?.hasCatalog !== false);
-}
 
 function renderDirectRouteInput() {
   const option = routeHarness.querySelector('option[value="current"]');
@@ -1928,13 +2011,13 @@ function renderDirectRouteInput() {
   }
   workspace.toggleAttribute('data-temporary', isTemporary());
   routeHarness.disabled = Boolean(selected?.temporary);
-  const managed = hasToolPicker();
-  for (const tool of routeHarness.options) if (tool.value && tool !== option) tool.hidden = managed;
   if (!tools.get(newSessionHarness)?.available) newSessionHarness = '';
-  routeHarness.value = direct ? 'current' : managed ? '' : newSessionHarness;
+  renderModelTrigger();
+  routeHarness.value = direct ? 'current' : '';
+  routeHarness.parentElement.hidden = composingNew || (!canSend && !direct);
   syncHarness();
   routeHarness.parentElement.dataset.direct = String(Boolean(direct));
-  ui(routeHarness.parentElement, direct ? '跳过归线，直接发送到 ' + selected.title : managed ? '自动匹配任务或仅发给当前会话' : '发送方式与新会话工具', 'title');
+  ui(routeHarness.parentElement, direct ? '跳过归线，直接发送到 ' + selected.title : '自动匹配任务或仅发给当前会话', 'title');
   ui(routeInput, composingNew ? (harnessPicker.value === 'shell' ? '打开终端后输入命令' : '描述你想做的事…') : direct ? '发送到当前会话' : '说说你想做的事，或直接追问…', 'placeholder');
   if (handoffUI.pending) ui(routeInput, '交给 ' + toolLabel(handoffUI.pending.to) + ' 继续…', 'placeholder');
   const terminalOnly = selected?.harness === 'shell';

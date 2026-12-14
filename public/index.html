@@ -287,15 +287,18 @@
               <div id="new-tool" hidden><select id="harness" aria-label="执行工具"></select></div>
               <div id="new-agy-model" hidden><select id="agy-model" aria-label="Antigravity 模型"></select></div>
               <button type="button" id="launch" class="button subtle" hidden title="直接打开终端" aria-label="直接打开终端"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg><span>打开终端</span></button>
-              <div class="route-harness" title="发送方式与新会话工具">
-                <select id="route-harness" aria-label="发送方式与新会话工具"><option value="">自动选择</option></select>
+              <div class="route-harness" title="发送方式">
+                <select id="route-harness" aria-label="发送方式"><option value="">自动路由</option></select>
               </div>
               <div id="hub-route" title="智能路由模型">
                 <select id="hub-provider" aria-label="路由模型"></select>
               </div>
               <span id="active-model-control" class="session-model-control" hidden>
-                <span id="active-model" class="session-model" role="status" hidden><span id="active-tool"></span><span id="active-model-name" class="session-model-name"></span><span id="active-model-source" class="session-model-source" hidden></span></span>
-                <button id="active-model-toggle" class="session-model-toggle" type="button" aria-label="切换当前会话模型" aria-haspopup="dialog" aria-controls="model-picker" aria-expanded="false" title="切换当前会话模型" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+                <button type="button" id="active-tool" class="choice-trigger" popovertarget="picker-tools" aria-controls="picker-tools" aria-haspopup="menu" aria-expanded="false" aria-label="选择执行工具"></button>
+                <span id="session-model-field" hidden>
+                  <span id="active-model" class="session-model" role="status" hidden><span id="active-model-name" class="session-model-name"></span><span id="active-model-source" class="session-model-source" hidden></span></span>
+                  <button id="active-model-toggle" class="session-model-toggle" type="button" aria-label="切换当前会话模型" aria-haspopup="dialog" aria-controls="model-picker" aria-expanded="false" title="切换当前会话模型" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+                </span>
               </span>
               <button id="route-cancel" class="button" type="button" hidden title="取消归线，保留输入" aria-label="取消归线，保留输入">
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2"/></svg>
@@ -351,6 +354,7 @@
   <dialog id="model-picker" class="model-picker" aria-labelledby="model-picker-title">
     <div class="picker-main">
     <div id="quick-catalog" hidden>
+      <div class="quick-scope"><span id="model-scope"></span><span id="source-gateway" hidden>via Magpie</span><span id="model-scope-note">当前会话</span></div>
       <div class="quick-toolbar">
         <label class="model-picker-search">
           <span class="sr-only">搜索当前会话可用的模型</span>
@@ -358,6 +362,7 @@
         </label>
         <button id="quick-manage" type="button" class="button subtle" title="管理模型、收藏和默认值">管理模型</button>
       </div>
+      <div id="source-tabs" role="group" aria-label="模型来源" hidden></div>
       <div id="quick-options" role="listbox" tabindex="-1" aria-label="切换当前会话模型"></div>
       <p id="quick-empty" class="model-picker-empty" role="status" hidden></p>
     </div>
@@ -407,18 +412,18 @@
       <p id="model-picker-native-note" class="model-picker-native-note"></p>
     </div>
     </div>
-    <aside id="picker-tools" hidden>
-      <div class="picker-session">
-        <span class="picker-caption">当前会话</span>
-        <div id="picker-current-tool"></div>
-        <button id="native-handoff" type="button" hidden><span>用 Codex 接续</span></button>
-      </div>
-      <div class="picker-defaults">
-        <span id="picker-tools-label" class="picker-caption">新任务默认工具</span>
-        <div id="picker-tool-list" role="group" aria-labelledby="picker-tools-label"></div>
-      </div>
-    </aside>
   </dialog>
+  <aside id="picker-tools" class="choice-menu" popover="auto" role="menu" aria-label="选择执行工具">
+    <div class="picker-session">
+      <span class="picker-caption">当前会话</span>
+      <div id="picker-current-tool"></div>
+      <button id="native-handoff" type="button" role="menuitem" hidden><span>用 Codex 接续</span></button>
+    </div>
+    <div class="picker-defaults">
+      <span id="picker-tools-label" class="picker-caption">新任务默认工具</span>
+      <div id="picker-tool-list" role="group" aria-labelledby="picker-tools-label"></div>
+    </div>
+  </aside>
   <dialog id="settings-dialog" class="session-dialog settings-dialog" aria-labelledby="settings-heading">
     <form method="dialog">
       <div class="dialog-header">

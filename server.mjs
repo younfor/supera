@@ -30,6 +30,7 @@ import { localScorer } from './src/routing/continuation.mjs';
 import { createRouteControl } from './src/routing/route-control.mjs';
 import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from './src/native/native-model.mjs';
 import { chooseClaudeModel, claudePickerReceipt, readClaudeChoices } from './src/native/claude-picker.mjs';
+import { filterPiPicker, readPiChoices } from './src/native/pi-picker.mjs';
 import { isClaudeProcess, claudeMessage, canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './src/native/native-submit.mjs';
 import { createProjectReader } from './src/workspace/project-context.mjs';
 import { claudeRecap, createSessionTitles, MANUAL_CATEGORY, MANUAL_TITLE } from './src/sessions/session-titles.mjs';
@@ -1159,11 +1160,11 @@ export async function createSuperA({
     return socket;
   }
 
-  async function claudeCatalog(terminal) {
-    if (terminal.labels['supera.harness'] !== 'claude' || !availableModelSession(terminal)) {
+  async function nativeCatalog(terminal, harness) {
+    if (terminal.labels['supera.harness'] !== harness || !availableModelSession(terminal)) {
       throw new RequestError(409, '请等原生终端回到输入界面后再切换模型。');
     }
-    const models = await readClaudeChoices();
+    const models = harness === 'pi' ? await readPiChoices() : await readClaudeChoices();
     const revision = createHash('sha256').update(JSON.stringify([
       terminal.address, terminal.created_ms, terminal.pid, terminal.cwd, terminal.link?.info.stamp, models,
     ])).digest('hex');
@@ -1186,7 +1187,7 @@ export async function createSuperA({
         if (!availableModelSession(terminal) || !shortcut) throw new RequestError(409, '请等原生终端回到输入界面后再切换模型。');
         let option;
         if (choice) {
-          const { models, revision } = await claudeCatalog(terminal);
+          const { models, revision } = await nativeCatalog(terminal, choice.harness);
           option = models.find(item => item.id === choice.model);
           if (!option || revision !== choice.revision) throw new RequestError(409, '模型列表已变化，请重新打开。');
         }
@@ -1208,12 +1209,13 @@ export async function createSuperA({
               now.rows !== terminal.rows || now.cols !== terminal.cols) throw new RequestError(409, '终端状态已变化，请重试。');
           await request('terminal.keys', { ...target, keys: sequence }, 3000);
         }
-        if (option) {
+        if (option && shortcut === 'alt+p') {
           const confirmed = await chooseClaudeModel({ option, cols: terminal.cols, read, keys });
           if (!confirmed) throw new RequestError(409, '未收到切换回执，请在终端确认。');
           return { model: option.id, source: 'current' };
         }
         await keys([shortcut]);
+        if (option) return { requested: true, filtered: await filterPiPicker({ read, keys, option }) };
         return { requested: true };
       });
     } finally {
@@ -1792,15 +1794,15 @@ export async function createSuperA({
       sendJson(response, 200, { ...result, source: 'current' });
       return;
     }
-    const claudeModels = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/claude-models$/i);
-    if (request.method === 'GET' && claudeModels) {
-      sendJson(response, 200, await claudeCatalog(await ownedSession(claudeModels[1].toLowerCase())));
+    const nativeModels = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/(claude|pi)-models$/i);
+    if (request.method === 'GET' && nativeModels) {
+      sendJson(response, 200, await nativeCatalog(await ownedSession(nativeModels[1].toLowerCase()), nativeModels[2].toLowerCase()));
       return;
     }
-    if (request.method === 'PATCH' && claudeModels) {
+    if (request.method === 'PATCH' && nativeModels) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       const { model, revision } = await readJson(request, 4096);
-      sendJson(response, 200, await openNativeModelPicker(claudeModels[1].toLowerCase(), { model, revision }));
+      sendJson(response, 200, await openNativeModelPicker(nativeModels[1].toLowerCase(), { model, revision, harness: nativeModels[2].toLowerCase() }));
       return;
     }
     const modelsRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/models$/i);

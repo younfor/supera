@@ -23,7 +23,10 @@ export async function readClaudeChoices(dir = process.env.CLAUDE_CONFIG_DIR || j
         if (seen.has(key)) ambiguous.add(key);
         seen.add(key);
       }
-      models.push({ id, label });
+      // Keep the exact native label for verification. Only expose this
+      // explicit attribution, never arbitrary descriptions or connection data.
+      const magpie = typeof item.description === 'string' && /^via magpie$/i.test(item.description.trim());
+      models.push({ id, label, ...(magpie && { magpie: true }) });
     }
     return models.filter(({ id, label }) => !ambiguous.has('id:' + id) && !ambiguous.has('label:' + label));
   } catch {

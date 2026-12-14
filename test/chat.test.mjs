@@ -801,3 +801,20 @@ test('chat uses successful patch names in the same read and never projects paths
   assert.doesNotMatch(JSON.stringify(snapshot), /private|docs\//);
   assert.equal(calls.filter(({ method }) => method === 'thread/turns/list').length, 1);
 });
+
+test('the session catalog only tags ChatGPT when the native provider confirms account type, without exposing account data', async () => {
+  for (const [provider, type, subscription, magpie] of [
+    ['openai', 'chatgpt', 'ChatGPT'], ['openai', 'apiKey'], ['openai', 'missing'], ['magpie', 'chatgpt', undefined, true],
+  ]) {
+    const state = fixture({ metadata: { [threadId]: { model: 'demo', modelProvider: provider } }, override(method, params) {
+      if (method === 'model/list') return { data: [{ model: 'demo' }] };
+      if (method === 'account/read' && type !== 'missing') return { account: { type, email: 'private@example.invalid' } };
+    } });
+    const result = await state.chat.listModels('/demo.sock', { includePreferences: true });
+    assert.equal(result.subscription, subscription);
+    assert.equal(result.magpie, magpie);
+    assert.ok(!JSON.stringify(result).includes('private'));
+    assert.deepEqual(state.calls.filter(call => call.method === 'account/read').map(call => call.params),
+      provider === 'openai' ? [{ refreshToken: false }] : []);
+  }
+});
