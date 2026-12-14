@@ -33,6 +33,8 @@ All notable changes to SuperA are documented here. The format follows [Keep a Ch
 
 ### Fixed
 
+- Codex network compatibility mode now works with managed hooks when the default connection and login methods are unrestricted.
+
 - Bare URLs in chat no longer swallow trailing full-width punctuation.
 
 ## [0.1.0] - 2026-12-11

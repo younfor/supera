@@ -22,6 +22,25 @@ class CompatibilityError extends Error {
 
 function reject(message = unavailable) { throw new CompatibilityError(message); }
 const empty = object => isDeepStrictEqual(object, {});
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const nonNull = object => Object.fromEntries(Object.entries(object).filter(([, v]) => v !== null));
+
+function verifyRequirements(policy) {
+  if (policy === null) return;
+  if (!isObject(policy)) reject(managed);
+  let hasHooks = false;
+  for (const [key, value] of Object.entries(policy)) {
+    if (value === null) continue;
+    if (key === 'allowLocal' && value === true) continue;
+    if (key === 'allowedLoginMethods' && Array.isArray(value) && value.length === 2 &&
+        value.includes('api') && value.includes('chatgpt')) continue;
+    if (key === 'hooks' && isObject(value)) hasHooks = true;
+    else if (key === 'featureRequirements' && isObject(value) &&
+             isDeepStrictEqual(nonNull(value), { hooks: true })) hasHooks = true;
+    else reject(managed);
+  }
+  if (!hasHooks) reject(managed);
+}
 
 export function httpServerArgs(env = process.env) {
   for (const [key, value] of Object.entries(env)) {
@@ -34,7 +53,8 @@ export function httpServerArgs(env = process.env) {
 
 export async function verifyHttpConfig({ config, layers }, requirements, applied = false) {
   if (!config || !Array.isArray(layers) || !layers.some(l => l.name?.type === 'user')) reject();
-  if (requirements?.requirements !== null || config.forced_login_method || config.forced_chatgpt_workspace_id) reject(managed);
+  verifyRequirements(requirements?.requirements);
+  if (config.forced_login_method || config.forced_chatgpt_workspace_id) reject(managed);
   if (config.openai_base_url !== null || config.chatgpt_base_url !== 'https://chatgpt.com/backend-api/' ||
       config.profile || config.cloud || config.features?.network_proxy || config.model_catalog_json ||
       config.experimental_thread_store_endpoint) reject(customized);
@@ -64,7 +84,7 @@ export async function verifyHttpConfig({ config, layers }, requirements, applied
   if (applied) {
     const entry = config.model_providers?.[id];
     if (overrides !== 1 || config.model_provider !== id || !entry || Object.keys(config.model_providers).length !== 1 ||
-        !isDeepStrictEqual(Object.fromEntries(Object.entries(entry).filter(([, v]) => v !== null)), provider)) reject(customized);
+        !isDeepStrictEqual(nonNull(entry), provider)) reject(customized);
   } else if (!empty(config.model_providers) || ![null, 'openai'].includes(config.model_provider)) reject(customized);
 }
 
