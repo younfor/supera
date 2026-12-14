@@ -971,7 +971,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 #route-draft-target { font-size: 11px; }
 #route-draft-hint { overflow-wrap: anywhere; }
 #route-copy-status { color: var(--muted); font-size: 11px; }
-.route-handoff[data-phase="unknown"] #route-draft-state { color: var(--warn); }
+.route-handoff:is([data-phase="unknown"], [data-phase="trust"]) #route-draft-state { color: var(--warn); }
 .route-handoff-buttons { margin-left: auto; flex-wrap: wrap; gap: 3px; justify-content: end; }
 .route-handoff-actions .button, .route-kept-row .button { padding: 5px 8px; font-size: 12px; }
 #route-takeover { background: var(--muted-surface); color: var(--ink); }
