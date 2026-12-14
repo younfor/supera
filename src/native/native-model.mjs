@@ -113,6 +113,8 @@ export function readPiModel(snapshot) {
 export function hasNativeModelPrompt(harness, cols, snapshot) {
   if (!Number.isInteger(cols) || cols < 2) return false;
   const lines = screenTail(snapshot).map(line => line.trimEnd());
+  // Claude wraps its effort indicator onto a second footer row in narrow terminals.
+  if (harness === 'claude' && /^[◐◑◒◓●○◔◕] [\w-]+ · \/effort$/u.test(lines.at(-1)?.trim())) lines.pop();
   const footer = harness === 'pi' ? lines.findIndex(line => PI_FOOTER.test(line)) : lines.length - 1;
   if (harness === 'claude' && !CLAUDE_PROMPT_FOOTER.test(lines[footer]?.trim() ?? '')) return false;
   if (harness !== 'claude' && harness !== 'pi') return false;
