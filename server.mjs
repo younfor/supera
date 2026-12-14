@@ -1120,7 +1120,7 @@ export async function createSuperA({
         const read = () => request('terminal.read', { ...target, lines: 0 }, 1000);
         const screen = await read();
         if (!hasNativeModelPrompt(terminal.labels['supera.harness'], terminal.cols, screen) ||
-            (shortcut === 'alt+p' && screen.text.trimEnd().split('\n').at(-1).includes('esc to interrupt'))) {
+            (shortcut === 'alt+p' && screen.text.trimEnd().split('\n').slice(-2).some(line => line.includes('esc to interrupt')))) {
           throw new RequestError(409, '原生输入界面暂不可识别。请回到输入界面后再试。');
         }
         async function keys(sequence) {

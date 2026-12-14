@@ -49,6 +49,8 @@ test('uses session-only key after verifying search and selection, never Enter', 
   assert.deepEqual(await run([initial, filtered, focused, confirmed]),
     { ok: true, sent: [['alt+p'], [...option.id], ['down'], ['s']] });
   assert.equal(claudePickerReceipt(confirmed, cols), option.id);
+  assert.equal(claudePickerReceipt(screen(receipt, ...prompt, '     ● high · /effort'), cols), option.id);
+  assert.equal(claudePickerReceipt(screen(receipt, ...prompt, 'unknown footer'), cols), null);
   assert.equal(claudePickerReceipt(screen(receipt, 'more output', ...prompt), cols), null);
   assert.equal(claudePickerReceipt(screen(receipt, '❯'), cols), null);
   assert.equal(claudePickerReceipt(screen('∷ Model set to other', ...prompt), cols), null);

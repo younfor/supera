@@ -1171,7 +1171,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 .quick-value { margin-left: auto; color: var(--muted); }
 .quick-row[data-key="effort"] .quick-label { flex-shrink: 0; }
 .quick-check { margin-left: auto; color: var(--accent-ink); }
-.model-picker[data-claude="true"][data-quick="true"] {
+#model-picker[data-claude="true"][data-quick="true"] {
   width: min(368px, var(--overlay-width));
   padding: 6px;
 }
