@@ -715,6 +715,11 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
 #new-intro { text-align: center; margin-bottom: 16px; }
 #new-intro h2 { margin: 0; font-size: clamp(23px, 4.25cqw, 29px); letter-spacing: -.02em; font-weight: 560; }
 #new-agy-model { display: flex; min-width: 0; max-width: 32%; }
+#agy-model-menu { width: min(302px, calc(100vw - 16px)); }
+#agy-model-menu .choice-row { font-size: 13px; padding-right: 36px; }
+#agy-model-menu .choice-row[aria-checked="true"] { padding-right: 10px; background: var(--muted-surface); }
+#agy-model-menu .choice-row small { flex: none; margin-left: auto; color: var(--secondary); font-size: 12px; }
+#agy-model-menu small + svg { margin-left: 0; }
 #new-tool { display: flex; min-width: 0; flex: 0 1 auto; }
 #new-tool .choice-trigger svg:first-child { color: var(--hub-accent); }
 #choose-directory { margin-right: auto; max-width: 49%; }

@@ -47,14 +47,18 @@ export function agyForeground(terminal) {
 
 // Only the CLI footer has both the shortcut hint and the active model. A
 // model name echoed by the conversation or in a menu is not a receipt.
-function agyFooter(screen) {
+function agyFooter(screen, allowTrust = false) {
   if (screen?.how !== 'screen' || screen.complete !== true || typeof screen.text !== 'string') return null;
-  const footer = screen.text.trimEnd().split('\n').at(-1);
-  return /^\? for shortcuts {2,}(auto · )?((?:Gemini|Claude|GPT)[\w .+()-]{1,64}?) · (none|low|medium|high|xhigh|max)$/i.exec(footer);
+  const rows = screen.text.trimEnd().split('\n');
+  const footer = rows.at(-1);
+  const trust = allowTrust && rows.at(-2)?.trim() === '↑/↓ Navigate · enter Confirm' &&
+    rows.some(line => line.trim() === 'Do you trust the contents of this project?');
+  if (!trust && !footer.startsWith('? for shortcuts  ')) return null;
+  return /^(?:\? for shortcuts)? {2,}(auto · )?((?:Gemini|Claude|GPT)[\w .+()-]{1,64}?) · (none|low|medium|high|xhigh|max)$/i.exec(footer);
 }
 
 export function readAgyModel(screen) {
-  const match = agyFooter(screen);
+  const match = agyFooter(screen, true);
   return match ? { model: match[2].trim(), effort: match[3].toLowerCase() } : null;
 }
 

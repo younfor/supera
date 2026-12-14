@@ -26,6 +26,8 @@ test('agy model discovery only accepts catalog rows, and reads the active model 
   assert.deepEqual(readAgyModel(screen()), { model: 'Gemini 4 Neon', effort: 'medium' });
   assert.equal(readAgyModel(screen('>', 'Gemini 4 Neon · high')), null);
   assert.equal(readAgyModel({ ...screen(), complete: false }), null);
+  const trust = screen('>', 'Do you trust the contents of this project?\n  ↑/↓ Navigate · enter Confirm\n    Gemini 4 Neon · high');
+  assert.deepEqual(readAgyModel(trust), { model: 'Gemini 4 Neon', effort: 'high' });
 });
 
 test('Antigravity submits only to a verified empty prompt and never retries an ambiguous send', async () => {
