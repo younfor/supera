@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createRouteControl } from '../src/routing/route-control.mjs';
 import { readClaudeRoutingRecaps } from '../server.mjs';
 
-const harnesses = ['codex', 'claude', 'pi', 'shell'].map(id => ({ id, executable: '/' + id }));
+const harnesses = ['codex', 'claude', 'pi', 'trae', 'gemini', 'antigravity', 'shell'].map(id => ({ id, executable: '/' + id }));
 const pi = { id: 't1', title: '登录回归', harness: 'pi', cwd: '/work', state: 'idle', summary: '登录超时' };
 const claude = { id: 't2', title: '晚饭', harness: 'claude', cwd: '/work', state: 'idle', summary: '我刚饿了' };
 const shell = { id: 't3', title: 'Shell', harness: 'shell', cwd: '/work', state: 'live' };
@@ -16,7 +16,6 @@ function fixture(decision, delivery = 'draft', readProject, recaps = {}, options
   let seen;
   const launches = [];
   const deliveries = [];
-  const handoffs = [];
   const remembered = [];
   const inventoryReads = [];
   const recapReads = [];
@@ -41,14 +40,9 @@ function fixture(decision, delivery = 'draft', readProject, recaps = {}, options
       if (typeof delivery === 'function') return delivery();
       return typeof delivery === 'string' ? { delivery } : delivery;
     },
-    async prepareDraft(session, text, images) {
-      handoffs.push({ session, text, images });
-      if (options.handoffError) throw new Error('fixture storage unavailable');
-      return { nativeInput: text + ' @/tmp/example.png' };
-    },
     async remember(id, summary) { remembered.push({ id, summary }); },
   });
-  return { api, launches, deliveries, handoffs, remembered, inventoryReads, recapReads, entries, get seen() { return seen; } };
+  return { api, launches, deliveries, remembered, inventoryReads, recapReads, entries, get seen() { return seen; } };
 }
 
 test('plan never delivers and continuation immediately binds the selected harness to the original text', async () => {
@@ -294,7 +288,7 @@ test('routing uses text without image bytes and validates the count, encoding, a
   assert.deepEqual(state.deliveries, [{ session: claude, text, images }]);
 });
 
-test('new chats can accept image-only prompts while a new native terminal prepares its attachments for handoff', async () => {
+test('new chats and native terminals route attachments through guarded delivery exactly once', async () => {
   const codex = fixture({ mode: 'model', action: 'create', harness: 'codex', title: '识别图片', candidates: [] },
     'sent', undefined, {}, { chat: true });
   const { routeId } = await codex.api.plan({ text: '', imageCount: 1 });
@@ -303,18 +297,20 @@ test('new chats can accept image-only prompts while a new native terminal prepar
   assert.equal(result.delivery, 'sent');
   assert.deepEqual(codex.deliveries, [{ session: result.session, text: '', images: [png], options: { created: true } }]);
 
-  const native = fixture({ mode: 'model', action: 'create', harness: 'pi', title: '识别图片', candidates: [] });
-  const plan = await native.api.plan({ text: '读截图', imageCount: 1 });
-  const draft = await native.api.dispatch({ routeId: plan.routeId, images: [png] });
-  assert.equal(draft.delivery, 'draft');
-  assert.equal(draft.nativeInput, '读截图 @/tmp/example.png');
-  assert.deepEqual(native.handoffs, [{ session: draft.session, text: '读截图', images: [png] }]);
-  assert.deepEqual(native.deliveries, []);
+  for (const harness of ['claude', 'pi', 'trae', 'gemini', 'antigravity']) {
+    const native = fixture({ mode: 'model', action: 'create', harness, title: '识别图片', candidates: [] }, 'sent');
+    const plan = await native.api.plan({ text: '读截图', imageCount: 1 });
+    const body = { routeId: plan.routeId, images: [png] };
+    const reply = await native.api.dispatch(body);
+    assert.equal(reply.delivery, 'sent');
+    assert.deepEqual(await native.api.dispatch(body), reply);
+    assert.deepEqual(native.deliveries, [{ session: reply.session, text: '读截图', images: [png], options: { created: true } }]);
+  }
 });
 
 test('attachment staging failure preserves the newly created session and draft receipt', async () => {
   const state = fixture({ mode: 'model', action: 'create', harness: 'pi', title: '识别图片', candidates: [] },
-    'draft', undefined, {}, { handoffError: true });
+    { delivery: 'draft', message: '会话已新建。暂时无法准备图片，图片和原文已保留。' });
   const plan = await state.api.plan({ text: '读截图', imageCount: 1 });
   const body = { routeId: plan.routeId, images: [png] };
   const draft = await state.api.dispatch(body);

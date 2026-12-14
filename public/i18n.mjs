@@ -50,6 +50,7 @@ const templates = [
   [/^「(.+)」可在工作目录外读写文件、运行命令和访问网络，无需再次询问你。$/, '“$1” can read and write outside the working folder, run commands and use the network without further approval.'],
   [/^切回请求批准或帮我批准，将恢复(.+)$/, (_, scope) => 'Switch back to restore ' + word(scope).toLowerCase()],
   [/^已提交到 (.+) · 等待 Claude 处理。$/, 'Sent to $1 · Waiting for Claude.'],
+  [/^已提交到终端 · (.+)$/, 'Submitted to terminal · $1'],
   [/^明确的追问在本机接回。无法确定时，(.+) 根据消息、候选标题和摘要决定续聊或新建。$/, (_, name) => 'Clear follow-ups stay local. When needed, ' + word(name) + ' uses your message, candidate titles and summaries to choose an existing or new session.'],
   [/^未分类的会话会将消息节选和已有分类名发给 (.+)，在后台归类。$/, (_, name) => 'For unfiled sessions, message excerpts and category names go to ' + word(name) + ' for background categorization.'],
   [/^读取列表时，本机服务 (.+) 会参考标题、任务摘要和项目简介.*$/, 'On refresh, $1 uses titles, task summaries and project descriptions to file sessions. New sessions handled by a separate category model are skipped.'],

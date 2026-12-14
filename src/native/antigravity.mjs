@@ -1,5 +1,4 @@
 import { execFile } from 'node:child_process';
-import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
@@ -74,8 +73,8 @@ export function agyMessage(text) {
     /^[^/!\s]/u.test(text.trimStart());
 }
 
-export function canSubmitAgy(terminal, text, withImages = false) {
-  return agyForeground(terminal) && terminal.status.state === 'idle' && (agyMessage(text) || (withImages && text === ''));
+export function canSubmitAgy(terminal, text) {
+  return agyForeground(terminal) && terminal.status.state === 'idle' && agyMessage(text);
 }
 
 // The media row is outside the prompt border. An empty text field alone
@@ -102,58 +101,4 @@ export function matchesAgyPrompt(terminal, screen, count = 0, text = '') {
   if (text) return prompt === '> ' + text.trimEnd();
   return prompt === '>' || Boolean(footer[1] &&
     prompt === '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)');
-}
-
-// agy treats a paste containing both a caption and file paths as plain
-// text. Use one path-only paste, wait for native attachment recognition,
-// then verify the complete draft immediately before the single Enter.
-export async function submitAgyImages(terminal, text, { newClient, paths, count }, verify) {
-  const client = newClient();
-  const target = { terminal: terminal.address };
-  const current = () => client.request('terminal.get', target, 1000);
-  const check = async (expected, caption, waitMs) => {
-    const deadline = Date.now() + waitMs;
-    do {
-      const screen = await client.request('terminal.read', { ...target, lines: 0 }, 1000);
-      if (!verify(await current())) return false;
-      if (matchesAgyPrompt(terminal, screen, expected, caption)) return true;
-      if (!expected && !agyRedrawing(screen)) return false;
-      await delay(60);
-    } while (Date.now() < deadline);
-    return false;
-  };
-  let writing = false, submitted = false;
-  const partial = { delivery: 'draft', fillUnknown: true, message: '未确认终端中的图片或文字，请先核对，避免重复发送。' };
-  const changed = { delivery: 'draft', message: '目标终端状态已变化。原文已保留。' };
-  try {
-    await client.connect();
-    const stream = await client.attach(terminal.address, {
-      cols: terminal.cols, rows: terminal.rows, verify, onData() {}, onClose() {},
-    });
-    const paste = value => stream.send(Buffer.from('\x1b[200~' + value + '\x1b[201~'));
-    if (!await check(0, '', 750)) return changed;
-    writing = true;
-    paste(paths);
-    if (!await check(count, '', 2000)) return partial;
-    if (text) {
-      paste(text);
-      if (!await check(count, text, 2000)) return partial;
-    }
-    submitted = true;
-    stream.send(Buffer.from('\r'));
-    const deadline = Date.now() + 4000;
-    do {
-      await delay(100);
-      const now = await current();
-      if (!agyForeground(now) || now.pid !== terminal.pid || now.created_ms !== terminal.created_ms ||
-          now.address !== terminal.address || now.cwd !== terminal.cwd) break;
-      if (now.status.state === 'working' || now.turn > terminal.turn) return { delivery: 'sent' };
-    } while (Date.now() < deadline);
-  } catch {
-    if (!submitted) return writing ? partial : changed;
-  } finally {
-    client.close();
-  }
-  // An Enter without an observed turn is ambiguous. Never replay it.
-  return { delivery: 'draft', fillUnknown: true, message: 'Antigravity 未确认投递结果。请先查看目标终端，原文已保留。' };
 }

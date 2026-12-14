@@ -116,7 +116,7 @@ test('Antigravity stops on a busy or changed prompt and never repeats a partial 
       async attach() { return { send: b => writes.push(b.toString()) }; },
     };
     const result = await deliverNative(terminal, text, query, lock, {
-      count: 2, paths, newClient: () => client, available: () => true,
+      files: paths.split(' '), newClient: () => client, available: () => true,
     });
     assert.equal(lock.size, 0);
     assert.equal(result.delivery, 'draft');
@@ -124,7 +124,7 @@ test('Antigravity stops on a busy or changed prompt and never repeats a partial 
       scenario === 'lost' ? 3 : scenario === 'edited' ? 2 : 1;
     assert.deepEqual(writes, ['\x1b[200~' + paths + '\x1b[201~', '\x1b[200~看看\x1b[201~', '\r'].slice(0, count), scenario);
     assert.equal(result.fillUnknown === true, count > 0);
-    assert.equal(closed, count > 0);
+    assert.equal(closed, count > 0 || scenario === 'pending');
   }
 });
 

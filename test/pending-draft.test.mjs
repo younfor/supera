@@ -5,6 +5,14 @@ import { translateLabel } from '../public/i18n.mjs';
 
 const eligible = { available: true, unchanged: true, ready: true, canFill: true };
 
+test('image retry preserves the reason and does not imply readiness or override an unknown send', () => {
+  const draft = { ...eligible, ready: false, retryImages: true, reason: 'waiting for login' };
+  assert.deepEqual(pendingDraftState(draft), { phase: 'review', title: '消息未发送', hint: draft.reason });
+  assert.equal(pendingDraftState({ ...draft, unknown: true }).phase, 'unknown');
+  assert.equal(pendingDraftState({ ...draft, blocked: true }).phase, 'waiting');
+  assert.equal(translateLabel('已提交到终端 · Pi'), 'Submitted to terminal · Pi');
+});
+
 test('only a matching, unchanged, ready draft can be sent to its native session', () => {
   assert.equal(pendingDraftState(eligible).phase, 'ready');
   for (const [override, phase] of [

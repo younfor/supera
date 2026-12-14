@@ -1,0 +1,210 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { basename, extname } from 'node:path';
+import { agyForeground, agyRedrawing, matchesAgyPrompt } from './antigravity.mjs';
+import { readPiModel } from './native-model.mjs';
+import { isClaudeProcess, hasClaudeImageFooter } from './native-submit.mjs';
+
+const changed = '目标终端状态已变化。原文已保留。';
+const review = '未确认终端中的图片或文字，请先核对，避免重复发送。';
+const waitForPrompt = '请先在终端完成登录或确认，清空输入框后再发送。';
+const draft = (message, fillUnknown = false) => ({ delivery: 'draft', message, ...(fillUnknown && { fillUnknown }) });
+
+// Only a single ordinary line may be submitted automatically. Never place
+// terminal controls, slash commands or shell escapes into a paste.
+export function imageCaptionAllowed(text) {
+  return typeof text === 'string' && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]|^\s*[!/]/u.test(text);
+}
+
+function geminiChip(path) {
+  const ext = extname(path);
+  return '[Image ...' + basename(path, ext).slice(-10) + ext + ']';
+}
+
+// Paths are private files produced by stageImages. Neither terminal bytes
+// nor the model-facing text come from the browser's recovery controls.
+export function imagePlan(harness, paths, text) {
+  const caption = text.trim() ? text : '';
+  const count = paths.length;
+  const raw = paths.join(' ');
+  const combine = refs => [caption, ...refs].filter(Boolean).join(' ');
+  if (harness === 'antigravity') {
+    const steps = [{ paste: raw, count, echo: '' }];
+    if (caption) steps.push({ paste: caption, count, echo: caption });
+    return { nativeInput: raw, steps };
+  }
+  if (harness === 'trae') {
+    // TRAE only recognizes one path per paste and numbers images itself.
+    const chips = [];
+    const steps = paths.map((paste, index) => {
+      chips.push('[Image #' + (index + 1) + ']');
+      return { paste, echo: chips.join(' ') };
+    });
+    if (caption) steps.push({ paste: caption, echo: chips.join(' ') + ' ' + caption });
+    return { nativeInput: paths.join('\n'), steps };
+  }
+  if (!['pi', 'claude', 'gemini'].includes(harness)) return null;
+  // Pi's own clipboard handler inserts an absolute path. Claude and
+  // Gemini expand @file references. End Gemini's last completion token.
+  const nativeInput = combine(harness === 'pi' ? paths : paths.map(p => '@' + p));
+  if (harness === 'gemini') return { nativeInput, steps: [{ paste: nativeInput + ' ', echo: combine(paths.map(geminiChip)) }] };
+  return { nativeInput, steps: [{ paste: nativeInput, echo: nativeInput }] };
+}
+
+function foreground(t, harness) {
+  const fg = t?.foreground;
+  if (t?.state !== 'live' || t.labels?.['supera.harness'] !== harness || !Number.isSafeInteger(t.pid) ||
+      t.pid <= 0 || fg?.pid !== t.pid) return false;
+  if (harness === 'antigravity') return agyForeground(t);
+  if (harness === 'claude') return isClaudeProcess(t) && t.status?.app === 'claude-code';
+  if (t.status?.app && t.status.app !== harness) return false;
+  const name = fg.name?.replace(/\.exe$/i, '');
+  if (harness === 'trae') return ['traecli', 'traex'].includes(name);
+  if (harness !== 'pi' && harness !== 'gemini') return false;
+  if (name === harness) return true;
+  // Both CLIs can appear as node. Do not write to an arbitrary node REPL.
+  return name === 'node' && Array.isArray(fg.argv) && fg.argv.slice(0, 2).some(arg =>
+    typeof arg === 'string' && basename(arg).replace(/\.js$/, '') === harness);
+}
+
+// A word can move to the next physical row with or without its separating
+// space. Compare every character, allowing only that line-wrap difference.
+function exactEcho(rows, expected, indent = '') {
+  let rest = expected.trimEnd();
+  for (const [i, line] of rows.entries()) {
+    if (i && !line.startsWith(indent)) return false;
+    const part = line.slice(i ? indent.length : 0).trimEnd();
+    if (!part && (expected || rows.length > 1)) return false;
+    if (i && rest.startsWith(' ') && !part.startsWith(' ')) rest = rest.slice(1);
+    if (!rest.startsWith(part)) return false;
+    rest = rest.slice(part.length);
+  }
+  return rest === '';
+}
+
+export function matchesImagePrompt(t, screen, step) {
+  const harness = t.labels['supera.harness'];
+  const cols = t.cols;
+  if (!Number.isInteger(cols) || cols < 20 || cols > 1000 || screen?.how !== 'screen' ||
+      screen.complete !== true || typeof screen.text !== 'string') return false;
+  if (harness === 'antigravity') return matchesAgyPrompt(t, screen, step?.count, step?.echo);
+  const rows = screen.text.trimEnd().split('\n').map(row => row.trimEnd());
+  const rule = '─'.repeat(cols);
+  const footer = rows.at(-1);
+  if (harness === 'pi') {
+    if (!readPiModel(screen) || !/^(?:~|\/|[A-Za-z]:\\)/.test(rows.at(-2) || '') || rows.at(-3) !== rule) return false;
+    const top = rows.lastIndexOf(rule, rows.length - 5);
+    if (top < 0 || rows.length < 5 || rows.slice(Math.max(0, top - 3), top).some(row => /esc to (?:interrupt|cancel)/i.test(row))) return false;
+    return exactEcho(rows.slice(top + 1, -3), step?.echo ?? '');
+  }
+  if (harness === 'claude') {
+    if (!['idle', 'done'].includes(t.status?.state) || rows.length < 4 ||
+        rows.at(-2) !== rule || !hasClaudeImageFooter(footer)) return false;
+    if (!step) return rows.at(-4) === rule && /^ {0,2}❯$/u.test(rows.at(-3));
+    const top = rows.lastIndexOf(rule, rows.length - 4);
+    if (top < 0 || !/^ {0,2}❯[ \u00a0]/u.test(rows[top + 1])) return false;
+    const body = rows.slice(top + 1, -2);
+    body[0] = body[0].replace(/^ {0,2}❯[ \u00a0]/u, '');
+    return exactEcho(body, step.echo, '  ');
+  }
+  if (rows.length < 5 || rows.at(-3) !== '▀'.repeat(cols)) return false;
+  const top = rows.lastIndexOf('▄'.repeat(cols), rows.length - 5);
+  if (top < 0) return false;
+  const body = rows.slice(top + 1, -3);
+  if (harness === 'gemini') {
+    if (!/workspace \(\/directory\).+sandbox.+\/model/.test(rows.at(-2)) ||
+        !/\bgemini-[\w.-]+/i.test(footer) || !/^ > /.test(body[0])) return false;
+    if (!step) return body.length === 1 && /^ >   Type your message or @path\/to\/file$/.test(body[0]);
+    body[0] = body[0].slice(3);
+    return exactEcho(body, step.echo, '   ');
+  }
+  if (harness === 'trae') {
+    if (!/ · Context \d+% left$/.test(rows.at(-2)) || !footer.includes('(shift+tab to cycle)')) return false;
+    if (!step) return footer.includes('? for shortcuts') && body.length === 1 &&
+      /^❯(?: (?:Write tests for @filename|Implement \{feature\}|Summarize recent commits|Find and fix a bug in @filename|Explain this codebase|Improve documentation in @filename|Review my current changes))?$/u.test(body[0]);
+    while (body[0] === '') body.shift();
+    if (!/^❯ \[Image #1\]/u.test(body[0] || '') || footer.includes('? for shortcuts')) return false;
+    body[0] = body[0].slice(2);
+    return exactEcho(body, step.echo, '  ');
+  }
+  return false;
+}
+
+// Check the process, current session generation and prompt again at every
+// transition. A partial paste or unconfirmed Enter is never retried.
+export async function submitNativeImages(terminal, plan, { newClient, available, created = false }) {
+  const harness = terminal.labels['supera.harness'];
+  const target = { terminal: terminal.address };
+  const client = newClient();
+  const current = () => client.request('terminal.get', target, 1000);
+  const read = () => client.request('terminal.read', { ...target, lines: 0 }, 1000);
+  const same = t => t?.address === terminal.address && t.state === 'live' && t.pid === terminal.pid &&
+    t.created_ms === terminal.created_ms && t.cwd === terminal.cwd && available(t);
+  const unchanged = t => same(t) && t.turn === terminal.turn && foreground(t, harness) &&
+    (!t.status?.state || ['idle', 'done'].includes(t.status.state));
+  let writing = false, submitted = false;
+  try {
+    await client.connect();
+    // Core may report a running process well before its first input frame.
+    const startup = Date.now() + (created ? 9000 : 800);
+    let ready;
+    for (;;) {
+      const screen = await read();
+      const t = await current();
+      if (!same(t) || t.turn !== terminal.turn ||
+          (!created && (t.status_ms !== terminal.status_ms || t.status?.state !== terminal.status?.state))) return draft(changed);
+      if (t.status?.state === 'blocked') return draft('目标终端在等待确认。原文已保留。');
+      if (t.status?.state && !['idle', 'done'].includes(t.status.state)) return draft(changed);
+      if (unchanged(t) && matchesImagePrompt(t, screen)) {
+        ready = t;
+        break;
+      }
+      if (Date.now() >= startup || (!created && !agyRedrawing(screen) && harness === 'antigravity') ||
+          /Do you trust the contents|Trust folder|Sign in to use|Hooks need review|Use Enter to select|Proceed with selected/i.test(screen?.text || '')) {
+        return draft(waitForPrompt);
+      }
+      await delay(created ? 180 : 100);
+    }
+    const verify = t => unchanged(t) && t.status_ms === ready.status_ms && t.status?.state === ready.status?.state &&
+      t.rows === ready.rows && t.cols === ready.cols;
+    const stream = await client.attach(terminal.address, {
+      cols: ready.cols, rows: ready.rows, verify, onData() {}, onClose() {},
+    });
+    async function check(step) {
+      const deadline = Date.now() + (step ? 2000 : 750);
+      do {
+        const screen = await read();
+        if (!verify(await current())) return false;
+        if (matchesImagePrompt(ready, screen, step)) return true;
+        if (!step && !agyRedrawing(screen)) return false;
+        await delay(60);
+      } while (Date.now() < deadline);
+      return false;
+    }
+    if (!await check()) return draft(changed);
+    for (const step of plan.steps) {
+      writing = true;
+      stream.send(Buffer.from('\x1b[200~' + step.paste + '\x1b[201~'));
+      if (!await check(step)) return draft(review, true);
+    }
+    submitted = true;
+    stream.send(Buffer.from('\r'));
+    const deadline = Date.now() + 4000;
+    do {
+      await delay(100);
+      const t = await current();
+      if (!same(t) || !foreground(t, harness)) break;
+      if (t.status?.state === 'working' || t.turn > terminal.turn) return { delivery: 'sent' };
+      // Pi, Gemini and TRAE can lack core turn tracking. An exact, verified
+      // draft followed by a restored empty prompt is a terminal receipt only.
+      if (['pi', 'gemini', 'trae'].includes(harness) && (!t.status?.state || ['idle', 'done'].includes(t.status.state)) &&
+          matchesImagePrompt(t, await read())) {
+        return { delivery: 'sent', terminalSubmitted: true };
+      }
+    } while (Date.now() < deadline);
+  } catch {
+    if (!submitted) return writing ? draft(review, true) : draft(changed);
+  } finally {
+    client.close();
+  }
+  return draft('终端未确认图片投递结果，请先查看目标终端，避免重复发送。', true);
+}

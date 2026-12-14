@@ -2362,13 +2362,15 @@ function renderDraftActions() {
   const inTerminal = here && mode === 'terminal';
   const original = routeMessageText(routeOriginal.textContent, routeDraftImages.length);
   // Native agents handle multi-line input and slash commands in the terminal.
-  // agy receives paths separately. Their leading "/" isn't a command.
-  const input = target.harness === 'antigravity' ? original : routeDraftNativeInput || routeOriginal.textContent;
-  const terminalOnly = ['claude', 'antigravity'].includes(target.harness) &&
-    /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|^\s*[!/]/u.test(input);
+  // Paths may start with "/" or contain separators. Only test the user's
+  // caption for commands. The server rechecks the actual TUI on resume.
+  const nativeImages = routeDraftImages.length > 0 && ['pi', 'trae', 'gemini', 'antigravity', 'claude'].includes(target.harness);
+  const terminalOnly = (nativeImages || ['claude', 'antigravity'].includes(target.harness)) &&
+    /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|^\s*[!/]/u.test(original);
   const canResume = !composingNew && (!selected || here);
   const claudeIdle = canResume && target.harness === 'claude' && session?.state === 'idle' && !terminalOnly;
   const agyIdle = canResume && target.harness === 'antigravity' && session?.state === 'idle' && !terminalOnly;
+  const retryImages = nativeImages && canResume && !terminalOnly && ['live', 'idle', 'done'].includes(session?.state);
   const ready = agyIdle || (canResume && target.chat && (claudeIdle || target.harness === 'codex') && (selected
     ? sameSession(target, activeChat?.session) && activeChat.verified && activeChat.snapshot?.status === 'ready'
     : inbox.ready(target.id)));
@@ -2379,7 +2381,7 @@ function renderDraftActions() {
     (here && activeChat?.verified && activeChat.snapshot?.status === 'approval');
   const { phase, title, hint } = pendingDraftState({
     writing: routePrefill?.sent, unknown: routeDraftFillUnknown, sending: routeBusy, available, unchanged,
-    ready, blocked, canFill: Boolean(pasteTarget()), inTerminal, reason, claudeIdle,
+    ready, blocked, canFill: Boolean(pasteTarget()), inTerminal, reason, claudeIdle, retryImages,
     connected: inTerminal && canUseTerminal(attachment) && !attachment.setup && attachment.sessionId === target.id,
   });
   const busy = routeBusy || creating || routeComposing || phase === 'writing';
@@ -2388,9 +2390,9 @@ function renderDraftActions() {
   const name = toolLabel(target.harness) + ' · ' + routeSessionTitle(session || target);
   const caption = byId('route-draft-target');
   if (caption.textContent !== name) caption.textContent = caption.title = name;
-  const agyHint = target.harness === 'antigravity' &&
+  const nativeHint = (nativeImages || target.harness === 'antigravity') &&
     (phase === 'unknown' ? routeDraftReason : phase === 'ready' && reason);
-  ui(byId('route-draft-hint'), agyHint || hint);
+  ui(byId('route-draft-hint'), nativeHint || hint);
   ui(routeDismiss, routeDraftFillUnknown ? '已核对' : '取消等待');
   ui(routeDismiss, routeDraftFillUnknown ? '已核对终端，保留草稿' : '取消等待，保留草稿', 'title');
   routeDismiss.disabled = busy;
@@ -2401,7 +2403,7 @@ function renderDraftActions() {
   routeCopy.hidden = ['writing', 'unknown', 'sending'].includes(phase) ||
     (!routeDraftNativeInput && (!original || (unchanged && !inTerminal)));
   ui(routeCopy, routeDraftNativeInput
-    ? (original && target.harness !== 'antigravity' ? '复制原文和图片路径' : '复制图片路径')
+    ? (original && !['antigravity', 'trae'].includes(target.harness) ? '复制原文和图片路径' : '复制图片路径')
     : '复制原文');
   routeFill.hidden = phase !== 'fill';
   routeFill.disabled = busy;
@@ -2413,7 +2415,8 @@ function showRouteResult(result, text, plan, target = null, imageCount = 0) {
   const original = Array.from(routeMessageText(text, imageCount).replace(/\s+/gu, ' ').trim());
   let excerpt = original.slice(0, 72).join('') + (original.length > 72 ? '…' : '');
   if (imageCount) excerpt += (excerpt ? ' · ' : '') + imageCount + ' 张图片';
-  const status = result.queued === true ? '已提交到 ' + name + ' · 等待 Claude 处理。' : '已发送到 ' + name;
+  const status = result.queued === true ? '已提交到 ' + name + ' · 等待 Claude 处理。'
+    : result.terminalSubmitted ? '已提交到终端 · ' + name : '已发送到 ' + name;
   showRouteFeedback(status, 'ok', target, plan.reason, excerpt);
 }
 
@@ -2610,7 +2613,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     if (delivery === 'draft') {
       restorePendingText(text, editorRevision, recipient);
       const reason = result.starting ? '请先在终端完成 Codex 启动设置，草稿已保留。'
-        : !['codex', 'antigravity'].includes(session.harness) && plan.action === 'create' && (!images.length || result.nativeInput) ? '' : result.message;
+        : !images.length && !['codex', 'antigravity'].includes(session.harness) && plan.action === 'create' ? '' : result.message;
       saveRouteOriginal(text, session, images, result.nativeInput, reason, recipient, result.fillUnknown);
     }
     renderSessions();
