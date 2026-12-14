@@ -53,7 +53,7 @@ function routeImages(value, count) {
   return { images, key: hash.digest('hex') };
 }
 
-export function createRouteControl({ router, score, localReady, sampleRetrieval, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, prepareDraft, remember, saveCategory, readProject, canReference, readReference, workspaceRouting, canCreateTemporary }) {
+export function createRouteControl({ router, score, localReady, sampleRetrieval, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, remember, saveCategory, readProject, canReference, readReference, workspaceRouting, canCreateTemporary }) {
   const jobs = new Map();
   const allowedHarnesses = harnesses.filter(item => item.executable && item.id !== 'shell');
 
@@ -387,22 +387,14 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         if (!canReference() || !matchesNativeReference(body.reference, source, snapshot)) throw stale();
       }
       let result;
-      const managedStart = session.harness === 'antigravity' ||
-        (session.harness === 'codex' && session.chat &&
-          (images.length || (job.inbox && job.decision.action === 'create' && job.decision.mode === 'model')));
+      // Image adapters check the actual foreground prompt, including on the first turn.
+      const managedStart = images.length > 0 || session.harness === 'antigravity' ||
+        (session.harness === 'codex' && session.chat && job.inbox && job.decision.action === 'create' && job.decision.mode === 'model');
       if (target.create && !managedStart) {
         // A newly started native harness may show an authorization or startup dialog.
         result = { delivery: 'draft', message: session.harness === 'claude'
           ? '请在终端核对工作目录和启动提示。就绪后，点「发送到此会话」继续。'
           : '会话已新建。原文已保留，终端就绪后可以继续。' };
-        if (images.length && prepareDraft) {
-          try {
-            result = { ...result, ...await prepareDraft(session, job.text, images) };
-          } catch {
-            // The new session already exists. Return its identity with the unsubmitted attachment draft.
-            result.message = '会话已新建。暂时无法准备图片，图片和原文已保留。';
-          }
-        }
       } else {
         submitting = true;
         if (reference) result = await deliver(session, job.text, images, { reference });

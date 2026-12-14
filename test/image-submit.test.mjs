@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { deliverNative } from '../server.mjs';
+import { matchesImagePrompt } from '../src/native/image-submit.mjs';
+
+const files = ['/tmp/test-1234567890.png', '/tmp/test-9876543210.webp'];
+const caption = '看看［图片 1］ 和 ［图片 2］';
+const cols = 130;
+const rule = '─'.repeat(cols);
+const advisor = ' Advisor Tool (experimental) is on and may use more tokens · /advisor';
+const claudeHint = '  ⏵⏵ bypass permissions on (shift+tab to cycle)';
+const paste = value => '\x1b[200~' + value + '\x1b[201~';
+
+function terminal(id) {
+  const name = { claude: 'claude.exe', trae: 'traex' }[id] || 'node';
+  return {
+    address: 't1', state: 'live', cwd: '/work', pid: 42, created_ms: 1, turn: 0, cols, rows: 38,
+    labels: { 'supera.owner': 'native', 'supera.harness': id },
+    foreground: { pid: 42, name, argv: id === 'pi' ? ['pi', ''] : [name, '/bin/' + id] },
+    status: id === 'claude' ? { app: 'claude-code', state: 'idle' } : null,
+  };
+}
+
+// Reproduce physical terminal rows, including the different continuation
+// indents and right-hand hints, independently of the delivery plan.
+function screen(id, input = '') {
+  const frame = (...rows) => ({ how: 'screen', complete: true, text: rows.join('\n') + '\n' });
+  if (id === 'pi') return frame(rule, input, rule, '~/work', '0.0%/1.0M (auto)   local/qwen • high');
+  if (id === 'claude') return frame(rule, '❯\u00a0' + input, rule, claudeHint + (input ? '  ' : ' · ← 1 agent') + advisor);
+  const top = '▄'.repeat(cols), bottom = '▀'.repeat(cols);
+  if (id === 'gemini') return frame(top, ' > ' + (input || '  Type your message or @path/to/file'), bottom,
+    ' workspace (/directory)     sandbox     /model', ' ~/project     untrusted     gemini-2.5-flash');
+  return frame(top, input ? '\n\n\n\n❯ ' + input : '❯ Implement {feature}', bottom,
+    '  Model · ~/work · Context 100% left', '  ▧ Workspace Edit (shift+tab to cycle)' +
+      (input ? '' : ' · ? for shortcuts') + ' · ← for agents');
+}
+
+function fixture(id, frames, options = {}) {
+  const t = terminal(id);
+  const writes = [], lock = new Set();
+  let reads = 0, closed = false, attached = false;
+  const client = {
+    async connect() {},
+    async request(method) {
+      if (method === 'terminal.read') {
+        reads++;
+        if (options.read) return options.read(reads, writes);
+        if (!writes.length || writes.at(-1) === '\r') return screen(id);
+        return screen(id, frames[writes.length - 1]);
+      }
+      if (method !== 'terminal.get') throw Error(method);
+      if (options.current) return options.current(t, writes, attached);
+      if (writes.at(-1) === '\r' && id === 'claude') return { ...t, turn: t.turn + 1 };
+      return t;
+    },
+    async attach(address, { verify }) {
+      if (address !== t.address || !verify(t)) throw Error('wrong terminal');
+      attached = true;
+      return { send(bytes) {
+        writes.push(bytes.toString());
+        if (options.lost && writes.at(-1) === '\r') throw Error('disconnected');
+      } };
+    },
+    close() { closed = true; },
+  };
+  const send = (text = '', count = 1) => deliverNative(t, text, options.query, lock, {
+    files: files.slice(0, count), newClient: () => client, available: options.available || (() => true),
+    created: options.created,
+  });
+  return { t, writes, send, lock, closed: () => closed };
+}
+
+for (const id of ['pi', 'gemini', 'trae', 'claude']) {
+  test(id + ' sends pure images and mixed messages once, only after a matching echo', async () => {
+    for (const text of ['', caption]) {
+      const count = text ? 2 : 1;
+      const paths = files.slice(0, count);
+      const refs = paths.map(path => id === 'pi' ? path : '@' + path);
+      const chips = ['[Image ...1234567890.png]', '[Image ...9876543210.webp]'].slice(0, count);
+      const expected = id === 'trae' ? [...paths, text].filter(Boolean) :
+        [[text, ...refs].filter(Boolean).join(' ') + (id === 'gemini' ? ' ' : '')];
+      const frames = id === 'trae' ? ['[Image #1]', '[Image #1] [Image #2]', '[Image #1] [Image #2] ' + text] :
+        [id === 'gemini' ? [text, ...chips].filter(Boolean).join(' ') :
+          text ? text + ' ' + refs[0] + '\n' + (id === 'claude' ? '  ' : '') + refs[1] : refs[0]];
+      const f = fixture(id, frames);
+      if (id === 'claude' && text) f.t.status.state = 'done';
+      const result = await f.send(text, count);
+      assert.deepEqual(result, id === 'claude' ? { delivery: 'sent' } : { delivery: 'sent', terminalSubmitted: true });
+      assert.deepEqual(f.writes, [...expected.map(paste), '\r']);
+      assert.equal(f.lock.size, 0);
+      assert.ok(f.closed());
+    }
+  });
+}
+
+test('drafts, unrelated prompts, busy indicators and incomplete frames never count as empty', () => {
+  for (const id of ['pi', 'claude', 'gemini', 'trae']) {
+    const t = terminal(id);
+    const view = screen(id);
+    for (const invalid of [screen(id, 'unfinished'), screen(id, 'unfinished\n'), { ...view, complete: false },
+      { ...view, how: 'tail' }, { ...view, text: 'Sign in to use this service' }, { ...view, text: view.text + 'Approve?' }]) {
+      assert.equal(matchesImagePrompt(t, invalid), false, id);
+    }
+    assert.equal(matchesImagePrompt(t, screen(id, 'extra'), { echo: 'expected' }), false);
+  }
+  assert.equal(matchesImagePrompt(terminal('pi'), { ...screen('pi'), text: 'esc to interrupt\n' + screen('pi').text }), false);
+  const claude = screen('claude');
+  assert.equal(matchesImagePrompt(terminal('claude'), { ...claude, text: claude.text.replace(advisor, '   Image in clipboard · ctrl+v to paste') }), true);
+  assert.equal(matchesImagePrompt(terminal('claude'), { ...claude, text: claude.text.replace(advisor, '   Accept?') }), false);
+  assert.equal(matchesImagePrompt(terminal('trae'), screen('trae', '[Image #1]'), { echo: '[Image #1] [Image #2]' }), false);
+  assert.equal(matchesImagePrompt(terminal('gemini'), screen('gemini', '@' + files[0]), { echo: '[Image ...1234567890.png]' }), false);
+});
+
+test('commands, concurrent sends, unauthorised sessions and changing terminal state prevent any paste', async () => {
+  for (const text of [' /model', '!pwd', 'a\nb', 'x\x1by', '\u0085']) {
+    const f = fixture('pi', []);
+    assert.equal((await f.send(text)).delivery, 'draft');
+    assert.equal(f.closed(), false);
+  }
+  const pending = fixture('pi', []);
+  pending.lock.add('t1');
+  assert.equal((await pending.send()).delivery, 'draft');
+  assert.equal(pending.lock.size, 1);
+  for (const options of [
+    { available: () => false },
+    { current: t => ({ ...t, turn: 1 }) },
+    { current: t => ({ ...t, cwd: '/other' }) },
+    { current: t => ({ ...t, status_ms: 25 }) },
+    { current: t => ({ ...t, status: { state: 'blocked' } }) },
+    { current: (t, _, attached) => attached ? { ...t, foreground: { pid: 42, name: 'node', argv: ['node', 'other'] } } : t },
+    { read: n => n === 1 ? screen('pi') : screen('pi', 'a human typed this') },
+    { created: true, read: () => ({ ...screen('pi'), text: 'Trust folder (project)' }) },
+  ]) {
+    const f = fixture('pi', [], options);
+    const r = await f.send();
+    assert.equal(r.delivery, 'draft');
+    assert.equal(r.nativeInput, files[0]);
+    assert.equal(r.fillUnknown, undefined);
+    assert.deepEqual(f.writes, []);
+    assert.equal(f.lock.size, 0);
+    assert.ok(f.closed());
+  }
+});
+
+test('an interrupted paste or lost receipt is preserved for review without a second Enter', async () => {
+  for (const lost of [false, true]) {
+    const f = fixture('trae', ['[Image #1]', '[Image #1] [Image #2]'], {
+      lost, current: (t, writes) => !lost && writes.length ? { ...t, pid: 55 } : t,
+    });
+    const result = await f.send('', 2);
+    assert.equal(result.delivery, 'draft');
+    assert.equal(result.fillUnknown, true);
+    assert.equal(result.nativeInput, files.join('\n'));
+    assert.deepEqual(f.writes, lost ? [...files.map(paste), '\r'] : [paste(files[0])]);
+    assert.equal(f.lock.size, 0);
+    assert.ok(f.closed());
+  }
+});
+
+test('a working Claude queues the exact references only while the destination is still available', async () => {
+  for (const available of [true, false]) {
+    const sent = [];
+    const f = fixture('claude', [], { available: () => available, query: async (method, params) => {
+      if (method === 'terminal.read') return { ...screen('claude'), text: [rule, '❯', rule, claudeHint + ' · esc to interrupt'].join('\n') };
+      if (method === 'terminal.get') return f.t;
+      sent.push([method, params.text, params.if]);
+      return { status: 'working' };
+    } });
+    f.t.status.state = 'working';
+    const result = await f.send(caption, 2);
+    assert.equal(result.delivery, available ? 'sent' : 'draft');
+    assert.deepEqual(sent, available ? [['terminal.send', caption + ' @' + files.join(' @'), 'working']] : []);
+    assert.equal(f.lock.size, 0);
+  }
+});
+
+test('new Pi sessions wait for an actual prompt and discard no attachments on startup', async () => {
+  const f = fixture('pi', [], { created: true, read: (n, writes) =>
+    n === 1 ? { ...screen('pi'), text: 'Loading…' } : screen('pi', writes.length === 1 ? files[0] : '') });
+  assert.equal((await f.send()).delivery, 'sent');
+  assert.deepEqual(f.writes, [paste(files[0]), '\r']);
+});

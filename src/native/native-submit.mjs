@@ -36,6 +36,14 @@ function hasCountedAgentHint(suffix, prefill = false) {
   return !right || CLAUDE_IDLE_HINT.test(right) || (prefill && CLAUDE_CLIPBOARD_HINT.test(right));
 }
 
+// The advisor and clipboard hints can disappear as soon as a file is pasted.
+// Only ignore these exact hints while matching the image composer's echo.
+export function hasClaudeImageFooter(footer) {
+  const hint = footer.trim().replace(/ +(?:Advisor Tool \(experimental\) is on and may use more tokens · \/advisor|Image in clipboard · ctrl\+v to paste)$/u, '');
+  const suffix = CLAUDE_PREFILL_FOOTER.exec(hint)?.[1];
+  return suffix !== undefined && (CLAUDE_IDLE_HINT.test(suffix) || hasCountedAgentHint(suffix));
+}
+
 export function hasEmptyClaudePrompt(terminal, screen) {
   if (screen?.complete !== true || screen.how !== 'screen' || typeof screen.text !== 'string') return false;
   const working = terminal?.status?.state === 'working';
