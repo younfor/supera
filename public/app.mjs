@@ -635,7 +635,7 @@ function renderActiveModel() {
     return;
   }
   const { model, recent, effort, display } = activeModelState;
-  const friendly = display?.id === model ? display?.label.split(' · ')[0] : null;
+  const friendly = display && display.id === model ? display.label.split(' · ')[0] : null;
   const text = friendly || (model?.replace(/^(?:codex\/)?gpt-(\d+\.\d+)-(astra|sol|luna|terra)$/i, (_, number, family) =>
     'GPT-' + number + ' ' + family[0].toUpperCase() + family.slice(1)) ?? (model === undefined ? '—' : '模型未知'));
   const label = model ? (recent ? '终端最近使用的模型 ' : '当前会话模型 ') + model
@@ -705,7 +705,7 @@ function renderModelTrigger() {
   activeModelControl.hidden = activeModelState === null;
   const kind = modelPickerKind();
   const pending = Boolean(modelAction);
-  const label = kind === 'managed' ? '模型与执行设置' : '切换当前会话模型';
+  const label = hasToolPicker() ? '模型与执行工具' : '切换当前会话模型';
   activeModelToggle.hidden = !kind;
   activeModelToggle.disabled = pending;
   const title = original(activeModel, 'title');
@@ -1210,8 +1210,10 @@ async function readModelCatalog(view) {
       view.catalogRevision = data.revision;
       view.catalogReady = true;
       if (activeModelState?.id === view.id) {
+        activeModelState.hasCatalog = Boolean(catalog.size);
         activeModelState.display = catalog.get(view.model);
         renderActiveModel();
+        renderDirectRouteInput();
       }
       return;
     }
@@ -1288,8 +1290,7 @@ function openModelPicker(kind) {
   if (view.page === 'home') {
     if (!matchMedia('(pointer: coarse)').matches) quickSearch.focus({ preventScroll: true });
     void readModelCatalog(view);
-  }
-  else modelPickerNativeOpen.focus({ preventScroll: true });
+  } else modelPickerNativeOpen.focus({ preventScroll: true });
 }
 
 async function applySessionModel(view, body, trigger) {
@@ -1895,7 +1896,8 @@ routeHarness.addEventListener('change', () => {
 });
 
 function hasToolPicker() {
-  return modelPickerKind() === 'managed' || (modelPickerKind() === 'native' && selected.harness === 'claude');
+  const kind = modelPickerKind();
+  return kind === 'managed' || (kind === 'native' && selected.harness === 'claude' && activeModelState?.hasCatalog !== false);
 }
 
 function renderDirectRouteInput() {
