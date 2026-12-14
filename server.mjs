@@ -134,6 +134,7 @@ const assets = new Map([
   ['/inbox.mjs', ['public/inbox.mjs', 'text/javascript; charset=utf-8']],
   ['/inbox.css', ['public/inbox.css', 'text/css; charset=utf-8']],
   ['/app.mjs', ['public/app.mjs', 'text/javascript; charset=utf-8']],
+  ['/terminal-links.mjs', ['public/terminal-links.mjs', 'text/javascript; charset=utf-8']],
   ['/codex-startup.mjs', ['public/codex-startup.mjs', 'text/javascript; charset=utf-8']],
   ['/i18n.mjs', ['public/i18n.mjs', 'text/javascript; charset=utf-8']],
   ['/english.mjs', ['public/english.mjs', 'text/javascript; charset=utf-8']],

@@ -1,4 +1,5 @@
 import { monitorCodex } from './codex-startup.mjs';
+import { attachTerminalLinks } from './terminal-links.mjs';
 import { installLanguage, ui, original, translateLabel } from './i18n.mjs';
 import {
   compactWorkspaceQuery, planImageInsert, pendingDraftState, chatReadDelay, visualFrame, drawerAction, atChatEnd,
@@ -1404,6 +1405,7 @@ function stopTerminal() {
   old.resize.disconnect();
   cancelAnimationFrame(old.resizeFrame);
   old.ws.close();
+  old.detachLinks();
   old.terminal.dispose();
   surface.replaceChildren();
 }
@@ -1601,6 +1603,7 @@ function attachTerminal(session) {
     ui(byId('terminal-search-status'), resultCount > 0 ? (resultIndex + 1) + ' / ' + resultCount : '无匹配');
   });
   terminal.open(surface);
+  const detachLinks = attachTerminalLinks(terminal);
   const setup = mode === 'terminal' && selected?.id === session.id && handoffUI.pending?.setup;
   if ((setup ? handoffUI.pending.to : session.harness) === 'codex') codexWheel(terminal);
   fitGrid(terminal, fit);
@@ -1617,7 +1620,7 @@ function attachTerminal(session) {
     ...(createdAt && { createdAt }), ...(setup && { setup }) }).toString();
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
-  const view = { sessionId: session.id, createdAt, setup, terminal, fit, search, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
+  const view = { sessionId: session.id, createdAt, setup, terminal, fit, search, detachLinks, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
   attachment = view;
   renderTerminalInput();
 

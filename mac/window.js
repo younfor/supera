@@ -3,6 +3,19 @@
   const rail = document.querySelector('.rail-footer');
   if (!rail) return;
   document.documentElement.dataset.superaMac = 'true';
+  // Only consume an address set by xterm during this trusted mouseup.
+  const terminalFor = event => event.target.closest?.('.terminal-surface > .xterm');
+  document.addEventListener('mouseup', event => {
+    if (event.isTrusted) terminalFor(event)?.removeAttribute('data-supera-terminal-href');
+  }, true);
+  document.addEventListener('mouseup', event => {
+    if (!event.isTrusted || event.button || event.ctrlKey || event.defaultPrevented) return;
+    const terminal = terminalFor(event);
+    const href = terminal?.dataset.superaTerminalHref;
+    if (!href || href !== terminal.title) return;
+    delete terminal.dataset.superaTerminalHref;
+    window.webkit.messageHandlers.terminalLink.postMessage(href);
+  });
   // The terminal extension checks that this exact address is still visible
   // at the target. Listen during bubbling so a stale link can cancel first.
   document.addEventListener('click', event => {
