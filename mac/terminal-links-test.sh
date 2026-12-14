@@ -72,18 +72,23 @@ private extension SuperA {
         precondition(js("typeof window.webkit?.messageHandlers?.terminalLink") == "undefined")
         for (row, url) in ["https://example.invalid/path", "https://example.invalid/pr/4"].enumerated() {
             let y = Double(js("String(document.querySelector('.xterm-screen').getBoundingClientRect().height / 6)"))! * (Double(row) + 0.5)
+            // An offscreen window receives button events but not mouse tracking.
+            // Position the hover only; synthetic clicks must never open a URL.
+            let hover = js("""
+            (() => {
+              const screen = document.querySelector('.xterm-screen');
+              for (const type of ['mousemove', 'mousedown', 'mouseup'])
+                screen.dispatchEvent(new MouseEvent(type, {bubbles:true, clientX:18, clientY:\(y)}));
+              return document.querySelector('.xterm').title;
+            })()
+            """)
+            precondition(hover == url, "Row \(row), y=\(y), title=\(hover)")
             func send(_ type: NSEvent.EventType) {
                 let event = NSEvent.mouseEvent(with:type,location:NSPoint(x:18,y:400-y),modifierFlags:[],
                     timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:box.windowNumber,
                     context:nil,eventNumber:1,clickCount:1,pressure:1)!
-                switch type {
-                case .mouseMoved: web.mouseMoved(with:event)
-                case .leftMouseDown: web.mouseDown(with:event)
-                default: web.mouseUp(with:event)
-                }
+                if type == .leftMouseDown { web.mouseDown(with:event) } else { web.mouseUp(with:event) }
             }
-            send(.mouseMoved)
-            wait("hover row \(row)") { js("document.querySelector('.xterm').title") == url }
             precondition(opened.count == row)
             send(.leftMouseDown)
             send(.leftMouseUp)
