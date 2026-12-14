@@ -44,7 +44,9 @@ export function createHandoffUI({ request, selected, busy, change, feedback, sta
     native.hidden = !to;
     if (to) {
       ui(action.querySelector('span'), '用 ' + names[to] + ' 接续');
-      ui(native.querySelector('span'), '用 ' + names[to] + ' 接续');
+      const shortName = to === 'claude' ? 'Claude' : names[to];
+      ui(native.querySelector('span'), '用 ' + shortName + ' 接续', '', 'Use ' + shortName);
+      ui(native, '用 ' + names[to] + ' 接续', 'title');
     }
     cancel.disabled = Boolean(pending?.sending);
     preview.hidden = !pending;

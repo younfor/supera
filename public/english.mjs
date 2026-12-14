@@ -336,6 +336,7 @@ export const english = {
   "正在读取当前会话模型": "Reading session model",
   "当前会话模型未知": "Session model unknown",
   "模型与执行设置": "Model & settings",
+  "模型与执行工具": "Model & tool",
   "取消收藏": "Remove from favorites",
   "收藏模型": "Favorite model",
   "没有符合搜索条件的模型。": "No models match your search.",
