@@ -381,6 +381,25 @@ test('plus starts exactly one new native thread in the chosen workspace without 
   await assert.rejects(state.api.plan({ ...body, currentOnly: true, currentSessionId: pi.id }), { status: 400 });
 });
 
+test('category plus binds the new session to the chosen folder without automatic classification', async () => {
+  let classifications = 0;
+  const state = fixture(null, 'sent', null, {}, {
+    chat: true, primary: { configured: true, classifyMessage() { classifications++; } }, saveCategory() {},
+  });
+  const body = { text: '继续', inbox: true, createOnly: true, defaultHarness: 'codex', category: 'SuperA' };
+  const plan = await state.api.plan(body);
+  assert.equal(plan.category, body.category);
+  await state.api.dispatch({ routeId: plan.routeId, category: '另一个分类' });
+  assert.equal(state.launches[0].input.category, body.category);
+  assert.equal(state.launches[0].options.separateCategory, true);
+  assert.equal(state.launches[0].options.automaticTitle, true);
+  assert.equal(state.deliveries[0].text, body.text);
+  assert.equal(state.inventoryReads.length, 0);
+  assert.equal(classifications, 0);
+  await assert.rejects(state.api.plan({ ...body, category: '../invalid' }), { status: 400 });
+  await assert.rejects(state.api.plan({ ...body, createOnly: false }), { status: 400 });
+});
+
 test('an empty workspace launches locally without blocking on a remote decision or classifying greetings', async () => {
   let categories = 0;
   const state = fixture(null, 'sent', () => assert.fail('project lookup'), {}, {

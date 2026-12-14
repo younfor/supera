@@ -1552,7 +1552,8 @@ export async function createSuperA({
     }
     if (request.method === 'POST' && pathname === '/api/sessions') {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
-      const session = await launch(await readJson(request));
+      const body = await readJson(request);
+      const session = await launch(body, { separateCategory: Boolean(body.category) });
       sendJson(response, 201, { session });
       return;
     }
