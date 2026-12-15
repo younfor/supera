@@ -159,11 +159,17 @@ export function sessionAge(timestamp, now = Date.now()) {
   return '刚刚';
 }
 
-export function durationLabel(ms) {
+export function durationLabel(ms, { live = false } = {}) {
   if (!Number.isFinite(ms) || ms < 0) return '';
-  if (ms < 1000) return '不到 1 秒';
-  const seconds = Math.floor(ms / 1000);
-  return [seconds >= 60 && Math.floor(seconds / 60) + ' 分', seconds % 60 && seconds % 60 + ' 秒'].filter(Boolean).join(' ');
+  if (ms < 1000) return live ? '' : '不到 1 秒';
+  const total = Math.floor(ms / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  const seconds = total % 60;
+  // A fixed-width trailing unit keeps the live disclosure stable across ticks.
+  if (live && hours) return hours + ' 小时 ' + String(minutes).padStart(2, '0') + ' 分';
+  if (live && minutes) return minutes + ' 分 ' + String(seconds).padStart(2, '0') + ' 秒';
+  return [hours && hours + ' 小时', minutes && minutes + ' 分', seconds && seconds + ' 秒'].filter(Boolean).join(' ');
 }
 
 export function filterSessions(sessions, filter, showArchives) {

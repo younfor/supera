@@ -17,6 +17,8 @@ const units = { '轮': 'turn', '步': 'step', '项操作': 'action', '行': 'lin
 const templates = [
   [/^(\d+(?:\.\d+)?) ?(年|个月|天|小时|分钟|分|秒)$/, (_, n, unit) => n + durations[unit]],
   [/^(\d+) 分 (\d+) 秒$/, '$1m $2s'],
+  [/^(\d+) 小时(?: (\d+) 分)?(?: (\d+) 秒)?$/, (_, h, m, s) =>
+    [h + 'h', m && m + 'm', s && s + 's'].filter(Boolean).join(' ')],
   [/^(\d+) (步|轮|项操作|张图片|行)$/, (_, n, unit) => plural(n, units[unit])],
   [/^(\d+) 轮 (\d+) 步$/, (_, n, k) => plural(n, 'turn') + ' · ' + plural(k, 'step')],
   [/^(\d+) 个分类 · (\d+) 个任务$/, (_, n, k) => n + (n === '1' ? ' category' : ' categories') + ' · ' + plural(k, 'task')],
