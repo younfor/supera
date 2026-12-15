@@ -14,7 +14,7 @@ function reserved(item, slot) {
     !item.archived && item.state !== 'finished';
 }
 
-export function monitorCodex({ request, indicate, show, done, active }) {
+export function monitorCodex({ request, indicate, show, done, active, waitingForSetup }) {
   let watch, attempted = false;
   function stop() {
     clearTimeout(watch?.timer);
@@ -33,7 +33,7 @@ export function monitorCodex({ request, indicate, show, done, active }) {
   }
   async function check(entry) {
     if (watch !== entry) return;
-    if (!active(entry)) return stop();
+    if (!active(entry) || performance.now() - entry.began >= 120000) return stop();
     const { session, controller } = entry;
     if (entry.opened && document.hidden) return schedule(entry, 1500);
     let result;
@@ -44,13 +44,20 @@ export function monitorCodex({ request, indicate, show, done, active }) {
       if (controller.signal.aborted) return;
     }
     if (watch !== entry) return;
-    if (!active(entry)) return stop();
+    if (!active(entry) || performance.now() - entry.began >= 120000) return stop();
+    if (entry.opened && document.hidden) return schedule(entry, 1500);
+    if (entry.pending?.routeId && result?.threadId) {
+      if (entry.threadId && entry.threadId !== result.threadId) return stop();
+      entry.threadId = result.threadId;
+    }
     if (result?.status === 'ready') {
+      // The native thread and the terminal's login gate can change in either order.
+      if (entry.pending?.routeId && waitingForSetup()) return schedule(entry, 900);
       stop();
       if (entry.opened) done(entry, result);
       return;
     }
-    if (result && result.status !== 'starting') return stop();
+    if (result && result.status !== 'starting' && !(entry.pending?.routeId && result.status === 'approval')) return stop();
     const elapsed = performance.now() - entry.began;
     // Do not take the cursor away while somebody is composing. The button
     // remains available when the CLI has a login or workspace prompt.
@@ -63,8 +70,7 @@ export function monitorCodex({ request, indicate, show, done, active }) {
       indicate('setup', () => inspect(entry, true));
       if (result && !document.hidden) inspect(entry);
     }
-    if (elapsed < 120000) schedule(entry, elapsed < 2500 ? 340 : elapsed < 15000 ? 900 : 2300);
-    else if (entry.opened) stop();
+    schedule(entry, elapsed < 2500 ? 340 : elapsed < 15000 ? 900 : 2300);
   }
   function schedule(entry, ms) {
     entry.timer = setTimeout(() => check(entry), ms);
@@ -104,7 +110,11 @@ export function monitorCodex({ request, indicate, show, done, active }) {
     committed(session, pending) {
       if (session.harness !== 'codex') return;
       stop();
-      return pending && observe(session, true);
+      return pending && observe(session, pending);
+    },
+    awaiting(session, revision) {
+      return Boolean(watch?.pending?.routeId && watch.session === session &&
+        watch.pending.editorRevision === revision && active(watch));
     },
     stop,
   };
