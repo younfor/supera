@@ -42,8 +42,8 @@ export async function identifyThread(rpc) {
   }
   if (thread.status?.type === 'active') return { thread, view: blocked('busy', 'Codex 正在处理当前消息。') };
   if (thread.status?.type !== 'idle') return { thread, view: blocked('unavailable', '当前 Codex 会话还不能接收聊天消息。') };
-  const hasActiveSubagent = threads.some(item => item?.source?.subAgent && !item.ephemeral && item.status?.type === 'active');
-  return { thread, hasActiveSubagent, view: { status: 'ready', messages: [] } };
+  const activeChildren = threads.filter(item => item?.source?.subAgent && !item.ephemeral && item.status?.type === 'active');
+  return { thread, hasActiveSubagent: activeChildren.length > 0, activeChildren, view: { status: 'ready', messages: [] } };
 }
 
 // A prestarted TUI may have been used outside SuperA. Check the raw turn
@@ -572,7 +572,7 @@ export function createChat({ open = openCodex } = {}) {
     async sessionPermissions(socket, body, { signal, verify }) {
       const { sessionPermissions } = await import('./codex-permissions.mjs');
       if (!socket || mutating.has(socket)) throw modelError(409, '会话设置正在变化，请稍后重试。');
-      const applying = body.action === 'set';
+      const applying = body.action === 'set' || body.action === 'stop';
       if (applying) mutating.add(socket);
       try {
         return await withModelConnection(socket, signal, (rpc, checkSignal) =>

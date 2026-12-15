@@ -13,7 +13,7 @@ const setting = id => '/api/settings/extensions/' + id;
 const operation = id => '/api/sessions/t7/extensions/' + id;
 const pairedOperations = ['approvals', 'category-review', 'changes', 'permissions', 'related', 'session-message', 'subtasks'];
 const pairedSettings = [...pairedOperations, 'codex-http', 'relay-notes', 'retrieval', 'shared-context', 'temporary', 'workspace-routing'];
-const localSettings = ['available-terminals', 'project-files', 'worktrees'];
+const localSettings = ['available-terminals', 'codex-auto-review', 'project-files', 'worktrees'];
 
 test('browser workspace entries match the transport scope and declare callable operations separately', () => {
   const entries = bootPlan(() => null).map(({ entry }) => entry).filter(entry => entry.workspace);

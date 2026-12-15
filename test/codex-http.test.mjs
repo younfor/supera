@@ -84,6 +84,12 @@ test('only the local OpenAI transport changes and the resulting provider is chec
   const check = (requirements = managedHooks) => verifyHttpConfig({ config, layers }, { requirements }, true);
   await check(null);
   await check();
+  overrides.approvals_reviewer = 'auto_review';
+  await assert.rejects(check(), { status: 409 });
+  await verifyHttpConfig({ config, layers }, { requirements: managedHooks }, true, true);
+  overrides.approvals_reviewer = 'user';
+  await assert.rejects(verifyHttpConfig({ config, layers }, unmanaged, true, true), { status: 409 });
+  delete overrides.approvals_reviewer;
   await assert.rejects(check({ ...managedHooks, network: {} }), { status: 409 });
   config.forced_login_method = 'api';
   await assert.rejects(check(), { status: 409 });
@@ -142,9 +148,10 @@ test('workspace opt-in accepts managed hooks and rechecks each new Codex launch'
     return { ...params, address: 't' + launches.length, state: 'live' };
   });
   app = await createSuperA({ home, port: 0, defaultCwd: home });
-  async function call(path, method, body) {
+  async function call(path, method, body, local = false) {
     const res = await fetch(app.url + '/api/' + path, {
-      method, headers: { Origin: app.url, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      method, headers: { Origin: app.url, 'Content-Type': 'application/json', ...(local && { 'X-SuperA-Local': '1' }) },
+      body: JSON.stringify(body),
     });
     return { status: res.status, ...await res.json() };
   }
@@ -152,6 +159,9 @@ test('workspace opt-in accepts managed hooks and rechecks each new Codex launch'
   const launch = (harness, cwd = home) => call('sessions', 'POST', { harness, cwd });
   assert.equal((await call('sessions', 'GET')).extensions['codex-http'], false);
   assert.equal((await launch('codex')).status, 201);
+  const review = (enabled, local = true) => call('settings/extensions/codex-auto-review', 'PATCH', { enabled }, local);
+  assert.equal((await review(true, false)).status, 403);
+  assert.equal((await review(true))['codex-auto-review'], true);
   process.env.HTTPS_PROXY = 'http://private.invalid/';
   assert.equal((await toggle(true)).status, 409);
   delete process.env.HTTPS_PROXY;
@@ -165,6 +175,10 @@ test('workspace opt-in accepts managed hooks and rechecks each new Codex launch'
   assert.equal((await toggle(false))['codex-http'], false);
   assert.equal((await launch('codex', project)).status, 201);
   assert.deepEqual(launches.map(args => args.includes('--openai-http')), [false, false, true, false]);
+  assert.deepEqual(launches.map(args => args.includes('--auto-review')), [false, false, true, true]);
+  assert.equal((await review(false))['codex-auto-review'], false);
+  assert.equal((await launch('codex')).status, 201);
+  assert.equal(launches.at(-1).includes('--auto-review'), false);
   await writeFile(codex, '#!/bin/sh\necho private-invalid-json\n');
   await assert.rejects(checkCodexHttp(codex, home), err => err.status === 409 && !err.message.includes('private'));
   await assert.rejects(checkCodexHttp(join(home, 'missing'), home), { status: 409 });
