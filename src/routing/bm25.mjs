@@ -31,14 +31,15 @@ export function rankTopics(text, sessions, now = Date.now()) {
   let total = 0;
   const rows = sessions.map(session => {
     const fields = [(session.category || '').slice(0, 24), (session.title || '').slice(0, 180), (session.summary || '').slice(-520)];
-    const tokens = fields.flatMap(terms);
+    const topic = fields.slice(1).flatMap(terms);
+    const tokens = terms(fields[0]).concat(topic);
     const matched = new Map();
     for (const word of tokens) {
       if (query.has(word)) matched.set(word, (matched.get(word) || 0) + 1);
     }
     for (const word of matched.keys()) frequency.set(word, (frequency.get(word) || 0) + 1);
     total += tokens.length;
-    return { session, matched, length: tokens.length, score: 0 };
+    return { session, matched, topic, length: tokens.length, score: 0 };
   });
   const average = total / rows.length || 1;
   for (const row of rows) {
@@ -59,7 +60,8 @@ export function rankTopics(text, sessions, now = Date.now()) {
   // Even a high score for “自动填入” must not swallow “Excel 里怎么自动填入”.
   if (text.length > 160 || bypassWorkspaceShortcut(text) || !Number.isFinite(age) || age < 0 || age > 14 * 86400_000 ||
       top.score < 3 || top.score < (second?.score || 0) * 2 || top.matched.size < 2 || coverage < .6 ||
-      ![...top.matched.keys()].some(word => frequency.get(word) === 1) ||
+      // A folder helps recall, but even a unique multi-word folder is not a task.
+      !top.topic.some(word => frequency.get(word) === 1) ||
       [...query].some(word => /[a-z]/.test(word) && !top.matched.has(word)) ||
       /新(?:仓库|工程|会话)|另一个|先放|还有个|但是|而是|先不|先别|不说|不管|另外/u.test(text.normalize('NFKC'))) return result;
   const title = normalize(top.session.title);

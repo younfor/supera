@@ -1,10 +1,11 @@
-import { bypassWorkspaceShortcut, continuation } from './continuation.mjs';
+import { bypassWorkspaceShortcut, continuation, imageDetail } from './continuation.mjs';
 import { rankTopics } from './bm25.mjs';
 import { categoryLabel } from './router.mjs';
 import { checkTemporaryCreation, checkTemporaryReference, routeVisible, TEMPORARY_TITLE } from '../sessions/temporary.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 
 const PLAN_LIFETIME_MS = 10 * 60_000;
+const IMAGE_CONTEXT_MS = 3 * 60_000;
 const MAX_PLANS = 256;
 const MAX_SESSIONS = 24;
 const MAX_ROUTE_IMAGES = 4;
@@ -56,6 +57,9 @@ function routeImages(value, count) {
 
 export function createRouteControl({ router, sampleRetrieval, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, remember, saveCategory, readProject, canReference, readReference, workspaceRouting, canCreateTemporary }) {
   const jobs = new Map();
+  // Only retain the recipient identity of the last confirmed image, never
+  // its bytes or caption. Follow-ups do not extend the original deadline.
+  let lastImage;
   const allowedHarnesses = harnesses.filter(item => item.executable && item.id !== 'shell');
 
   function expirePlans() {
@@ -164,10 +168,15 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
           throw routeError(409, '当前会话已切换工具，请检查后重新发送。');
         }
       }
+      const recentImage = inbox && !createOnly && !currentOnly && !temporaryTarget && foreground && lastImage &&
+        lastImage.id === foreground.id && lastImage.createdAt === foreground.createdAt &&
+        lastImage.revision === foreground.revision && lastImage.harness === foreground.harness &&
+        lastImage.cwd === foreground.cwd && Date.now() < lastImage.expiresAt;
+      const detail = recentImage && typed && imageDetail(text, eligible);
       // Validate the original foreground first. An explicit project can then
       // remove it from consideration, including the classifier's context.
       let workspace, targetTask;
-      if (inbox && !cwd && !createOnly && !currentOnly && !imageCount && typed &&
+      if (!detail && inbox && !cwd && !createOnly && !currentOnly && !imageCount && typed &&
           eligible.length && workspaceRouting?.() && text.length <= 512 && !bypassWorkspaceShortcut(text)) {
         const { matchWorkspace, workspaceTarget } = await import('./workspace-match.mjs');
         signal?.throwIfAborted();
@@ -191,14 +200,14 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
         (classifier.configured === false || !mentionsTool);
       const ambiguous = workspace?.paths.length > 1;
       const byWorkspace = targetTask && (!defaultHarness || targetTask.harness === defaultHarness) && !mentionsTool;
-      const canMatch = inbox && typed && !first && !createOnly && !currentOnly && !imageCount && !ambiguous && !byWorkspace;
+      const canMatch = !detail && inbox && typed && !first && !createOnly && !currentOnly && !imageCount && !ambiguous && !byWorkspace;
       const retrieval = canMatch ? source.retrieve?.(text, eligible) : undefined;
       const magpie = (provider ?? primaryProvider)?.split(':')[0] === 'magpie';
       // Every selected router gets the same local shortlist. Preserve the
       // legacy local-only shortcuts when no router is selected.
       const hybrid = !localOnly && (magpie || Boolean(retrieval && classifier?.configured));
       if (retrieval) timing.retrieved = retrieval.candidates;
-      let followup = canMatch && await continuation({
+      let followup = detail ? { id: foreground.id, source: 'context' } : canMatch && await continuation({
         hybrid,
         text, sessions: eligible, foreground, defaultHarness, retrieval, localOnly,
       });
@@ -258,6 +267,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
         decision = await classifier.decide({
           text: typed ? text : '看看这张图片',
           currentSessionId: foreground?.id,
+          ...(recentImage && foreground && { recentImage: true }),
           defaultHarness: preferred,
           harnesses: harnessIds,
           ...(inbox && { inbox }),
@@ -425,6 +435,16 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
         else if (target.create) result = await deliver(session, job.text, images, { created: true });
         else if (images.length) result = await deliver(session, job.text, images);
         else result = await deliver(session, job.text);
+      }
+      if (job.inbox && !job.temporary && result.delivery === 'sent') {
+        // A verified native queue entry is also a real send. Drafts, plans
+        // and retries of a cached receipt must not create or renew a hint.
+        if (images.length) {
+          const { id, createdAt, revision, harness, cwd } = session;
+          lastImage = { id, createdAt, revision, harness, cwd, expiresAt: Date.now() + IMAGE_CONTEXT_MS };
+        } else if (lastImage?.id !== session.id || job.currentOnly) {
+          lastImage = undefined;
+        }
       }
       if (!job.temporary && result.delivery === 'sent' && result.queued !== true) {
         const textSummary = routeSummary(job.text, 130) || (job.imageCount ? '图片消息' : '');

@@ -17,6 +17,26 @@ export function bypassWorkspaceShortcut(text) {
     closing.test(message) || secondRequest.test(message) || sensitive.test(message);
 }
 
+// The previous image supplies the missing subject of a short correction,
+// location or label. Do not turn the mere presence of a recent image into a
+// lock: project requests, topic changes and compound actions still route.
+export function imageDetail(text, sessions) {
+  if (text.length > 100 || bypassWorkspaceShortcut(text)) return false;
+  const line = text.normalize('NFKC').trim().replace(/[。.!?…]+$/u, '').trimEnd();
+  const otherTask = /回到|接回|切[回换]|继续|改聊|换话题|上次|之前|工作区|仓库|进度|进展|还有哪些|还剩|做得|怎么样|\b(?:continue|back to|status|progress)\b/iu;
+  if (!line || /[\x60/\\@#]/u.test(line) || otherTask.test(line)) return false;
+  const correction = /^(?:补充一下|我?(?:说|指|讲)的是|我的意思是|具体是|i mean\b)/iu;
+  const location = /(?:截图|这张图|图片|上图|刚才的图)[中里上]|^图[中里上]|这张图|[左右][上下]角|红框|圈出|箭头指|\bin the screenshot\b/iu;
+  if (correction.test(line) || location.test(line)) return true;
+  if (/^(?:请|帮我|麻烦|查|打开|运行|检查|分析|排查|修复|看看|为什么|怎么|如何)|是什么|怎么用|\b(?:open|check|fix|run|how|why|what)\b/iu.test(line)) return false;
+  if (/这里|这[个块行列项条边处]|那个(?:按钮|图标|位置)|也(?:是这样|一样|不行)|还是不行|再[大小高低宽窄]一?点/u.test(line)) return true;
+  if (/^[\p{L}\p{N}_. -]{1,24}(?:按钮|图标|页面|界面|输入框|菜单|入口|那一栏)$/u.test(line)) return true;
+  // A bare UI label may itself be a repository name or a whole folder.
+  const label = line.toLowerCase();
+  return /^[a-z][a-z0-9_.-]{0,39}$/u.test(label) ||
+    sessions.some(s => s.category && s.category.normalize('NFKC').toLowerCase() === label);
+}
+
 // A shared product name or feature can appear in several task titles. Accept
 // only a literal full title surrounded by a small follow-up vocabulary. Never
 // discard a qualifier, a second topic, or an arbitrary trailing instruction.
