@@ -3240,11 +3240,11 @@ function routeChoices(targets, choose, pending, text = '', reason = '', options 
     return;
   }
   waitTimer = setInterval(() => {
-    const seconds = Math.floor((performance.now() - started) / 1000);
-    if (!seconds) return;
-    const label = seconds >= 5 ? '还在核对，可以继续写下一条' : '正在核对话题，匹配后自动发送';
+    const ms = performance.now() - started;
+    if (ms < 1000) return;
+    const label = ms >= 5000 ? '还在核对，可以继续写下一条' : '正在核对话题，匹配后自动发送';
     if (original(title) !== label) ui(title, label);
-    ui(elapsed, seconds + ' 秒');
+    updateElapsed(elapsed, ms);
     waitBox.hidden = false;
   }, 500);
 }
@@ -3916,6 +3916,11 @@ byId('chat-live').addEventListener('toggle', event => {
   if (activeChat.follow) chatScroll.scrollTop = chatScroll.scrollHeight;
 });
 
+function updateElapsed(node, ms) {
+  const label = durationLabel(ms, { live: true });
+  if (original(node) !== label) ui(node, label);
+}
+
 function renderChatStatus(view) {
   const status = byId('chat-state');
   const snapshot = view.verified ? view.snapshot : null;
@@ -3928,14 +3933,13 @@ function renderChatStatus(view) {
   if (active) {
     updateProcess(view);
     const turn = snapshot.trace?.at(-1);
-    view.since ??= (turn?.status === 'inProgress' && turn.startedAt) || Date.now();
-    const time = live.querySelector('time');
-    if (!view.clock) {
-      ui(time, '');
-      view.clock = setInterval(() => {
-        const seconds = Math.floor((Date.now() - view.since) / 1000);
-        ui(time, seconds > 0 ? seconds + ' 秒' : '');
-      }, 1000);
+    const since = (turn?.status === 'inProgress' && turn.startedAt) || view.since || Date.now();
+    if (!view.clock || since !== view.since) {
+      view.since = since;
+      const time = live.querySelector('time');
+      const tick = () => updateElapsed(time, Date.now() - view.since);
+      tick();
+      view.clock ??= setInterval(tick, 1000);
     }
   } else {
     clearInterval(view.clock);

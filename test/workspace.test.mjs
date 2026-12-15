@@ -189,8 +189,25 @@ test('duration labels include only measured time', () => {
   assert.equal(durationLabel(0), '不到 1 秒');
   assert.equal(durationLabel(60000), '1 分');
   assert.equal(durationLabel(164500), '2 分 44 秒');
+  assert.equal(durationLabel(3600000), '1 小时');
+  assert.equal(durationLabel(3605000), '1 小时 5 秒');
+  assert.equal(durationLabel(3723000), '1 小时 2 分 3 秒');
   assert.equal(durationLabel(null), '');
   assert.equal(durationLabel(-1), '');
+});
+
+test('live timers use at most two units and keep the smaller unit stable', () => {
+  const live = ms => durationLabel(ms, { live: true });
+  assert.equal(live(999), '');
+  assert.equal(live(1000), '1 秒');
+  assert.equal(live(59999), '59 秒');
+  assert.equal(live(60000), '1 分 00 秒');
+  assert.equal(live(69000), '1 分 09 秒');
+  assert.equal(live(327000), '5 分 27 秒');
+  assert.equal(live(3599999), '59 分 59 秒');
+  assert.equal(live(3600000), '1 小时 00 分');
+  assert.equal(live(3723999), '1 小时 02 分');
+  assert.equal(live(90000000), '25 小时 00 分');
 });
 
 test('rail filters are independent from the saved archive preference', () => {

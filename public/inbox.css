@@ -600,7 +600,8 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
 /* The editor stays at the bottom while the short routing prompt grows upward. */
 #route-wait { border-bottom: 1px solid var(--line); padding: 12px 16px; color: var(--secondary); font-size: 12px; }
 .wait-caption, #wait-options, .live-process > summary, .live-wave { display: flex; align-items: center; gap: 8px; }
-#wait-time, #chat-live time { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+#wait-time, #chat-live time { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#chat-live time:not(:empty) { min-width: calc(2ch + 1.25em); text-align: right; }
 #wait-time { margin-left: auto; flex: none; }
 #route-wait[data-pending="true"] .wait-caption::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--hub-accent); }
 #wait-options:not(:empty) { margin-top: 9px; color: var(--muted); }
