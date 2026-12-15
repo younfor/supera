@@ -302,6 +302,24 @@ npm start
 
 底部输入框在两个视图中都可用，按回车智能归线。终端附着后，点击终端可直接输入、粘贴和操作审批。Codex 全屏终端接管鼠标时，触控板滚动按实际行高换算。
 
+### 查看旧版 Claude Code 终端的历史对话
+
+在本机选择由 SuperA 启动、仍在运行且没有会话 hook 标签的 Claude Code 终端，点「… → 查看历史对话」。只读窗口从当前记录末尾的 1 MiB 中显示最近最多 24 轮公开提问与回复。点「刷新」才会重新读取。启用「产物」扩展后，可在窗口内查看本次快照中已完成轮次的工具写入文件名和最终回复中的引用。
+
+每次打开或刷新都会核对前台进程、工作目录和 Claude 会话登记。SuperA 不按标题查找，不导入其他会话，也不轮询历史。关闭窗口、切换会话、归档或进程退出时清空快照。内容不进入汇总对话、搜索、独立阅读窗口或共享缓存。终端仍保持 `chat: false`。临时、已归档、跨工具接续或已退出的会话，以及配对设备和 SSH 连接均不提供此入口。`SUPERA_CLAUDE_HOOKS=0` 也会关闭此功能。
+
+本机接口 `POST /api/sessions/:id/legacy-history` 要求请求头包含同源的 `Origin`、`X-SuperA-Local: 1` 和 `Content-Type: application/json`。请求体仅传 `{"createdAt": 123}`，使用所选会话的创建时间戳。成功响应不缓存，格式如下。
+
+```json
+{
+  "id": "t1", "createdAt": 123, "readOnly": true,
+  "messages": [{"id": "q", "role": "user", "text": "更新指南"}, {"id": "a", "role": "assistant", "text": "已更新。"}],
+  "trace": [{"promptId": "q", "answerId": "a", "status": "completed", "files": [{"name": "guide.md", "kind": "update"}]}]
+}
+```
+
+每轮包含提问标识 `promptId`、可选的最终回复标识 `answerId`，状态为 `completed` 或 `inProgress`。可选的 `files` 仅包含已完成轮次中工具确认写入或修改的安全文件名及类型（`write` 或 `update`），不含目录。记录缺失、为空或无法核实时返回 HTTP 409 和 `{"error":"…"}`，不返回消息。
+
 ## 手机端
 
 可使用手机浏览器、[Android 正式签名版](../android/README.md)或 [iOS 模拟器版](../ios/README.md)，也可使用[独立配对工具](../devices/README.md)。手机可操作终端，仅在可信局域网内开启明文 HTTP 共享。
