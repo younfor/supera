@@ -937,7 +937,7 @@ export async function createSuperA({
     if (!choice?.executable) throw new RequestError(400, '找不到所选工具，请检查安装或选择其他工具。');
     let agyChoice;
     if (antigravityModel !== undefined) {
-      agyChoice = harness === 'antigravity' && (await agyModels()).find(option => option.id === antigravityModel);
+      agyChoice = harness === 'antigravity' && (await agyModels()).models.find(option => option.id === antigravityModel);
       if (!agyChoice) throw new RequestError(400, 'Antigravity 模型不可用，请重新选择。');
     }
     const directory = await resolveWorkingDirectory(cwd ?? localCwd);
@@ -1746,7 +1746,7 @@ export async function createSuperA({
       return sendJson(response, 200, await launchCatalog(harness, cwd));
     }
     if (request.method === 'GET' && pathname === '/api/antigravity/models') {
-      sendJson(response, 200, { models: await agyModels() });
+      sendJson(response, 200, await agyModels({ browse: searchParams.has('from') }));
       return;
     }
     if (request.method === 'POST' && pathname === '/api/sessions') {

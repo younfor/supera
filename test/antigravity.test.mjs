@@ -25,8 +25,53 @@ function imageScreen(count, text = '') {
   return view;
 }
 
+test('agy catalogs share slow lookups, refresh older previews and never launch from a stale preview', async () => {
+  let time = 1;
+  const reads = [];
+  const catalog = agyCatalog('agy', '.', {
+    now: () => time,
+    run: (_, args, options) => new Promise((resolve, reject) => reads.push({ args, options, resolve, reject })),
+  });
+  const first = catalog({ browse: true });
+  const second = catalog();
+  assert.equal(reads.length, 1);
+  assert.deepEqual(reads[0].args, ['models']);
+  assert.equal(reads[0].options.timeout, 30000);
+  time += 11615;
+  reads[0].resolve({ stdout: 'neon\tGemini Neon' });
+  const models = [{ id: 'neon', label: 'Gemini Neon' }];
+  assert.deepEqual(await first, { models });
+  assert.deepEqual(await second, { models });
+  time += 59000;
+  assert.deepEqual(await catalog(), { models });
+  assert.equal(reads.length, 1);
+  time += 1001;
+  assert.deepEqual(await catalog({ browse: true }), { models, cached: true });
+  const launch = catalog();
+  assert.equal(reads.length, 2);
+  reads[1].reject(Object.assign(new Error('private'), { killed: true, signal: 'SIGKILL' }));
+  assert.deepEqual(await launch, { models: [], issue: 'timeout' });
+  assert.deepEqual(await catalog({ browse: true }), { models, cached: true });
+  const fresh = catalog();
+  reads[2].resolve({ stdout: 'new\tNew' });
+  assert.deepEqual(await fresh, { models: [{ id: 'new', label: 'New' }] });
+  time += 600001;
+  const expired = catalog({ browse: true });
+  reads[3].reject(new Error('private'));
+  assert.deepEqual(await expired, { models: [], issue: 'unavailable' });
+});
+
+test('agy empty output is distinguishable from a failure and retryable immediately', async () => {
+  let calls = 0;
+  const catalog = agyCatalog('agy', '.', {
+    run: async () => ({ stdout: ++calls === 1 ? 'Warning: failed' : 'valid\tModel' }),
+  });
+  assert.deepEqual(await catalog(), { models: [], issue: 'empty' });
+  assert.deepEqual(await catalog(), { models: [{ id: 'valid', label: 'Model' }] });
+});
+
 test('agy model discovery only accepts catalog rows, and reads the active model from its footer', async () => {
-  assert.deepEqual(await agyCatalog(null, '.')(), []);
+  assert.deepEqual(await agyCatalog(null, '.')(), { models: [], issue: 'unavailable' });
   const output = ['m1\tGemini 4 Neon (High)', 'm1\tDuplicate', 'Warning: login', '--option\tBad',
     'm2\tone\ttwo', 'm3\ta@example.org', 'm4\t\x1b[32m'].join('\r\n');
   assert.deepEqual(parseAgyModels(output), [{ id: 'm1', label: 'Gemini 4 Neon (High)' }]);

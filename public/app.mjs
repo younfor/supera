@@ -71,6 +71,9 @@ const quickSearch = byId('quick-search');
 const quickManage = byId('quick-manage');
 const quickOptions = byId('quick-options');
 const quickEmpty = byId('quick-empty');
+const quickRetry = byId('quick-retry');
+// Let the 30 s native lookup return its own error before aborting the HTTP request.
+const agyCatalogTimeout = 35000;
 const modelPickerBack = byId('model-picker-back');
 const currentOnly = new Set();
 const modelPickerStatus = byId('model-picker-status');
@@ -1167,9 +1170,14 @@ function renderQuickCatalog(view) {
   quickOptions.replaceChildren(...sections);
   quickOptions.scrollTop = 0;
   quickEmpty.hidden = Boolean(sections.length);
-  if (!sections.length) ui(quickEmpty, view.read ? '正在读取可用模型…'
-    : entries.length ? '没有匹配的模型'
-    : view.kind === 'managed' && view.directory === view.harness ? '暂无可用模型，可在管理中刷新' : '未找到可读取的模型配置');
+  quickRetry.hidden = !view.catalogError || Boolean(view.read || modelAction);
+  if (!sections.length) {
+    const loading = view.directory === 'antigravity'
+      ? '正在读取 Antigravity 模型，首次加载可能需要约 30 秒…' : '正在读取可用模型…';
+    ui(byId('quick-empty-message'), view.read ? loading : view.catalogError ||
+      (entries.length ? '没有匹配的模型'
+        : view.kind === 'managed' && view.directory === view.harness ? '暂无可用模型，可在管理中刷新' : '未找到可读取的模型配置'));
+  }
   highlightQuickModel(quickOptions.querySelector('[role="option"]:not([aria-disabled="true"])'), false);
 }
 
@@ -1374,9 +1382,21 @@ function renderModelPicker(view) {
   placeModelPicker();
 }
 
+function agyModelIssue(issue) {
+  if (issue === 'timeout') return '读取 Antigravity 模型超时';
+  if (issue === 'empty') return 'Antigravity CLI 未返回可识别的模型';
+  return '无法读取 Antigravity 模型，请检查网络和登录状态';
+}
+
+quickRetry.addEventListener('click', () => {
+  const view = modelPickerView;
+  if (view?.catalogError && modelPickerOwns(view) && !view.read && !modelAction) void readModelCatalog(view);
+});
+
 function normalizeCatalog(harness, data) {
   const catalog = new Map();
-  const scope = { harness, provider: validModelValue(data.provider) ? data.provider : null, magpie: data.magpie === true,
+  const scope = { harness, provider: harness === 'antigravity' ? toolLabel(harness)
+    : validModelValue(data.provider) ? data.provider : null, magpie: data.magpie === true,
     subscription: data.subscription === 'ChatGPT' ? data.subscription : null };
   if (Array.isArray(data.models)) for (const option of data.models) {
     const id = option?.id;
@@ -1398,6 +1418,7 @@ async function readModelCatalog(view) {
   if (!modelPickerOwns(view) || view.read || modelAction) return;
   const pending = new AbortController();
   view.read = pending;
+  view.catalogError = '';
   renderModelPicker(view);
   if (view.page === 'full') setModelPickerStatus('正在读取可用模型…');
   let errorMessage = '';
@@ -1411,21 +1432,34 @@ async function readModelCatalog(view) {
       const session = encodeURIComponent(view.id);
       const path = owner ? '/api/sessions/' + session + (native ? '/' + harness + '-models' : '/models')
         : '/api/' + harness + '/models?from=' + session;
-      const data = await request(path, { signal: pending.signal, headers: { 'X-SuperA-Local': '1' } }, 10000);
-      if (!pending.signal.aborted) view.catalogs.set(harness, data);
+      const agy = harness === 'antigravity';
+      const data = await request(path, { signal: pending.signal, headers: { 'X-SuperA-Local': '1' } },
+        agy ? agyCatalogTimeout : 10000);
+      // Let the server recheck Antigravity snapshots. A failed lookup must be retryable.
+      if (!pending.signal.aborted && !agy) view.catalogs.set(harness, data);
       return data;
     };
     const foreign = view.directory !== view.harness;
-    const [data, other] = await Promise.all([read(view.harness), foreign ? read(view.directory) : null]);
+    // Antigravity has its own model IDs. Browsing this read-only directory
+    // never needs another CLI, nor should its latency block other directories.
+    const readOnly = view.kind === 'browse' || view.directory === 'antigravity';
+    const [data, other] = await Promise.all([
+      foreign && readOnly ? { models: [] } : read(view.harness),
+      foreign ? read(view.directory) : null,
+    ]);
     if (!modelPickerOwns(view) || view.read !== pending) return;
     const catalog = normalizeCatalog(view.harness, data);
     view.provider = validModelValue(data.provider) ? data.provider : null;
     view.models = [...catalog.values()];
     view.entries = catalogRows(view.harness, view.models, view.directory,
       foreign ? [...normalizeCatalog(view.directory, other).values()] : view.models);
-    if (other?.cached) ui(byId('directory-cache'), '本机缓存');
+    const directory = other ?? data;
+    if (directory.cached) ui(byId('directory-cache'), '本机缓存');
+    if (view.directory === 'antigravity' && !view.entries.length) {
+      view.catalogError = agyModelIssue(directory.issue || 'empty');
+    }
     renderSourceTabs(view);
-    if (view.kind === 'browse') return;
+    if (readOnly) return;
     if (native) {
       view.catalogRevision = data.revision;
       view.catalogReady = true;
@@ -1458,7 +1492,9 @@ async function readModelCatalog(view) {
       chooseModelPickerOption(view, view.choice);
     }
   } catch (error) {
-    errorMessage = error.message || '无法读取可用模型。';
+    if (view.directory === 'antigravity') {
+      view.catalogError = agyModelIssue(error.name === 'TimeoutError' ? 'timeout' : 'unavailable');
+    } else errorMessage = error.message || '无法读取可用模型。';
   } finally {
     if (view.read === pending) view.read = null;
     if (modelPickerOwns(view)) {
@@ -2445,7 +2481,7 @@ function pasteRouteImages(event) {
   if (addImages(files, plain) || !plain) event.preventDefault();
 }
 
-async function routeRequest(endpoint, body, signal) {
+async function routeRequest(endpoint, body, signal, timeout = 28000) {
   if (endpoint === 'plan' && body.currentSessionId && body.currentRevision === undefined) {
     const source = sessions.find(item => item.id === body.currentSessionId);
     if (!source) throw new Error('会话已变化，请重新选择。草稿已保留。');
@@ -2455,7 +2491,7 @@ async function routeRequest(endpoint, body, signal) {
     method: 'POST', signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  }, 28000);
+  }, timeout);
 }
 
 function saveRouteOriginal(text, session, images, nativeInput, reason, recipient, fillUnknown, waitingFor) {
@@ -2859,7 +2895,8 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     if (plan.reference) body.reference = plan.reference;
     if (images.length) body.images = images.map(({ type, data }) => ({ type, data }));
     awaitingReceipt = true;
-    const result = await routeRequest('dispatch', body);
+    const agyLaunch = plan.action === 'create' && plan.harness === 'antigravity';
+    const result = await routeRequest('dispatch', body, undefined, agyLaunch ? 58000 : undefined);
     const { session: deliveredSession, delivery } = result;
     if (!deliveredSession?.id || (plan.action === 'continue' && deliveredSession.id !== plan.sessionId) ||
         !['sent', 'draft'].includes(delivery)) throw new Error('服务未确认投递结果。');
@@ -4229,14 +4266,23 @@ async function updateAgyModels() {
   agyModel.replaceChildren(new Option('跟随终端', ''));
   if (!composingNew || harnessPicker.value !== 'antigravity') return;
   const pending = agyRequest = new AbortController();
+  agyModel.disabled = true;
+  agyModel.options[0].textContent = '正在加载模型…';
+  syncAgyModel();
+  group.hidden = false;
   try {
-    const { models } = await request('/api/antigravity/models', { signal: pending.signal }, 10000);
+    const { models } = await request('/api/antigravity/models', { signal: pending.signal }, agyCatalogTimeout);
     if (pending.signal.aborted || !models?.length) return;
     agyModel.append(...models.map(item => new Option(item.label, item.id)));
-    syncAgyModel();
-    group.hidden = false;
   } catch {
     // An offline or older CLI can still start with its own default model.
+  } finally {
+    if (!pending.signal.aborted) {
+      agyModel.options[0].textContent = '跟随终端';
+      agyModel.disabled = false;
+      syncAgyModel();
+      group.hidden = agyModel.options.length < 2;
+    }
   }
 }
 
@@ -4305,7 +4351,7 @@ async function launchSession(body) {
   try {
     const { session } = await request('/api/sessions', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    });
+    }, body.antigravityModel ? 42000 : undefined);
     ++listRequest;
     sessions = [session, ...sessions.filter(item => item.id !== session.id)];
     if (revision === viewRevision) {
