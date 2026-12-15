@@ -45,7 +45,7 @@ const catalog = [
   },
   {
     id: 'route-flight', core: true, title: '跨会话动效', apiVersion: 1, defaultOn: true,
-    note: '跟随模式切换任务时，消息飞向侧栏，再展开目标会话。尊重系统的减少动态效果设置。',
+    note: '跟随模式下，发送时先显示临时气泡。匹配其他任务时飞向侧栏，再从中心展开。尊重系统的减少动态效果设置。',
     load: () => import('./extensions/route-flight.mjs'),
   },
   {
@@ -331,7 +331,7 @@ export const chatImpact = Object.freeze({
   'delivery-review': ['发送前', '只在当前页比对未确认的消息，不读取历史或请求模型。'],
   'new-reply': ['消息渲染', '比较已有的回复状态，不增加轮询或模型请求。'],
   'turn-links': ['会话切换', '只定位已经显示的问答，不额外读取会话。'],
-  'route-flight': ['会话切换', '仅自动切换时播放，不等待动画结束再投递。'],
+  'route-flight': ['会话切换', '自动路由时预览消息，不等待动画结束再投递。'],
   'codex-http': ['新建会话', '启动前检查 Codex 配置，跳过 WebSocket 重试。'],
   retrieval: ['发送前', '本机检索，命中时跳过路由模型。'],
   'workspace-routing': ['发送前', '本机比对项目名，唯一命中时跳过路由模型。'],
@@ -574,7 +574,10 @@ export function mountExtensions(container, { request, activeSession, draftState,
           }, signal),
         }),
         ...(entry.id === 'route-flight' && {
-          register: api => install('flight', { play: guard(api.play), cancel: guard(api.cancel) }, signal),
+          register: api => install('flight', {
+            begin: guard(api.begin), settle: guard(api.settle), echo: guard(api.echo),
+            departure: guard(api.departure), play: guard(api.play), finish: guard(api.finish), cancel: guard(api.cancel),
+          }, signal),
         }),
         ...(entry.id === 'desktop' && {
           block,

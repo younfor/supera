@@ -403,7 +403,7 @@ function sessionRow(session) {
       if (!composingNew && !selected && !followsTask() && ordinaryTask(current)) {
         setDrawer(false);
         inbox.inspect(current.id);
-      } else if (selected?.id !== current.id) openSession(current, row);
+      } else if (selected?.id !== current.id) openSession(current, row, { animate: false });
       else { setDrawer(false); focusSessionInput(); }
     }));
     const rename = element('button', 'session-rename');
@@ -2018,6 +2018,7 @@ function openSession(session, source, { animate = true, flight, created = false,
   if (!routeBusy) endWait();
   handoffUI.reset();
   if (composingNew) setNewView(false);
+  const departure = flight && conversation.flight?.departure();
   ++viewRevision;
   closeModelPicker(false);
   stopChat();
@@ -2041,7 +2042,8 @@ function openSession(session, source, { animate = true, flight, created = false,
   if (mode !== 'terminal') startChat();
   else attachTerminal(session);
   const flying = flight && conversation.flight?.play({
-    text: flight, title: session.title, input: routeInput, row: findSessionRow(session.id),
+    text: flight, title: session.title, departure, color: categoryColor(session.category || ''),
+    input: routeInput, row: findSessionRow(session.id),
     list, panel: mode === 'chat' ? chatPanel : surface,
   });
   if (animate && !flying) playSwitchMotion();
@@ -3057,13 +3059,13 @@ function restorePendingText(text, editorRevision, recipient) {
 
 async function dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, automatic, recipient) {
   // Capture only the submitted line, never a draft typed while the plan was pending.
-  const flight = automatic && !unified && followsTask() && selected &&
-    !compactQuery.matches && workspace.dataset.collapsed !== 'true' ? text : '';
+  const flight = automatic && !unified && followsTask() && selected ? text : '';
   const plannedSession = plan.action === 'continue'
     ? sessions.find(session => session.id === plan.sessionId && !session.archived && session.state !== 'finished')
     : null;
   let awaitingReceipt = false, sent = false;
   try {
+    if (flight && revision === viewRevision && plannedSession?.id === selected.id) conversation.flight?.settle();
     if (!unified && plannedSession && plannedSession.id !== selected?.id && revision === viewRevision && !settingsDialog.open) {
       openRouteTarget(plannedSession, { animate: true, flight });
       revision = viewRevision;
@@ -3430,6 +3432,14 @@ async function planRoute(resume = false, chosen, choiceTicket) {
     if (newSessionHarness) body.defaultHarness = newSessionHarness;
   }
   if (unified) inbox.begin(body.text, images.length, body);
+  // The flight is presentation only. Planning and dispatch never await it.
+  const motion = !direct && !unified && followsTask() && selected && conversation.flight;
+  const preview = motion && motion.begin({
+    text, input: routeInput, panel: mode === 'chat' ? chatPanel : surface,
+    scroll: mode === 'chat' && activeChat?.follow ? chatScroll : null,
+  });
+  let confirmed = false;
+  if (preview) showProgress('正在匹配');
   // Free the text editor immediately, even for direct sends. The submitted
   // revision is restored separately on failure without overwriting new typing.
   let recipient = replyTarget || draftRecipient(target);
@@ -3452,7 +3462,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
       if (planning !== classifier || classifier.signal.aborted) return;
       override = choice;
       classifier.abort();
-    }, true, unified ? '' : body.text);
+    }, true, unified || preview ? '' : body.text);
   }
   try {
     let plan;
@@ -3467,6 +3477,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
       renderRouteControls();
     }
     if (override) {
+      if (preview) motion.cancel();
       target = override;
       recipient = draftRecipient(target);
       if (!availableTarget(target)) throw new Error('目标会话已变化，请重新选择。');
@@ -3501,6 +3512,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
       plan.reference = shared.reference;
     }
     const delivered = await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, !direct && !override, recipient);
+    confirmed = Boolean(delivered);
     if (choiceTicket && delivered && sameRecipient(chosen, delivered)) {
       conversation.routeLearning?.remember(choiceTicket, delivered, sessions);
     }
@@ -3513,6 +3525,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
       ? classifier.signal.reason : '已取消归线，消息未发送。', 'notice');
     else showRouteFeedback(fresh ? (error.message || '创建失败，原文已保留。') : direct ? '当前会话无法接收消息，原文已保留。' : '自动归线暂不可用，原文已保留。', 'error', null, fresh ? '' : error.message);
   } finally {
+    if (preview) motion.finish(confirmed);
     planning = null;
     showProgress('');
     routeBusy = false;
@@ -3826,6 +3839,7 @@ function renderChat(view) {
   view.painted = view.verified || records.length > 0;
   const current = new Map();
   const prompts = new Map();
+  let newPrompt;
   for (const [index, message] of records.entries()) {
     if (message.role === 'handoff') {
       const divider = view.messages.get(message.id) || handoffDivider(message.info);
@@ -3844,6 +3858,7 @@ function renderChat(view) {
       row = element('article', 'chat-message ' + message.role);
       ui(row, user ? '你' : view.author, 'aria-label');
       row.append(element('div', 'chat-message-body'));
+      if (user && mode === 'chat') newPrompt = { row, text: message.text };
       if (append && pinned && !reducedMotion.matches) row.classList.add('turn-enter');
     }
     const body = row.querySelector(':scope > .chat-message-body');
@@ -3887,6 +3902,7 @@ function renderChat(view) {
     if (chatHistory.children[index] !== row) chatHistory.insertBefore(row, chatHistory.children[index] || null);
     current.set(message.id, row);
   }
+  if (newPrompt) conversation.flight?.echo(newPrompt.text, newPrompt.row.firstElementChild);
   view.messages = current;
   conversation.sessionMessage?.(view);
   if (view.partial) paintPartial(view);

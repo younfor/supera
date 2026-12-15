@@ -820,20 +820,56 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
   position: fixed; inset: 0; z-index: 20; overflow: hidden;
   pointer-events: none; user-select: none; contain: strict;
 }
+.route-flight { --flight-color: var(--hub-accent); }
 .route-flight > span {
-  position: absolute; top: 0; left: 0; opacity: 0; overflow: hidden; white-space: nowrap;
-  text-overflow: ellipsis; border: 1px solid var(--line-strong); padding: 7px 13px;
-  font-size: 13px; line-height: 18px; color: var(--ink); border-radius: 18px;
-  background: var(--composer); box-shadow: 0 5px 16px #0002;
+  position: absolute; top: 0; left: 0; opacity: 0;
+  will-change: transform, opacity;
 }
-.route-flight .flight-message {
-  background: color-mix(in srgb, var(--accent-ink) 16%, var(--composer));
-  border-color: color-mix(in srgb, var(--accent-ink) 38%, var(--composer));
+.flight-slot {
+  display: flex; justify-content: flex-end; align-items: flex-start;
+  margin: 16px auto 0; max-width: var(--content-width); pointer-events: none;
 }
-.route-flight .flight-session { border-radius: 10px; font-weight: 550; }
-.route-flight .flight-session::before {
+.flight-message, .flight-session {
+  white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--ink);
+  box-shadow: 0 5px 16px #0002;
+}
+.flight-message {
+  background: var(--chat-bubble); padding: 10px 17px; border-radius: 19px;
+  font-size: 14px; line-height: 22px;
+}
+.route-flight:not([data-phase="switch"]) > .flight-message { opacity: 1; }
+.flight-slot .flight-message { position: relative; top: -6px; }
+.flight-message:not(.landing) {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-ink) 50%, transparent), 0 5px 18px #0002;
+  background-image: linear-gradient(108deg, transparent 30%, #ffffff20 50%, transparent 70%);
+  background-size: 240% 100%; animation: flight-shine 1.25s linear infinite;
+}
+@keyframes flight-shine { from { background-position: 100% 0; } to { background-position: -60% 0; } }
+.flight-session {
+  padding: 7px 13px; font-size: 13px; line-height: 18px; font-weight: 550;
+  background: var(--composer); border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--flight-color) 72%, transparent);
+  box-shadow: 0 5px 20px #0003, 0 0 18px color-mix(in srgb, var(--flight-color) 22%, transparent);
+}
+.flight-session::before {
   content: ''; display: inline-block; vertical-align: 2px; width: 7px; height: 7px;
-  border-radius: 50%; margin-right: 8px; background: var(--hub-accent);
+  border-radius: 50%; margin-right: 8px; background: var(--flight-color);
+}
+.flight-spark {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--flight-color);
+  box-shadow: 0 0 9px 2px var(--flight-color);
+}
+.flight-cover {
+  background: var(--shell);
+  mask: radial-gradient(circle, #000 63%, transparent 70%) center no-repeat, linear-gradient(#000, #000);
+  mask-composite: exclude;
+}
+.flight-ray { width: 12px; height: 2px; border-radius: 2px; background: var(--flight-color); }
+.flight-ring {
+  width: min(360px, 65vw, 48vh); aspect-ratio: 1; border-radius: 50%;
+  border: 1px solid var(--flight-color);
+  box-shadow: 0 0 26px color-mix(in srgb, var(--flight-color) 24%, transparent),
+    inset 0 0 48px color-mix(in srgb, var(--flight-color) 30%, transparent);
 }
 
 /* Shell has one input, the terminal. Keep unsent assistant text mounted. */
