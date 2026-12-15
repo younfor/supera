@@ -556,13 +556,10 @@ test('inbox sends only applicable project and classification instructions', asyn
   assert.match(sent.prompt, /请省略 category/);
   assert.doesNotMatch(sent.prompt, /"category"|新任务一定填写 category|使用同项目的已有文件夹/);
   assert.match(sent.prompt, /跨任务续接必须有具体证据/);
-  assert.doesNotMatch(sent.prompt, /刚收到图片/);
-  const ordinary = sent.data;
-  await router.decide({ ...inbox, project, separateCategory: true, recentImage: true });
-  assert.match(sent.prompt, /当前会话刚收到图片/);
-  assert.deepEqual(sent.data, ordinary);
-  await router.decide({ ...inbox, currentSessionId: 'gone', recentImage: true });
-  assert.doesNotMatch(sent.prompt, /刚收到图片/);
+  assert.doesNotMatch(sent.prompt, /已判定不是当前任务/);
+  await router.decide({ ...inbox, currentSessionId: undefined, otherTask: true });
+  assert.match(sent.prompt, /已判定不是当前任务/);
+  assert.equal(sent.data.currentSessionId, null);
 });
 
 test('message-only categorization keeps background project data local and validates the result', async () => {

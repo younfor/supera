@@ -17,6 +17,7 @@ function fixture({ target = 't1', evidence = title, retrieve = retrieveRecent } 
     environment: { SUPERA_ROUTE_PROVIDER: 'codex' },
     classify({ data }) {
       prompts.push(data);
+      if (data.current) return { followup: false };
       return { action: 'continue', sessionId: target, match: 'topic', evidence };
     },
     fetchImpl: assert.fail,
@@ -37,7 +38,7 @@ test('a shared title in different folders requires a choice regardless of the mo
     assert.equal(plan.mode, 'manual');
     assert.equal(plan.action, 'clarify');
     assert.deepEqual(plan.candidates.map(s => s.id).sort(), ['t1', 't2']);
-    assert.equal(prompts.length, 1);
+    assert.equal(prompts.length, 2);
     assert.doesNotMatch(JSON.stringify(prompts), /private|cwd/);
     assert.doesNotMatch(JSON.stringify(plan), /private|扫码授权|重置密码/);
     await assert.rejects(api.dispatch({ routeId: plan.routeId }), { status: 400 });
@@ -51,13 +52,13 @@ test('a shared title in different folders requires a choice regardless of the mo
 test('a unique summary quote, an explicit folder or a plain continuation still selects the right session', async () => {
   const { api, prompts } = fixture({ target: 't2', evidence: '扫码授权' });
   assert.equal((await api.plan({ ...ask, text: '上次登录回归的扫码授权怎么样？' })).sessionId, 't2');
-  assert.equal(prompts.length, 1);
+  assert.equal(prompts.length, 2);
   const scoped = await api.plan({ ...ask, cwd: '/private/alpha' });
   assert.equal(scoped.sessionId, 't1');
   const same = await api.plan({ ...ask, text: '请继续', currentSessionId: 't1' });
   assert.equal(same.sessionId, 't1');
   assert.equal(same.source, 'context');
-  assert.equal(prompts.length, 1);
+  assert.equal(prompts.length, 2);
   await assert.rejects(api.plan({ ...ask, currentSessionId: 't2', currentOnly: true, cwd: '/private/alpha' }), { status: 409 });
 });
 
@@ -69,7 +70,8 @@ test('an older same-title peer missing from the model window can veto a move wit
   sessions[1].summary = 'not-in-prompt';
   for (let i = 4; i <= 25; i++) sessions.push({ ...sessions[2], id: 't' + i, updatedAt: i });
   const plan = await api.plan({ ...ask, text: '上次的进展怎么样？' });
-  assert.equal(prompts[0].sessions.length, 24);
+  assert.equal(prompts[0].current.title, '咖啡配比');
+  assert.equal(prompts[1].sessions.length, 2);
   assert.doesNotMatch(JSON.stringify(prompts), /not-in-prompt|private/);
   assert.equal(plan.action, 'clarify');
   assert.deepEqual(plan.candidates.map(c => c.id), ['t1', 't2']);

@@ -192,7 +192,7 @@ test('a screenshot detail beats a workspace, a topic hit or a different new-task
   for (const text of ['换个话题，看看这个 SuperA', '删掉图里的 SuperA', '图里的问题先放下，帮我看 SuperA', '为什么月亮会有盈亏？']) {
     assert.equal((await ask(text)).action, 'clarify', text);
   }
-  assert.equal(requests.at(-1).recentImage, true);
+  assert.equal(requests.at(-1).currentSessionId, 'b');
   assert.doesNotMatch(JSON.stringify(requests), /iVBOR|image\/png/);
 });
 
