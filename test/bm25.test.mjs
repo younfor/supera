@@ -133,3 +133,92 @@ test('selecting a different provider keeps local replies and BM25 ahead of model
   assert.equal(calls[0].sessions.length, 3);
   assert.equal(requests.length, 0);
 });
+
+test('a folder can rank a candidate but cannot by itself authorize a switch', async () => {
+  const sessions = Array.from({ length: 8 }, (_, i) => ({
+    ...tasks[1], id: i ? 'other' + i : 'b', title: i ? '示例' + i : '当前聊天',
+    category: i === 1 ? '支付平台' : '其他', summary: '',
+  }));
+  const text = '支付平台这个也一样';
+  const result = rankTopics(text, sessions);
+  assert.ok(result.score >= 3 && result.coverage >= .6);
+  assert.equal(result.candidates[0].id, 'other1');
+  assert.equal(result.winner, undefined);
+  const { ask, requests } = fixture(sessions);
+  assert.equal((await ask(text)).action, 'clarify');
+  assert.deepEqual(requests[0].sessions.map(s => s.id), ['b', 'other1']);
+});
+
+const image = { type: 'image/png', data: 'iVBORw0KGgo=' };
+function screenshotFixture(result = { delivery: 'sent' }) {
+  const sessions = structuredClone(tasks);
+  sessions[0].cwd = '/work/supera';
+  sessions[0].category = 'SuperA';
+  const sent = [];
+  const fixtureApi = fixture(sessions, {
+    workspaceRouting: () => true,
+    remember: async () => {},
+    deliver: async (s, text, images) => {
+      sent.push([s.id, text]);
+      return images ? result : { delivery: 'sent' };
+    },
+  });
+  const sendImage = async () => {
+    const plan = await fixtureApi.ask('这个按钮点不动', { currentOnly: true, imageCount: 1 });
+    await fixtureApi.api.dispatch({ ...plan, images: [image] });
+  };
+  return { ...fixtureApi, sendImage, sessions, sent };
+}
+
+test('a screenshot detail beats a workspace, a topic hit or a different new-task tool before the model', async () => {
+  const { ask, api, sendImage, requests, sent } = screenshotFixture();
+  await sendImage();
+  for (const text of ['我说的是 SuperA 登录界面这里', '自动填入验收这个也一样', '右下角那个 Codex 按钮', 'SuperA 登录页面', '支付平台', 'SuperA']) {
+    const plan = await ask(text, { defaultHarness: 'claude' });
+    assert.equal(plan.sessionId, 'b', text);
+    assert.equal(plan.source, 'context');
+    assert.equal(plan.workspace, undefined);
+    await api.dispatch(plan);
+    assert.deepEqual(sent.at(-1), ['b', text]);
+  }
+  assert.equal(requests.length, 0);
+  assert.equal((await ask('这个 SuperA 登录界面', { localOnly: true })).sessionId, 'b');
+  assert.equal((await ask('回到 SuperA 项目')).sessionId, 'a');
+  assert.equal((await ask('SuperA 这个项目进度怎么样')).sessionId, 'a');
+  assert.equal((await ask('自动填入验收通过了吗')).sessionId, 'a');
+  assert.equal((await ask('帮我看看 SuperA 的登录问题')).sessionId, 'a');
+  assert.equal((await ask('SuperA 这里', { currentOnly: true, currentSessionId: 'a' })).sessionId, 'a');
+  assert.equal((await ask('SuperA 这里', { createOnly: true, currentSessionId: undefined, defaultHarness: 'codex' })).action, 'create');
+  for (const text of ['换个话题，看看这个 SuperA', '删掉图里的 SuperA', '图里的问题先放下，帮我看 SuperA', '为什么月亮会有盈亏？']) {
+    assert.equal((await ask(text)).action, 'clarify', text);
+  }
+  assert.equal(requests.at(-1).recentImage, true);
+  assert.doesNotMatch(JSON.stringify(requests), /iVBOR|image\/png/);
+});
+
+test('only a confirmed image in this same live session protects a short follow-up, for a limited time', async t => {
+  const text = '我说的是 SuperA 登录界面这里';
+  const draft = screenshotFixture({ delivery: 'draft' });
+  await draft.sendImage();
+  assert.equal((await draft.ask(text)).sessionId, 'a');
+  const { ask, sendImage, sessions, api } = screenshotFixture({ delivery: 'sent', queued: true });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  await ask('', { imageCount: 1 });
+  assert.equal((await ask(text)).sessionId, 'a');
+  await sendImage();
+  assert.equal((await ask(text)).sessionId, 'b');
+  assert.equal((await ask(text, { currentSessionId: 'c' })).sessionId, 'a');
+  for (const key of ['revision', 'cwd', 'createdAt', 'harness']) {
+    const prev = sessions[1][key];
+    sessions[1][key] = key === 'harness' ? 'claude' : 'different';
+    assert.equal((await ask(text)).sessionId, 'a', key);
+    sessions[1][key] = prev;
+  }
+  t.mock.timers.tick(2 * 60_000);
+  await api.dispatch(await ask(text));
+  t.mock.timers.tick(61_000);
+  assert.equal((await ask(text)).sessionId, 'a');
+  await sendImage();
+  await api.dispatch(await ask('回到 SuperA 项目'));
+  assert.equal((await ask(text)).sessionId, 'a');
+});
