@@ -14,8 +14,12 @@ export function deliveryNotice(error) {
 const historyPending = (receipt, now) => now - (receipt.lastActivityAt ?? receipt.startedAt) < 60000;
 
 function modelName({ model, provider, displayName }) {
-  if (displayName) return displayName;
   if (provider === 'magpie') return 'DeepSeek Flash · Magpie';
+  if (provider?.startsWith('magpie:')) {
+    const id = model || provider.slice(7);
+    return (displayName || id.split('/').at(-1)) + ' · ' + id.split('/')[0];
+  }
+  if (displayName) return displayName;
   if (provider?.split(':')[0] === 'deepseek') return 'DeepSeek Flash · API';
   if (provider?.split(':')[0] === 'dsh') return model === 'deepseek-flash' ? 'DeepSeek Flash' : model;
   return model?.replace(/^gpt-(\d+(?:\.\d+)?)-(astra|sol|luna|terra)$/i, (_, version, family) =>
@@ -26,27 +30,20 @@ function routeTime(ms) {
   if (ms < 1) return '<1 ms';
   return ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' 秒';
 }
-const shortcuts = { bm25: 'BM25', retrieval: '近期检索', title: '本机匹配', context: '本机续聊', jev: 'EdgeJev', workspace: '工作区匹配' };
+const shortcuts = { bm25: 'BM25', retrieval: '近期检索', title: '本机匹配', context: '本机续聊', workspace: '工作区匹配' };
 
 export function explainRoute({ timing, source, reason, durationMs }) {
   if (!timing || !Number.isFinite(durationMs)) return reason;
-  const { jevSkipped, jevMs, modelMs } = timing;
+  const { modelMs } = timing;
   const steps = [];
   if (timing.retrieved > 0 && source !== 'context') steps.push('匹配到 ' + timing.retrieved + ' 个相关会话');
   if (Number.isFinite(modelMs)) {
-    const prep = durationMs - modelMs - (jevMs || 0);
+    const prep = durationMs - modelMs;
     if (prep >= 100) steps.push('准备候选 ' + routeTime(prep));
-    const skipped = { off: '已关闭', busy: '忙碌', error: '不可用' };
     const model = modelName(timing) || '路由模型';
-    if (timing.bm25) {
-      steps.push('BM25 → ' + model + ' · ' + routeTime(modelMs));
-    } else if (Number.isFinite(jevMs)) {
-      steps.push('EdgeJev ' + routeTime(jevMs) + ' → ' + model + ' 兜底 ' + routeTime(modelMs));
-    } else {
-      steps.push('EdgeJev ' + (jevSkipped ? skipped[jevSkipped] || '未就绪' : '未参与'), model + ' ' + routeTime(modelMs));
-    }
+    steps.push(timing.bm25 ? 'BM25 → ' + model + ' · ' + routeTime(modelMs) : model + ' ' + routeTime(modelMs));
   } else if (shortcuts[source]) steps.push(shortcuts[source]);
-  if (!Number.isFinite(modelMs) || Number.isFinite(jevMs) || routeTime(durationMs) !== routeTime(modelMs)) {
+  if (!Number.isFinite(modelMs) || routeTime(durationMs) !== routeTime(modelMs)) {
     steps.push('共 ' + routeTime(durationMs));
   }
   return [reason, steps.join(' · ')].filter(Boolean).join('\n');
@@ -1225,7 +1222,6 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   const categoryPreference = 'supera.category-provider';
   let categoryChoice = '';
   try { categoryChoice = localStorage.getItem(categoryPreference) || ''; } catch { /* In-memory only. */ }
-  const local = byId('local-route');
   const dialog = byId('settings-dialog');
   const tabs = [...dialog.querySelectorAll('[role="tab"]')];
   function selectTab(active) {
@@ -1237,8 +1233,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     if (active === tabs[0]) {
       const age = Date.now() - detectedAt;
       if (age < 0 || age >= 60_000) void detectProfiles();
-      if (activity.hidden || lastState === 'error') void updateLocal();
-    } else if (activity.hidden) clearTimeout(poll);
+    }
   }
   for (const tab of tabs) {
     tab.addEventListener('click', () => selectTab(tab));
@@ -1251,91 +1246,16 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     });
   }
 
-  const localNote = byId('local-route-note');
-  const transfer = byId('local-transfer');
-  const progress = byId('local-progress');
-  const localAction = byId('local-action');
-  const activity = byId('local-activity');
-  let poll;
-  let localRevision = 0;
-  let changing = false;
-  let lastState = 'off';
-  function showLocal({ state, stage, received, total, progress: percent, cached }) {
-    const working = ['install', 'verify', 'download', 'loading'].includes(state);
-    const disconnected = state === 'unavailable';
-    const downloading = state === 'download' && Number.isFinite(percent);
-    const failed = state === 'error';
-    const failures = {
-      install: '环境安装失败，请检查 Python 3 和网络连接。',
-      verify: '模型文件校验失败，请重新下载。',
-      download: '模型下载中断，请检查网络和磁盘空间。',
-      loading: '加载失败，请检查本机可用内存。',
-    };
-    const notes = {
-      off: cached ? '模型已保存在本机，开启后即可加载。' : '首次安装约占 830 MB，含 682 MB 模型文件。匹配成功的追问无需交给路由模型。',
-      install: '正在安装运行环境，完成后会自动下载模型。',
-      verify: '正在校验模型文件…',
-      download: '正在下载本机模型',
-      loading: '正在加载模型…',
-      ready: '已开启，重启后自动加载。空闲 5 分钟后释放内存。',
-      idle: '已休眠，需要匹配时自动唤醒。',
-      error: failures[stage] || '本机匹配异常，仍可使用路由模型。',
-      unavailable: '暂时连不上本机服务，请检查 SuperA 是否正在运行。',
-    };
-    lastState = state;
-    local.checked = working || failed || state === 'ready' || state === 'idle';
-    byId('probe-jev').hidden = state !== 'ready';
-    local.indeterminate = disconnected;
-    local.disabled = disconnected;
-    transfer.hidden = !working && !failed && !disconnected;
-    progress.hidden = !working;
-    if (downloading) progress.value = percent;
-    else progress.removeAttribute('value');
-    const amount = downloading && total ? Math.floor(received / 1e6) + ' / ' + Math.ceil(total / 1e6) + ' MB' : '';
-    if (original(localNote) !== notes[state]) ui(localNote, notes[state]);
-    ui(byId('local-amount'), downloading ? percent + '%  ·  ' + amount
-      : working ? '关闭设置后仍会继续' : failed ? '仍可使用路由模型' : '');
-    ui(localAction, working ? '取消' : failed ? '重试' : '重新连接');
-    activity.hidden = !working && !failed;
-    ui(activity, downloading ? percent + '%' : failed ? '需重试' : '准备中');
-    ui(activity, notes[state], 'title');
-    if (working || (dialog.open && !byId('routing-settings').hidden && ['idle', 'ready', 'unavailable'].includes(state))) {
-      poll = setTimeout(updateLocal, working ? 650 : 5000);
-    }
-  }
-  async function updateLocal(enabled) {
-    if (changing) return;
-    clearTimeout(poll);
-    const revision = ++localRevision;
-    changing = enabled !== undefined;
-    if (changing) {
-      local.disabled = localAction.disabled = true;
-      ui(localNote, enabled ? '正在启动本机匹配…' : '正在停止本机匹配…');
-    }
-    try {
-      const data = await request('/api/route/local', !changing ? {} : {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
-      }, 5000);
-      if (revision === localRevision) showLocal(data);
-    } catch {
-      if (revision === localRevision) showLocal({ state: 'unavailable' });
-    } finally {
-      if (revision === localRevision) changing = localAction.disabled = false;
-    }
-  }
   byId('open-settings').addEventListener('click', () => {
-    if (!activity.hidden || !byId('routing-settings').hidden) selectTab(tabs[0]);
+    if (!byId('routing-settings').hidden) selectTab(tabs[0]);
   });
-  dialog.addEventListener('close', () => { if (activity.hidden) clearTimeout(poll); });
-  local.addEventListener('change', () => updateLocal(local.checked));
-  localAction.addEventListener('click', () => updateLocal(lastState === 'unavailable' ? undefined : lastState === 'error'));
   const providers = { magpie: 'Magpie', dsh: 'DeepSeek 账号', codex: 'Codex', deepseek: 'DeepSeek API', http: '兼容接口', ollama: 'Ollama', studio: 'LM Studio' };
   const providerName = id => providers[id?.split(':')[0]] || '路由服务';
   const syncProvider = choiceControl(selector, 'router');
   const syncSettings = choiceControl(settings, 'settings');
   const syncCategory = choiceControl(categorySelect, 'category');
   const probe = byId('route-probe');
-  const probes = [probe, byId('probe-auto'), byId('probe-jev')];
+  const probes = [probe, byId('probe-auto')];
   const updateProbes = () => {
     for (const button of probes) button.disabled = Boolean(testing) || (button === probe && !selector.value);
   };
@@ -1403,7 +1323,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     const chosen = router.alternatives?.find(item => item.provider === selector.value) || router;
     const label = byId('hub-status');
     settings.value = selector.value;
-    if (!configured && selector.disabled && selector.options[0]) {
+    if (!configured && !choice && selector.disabled && selector.options[0]) {
       selector.options[0].textContent = localOnly ? '本机匹配' : '未配置';
     }
     syncProvider();
@@ -1412,8 +1332,10 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     ui(label, configured ? '智能路由 · 自动分类' : localOnly ? '仅在本机匹配' : '请选择路由模型');
     ui(selector.parentElement, configured ? '路由模型 · ' + providerName(chosen.provider) + ' · ' + chosen.model : '请选择路由模型', 'title',
       configured ? translateLabel('路由模型') + ' · ' + translateLabel(providerName(chosen.provider)) + ' · ' + chosen.model : undefined);
-    ui(byId('settings-routing-note'), configured && chosen.provider === 'magpie'
-      ? '优先在本机匹配。开启近期会话检索时使用 BM25。拿不准时，消息和候选摘要会经 Magpie 发给 traex 的 DeepSeek Flash（低推理）。'
+    ui(byId('settings-routing-note'), !configured && choice
+      ? '上次选择的路由模型不可用。请重新检测或选择其他模型。'
+      : configured && chosen.provider.split(':')[0] === 'magpie'
+      ? '开启近期会话检索后，优先用 BM25 在本机匹配。拿不准时，消息和候选摘要会通过 Magpie 发给所选模型，可能消耗供应商额度。'
       : configured
       ? '明确的追问在本机接回。无法确定时，' + providerName(chosen.provider) + ' 根据消息、候选标题和摘要决定续聊或新建。'
       : localOnly ? '说出项目名，接回已有会话。匹配不明确时由你选择。' : '先选择一个模型。独立会话仍可直接发送。');
@@ -1484,16 +1406,22 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     router = config;
     const profiles = [...(router.configured ? [router] : []), ...(router.alternatives || [])];
     const selected = choice ? profiles.find(option => option.provider === choice) : router.configured && router;
-    const sourceOrder = [...new Set(profiles.map(p => providerName(p.provider)))];
-    profiles.sort((a, b) => sourceOrder.indexOf(providerName(a.provider)) - sourceOrder.indexOf(providerName(b.provider)));
+    const source = profile => profile.provider.split(':')[0] === 'magpie'
+      ? 'Magpie · ' + profile.model.split('/')[0] : providerName(profile.provider);
+    const sourceOrder = new Map();
+    for (const item of profiles) {
+      if (!sourceOrder.has(source(item))) sourceOrder.set(source(item), sourceOrder.size);
+    }
+    profiles.sort((a, b) => sourceOrder.get(source(a)) - sourceOrder.get(source(b)));
     for (const input of [selector, settings, categorySelect]) {
       const options = profiles.map(profile => {
         const title = modelName(profile);
         const option = new Option(title, profile.provider);
         const type = profile.provider.split(':')[0];
-        option.dataset.source = providerName(profile.provider);
+        option.dataset.source = source(profile);
         if (type === 'magpie') {
-          option.dataset.detail = 'BM25 · ' + profile.model + ' · low';
+          option.dataset.name = profile.displayName || profile.model.split('/').at(-1);
+          option.dataset.detail = profile.model;
         } else if (type === 'dsh') {
           option.dataset.detail = profile.model + (profile.displayName ? ' · 客户端目录' : ' · 模型别名');
         } else if (type === 'codex') {
@@ -1519,7 +1447,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         continue;
       }
       if (!selected) {
-        const placeholder = new Option(options.length ? '选择模型' : '未配置', '');
+        const placeholder = new Option(choice ? '模型不可用' : options.length ? '选择模型' : '未配置', '');
         placeholder.disabled = true;
         options.unshift(placeholder);
       }
@@ -1533,18 +1461,12 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   return {
     update, configure,
     routeProfile, categoryProfile, categoryModel,
-    syncTransfer(transferring) {
-      // Downloads can start in another tab. Once noticed, the existing
-      // progress reader follows them independently of the settings dialog.
-      if ((transferring && activity.hidden) || (!transferring && lastState === 'error')) void updateLocal();
-    },
     report(plan) {
       if (!Number.isFinite(plan.durationMs)) return;
       const name = shortcuts[plan.source] || modelName(plan.timing || {}) ||
         modelName(router.alternatives?.find(item => item.provider === selector.value) || router);
-      const fallback = Number.isFinite(plan.timing?.jevMs) && Number.isFinite(plan.timing?.modelMs);
       for (const id of ['route-model', 'hub-status']) {
-        ui(byId(id), (fallback ? 'EdgeJev → ' : plan.timing?.bm25 && plan.timing.model ? 'BM25 → ' : '') + name + ' · ' + routeTime(plan.durationMs));
+        ui(byId(id), (plan.timing?.bm25 && plan.timing.model ? 'BM25 → ' : '') + name + ' · ' + routeTime(plan.durationMs));
         ui(byId(id), plan.reason || '上次路由用时 ' + routeTime(plan.durationMs), 'title');
       }
     },

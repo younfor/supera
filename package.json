@@ -55,7 +55,6 @@
     "server.mjs",
     "claude-hook.mjs",
     "src/**/*.mjs",
-    "src/routing/local-jev.py",
     "public/",
     "mac/workspace.mjs",
     "mac/lan.mjs",

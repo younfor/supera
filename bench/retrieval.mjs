@@ -41,7 +41,6 @@ await nativeFixture(async ({ request, cwd, shared }) => {
       assert.equal(result.source, 'retrieval');
       assert.equal(result.timing.retrieved, 1);
       assert.equal(result.timing.modelMs, undefined);
-      assert.equal(result.timing.jevMs, undefined);
       hits++;
     });
     // Exercise the final destination check separately. The fixture has no

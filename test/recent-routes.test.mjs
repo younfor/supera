@@ -51,7 +51,7 @@ test('a full distinctive title can resolve overlapping terms without a local or 
     ['晨雾冰拿铁', '暮色冰拿铁', '晨雾冰拿铁再浓一点'],
   ]) {
     const sessions = [{ ...t1, title: a }, { ...t2, title: b }];
-    const { ask, calls } = fixture(sessions, { score: assert.fail });
+    const { ask, calls } = fixture(sessions);
     const plan = await ask(text);
     assert.equal(plan.sessionId, t1.id, text);
     assert.equal(plan.source, 'title', text);
@@ -63,8 +63,7 @@ test('the exact-title shortcut needs recent retrieval, a compatible task and a s
   const target = { ...t1, title: '青空支付回调' };
   const peer = { ...t2, title: '远山支付回调' };
   const text = '继续青空支付回调';
-  const options = { score: assert.fail };
-  const { ask } = fixture([target, peer], options);
+  const { ask } = fixture([target, peer]);
   assert.equal((await ask(text)).sessionId, t1.id);
   for (const other of ['继续支付回调', '青空支付回调', '继续青空支付回调和远山支付回调',
     '继续青空支付回调，给我订机票', '继续青空支付回调，先放一放', '继续青空支付回调，发给小王',
@@ -74,11 +73,11 @@ test('the exact-title shortcut needs recent retrieval, a compatible task and a s
   assert.equal((await ask(text, { defaultHarness: 'claude' })).action, 'clarify');
   for (const change of [{ category: undefined }, { updatedAt: Date.now() - 15 * 86400_000 },
     { title: '购物清单', summary: target.title }]) {
-    assert.equal((await fixture([{ ...target, ...change }, peer], options).ask(text)).action, 'clarify');
+    assert.equal((await fixture([{ ...target, ...change }, peer]).ask(text)).action, 'clarify');
   }
   const duplicate = { ...target, title: ' 青空支付回调 ', id: 't3', cwd: '/different' };
-  assert.equal((await fixture([target, peer, duplicate], options).ask(text)).action, 'clarify');
-  const disabled = fixture([target, peer], { ...options, inventory: async () => ({ sessions: [target, peer] }) });
+  assert.equal((await fixture([target, peer, duplicate]).ask(text)).action, 'clarify');
+  const disabled = fixture([target, peer], { inventory: async () => ({ sessions: [target, peer] }) });
   assert.equal((await disabled.ask(text)).action, 'clarify');
 });
 
@@ -90,17 +89,11 @@ test('rank the entire eligible set before capping candidates, keeping foreground
   assert.deepEqual(calls[0].sessions.slice(0,3).map(s=>s.id), ['t2','t1','t3']);
 });
 
-test('JEV may confirm a single weak summary match, never overrule unrelated lexical evidence', async () => {
-  for (const id of ['t1','t2',undefined]) {
-    let count = 0;
-    const { ask, calls } = fixture([t1,t2],{score:async (text, sessions) => {
-      assert.equal(sessions[0].id,t1.id);count++;return id;
-    }});
-    const result = await ask('之前说的西湖呢？');
-    assert.equal(count,1);
-    assert.equal(calls.length,id === 't1'?0:1);
-    assert.equal(result.source,id === 't1'?'jev':undefined);
-  }
+test('weak summary evidence alone stays with the selected model', async () => {
+  const { ask, calls } = fixture([t1, t2]);
+  const result = await ask('之前说的西湖呢？');
+  assert.equal(calls.length, 1);
+  assert.equal(result.source, undefined);
 });
 
 test('a private answer can rank a session, but cannot send alone or enter the cloud input or dispatch output', async t => {
@@ -128,14 +121,14 @@ test('a private answer can rank a session, but cannot send alone or enter the cl
   index.clear();
 });
 
-test('auto, local and model diagnostics are separate with no terminal reads or surprise model load',async()=>{
+test('auto and model diagnostics are separate and never read terminals',async()=>{
   let calls=0;
   const api=createRouteControl({router:{decide:async()=>{calls++;return{action:'continue',sessionId:'t1'}}},
-    inventory:assert.fail,harnesses:[],score:assert.fail,localReady:()=>false,sampleRetrieval:retrieveRecent});
+    inventory:assert.fail,harnesses:[],sampleRetrieval:retrieveRecent});
   const auto = await api.probe({mode:'auto'});
   assert.equal(auto.matched,true);
   assert.equal(auto.source, 'retrieval');
-  assert.equal((await api.probe({mode:'jev'})).matched,false);
+  await assert.rejects(api.probe({ mode: 'jev' }), { status: 400 });
   assert.equal(calls,0);
   assert.equal((await api.probe({mode:'model'})).matched,true);
   assert.equal(calls,1);
@@ -146,13 +139,13 @@ test('a generic question is not a topic even if repeated verbatim in one previou
   for (const question of ['多长时间？', '要准备什么？', '如何操作？', '这个东西能不能用？',
     '接下来做什么？', '能否给出具体步骤？', 'How long does it take?', 'Can you explain?',
     'Is the CLI ready?', 'What SDK?', 'Git?', 'Why?', 'App 怎么样了？', 'HTTP?', 'API 现在怎么样？']) {
-    const { ask } = fixture([{ ...t1, title: question, summary: '问题 ' + question }, t2], { score: assert.fail });
+    const { ask } = fixture([{ ...t1, title: question, summary: '问题 ' + question }, t2]);
     assert.equal((await ask(question)).action, 'clarify', question);
   }
 });
 
 test('mentioning a completed topic or mixing a known topic with a second one needs the router', async () => {
-  const { ask } = fixture([t1, t2], { score: assert.fail });
+  const { ask } = fixture([t1, t2]);
   for (const question of [
     '西湖日落先搁置，明天几点起床？', '西湖日落说到这里。再查查地铁？',
     '除了西湖日落，帮忙找苏州的餐厅？', '西湖日落和高铁票价呢？', '西湖日落无需再查，今天吃什么？',
@@ -186,7 +179,7 @@ test('two distinct clues or a short explicit topic can match, but one overlappin
 
 test('missing, invalid, future and stale timestamps do not qualify as recent evidence', async () => {
   for (const updatedAt of [undefined, null, 0, NaN, Infinity, Date.now() + 86_400_000, Date.now() - 15 * 86_400_000]) {
-    const { ask } = fixture([{ ...t1, updatedAt }, t2], { score: assert.fail });
+    const { ask } = fixture([{ ...t1, updatedAt }, t2]);
     assert.equal((await ask(message)).action, 'clarify');
   }
 });

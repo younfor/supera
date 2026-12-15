@@ -9,7 +9,7 @@ scratch="$(mktemp -d "${TMPDIR:-/tmp}/supera-pack.XXXXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 name="$(npm pack --silent --ignore-scripts --pack-destination "$scratch")"
 tar -tzf "$scratch/$name" > "$scratch/contents"
-for module in server.mjs claude-hook.mjs mac/lan.mjs mac/phone.mjs public/phone-entry.html public/manifest.webmanifest public/icon-{180,192,512}.png src/*/*.mjs src/routing/local-jev.py; do
+for module in server.mjs claude-hook.mjs mac/lan.mjs mac/phone.mjs public/phone-entry.html public/manifest.webmanifest public/icon-{180,192,512}.png src/*/*.mjs; do
   grep -Fxq "package/$module" "$scratch/contents" || { echo "Missing module: $module" >&2; exit 1; }
 done
 if grep -Eq '^package/(\.env|node_modules/|dist/|test/|\.git|.*\.(p12|keystore|key|log)$)' "$scratch/contents"; then

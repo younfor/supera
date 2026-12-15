@@ -136,3 +136,49 @@ test('refresh detects the exact model again, and an explicit allowlist can disab
   assert.deepEqual(other.logs, []);
   await assert.rejects(other.plan({ provider: 'magpie' }), { status: 400 });
 });
+
+test('different Magpie providers with the same display name are routed by exact ID, including after refresh', async t => {
+  const { logs, profiles, service, plan } = await setup(t, { SUPERA_ROUTE_ALTERNATES: 'magpie' });
+  const first = { id: 'codex/gpt-test', display_name: 'Sample', reasoning_levels: ['low', 'high'] };
+  const second = { id: 'partner/gpt-test', display_name: 'Sample', reasoning: false };
+  service.models = [first, second, model, first, { id: 'auto/gpt-test' },
+    { id: 'other/group', magpie_label: 'Group · routing group' }, { id: 'partner/embedding' },
+    { id: 'partner/paint', modalities: { output: ['image'] } }, { id: 'bad\n/name' }, null];
+  const info = await profiles.refresh();
+  assert.equal(info.model, id);
+  const provider = 'magpie:' + first.id;
+  const alternate = 'magpie:' + second.id;
+  assert.deepEqual(info.alternatives, [
+    { provider, model: first.id, displayName: 'Sample' },
+    { provider: alternate, model: second.id, displayName: 'Sample' },
+  ]);
+  assert.equal((await plan({ provider, text: '好吧' })).source, 'context');
+  assert.equal(logs.length, 1);
+  for (const [key, item] of [[provider, first], [alternate, second], [undefined, model]]) {
+    const result = await plan({ provider: key });
+    assert.equal(result.sessionId, 'a');
+    assert.equal(result.timing.bm25, true);
+    assert.equal(result.timing.model, item.id);
+    assert.equal(result.timing.provider, key || 'magpie');
+    const body = JSON.parse(logs.at(-1).opts.body);
+    assert.equal(body.model, item.id);
+    assert.equal(body.output_config?.effort, item === second ? undefined : 'low');
+    assert.equal(Boolean(body.thinking), item !== second);
+  }
+  service.respond = () => stream({ category: '旅行' });
+  assert.equal(await profiles.alternatives.get(alternate).classifyMessage('西湖拍摄', ['旅行']), '旅行');
+  assert.equal(JSON.parse(logs.at(-1).opts.body).model, second.id);
+  service.respond = () => stream();
+  const stale = profiles.alternatives.get(provider);
+  service.models = [second];
+  const updated = await profiles.refresh();
+  assert.equal(updated.configured, false);
+  assert.equal(stale.configured, false);
+  const previous = logs.length;
+  await assert.rejects(plan({ provider }), { status: 400 });
+  await assert.rejects(plan({ provider: 'magpie:auto/gpt-test' }), { status: 400 });
+  assert.equal((await plan()).mode, 'manual');
+  assert.equal(logs.length, previous);
+  assert.equal((await plan({ provider: alternate })).sessionId, 'a');
+  assert.equal(JSON.parse(logs.at(-1).opts.body).model, second.id);
+});

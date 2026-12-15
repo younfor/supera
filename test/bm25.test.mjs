@@ -25,7 +25,7 @@ function fixture(sessions = tasks, options = {}) {
   const api = createRouteControl({
     router, primaryProvider: 'magpie', harnesses: [{ id: 'codex', executable: 'codex' }],
     inventory: async () => ({ sessions, retrieve: retrieveRecent, loadRecaps: assert.fail }),
-    launch: assert.fail, deliver: assert.fail, score: assert.fail, ...options,
+    launch: assert.fail, deliver: assert.fail, ...options,
   });
   const ask = (text, overrides) => api.plan({ text, inbox: true, currentSessionId: 'b', ...overrides });
   return { ask, requests, api };
@@ -110,4 +110,26 @@ test('a removed or re-bound destination cannot receive the BM25 plan', async () 
   assert.equal(plan.sessionId, 'e');
   sessions[4].revision = 'next';
   await assert.rejects(api.dispatch(plan), { status: 409, delivery: 'not_sent' });
+});
+
+test('selecting a different provider keeps local replies and BM25 ahead of model calls', async () => {
+  const calls = [];
+  const alternative = {
+    configured: true, model: 'chosen',
+    decide: async input => { calls.push(input); return { mode: 'manual', action: 'clarify', candidates: [] }; },
+  };
+  const { ask, requests } = fixture(tasks, {
+    inventory: async () => ({ sessions: tasks, retrieve: retrieveRecent }),
+    alternatives: new Map([['codex:chosen', alternative]]),
+  });
+  const choice = { provider: 'codex:chosen' };
+  assert.equal((await ask('好吧', choice)).source, 'context');
+  assert.equal((await ask('自动填入验收通过了吗', choice)).source, 'bm25');
+  assert.equal(calls.length, 0);
+  const unclear = await ask('Excel 里怎么自动填入？', choice);
+  assert.equal(unclear.timing.provider, choice.provider);
+  assert.equal(unclear.timing.bm25, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].sessions.length, 3);
+  assert.equal(requests.length, 0);
 });

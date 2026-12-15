@@ -45,7 +45,6 @@ await nativeFixture(async ({ request, cwd }) => {
       assert.equal(route.source, source, text);
       assert.equal(route.sessionId, target.id, text);
       assert.equal(route.timing.modelMs, undefined);
-      assert.equal(route.timing.jevMs, undefined);
       if (draft) await expectDraft(route, target);
     }
     const planMs = await measure(n => match(n, false));

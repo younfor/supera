@@ -25,9 +25,7 @@ import { agyCatalog, agyForeground, agyMessage, agyRedrawing, agyTrustChoice, ag
 import { imageCaptionAllowed, imagePlan, submitNativeInput } from './src/native/image-submit.mjs';
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
-import { createLocalModel } from './src/routing/local-jev.mjs';
 import { createRecentIndex, retrieveRecent } from './src/routing/recent-routes.mjs';
-import { localScorer } from './src/routing/continuation.mjs';
 import { createRouteControl } from './src/routing/route-control.mjs';
 import { hasNativeModelPrompt, readClaudeModel, readCodexChoices, readPiModel, usesNativeModelShortcut } from './src/native/native-model.mjs';
 import { chooseClaudeModel, claudeModelDisplay, claudePickerReceipt, readClaudeChoices } from './src/native/claude-picker.mjs';
@@ -1393,8 +1391,6 @@ export async function createSuperA({
     }
   }
 
-  const localModel = createLocalModel(resolve(home));
-  const score = localScorer(localModel.infer);
   const routing = createRouteControl({
     workspaceRouting: () => extensions.preferences()['workspace-routing'],
     canCreateTemporary,
@@ -1416,9 +1412,8 @@ export async function createSuperA({
       // Recheck the source after reading, before delivery checks the receiver.
       if (await current()) return snapshot;
     },
-    localReady: () => localModel.status().state === 'ready',
     sampleRetrieval: (text, sessions) => extensions.preferences().retrieval ? retrieveRecent(text, sessions) : undefined,
-    router, alternatives, score, primaryProvider: routes.current().provider,
+    router, alternatives, primaryProvider: routes.current().provider,
     harnesses,
     readProject: readProject && (cwd => readProject(cwd || localCwd)),
     async inventory({ currentSessionId, currentOnly, includeRecaps = false } = {}) {
@@ -1698,7 +1693,6 @@ export async function createSuperA({
         extensions: extensionSettings(),
         harnesses: harnesses.map(({ id, label, executable }) => ({ id, label, available: Boolean(executable) })),
         defaultCwd: localCwd,
-        ...(['install', 'download', 'verify', 'loading', 'error'].includes(localModel.status().state) && { localTransfer: true }),
         router: routes.current(),
       });
       titles.observe(terminals.filter(t => !t.link && !isTemporary(t) && t.address !== startupCodex?.id), searchParams.get('active'));
@@ -1829,13 +1823,6 @@ export async function createSuperA({
     if (pathname === '/api/route/detect' && request.method === 'POST') {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       return sendJson(response, 200, await routes.refresh());
-    }
-    if (pathname === '/api/route/local' && ['POST', 'GET'].includes(request.method)) {
-      if (request.method === 'GET') return sendJson(response, 200, localModel.status());
-      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
-      const { enabled } = await readJson(request, 256);
-      if (typeof enabled !== 'boolean') throw new RequestError(400, '请指定是否开启本机模型。');
-      return sendJson(response, 200, localModel.toggle(enabled));
     }
     if (request.method === 'POST' && ['/api/route/plan', '/api/route/dispatch', '/api/route/probe'].includes(pathname)) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
@@ -2085,7 +2072,6 @@ export async function createSuperA({
     });
   });
   // A failed bind (including desktop port fallback) must not leave a worker behind.
-  localModel.restore();
   return {
     url: 'http://' + loopback + ':' + server.address().port,
     warmup: terminalReads.warmup,
@@ -2093,7 +2079,6 @@ export async function createSuperA({
       desktopWindow?.close();
       recentIndex.clear();
       terminalReads.close();
-      localModel.close();
       titles.close();
       subtaskEvents?.close();
       for (const ws of sockets.clients) ws.terminate();
