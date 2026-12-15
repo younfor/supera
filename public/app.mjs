@@ -54,7 +54,7 @@ const modelField = byId('session-model-field');
 const sourceTabs = byId('source-tabs');
 const modelHarnesses = byId('model-harnesses');
 const modelHarnessList = byId('model-harness-list');
-const modelOriginList = byId('model-origin-list');
+const modelOrigin = byId('model-origin');
 const modelTerminal = byId('model-terminal');
 const modelTerminalOpen = byId('model-terminal-open');
 const activeModelName = byId('active-model-name');
@@ -1010,37 +1010,41 @@ function renderModelHarnesses(view) {
   }));
 }
 
-function filterCatalog(view, kind = 'all', origin = '') {
+function filterCatalog(view, kind = 'all') {
   view.filter = kind;
-  view.origin = origin;
+  renderModelOrigins(view);
   renderQuickCatalog(view);
   if (!matchMedia('(pointer: coarse)').matches) quickSearch.focus({ preventScroll: true });
   placeModelPicker();
 }
 
+function categoryEntries(view) {
+  return view.filter === 'all' ? view.entries : view.entries.filter(m => m.source.kind === view.filter);
+}
+
+// Sources narrow the selected category within a single harness directory.
 function renderModelOrigins(view) {
   const counts = new Map();
-  for (const { source } of view.entries) counts.set(source.name, (counts.get(source.name) || 0) + 1);
+  for (const { source } of categoryEntries(view)) {
+    counts.set(source.name, (counts.get(source.name) || 0) + 1);
+  }
   byId('model-origins').hidden = counts.size < 2;
-  const sources = [...new Map(view.entries.map(({ source }) => [source.name, source])).values()];
-  const rank = Object.keys(sourceKinds);
-  sources.sort((a, b) => rank.indexOf(a.kind) - rank.indexOf(b.kind));
-  modelOriginList.replaceChildren(...sources.map(source => {
-    const button = element('button', 'picker-tool');
-    button.type = 'button';
-    button.dataset.origin = source.name;
-    button.dataset.harness = source.symbol;
-    button.setAttribute('aria-controls', 'quick-options');
-    const name = element('span', '', source.name);
-    if (source.kind === 'route' || source.name === '自定义模型') ui(name, source.name);
-    button.append(icon(source.symbol), name, element('small', '', counts.get(source.name)));
-    button.addEventListener('click', () => {
-      if (!modelPickerOwns(view) || modelAction || view.read) return;
-      filterCatalog(view, 'all', view.origin === source.name ? '' : source.name);
-    });
-    return button;
-  }));
+  modelOrigin.replaceChildren(ui(new Option('', ''), '全部来源'));
+  for (const [name, count] of counts) {
+    const label = name + ' · ' + count;
+    const option = new Option(label, name);
+    if (name === '自动路由组' || name === '自定义模型') ui(option, label);
+    modelOrigin.append(option);
+  }
+  view.origin = '';
 }
+
+modelOrigin.addEventListener('change', () => {
+  const view = modelPickerView;
+  if (!view || !modelPickerOwns(view) || modelAction || view.read) return;
+  view.origin = modelOrigin.value;
+  renderQuickCatalog(view);
+});
 
 modelTerminalOpen.addEventListener('click', () => {
   const view = modelPickerView;
@@ -1052,7 +1056,6 @@ modelTerminalOpen.addEventListener('click', () => {
 const sourceKinds = { all: '全部', plan: '订阅', third: '第三方', route: '路由组', configured: '其他' };
 
 function renderSourceTabs(view) {
-  renderModelOrigins(view);
   byId('source-gateway').hidden = !view.entries.length || !view.entries.every(model => model.source.magpie);
   const tabs = [];
   for (const [key, label] of Object.entries(sourceKinds)) {
@@ -1071,6 +1074,7 @@ function renderSourceTabs(view) {
   sourceTabs.hidden = tabs.length <= 1;
   if (sourceTabs.hidden || !tabs.some(button => button.dataset.source === view.filter)) view.filter = 'all';
   sourceTabs.replaceChildren(...tabs);
+  renderModelOrigins(view);
 }
 
 function sourceSection({ source, models }, index) {
@@ -1100,16 +1104,14 @@ function renderQuickCatalog(view) {
   const { favorites, recent } = modelPickerHistory(view);
   for (const tab of sourceTabs.children) {
     tab.disabled = Boolean(view.read || modelAction);
-    tab.setAttribute('aria-pressed', String(!view.origin && tab.dataset.source === view.filter));
+    tab.setAttribute('aria-pressed', String(tab.dataset.source === view.filter));
   }
-  for (const button of modelOriginList.children) {
-    button.disabled = Boolean(view.read || modelAction);
-    button.setAttribute('aria-pressed', String(button.dataset.origin === view.origin));
-  }
-  const entries = view.origin ? view.entries.filter(m => m.source.name === view.origin) : view.entries;
+  modelOrigin.disabled = Boolean(view.read || modelAction);
+  const category = categoryEntries(view);
+  const entries = view.origin ? category.filter(m => m.source.name === view.origin) : category;
   const ids = new Map(entries.map(m => [m.targetId, m.id]));
   const priority = [view.model, ...favorites, ...recent].filter(Boolean).map(id => ids.get(id)).filter(Boolean);
-  const groups = modelGroups(entries, quickSearch.value, priority, view.filter);
+  const groups = modelGroups(entries, quickSearch.value, priority);
   let index = 0;
   const sections = groups.map((group, i) => {
     const section = sourceSection(group, i);
@@ -1251,7 +1253,7 @@ modelPickerBack.addEventListener('click', () => {
 modelPicker.addEventListener('keydown', event => {
   const view = modelPickerView;
   if (!view || view.page === 'full' || modelAction || event.isComposing || event.keyCode === 229) return;
-  if (modelTerminal.contains(event.target) || modelOriginList.contains(event.target)) return;
+  if (modelTerminal.contains(event.target) || event.target === modelOrigin) return;
   if (modelHarnessList.contains(event.target)) {
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
       event.preventDefault();
