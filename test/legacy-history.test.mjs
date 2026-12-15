@@ -58,7 +58,7 @@ async function fixture(t) {
   app = await createSuperA({ port: 0, home, defaultCwd: home });
   const url = app.url + '/api/sessions';
   state.list = async () => (await (await fetch(url)).json()).sessions[0];
-  state.get = path => fetch(url + '/t1/' + path);
+  state.get = (path, headers) => fetch(url + '/t1/' + path, { headers });
   state.post = (body = { createdAt }, headers = {}) => fetch(url + '/t1/legacy-history', {
     method: 'POST', headers: { Origin: app.url, 'X-SuperA-Local': '1', 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
@@ -272,4 +272,22 @@ test('only open and manual refresh read, and late responses cannot repopulate a 
     await read;
     assert.deepEqual(messages(), []);
   }
+});
+
+test('a hookless Claude model read can show a local default but cannot claim it or use transcript history', async t => {
+  const f = await fixture(t);
+  await f.register(registration);
+  await writeFile(f.log, pair(1));
+  await writeFile(join(process.env.CLAUDE_CONFIG_DIR, 'settings.json'), JSON.stringify({
+    model: 'lab/demo', env: { ANTHROPIC_AUTH_TOKEN: 'fixture-private' },
+    modelPicker: { options: [{ model: 'lab/demo', label: 'Demo · Studio' }] },
+  }));
+  const local = { 'X-SuperA-Local': '1' };
+  assert.deepEqual(await (await f.get('model')).json(), { model: null });
+  assert.deepEqual(await (await f.get('model', local)).json(), { model: null, configuredLabel: 'Demo · Studio' });
+  assert.deepEqual((await (await f.get('chat')).json()).messages, []);
+  f.terminal = { ...terminal, foreground: { name: 'shell', pid } };
+  assert.deepEqual(await (await f.get('model', local)).json(), { model: null });
+  f.terminal = { ...terminal, state: 'finished' };
+  assert.deepEqual(await (await f.get('model', local)).json(), { model: null });
 });

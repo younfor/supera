@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { claudeDirectory, codexDirectory, codexDiscovery } from '../src/native/model-directory.mjs';
+import { claudeDefaultLabel, claudeDirectory, codexDirectory, codexDiscovery } from '../src/native/model-directory.mjs';
 import { matchingModels, modelSource, catalogRows } from '../public/controls.mjs';
 
 async function fixture(t) {
@@ -149,4 +149,25 @@ test('the Codex stdio probe tolerates unsupported account metadata without inven
   assert.deepEqual(result.discovered.map(m => m.id), ['explicit']);
   assert.equal(result.subscription, undefined);
   assert.doesNotMatch(JSON.stringify(result), /private/);
+});
+
+test('Claude default labels resolve local settings and unique aliases, never the first picker item', async t => {
+  const { cwd, env, write } = await fixture(t);
+  const modelPicker = { options: [
+    { model: 'lab/a', label: 'First' }, { model: 'lab/b[1m]', label: 'Second · Lab' },
+  ] };
+  await write('.claude/settings.json', { modelPicker });
+  assert.equal(await claudeDefaultLabel(cwd, env), undefined);
+  await write('.claude/settings.json', { modelPicker, model: 'lab/a' });
+  assert.equal(await claudeDefaultLabel(cwd, env), 'First');
+  await write('project/.claude/settings.json', { model: 'lab/b' });
+  assert.equal(await claudeDefaultLabel(cwd, env), 'Second · Lab');
+  await write('project/.claude/settings.local.json', { model: 'opus', env: { ANTHROPIC_DEFAULT_OPUS_MODEL: 'lab/a' } });
+  assert.equal(await claudeDefaultLabel(cwd, env), 'First');
+  assert.equal(await claudeDefaultLabel(cwd, { ...env, ANTHROPIC_MODEL: 'lab/b' }), 'Second · Lab');
+  for (const model of ['sk-private', 'https://test.invalid', 'unknown', 'a\nb', 'lab/../b', 48]) {
+    assert.equal(await claudeDefaultLabel(cwd, { ...env, ANTHROPIC_MODEL: model }), undefined);
+  }
+  await write('project/.claude/settings.local.json', { model: 'lab/b', deniedModels: ['lab/b'] });
+  assert.equal(await claudeDefaultLabel(cwd, env), undefined);
 });

@@ -19,7 +19,7 @@ import { terminalListReader } from './src/native/terminal-list.mjs';
 import { hookArgs, hookFile, readClaudeChat, readClaudeHistory, readLegacyClaudeHistory } from './src/native/claude-hook.mjs';
 import { chatSocket, createChat } from './src/native/chat.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
-import { claudeDirectory, codexDiscovery } from './src/native/model-directory.mjs';
+import { claudeDefaultLabel, claudeDirectory, codexDiscovery } from './src/native/model-directory.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
 import { agyCatalog, agyForeground, agyMessage, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
 import { imageCaptionAllowed, imagePlan, submitNativeInput } from './src/native/image-submit.mjs';
@@ -1165,7 +1165,7 @@ export async function createSuperA({
     return terminal.state === 'live' && !archiveState(terminal) && !archiving.has(terminal.address);
   }
 
-  async function sessionModel(id, includeControls) {
+  async function sessionModel(id, includeControls, local) {
     return withCore(async request => {
       const terminal = await ownedSession(id, request);
       if (!availableModelSession(terminal)) return { model: null };
@@ -1187,6 +1187,7 @@ export async function createSuperA({
               await readClaudeModel(foreground.pid, terminal.cwd, { history: readClaudeHistory }));
             if (!current) source = 'recent';
             if (model) return { model, source, display: claudeModelDisplay(model, await readClaudeChoices()) };
+            if (local) return { model: null, configuredLabel: await claudeDefaultLabel(terminal.cwd, env) };
           }
           break;
         }
@@ -1846,7 +1847,8 @@ export async function createSuperA({
     }
     const modelRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/model$/i);
     if (request.method === 'GET' && modelRoute) {
-      sendJson(response, 200, await sessionModel(modelRoute[1].toLowerCase(), searchParams.has('controls')));
+      sendJson(response, 200, await sessionModel(modelRoute[1].toLowerCase(), searchParams.has('controls'),
+        request.headers['x-supera-local'] === '1'));
       return;
     }
     if (request.method === 'PATCH' && modelRoute) {

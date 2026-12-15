@@ -18,12 +18,12 @@ const models = [
   { id: 'lab/beta', label: 'Beta · Studio' },
 ];
 
-async function check(browser, url, lang) {
+async function check(browser, url, lang, labelsOnly = false) {
   const page = await browser.newPage({ viewport: { width: 1180, height: 795 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
   page.setDefaultTimeout(4500);
   await page.addInitScript(locale => localStorage.setItem('supera.language', locale), lang);
   const errors = [], writes = [];
-  let fast = false, effort = 'high';
+  let fast = false, effort = 'high', modelRead;
   let agyReads = 0, routed = false, localOnly = false;
   const agyOption = { id: 'agy-cli/neon-high[1m]', label: 'Neon (High) · Antigravity CLI', magpie: true };
   const sessions = ['claude', 'codex', 'pi'].map((harness, i) => ({
@@ -56,6 +56,7 @@ async function check(browser, url, lang) {
       if (path === '/api/sessions/t2/model') effort = req.postDataJSON().effort;
       return ok({ model: req.postDataJSON().model, effort, source: 'current' });
     }
+    if (path.endsWith('/model') && modelRead) return modelRead(route, ok);
     if (path === '/api/sessions/t2/model') return ok({ model: 'gpt-6.3-astra', effort, source: 'current',
       ...(new URL(req.url()).searchParams.has('controls') && { fast, efforts: ['high', 'xhigh'] }) });
     if (path === '/api/sessions/t1/model') return ok({
@@ -106,6 +107,50 @@ async function check(browser, url, lang) {
     await page.screenshot({ path: 'output/playwright/' + name + '-' + lang + '.png' });
   };
   try {
+    if (labelsOnly) {
+      const name = page.locator('#active-model-name');
+      const source = page.locator('#active-model-source');
+      const switchTo = id => click('.session-row[data-session-id="' + id + '"]');
+      modelRead = (route, ok) => ok({ model: null, configuredLabel: 'Claude Opus · Claude Code' });
+      await page.goto(url);
+      await name.filter({ hasText: 'Claude Opus' }).waitFor();
+      await source.filter({ hasText: '配置默认' }).waitFor();
+      await capture('configured');
+      await click('#active-model-toggle');
+      await page.locator('#quick-options [role=option]').first().waitFor();
+      assert.equal(await page.locator('#quick-options [aria-selected=true]').count(), 0);
+      await page.keyboard.press('Escape');
+      modelRead = undefined;
+      await switchTo('t2');
+      await page.locator('#model-fast[data-fast="false"]').waitFor();
+      await switchTo('t1');
+      await name.filter({ hasText: 'Claude Sonnet 5.5' }).waitFor();
+      let reads = 0;
+      modelRead = (route, ok) => ++reads === 1 ? route.fulfill({ status: 503, json: {} }) :
+        ok({ model: 'gpt-6.1-sol', source: 'current' });
+      await switchTo('t2');
+      await source.filter({ hasText: '最近使用' }).waitFor();
+      assert.equal(await name.textContent(), 'GPT-6.3 Astra');
+      assert.equal(await page.locator('#model-fast').isVisible(), false);
+      assert.equal(await page.locator('#model-effort').isVisible(), false);
+      await name.filter({ hasText: 'GPT-6.1 Sol' }).waitFor();
+      assert.equal(reads, 2);
+      modelRead = (route, ok) => ok({ model: null, configuredLabel: 'Claude Opus' });
+      await switchTo('t1');
+      await source.filter({ hasText: '最近使用' }).waitFor();
+      assert.equal(await name.textContent(), 'Claude Sonnet 5.5');
+      // Reuse of a terminal address must not inherit the previous model.
+      sessions[0].createdAt += 1;
+      sessions[0].updatedAt += 1;
+      modelRead = (route, ok) => ok({ model: null });
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await name.filter({ hasText: '选择模型' }).waitFor();
+      assert.equal(await source.isVisible(), false);
+      assert.deepEqual(writes, []);
+      assert.deepEqual(errors, []);
+      console.log('Model label fallback, retry, recovery and session reuse passed');
+      return;
+    }
     await page.goto(url);
     await click('#conversation-mode-button');
     await click('#conversation-mode-menu [data-value="inbox"]');
@@ -422,6 +467,7 @@ const server = await serve();
 let browser;
 try {
   browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-background-networking'] });
+  await check(browser, server.url, 'zh-CN', true);
   for (const lang of ['zh-CN', 'en']) await check(browser, server.url, lang);
   console.log('Harness and model menu smoke passed', browser.version());
 } finally {
