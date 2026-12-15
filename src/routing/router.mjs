@@ -278,15 +278,16 @@ export async function readBoundedJson(response, signal) {
   }
 }
 
-export function createRouter({ environment = process.env, fetchImpl = fetch, classify = classifyWithHarness } = {}) {
+export function createRouter({ environment = process.env, fetchImpl = fetch, classify = classifyWithHarness, gateway } = {}) {
+  const magpie = environment.SUPERA_ROUTE_PROVIDER === 'magpie';
   const dsh = environment.SUPERA_ROUTE_PROVIDER === 'dsh';
   const codex = environment.SUPERA_ROUTE_PROVIDER === 'codex';
   const deepseek = environment.SUPERA_ROUTE_PROVIDER === 'deepseek';
   const apiKey = deepseek ? environment.DEEPSEEK_API_KEY?.trim() : environment.SUPERA_ROUTE_API_KEY?.trim();
   const endpoint = deepseek
     ? apiKey && completionEndpoint('https://api.deepseek.com')
-    : !codex && !dsh && completionEndpoint(environment.SUPERA_ROUTE_BASE_URL?.trim());
-  const model = dsh && environment.SUPERA_ROUTE_MODEL === 'deepseek-v4-pro' ? 'deepseek-v4-pro'
+    : !magpie && !codex && !dsh && completionEndpoint(environment.SUPERA_ROUTE_BASE_URL?.trim());
+  const model = magpie ? gateway?.model : dsh && environment.SUPERA_ROUTE_MODEL === 'deepseek-v4-pro' ? 'deepseek-v4-pro'
     : deepseek || dsh ? 'deepseek-flash' : environment.SUPERA_ROUTE_MODEL?.trim() || (codex ? 'gpt-6.2-astra' : DEFAULT_MODEL);
   const canGenerateTitle = Boolean(endpoint?.loopback);
 
@@ -294,6 +295,7 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
     const timeout = AbortSignal.timeout(timeoutMs);
     const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
     deadline.throwIfAborted();
+    if (magpie) return gateway.complete(prompt, data, deadline, maxTokens);
     if (codex || dsh) return classify({
       dsh, executable: dsh ? environment.SUPERA_DSH || 'dsh' : environment.SUPERA_CODEX || 'codex', model, prompt, data, signal: deadline,
     });
@@ -327,7 +329,7 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
   }
 
   return {
-    configured: codex || dsh || Boolean(endpoint),
+    get configured() { return magpie ? Boolean(gateway?.available) : codex || dsh || Boolean(endpoint); },
     canGenerateTitle,
     model,
     async generateTitle(context, { currentTitle, signal } = {}) {
@@ -404,7 +406,8 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
       const active = sessionMap.get(currentSessionId);
       const candidates = [active, ...eligible.filter(session => session !== active)].filter(Boolean).map(candidate);
       const manual = reason => ({ mode: 'manual', action: 'clarify', reason, candidates });
-      if (!codex && !dsh && !endpoint) return manual('自动归线未配置。');
+      if (magpie && !gateway?.available) return manual('Magpie 暂不可用，原文已保留。');
+      if (!magpie && !codex && !dsh && !endpoint) return manual('自动归线未配置。');
       if (typeof text !== 'string' || !text.trim()) return manual('请输入消息。');
 
       try {
@@ -423,6 +426,7 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
         return validateDecision(decision, { text, inbox, sessions: sessionMap, workspace, active, harnesses: available, defaultHarness: preferred });
       } catch (error) {
         if (error.uncertain) return manual('没有找到可靠的任务匹配，请补充具体话题。');
+        if (magpie) return manual('Magpie 未能确认目标，原文已保留。');
         if (dsh) return manual('DeepSeek 归线失败，请检查 DeepSeek 登录或切换路由模型。');
         if (deepseek) return manual('DeepSeek 归线失败，' + (error.notice || '请检查网络或重试') + '。');
         return manual(codex ? 'GPT 归线失败，请检查 Codex 登录、网络和模型，也可以仅发当前会话。' : '自动归线未能确定会话。');

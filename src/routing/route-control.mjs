@@ -1,4 +1,5 @@
 import { bypassWorkspaceShortcut, continuation } from './continuation.mjs';
+import { rankTopics } from './bm25.mjs';
 import { categoryLabel } from './router.mjs';
 import { checkTemporaryCreation, checkTemporaryReference, routeVisible, TEMPORARY_TITLE } from '../sessions/temporary.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -198,11 +199,13 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         (classifier.configured === false || !mentionsTool);
       const ambiguous = workspace?.paths.length > 1;
       const byWorkspace = targetTask && (!defaultHarness || targetTask.harness === defaultHarness) && !mentionsTool;
-      const retrieval = inbox && typed && !first && !createOnly && !currentOnly && !imageCount && !ambiguous && !byWorkspace
-        ? source.retrieve?.(text, eligible) : undefined;
+      const canMatch = inbox && typed && !first && !createOnly && !currentOnly && !imageCount && !ambiguous && !byWorkspace;
+      const retrieval = canMatch ? source.retrieve?.(text, eligible) : undefined;
+      const hybrid = (provider ?? primaryProvider) === 'magpie';
       if (retrieval) timing.retrieved = retrieval.candidates;
       let localStart;
-      const followup = inbox && typed && !first && !createOnly && !currentOnly && !imageCount && !ambiguous && !byWorkspace && await continuation({
+      let followup = canMatch && await continuation({
+        hybrid: hybrid && !localOnly,
         text, sessions: eligible, foreground, defaultHarness, retrieval, localOnly, score: local === true ? score : null, signal,
         onLocal(state) {
           if (state === 'started') localStart = Date.now();
@@ -210,6 +213,17 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         },
       });
       if (localStart !== undefined) timing.jevMs = Date.now() - localStart;
+      let topics;
+      if (!followup && retrieval && (hybrid || localOnly)) {
+        topics = rankTopics(text, eligible);
+        timing.bm25 = true;
+        timing.retrieved = topics.candidates.length;
+        const target = topics.candidates[0];
+        if (topics.winner && !mentionsTool &&
+            (!defaultHarness || target.harness === defaultHarness)) {
+          followup = { id: topics.winner, source: 'bm25' };
+        }
+      }
       if (ambiguous) {
         decision = { mode: 'manual', action: 'clarify', ambiguous: true, reason: '找到同名工作区，选择要继续的会话。',
           candidates: eligible.map(({ id, title, harness }) => ({ id, title, harness })) };
@@ -222,24 +236,33 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
           ...(first && { source: 'first', reason: '没有可接续的会话，直接使用默认工具。' }),
           title: (createOnly && title?.trim()) || (temporary ? TEMPORARY_TITLE : routeSummary(text, 28)) || '图片消息', candidates: [] };
       } else if (currentOnly || followup || (!typed && foreground)) {
-        decision = { mode: 'model', action: 'continue', match: 'followup', sessionId: followup?.id || foreground.id,
+        const reason = {
+          bm25: '分组、标题和摘要的关键词匹配明确。', context: '承接上次发送的任务。', title: '追问与唯一任务标题匹配。',
+          retrieval: '近期内容与追问匹配，已在本机接回。', jev: '本机模型与会话线索匹配一致。',
+        };
+        decision = { mode: 'model', action: 'continue',
+          match: followup?.source === 'bm25' && followup.id !== foreground?.id ? 'topic' : 'followup',
+          sessionId: followup?.id || foreground.id,
           ...(followup && { source: followup.source }),
-          reason: followup ? ({ context: '承接上次发送的任务。', title: '追问与唯一任务标题匹配。', retrieval: '近期内容与追问匹配，已在本机接回。', jev: '本机模型与会话线索匹配一致。' })[followup.source] : currentOnly ? '按你的选择直接发到当前会话。' : '图片会发到当前会话。', candidates: [] };
+          reason: followup ? reason[followup.source] : currentOnly ? '按你的选择直接发到当前会话。' : '图片会发到当前会话。', candidates: [] };
       } else if (localOnly) {
         decision = { mode: 'manual', action: 'clarify',
           reason: timing.jevMs !== undefined ? 'EdgeJev 未能确定目标，请选择会话' : '本机匹配未能确定目标，请选择会话',
           candidates: eligible.map(({ id, title, harness }) => ({ id, title, harness })) };
       } else {
         const ranked = retrieval?.ordered || eligible.slice().reverse().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-        const sessions = [foreground, ...ranked.filter(session => session.id !== foreground?.id)]
+        // Keep the foreground even when two other topics score higher.
+        // With no lexical hits, supply recent candidates for paraphrases.
+        const shortlist = hybrid && inbox ? (topics?.candidates.length ? topics.candidates : ranked).slice(0, 2) : ranked;
+        const sessions = [foreground, ...shortlist.filter(session => session.id !== foreground?.id)]
           .filter(Boolean).slice(0, MAX_SESSIONS);
         // Cheap, unambiguous continuations never touch terminal scrollback.
         // Only enrich the final candidate set, alongside the project lookup.
         signal?.throwIfAborted();
         const separateCategory = skipCategory || categoryModel !== classifier;
         const [project, recaps] = await Promise.all([
-          !separateCategory && classifier === router && readProject?.(cwd || foreground?.cwd),
-          source.loadRecaps?.(new Set(sessions.map(s => s.id))),
+          !hybrid && !separateCategory && classifier === router && readProject?.(cwd || foreground?.cwd),
+          !hybrid && source.loadRecaps?.(new Set(sessions.map(s => s.id))),
         ]);
         signal?.throwIfAborted();
         const modelStart = Date.now();
@@ -253,7 +276,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
           ...(signal && { signal }),
           // A same-name task outside the model's shortlist can still veto
           // an ambiguous switch. The full inventory stays local.
-          ...(inbox && eligible.length > MAX_SESSIONS && { workspace: eligible }),
+          ...(inbox && eligible.length > sessions.length && { workspace: eligible }),
           sessions: recaps?.size ? sessions.map(s => recaps.has(s.id) ? { ...s, recap: recaps.get(s.id) } : s) : sessions,
           ...(project && { project }),
         });
@@ -274,7 +297,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       }
       let categorize;
       const greeting = first && /^(?:你好[呀啊]?|您好|嗨|哈[啰喽]|hello|hey|hi)[！。.!…\s]*$/iu.test(text.trim());
-      if (separate && canCategorize && !greeting && followup?.source !== 'context') {
+      if (separate && canCategorize && !greeting && followup?.source !== 'context' && followup?.source !== 'bm25') {
         const categories = [...new Set(eligible.map(s => s.category).filter(Boolean))].slice(0, MAX_SESSIONS);
         const excerpt = routeSummary(text, 360);
         categorize = () => categoryModel.classifyMessage(excerpt, categories);

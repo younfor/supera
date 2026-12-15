@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createRouteProfiles } from '../src/routing/route-profiles.mjs';
+import { createRouteControl } from '../src/routing/route-control.mjs';
+import { retrieveRecent } from '../src/routing/recent-routes.mjs';
+
+const id = 'traex/deepseek-v4.1-flash';
+const model = { id };
+const endpoint = 'http://127.0.0.1:3426/v1/';
+const answer = { action: 'continue', sessionId: 'a', match: 'topic', evidence: '日落摄影' };
+
+function stream(result = answer, stop = 'end_turn', done = true) {
+  const text = JSON.stringify(result);
+  const events = [
+    { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'ignored' } },
+    { type: 'content_block_start', content_block: { type: 'text', text: '' } },
+    ...[text.slice(0, 6), text.slice(6)].map(text => ({ type: 'content_block_delta', delta: { type: 'text_delta', text } })),
+    { type: 'message_delta', delta: { stop_reason: stop } },
+    ...(done ? [{ type: 'message_stop' }] : []),
+  ];
+  const buffer = Buffer.from(events.map(e => 'event: ' + e.type + '\ndata: ' + JSON.stringify(e) + '\n\n').join(''));
+  return new Response(new ReadableStream({ start(controller) {
+    for (let i = 0; i < buffer.length; i += 11) controller.enqueue(buffer.subarray(i, i + 11));
+    controller.close();
+  } }), { headers: { 'content-type': 'text/event-stream' } });
+}
+
+async function setup(t, env = {}) {
+  const home = await mkdtemp(join(tmpdir(), 'supera-magpie-route-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const directory = join(home, '.config', 'magpie');
+  await mkdir(directory, { recursive: true });
+  const gateway = addr => writeFile(join(directory, 'gateway.json'), JSON.stringify({
+    addr, pid: process.pid, serves: 'app', version: '1',
+  }));
+  await gateway('127.0.0.1:3426');
+  const logs = [], service = { models: [model], respond: () => stream() };
+  const profiles = createRouteProfiles({
+    home, environment: {
+      SUPERA_ROUTE_PROVIDER: 'magpie', SUPERA_ROUTE_ALTERNATES: '',
+      DEEPSEEK_API_KEY: 'fixture-key', SUPERA_ROUTE_API_KEY: 'fixture-key',
+      SUPERA_ROUTE_BASE_URL: 'https://private.invalid', SUPERA_ROUTE_MODEL: 'unrelated', ...env,
+    },
+    findExecutable: () => null,
+    async fetchImpl(url, opts) {
+      logs.push({ url, opts });
+      if (url === endpoint + 'models') return Response.json({ data: service.models });
+      return service.respond();
+    },
+  });
+  const list = [
+    { id: 'a', title: '日落摄影', category: '旅行', summary: '西湖日落', recap: 'private', cwd: '/private' },
+    { id: 'b', title: '冰拿铁' },
+    { id: 'c', title: '其他', summary: 'private' },
+  ].map(s => ({ ...s, harness: 'codex', updatedAt: Date.now() }));
+  const control = createRouteControl({
+    router: profiles.router, alternatives: profiles.alternatives, primaryProvider: env.SUPERA_ROUTE_PROVIDER || 'magpie',
+    harnesses: [{ id: 'codex', executable: 'codex' }],
+    inventory: async () => ({ sessions: list, retrieve: retrieveRecent, loadRecaps: assert.fail }),
+    readProject: assert.fail, deliver: assert.fail, launch: assert.fail,
+  });
+  const plan = selection => control.plan({ text: '上次日落摄影在哪？', currentSessionId: 'b', inbox: true, ...selection });
+  return { gateway, logs, profiles, service, plan };
+}
+
+test('Magpie is opt-in and uses the exact gateway model, low effort and validated streaming text only', async t => {
+  const { logs, profiles, plan } = await setup(t, { SUPERA_ROUTE_PROVIDER: 'http', SUPERA_ROUTE_ALTERNATES: 'magpie' });
+  const snapshot = await profiles.refresh();
+  assert.deepEqual(snapshot.alternatives, [{ provider: 'magpie', model: id }]);
+  assert.equal(logs.length, 1);
+  assert.equal(profiles.alternatives.get('magpie').canGenerateTitle, false);
+  const result = await plan({ provider: 'magpie' });
+  assert.equal(result.sessionId, 'a');
+  assert.equal(result.timing.provider, 'magpie');
+  assert.deepEqual(logs.map(call => call.url), [endpoint + 'models', endpoint + 'messages']);
+  const { opts } = logs[1];
+  assert.equal(opts.redirect, 'error');
+  assert.equal(opts.method, 'POST');
+  assert.doesNotMatch(JSON.stringify(logs), /fixture-key|private|Authorization|unrelated/);
+  const payload = JSON.parse(opts.body);
+  assert.equal(payload.model, id);
+  assert.deepEqual(payload.output_config, { effort: 'low' });
+  assert.equal(payload.stream, true);
+  assert.equal(payload.thinking.type, 'adaptive');
+  const data = JSON.parse(payload.messages[0].content[0].text);
+  assert.deepEqual(data.sessions.map(s => s.id), ['b', 'a']);
+  assert.equal(data.project, undefined);
+});
+
+test('Magpie cannot silently fall through to direct credentials or retry a failed or truncated stream', async t => {
+  const { logs, profiles, plan, service, gateway } = await setup(t);
+  assert.equal((await profiles.refresh()).configured, true);
+  assert.equal((await plan({ text: '好吧' })).source, 'context');
+  assert.equal(logs.length, 1);
+  for (const respond of [
+    () => new Response('', { status: 429 }), () => stream(answer, 'max_tokens'), () => stream(answer, 'end_turn', false),
+    () => stream({ ...answer, sessionId: 'not-listed' }), () => stream({ ...answer, evidence: 'fake' }),
+    () => Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'malformed' }] }),
+    () => { throw new Error('private'); },
+  ]) {
+    const before = logs.length;
+    service.respond = respond;
+    const result = await plan();
+    assert.equal(result.mode, 'manual');
+    assert.equal(result.action, 'clarify');
+    assert.doesNotMatch(JSON.stringify(result), /private/);
+    assert.equal(logs.length, before + 1);
+    assert.equal(logs.at(-1).url, endpoint + 'messages');
+  }
+  const count = logs.length;
+  await gateway('127.0.0.1:3427');
+  assert.equal((await plan()).mode, 'manual');
+  assert.equal(logs.length, count);
+  await gateway('127.0.0.1:3426');
+  service.models = [{ id: 'auto/deepseek-v4.1-flash' }];
+  assert.equal((await profiles.refresh()).configured, false);
+  assert.equal((await plan()).mode, 'manual');
+  assert.equal(logs.length, count + 1);
+});
+
+test('refresh detects the exact model again, and an explicit allowlist can disable discovery', async t => {
+  const { service, profiles, plan } = await setup(t);
+  service.models = [];
+  assert.equal((await profiles.refresh()).configured, false);
+  service.models = [model];
+  assert.equal((await profiles.refresh()).configured, true);
+  service.respond = () => Response.json({ stop_reason: 'end_turn', content: [
+    { type: 'thinking', thinking: 'ignored' }, { type: 'text', text: JSON.stringify({ action: 'create', title: '新任务' }) },
+  ] });
+  assert.equal((await plan()).action, 'create');
+  const other = await setup(t, { SUPERA_ROUTE_PROVIDER: 'codex', SUPERA_ROUTE_ALTERNATES: '' });
+  await other.profiles.refresh();
+  assert.deepEqual(other.logs, []);
+  await assert.rejects(other.plan({ provider: 'magpie' }), { status: 400 });
+});

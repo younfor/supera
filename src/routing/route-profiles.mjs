@@ -3,6 +3,7 @@ import { lstat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseEnv, promisify } from 'node:util';
+import { createMagpieGateway } from './magpie.mjs';
 import { deepseekCatalog } from './deepseek-catalog.mjs';
 import { readBounded } from '../native/native-model.mjs';
 import { createRouter, readBoundedJson } from './router.mjs';
@@ -55,9 +56,10 @@ async function userConfig(env, home) {
 
 export function createRouteProfiles({ environment: env, findExecutable, home = homedir(), login = loggedIn, fetchImpl = fetch }) {
   const primary = env.SUPERA_ROUTE_PROVIDER || 'http';
-  const router = createRouter({ environment: env });
+  const gateway = createMagpieGateway({ ...env, HOME: home }, fetchImpl);
+  const router = createRouter({ environment: env, gateway });
   const alternatives = new Map();
-  const enabled = new Set((env.SUPERA_ROUTE_ALTERNATES ?? 'dsh,codex,deepseek,http').split(',').map(s => s.trim()));
+  const enabled = new Set((env.SUPERA_ROUTE_ALTERNATES ?? 'dsh,codex,deepseek,http,magpie').split(',').map(s => s.trim()));
   const restrict = env.SUPERA_ROUTE_ALTERNATES !== undefined;
   const allow = source => source === primary || enabled.has(source);
   const discoverLocal = !restrict || enabled.has('http');
@@ -69,7 +71,7 @@ export function createRouteProfiles({ environment: env, findExecutable, home = h
     const dsh = allow('dsh') && (await findExecutable(env.SUPERA_DSH || 'dsh') ||
       (!env.SUPERA_DSH && process.platform === 'darwin' &&
         await findExecutable('/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh')));
-    const [signedIn, catalog, account, config, local, names] = await Promise.all([
+    const [signedIn, catalog, account, config, local, names, magpie] = await Promise.all([
       codex && login(codex),
       codex && codexModels(env.CODEX_HOME || join(home, '.codex')).catch(() => []),
       dsh && lstat(join(env.DSH_HOME || join(home, '.dsh'), '.credentials.yaml'))
@@ -77,13 +79,15 @@ export function createRouteProfiles({ environment: env, findExecutable, home = h
       userConfig(env, home).catch(() => ({})),
       discoverLocal ? Promise.all(localServices.map(([, base]) => localModels(base, fetchImpl).catch(() => []))) : [],
       dsh ? deepseekCatalog(dsh).catch(() => ({})) : {},
+      allow('magpie') && gateway.discover(),
     ]);
     const next = new Map();
     const add = (id, environment) => {
-      const entry = createRouter({ environment });
+      const entry = createRouter({ environment, gateway });
       if (!entry.configured || id === primary || (restrict && !enabled.has(environment.SUPERA_ROUTE_PROVIDER))) return;
       next.set(id, entry);
     };
+    if (magpie) add('magpie', { SUPERA_ROUTE_PROVIDER: 'magpie' });
     if (dsh && account) {
       const base = { SUPERA_ROUTE_PROVIDER: 'dsh', SUPERA_DSH: dsh };
       if (primary === 'dsh' && router.model !== 'deepseek-flash') add('dsh:deepseek-flash', base);
