@@ -37,7 +37,7 @@ async function setup(t, env = {}) {
     addr, pid: process.pid, serves: 'app', version: '1',
   }));
   await gateway('127.0.0.1:3426');
-  const logs = [], service = { models: [model], respond: () => stream() };
+  const logs = [], service = { models: [model], check: () => stream({ followup: false }), respond: () => stream() };
   const profiles = createRouteProfiles({
     home, environment: {
       SUPERA_ROUTE_PROVIDER: 'magpie', SUPERA_ROUTE_ALTERNATES: '',
@@ -48,7 +48,8 @@ async function setup(t, env = {}) {
     async fetchImpl(url, opts) {
       logs.push({ url, opts });
       if (url === endpoint + 'models') return Response.json({ data: service.models });
-      return service.respond();
+      const data = JSON.parse(JSON.parse(opts.body).messages[0].content[0].text);
+      return data.current ? service.check() : service.respond();
     },
   });
   const list = [
@@ -75,8 +76,11 @@ test('Magpie is opt-in and uses the exact gateway model, low effort and validate
   const result = await plan({ provider: 'magpie' });
   assert.equal(result.sessionId, 'a');
   assert.equal(result.timing.provider, 'magpie');
-  assert.deepEqual(logs.map(call => call.url), [endpoint + 'models', endpoint + 'messages']);
-  const { opts } = logs[1];
+  assert.deepEqual(logs.map(call => call.url), [endpoint + 'models', endpoint + 'messages', endpoint + 'messages']);
+  const first = JSON.parse(logs[1].opts.body);
+  assert.equal(first.model, id);
+  assert.deepEqual(JSON.parse(first.messages[0].content[0].text), { text: '上次日落摄影在哪？', current: { title: '冰拿铁' } });
+  const { opts } = logs[2];
   assert.equal(opts.redirect, 'error');
   assert.equal(opts.method, 'POST');
   assert.doesNotMatch(JSON.stringify(logs), /fixture-key|private|Authorization|unrelated/);
@@ -86,7 +90,8 @@ test('Magpie is opt-in and uses the exact gateway model, low effort and validate
   assert.equal(payload.stream, true);
   assert.equal(payload.thinking.type, 'adaptive');
   const data = JSON.parse(payload.messages[0].content[0].text);
-  assert.deepEqual(data.sessions.map(s => s.id), ['b', 'a']);
+  assert.deepEqual(data.sessions.map(s => s.id), ['a']);
+  assert.equal(data.currentSessionId, null);
   assert.equal(data.project, undefined);
 });
 
@@ -102,7 +107,7 @@ test('Magpie cannot silently fall through to direct credentials or retry a faile
     () => { throw new Error('private'); },
   ]) {
     const before = logs.length;
-    service.respond = respond;
+    service.check = respond;
     const result = await plan();
     assert.equal(result.mode, 'manual');
     assert.equal(result.action, 'clarify');
@@ -111,6 +116,7 @@ test('Magpie cannot silently fall through to direct credentials or retry a faile
     assert.equal(logs.at(-1).url, endpoint + 'messages');
   }
   const count = logs.length;
+  service.check = () => stream({ followup: false });
   await gateway('127.0.0.1:3427');
   assert.equal((await plan()).mode, 'manual');
   assert.equal(logs.length, count);
@@ -161,6 +167,7 @@ test('different Magpie providers with the same display name are routed by exact 
     assert.equal(result.timing.model, item.id);
     assert.equal(result.timing.provider, key || 'magpie');
     const body = JSON.parse(logs.at(-1).opts.body);
+    assert.equal(JSON.parse(logs.at(-2).opts.body).model, item.id);
     assert.equal(body.model, item.id);
     assert.equal(body.output_config?.effort, item === second ? undefined : 'low');
     assert.equal(Boolean(body.thinking), item !== second);
