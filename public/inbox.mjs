@@ -208,7 +208,7 @@ export function turnPresentation(row, brief, approvalInSide) {
   const trace = !brief && !running ? { steps: row.steps, progress: row.progress, summary: row.summary } : null;
   const signature = JSON.stringify([brief, Boolean(conversation.shared), row.status, row.syncing, row.handoff?.stamp, row.approval, approvalInSide, row.session?.revision, row.session?.createdAt,
     row.approval && Boolean(conversation.approval), row.note, row.session?.harness, row.session?.category,
-    row.session?.title, row.session?.cwd, !hideReply && row.durationMs, row.reason, row.startedAt]);
+    row.session?.title, row.session?.cwd, !hideReply && row.durationMs, !hideReply && row.completedAt, row.reason, row.startedAt]);
   return { running, hideReply, signature, trace };
 }
 
@@ -223,7 +223,7 @@ function action(label, className, onClick) {
   return button;
 }
 
-export function createInbox({ request, element, chatMessageBody, messageActions, durationLabel, activityView, markdown, open, home, renderDraft, renderRouter, renderSelection, showDetailTerminal, routeRequest, submitted, hasDraft }) {
+export function createInbox({ request, element, chatMessageBody, messageActions, activityView, markdown, open, home, renderDraft, renderRouter, renderSelection, showDetailTerminal, routeRequest, submitted, hasDraft }) {
   const root = document.querySelector('.workspace');
   const scroll = byId('hub-scroll');
   const log = byId('hub-log');
@@ -592,9 +592,8 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
       node.append(state);
     }
     if (answers.length) {
-      const actions = messageActions({ dataset: { source: answers.map(m => m.text).join('\n\n') } });
-      const duration = durationLabel(row.durationMs);
-      if (duration) actions.prepend(ui(element('span', ''), duration));
+      const turn = snapshots.get(session.id)?.timeline?.find(item => item.id === row.id);
+      const actions = messageActions({ dataset: { source: answers.map(m => m.text).join('\n\n') } }, null, turn);
       const ask = action('追问', 'hub-ask', () => {
         if (inDetail) draft.focus({ preventScroll: true });
         else {

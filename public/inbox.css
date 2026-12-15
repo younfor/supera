@@ -870,3 +870,25 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
   html:lang(en) .settings-tabs { gap: 12px; }
   html:lang(en) .settings-tabs button { font-size: 12px; }
 }
+
+/* Keep timing outside the copied reply and usage outside the editable draft. */
+.reply-stamp { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chat-message.assistant .message-actions:has(.reply-stamp) { opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  .chat-message.assistant:not(:hover, :focus-within, :last-child) .message-actions:has(.reply-stamp) > :not(.reply-stamp) { opacity: 0; }
+}
+#chat-usage, .chat-context { display: inline-flex; align-items: center; white-space: nowrap; gap: 6px; }
+#chat-usage { gap: 12px; color: var(--secondary); font-variant-numeric: tabular-nums; }
+.chat-context i {
+  width: 11px; height: 11px; border-radius: 50%;
+  background: conic-gradient(currentColor var(--used), var(--line-strong) 0);
+  mask: radial-gradient(circle closest-side, transparent 60%, black 70%);
+}
+.chat-context.near-limit { color: var(--warn); }
+@container main-area (max-width: 640px) {
+  .route-status:has(#chat-usage:not([hidden])) :is(#chat-count, .router-info) { display: none; }
+  #chat-usage { gap: 8px; }
+}
+@container main-area (max-width: 420px) {
+  .route-status:has(#chat-usage:not([hidden])) { flex-wrap: wrap; row-gap: 0; }
+}

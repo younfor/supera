@@ -1,3 +1,4 @@
+import { recordClaudeUsage, turnUsage } from './chat-usage.mjs';
 import { isClaudeProcess } from './native-submit.mjs';
 import { artifactName, claudeActivity } from './activity.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -40,7 +41,7 @@ export async function recordHook(file) {
 }
 
 function conversation(artifacts) {
-  return { turns: [], seen: new Set(), pending: artifacts ? new Map() : null, model: null };
+  return { turns: [], outputs: new Map(), seen: new Set(), pending: artifacts ? new Map() : null, model: null };
 }
 
 export function claudeConversation(entries, { artifacts = false } = {}) {
@@ -63,18 +64,31 @@ export async function readLegacyClaudeHistory(terminal, recheck, { claudeHome } 
   if (current?.pid !== pid || current.cwd !== cwd || await readClaudeRegistration(pid, cwd, claudeHome) !== session.id) return null;
 
   const busy = ['working', 'running', 'blocked', 'waiting'].includes(current.status?.state);
-  const trace = turns.map(({ id, messages, files }, index) => {
+  const trace = turns.map(({ id, messages, files, completedAt, durationMs }, index) => {
     const pending = busy && index === turns.length - 1;
     return {
       promptId: id, answerId: messages.findLast(m => m.role === 'assistant')?.id,
       status: pending ? 'inProgress' : 'completed',
       ...(!pending && files.length && { files }),
+      ...(!pending && completedAt && { completedAt, durationMs }),
     };
   });
   return { messages: turns.flatMap(turn => turn.messages), trace };
 }
 
-function appendEntry({ turns, seen, pending }, entry) {
+function appendEntry(state, entry) {
+  const { turns, seen, pending } = state;
+  if (entry.agentId || entry.isSidechain) return;
+  if (entry.type === 'system' && entry.subtype === 'turn_duration') {
+    const turn = turns.at(-1);
+    const end = Date.parse(entry.timestamp);
+    if (turn?.startedAt && end >= turn.startedAt && turn.messages.at(-1)?.role === 'assistant') {
+      turn.completedAt = end;
+      turn.durationMs = Number.isSafeInteger(entry.durationMs) && entry.durationMs > 0
+        ? entry.durationMs : end - turn.startedAt;
+    }
+    return;
+  }
   const { type, uuid: id, message } = entry;
   if (!id || typeof id !== 'string' || seen.has(id) || entry.isMeta || entry.isCompactSummary ||
       !['assistant', 'user'].includes(type) || message?.role !== type) return;
@@ -94,10 +108,20 @@ function appendEntry({ turns, seen, pending }, entry) {
   if (type === 'user') {
     if (!text.trim() || /^<(?:system-reminder|local-command-|command-name|task-notification|teammate-message)/.test(text)) return;
     pending?.clear();
+    state.outputs.clear();
+    state.usage = undefined;
     turns.push({ id, messages: [], files: [], steps: [], status: 'completed', startedAt: Date.parse(entry.timestamp) || null });
   }
   const turn = turns.at(-1);
   if (!turn) return;
+  if (type === 'assistant') {
+    recordClaudeUsage(state, entry);
+    const end = Date.parse(entry.timestamp);
+    if (text.trim() && end > 0 && end >= turn.startedAt) {
+      turn.completedAt = end;
+      if (turn.startedAt) turn.durationMs = end - turn.startedAt;
+    }
+  }
   if (type === 'assistant' && Array.isArray(parts)) {
     for (const part of parts) {
       if (part?.type !== 'tool_use') continue;
@@ -167,7 +191,7 @@ export async function readClaudeHistory(file, info, id, modelId) {
     if (state.turns.length > 24) state.turns.shift();
   }
 
-  const view = { timeline: state.turns, model: state.model };
+  const view = { timeline: state.turns, model: state.model, usage: state.usage };
   const offset = start + cursor;
   const guard = fingerprint(cursor >= guardSize || !start ? bytes.subarray(0, cursor)
     : await readBytes(file, Math.max(0, offset - guardSize), offset));
@@ -205,10 +229,17 @@ export async function readClaudeChat(terminal, file, { inbox, detail, claudeHome
   // Keep per-request status and local write receipts out of the shared view.
   const timeline = session.timeline.slice(inbox && !detail ? -12 : -24).map(turn =>
     ({ ...turn, files: inbox ? [] : turn.files }));
-  if (timeline.length && status !== 'ready') timeline.at(-1).status = 'inProgress';
-  const view = { threadId: session.id, status, ...(status === 'approval' && { message: '请在 Claude Code 终端中处理。' }) };
+  const last = timeline.at(-1);
+  if (last && status !== 'ready') {
+    last.status = 'inProgress';
+    delete last.completedAt;
+    delete last.durationMs;
+  }
+  const usage = turnUsage(session.usage, last);
+  const view = { threadId: session.id, status, ...(usage && { usage }), ...(status === 'approval' && { message: '请在 Claude Code 终端中处理。' }) };
   if (inbox) return { ...view, timeline };
-  const trace = timeline.map(({ id, messages, files, steps, startedAt, status }) => ({
+  const trace = timeline.map(({ id, messages, files, steps, startedAt, status, completedAt, durationMs }) => ({
+    ...(completedAt && { completedAt, durationMs }),
     ...(status === 'completed' && files.length && { files }),
     promptId: id, answerId: messages.findLast(m => m.role === 'assistant')?.id, steps, startedAt, status,
   }));

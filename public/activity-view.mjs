@@ -62,7 +62,7 @@ export function processGroups(steps = [], updates = []) {
 }
 
 export function sameTrace(a, b) {
-  return a === b || (a != null && b != null && a.startedAt === b.startedAt && a.durationMs === b.durationMs &&
+  return a === b || (a != null && b != null && a.startedAt === b.startedAt && a.completedAt === b.completedAt && a.durationMs === b.durationMs &&
     a.answerId === b.answerId && a.status === b.status && a.summary === b.summary && sameProgress(a.progress, b.progress) && sameSteps(a.steps, b.steps));
 }
 

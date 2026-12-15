@@ -1,0 +1,79 @@
+// All endpoints are fixtures. No terminal or model calls.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { readFile } from 'node:fs/promises';
+import { serve } from './serve.mjs';
+
+const { chromium } = createRequire(import.meta.url)('playwright-core');
+const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+const server = await serve();
+let browser;
+try {
+  browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-background-networking'] });
+  for (const width of [1280, 390]) for (const language of ['zh-CN', 'en']) {
+    const page = await browser.newPage({ viewport: { width, height: 820 }, serviceWorkers: 'block' });
+    try { await check(page, width, language); }
+    finally { await page.close(); }
+  }
+  console.log('Chat usage passed in Chrome ' + browser.version());
+} finally {
+  await browser?.close();
+  await server.close();
+}
+
+async function check(page, width, language) {
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(lang => localStorage.setItem('supera.language', lang), language);
+  const now = Date.now();
+  const sessions = ['codex', 'claude'].map((harness, i) => ({
+    id: 't' + (i + 1), harness, state: 'done', chat: true, updatedAt: now - i * 1000,
+    createdAt: now - 120000 - i, title: i ? 'Studio' : 'SuperA', cwd: '/demo/app',
+  }));
+  const messages = [{ id: 'q', role: 'user', text: 'What changed?' }, { id: 'a', role: 'assistant', text: 'Updated the workspace.' }];
+  const trace = [{ promptId: 'q', answerId: 'a', status: 'completed', steps: [],
+    startedAt: now - 65000, durationMs: 65000, completedAt: now }];
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.routeWebSocket('**/*', socket => { errors.push('unexpected terminal'); socket.close(); });
+  await page.route('**/*', async route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (!req.url().startsWith(server.url)) { errors.push('unexpected origin'); return route.abort(); }
+    if (path === '/') return route.fulfill({ contentType: 'text/html', body: html });
+    if (!path.startsWith('/api/')) return route.continue();
+    const ok = json => route.fulfill({ json });
+    const router = { configured: true, provider: 'http', model: 'fixture' };
+    if (path === '/api/sessions') return ok({
+      sessions, router, harnesses: sessions.map(s => ({ id: s.harness, label: s.harness, available: true })), extensions: {},
+    });
+    if (path === '/api/subscription') return ok({ expiresAt: now + 60000, groups: [] });
+    if (path === '/api/route/detect') return ok(router);
+    if (path.endsWith('/model')) return ok({ model: 'fixture' });
+    if (path.endsWith('/chat') && req.method() === 'GET') return ok({
+      status: 'ready', threadId: path, messages, trace,
+      usage: path.includes('/t1/') ? { used: 234331, limit: 258400, rate: 28.14, output: 1829 } : { used: 8800 },
+    });
+    errors.push(path);
+    return route.abort();
+  });
+  await page.goto(server.url);
+  const stats = page.locator('#chat-usage');
+  await stats.waitFor();
+  const stamp = page.locator('#chat-history .assistant .reply-stamp');
+  assert.equal(await stamp.getAttribute('datetime'), new Date(now).toISOString());
+  assert.match(await stamp.textContent(), language === 'en' ? / · 1m 5s/ : / · 1 分 5 秒/);
+  assert.match(await stats.innerText(), /≈28.1 token\/s/);
+  assert.match(await stats.innerText(), /234K \/ 258K · 91%/);
+  assert.match(await stats.innerText(), language === 'en' ? /Context/ : /上下文/);
+  const box = await stats.boundingBox();
+  const editor = await page.locator('#route-draft').boundingBox();
+  assert.ok(box.y > editor.y + editor.height && box.x >= 0 && box.x + box.width <= width && box.y + box.height <= 820);
+  assert.ok(await page.locator('.route-status').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  if (process.env.SUPERA_CAPTURE) await page.screenshot({ path: 'chat-' + width + '-' + language + '.png' });
+  const drawer = page.locator('#drawer-open');
+  if (await drawer.isVisible() && await drawer.getAttribute('aria-expanded') === 'false') await drawer.click();
+  await page.locator('.session-row[data-session-id=t2]').click();
+  await stats.filter({ hasText: '8.8K tokens' }).waitFor();
+  assert.doesNotMatch(await stats.innerText(), /28.1|91%/);
+  assert.deepEqual(errors, []);
+}
