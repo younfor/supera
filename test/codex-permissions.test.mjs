@@ -21,6 +21,16 @@ function fixture() {
         async request(method, params) {
           if (method === 'thread/loaded/list') return { data: options.ids };
           if (method === 'thread/read') return { thread: { id: params.threadId, status: options.status, ...options[params.threadId] } };
+          if (method === 'thread/turns/list') {
+            assert.equal(params.limit, 1);
+            assert.equal(params.itemsView, 'notLoaded');
+            return { data: options.turn ? [options.turn] : [] };
+          }
+          if (method === 'turn/interrupt') {
+            calls.push({ method, ...params });
+            if (options.lost) throw new Error('lost reply');
+            return {};
+          }
           if (method === 'thread/resume') {
             assert.deepEqual(params, { threadId: id, excludeTurns: true });
             return structuredClone(state);
@@ -115,4 +125,72 @@ test('native readback must confirm the selected permission mode', async () => {
   const { inspect, run, options } = fixture();
   options.ignore = true;
   await assert.rejects(run({ action: 'set', mode: 'auto', token: (await inspect()).token }), { status: 409 });
+});
+
+for (const activeFlags of [[], ['waitingOnApproval'], ['waitingOnUserInput']]) {
+  test('stop interrupts only the inspected Codex turn, without changing permissions ' + activeFlags, async () => {
+    const { inspect, run, calls, options } = fixture();
+    options.status = { type: 'active', activeFlags };
+    options.turn = { id: 'live', status: 'inProgress' };
+    const view = await inspect();
+    assert.equal(view.busy, true);
+    assert.equal(view.approval, !!activeFlags.length);
+    assert.ok(view.stopToken);
+    assert.equal(view.threadId, undefined);
+    assert.equal(view.turnId, undefined);
+    assert.deepEqual(calls, []);
+    await assert.rejects(run({ action: 'set', mode: 'auto', token: view.stopToken }), { status: 409 });
+    const stop = { action: 'stop', token: view.stopToken };
+    assert.deepEqual(await run(stop), { stopping: true });
+    assert.equal((await inspect()).busy, true);
+    options.status = { type: 'idle' };
+    await assert.rejects(run(stop), { status: 409 });
+    assert.deepEqual(calls, [{ method: 'turn/interrupt', threadId: id, turnId: 'live' }]);
+    const idle = await inspect();
+    assert.equal(idle.mode, 'manual');
+    assert.equal((await run({ action: 'set', token: idle.token, mode: 'auto' })).mode, 'auto');
+  });
+}
+
+test('a stale stop cannot interrupt a different turn, replacement session or unverified terminal', async () => {
+  const { inspect, run, calls, options } = fixture();
+  const setting = await inspect();
+  options.status = { type: 'active' };
+  assert.equal((await inspect()).stopToken, undefined);
+  options.turn = { id: 'a', status: 'completed' };
+  assert.equal((await inspect()).stopToken, undefined);
+  options.turn.status = 'inProgress';
+  const stop = { action: 'stop', token: (await inspect()).stopToken };
+  await assert.rejects(run({ action: 'stop' }), { status: 400 });
+  await assert.rejects(run({ ...stop, mode: 'full' }), { status: 400 });
+  await assert.rejects(run({ ...stop, token: setting.token }), { status: 409 });
+  await assert.rejects(run({ ...stop, token: '0.expired' }), { status: 409 });
+  await assert.rejects(run(stop, '/other.sock'), { status: 409 });
+  await assert.rejects(run({ ...stop, revision: 'different' }), { status: 409 });
+  options.ids = [other];
+  await assert.rejects(run(stop), { status: 409 });
+  options.ids = [id, other];
+  await assert.rejects(run(stop), { status: 409 });
+  options.ids = [id];
+  options.verify = async () => false;
+  await assert.rejects(run(stop), { status: 409 });
+  options.verify = async () => { options.turn.id = 'next'; return true; };
+  await assert.rejects(run(stop), { status: 409 });
+  assert.deepEqual(calls, []);
+  options.lost = true;
+  await assert.rejects(run({ action: 'stop', token: (await inspect()).stopToken }), { status: 409 });
+  assert.equal(calls.length, 1);
+});
+
+test('only a uniquely linked running child can be stopped when the primary is idle', async () => {
+  const { inspect, run, calls, options } = fixture();
+  options.ids.push(other);
+  options[other] = { source: { subAgent: {} }, status: { type: 'active' } };
+  options.turn = { id: 'child-turn', status: 'inProgress' };
+  assert.equal((await inspect()).stopToken, undefined);
+  options[other].parentThreadId = id;
+  const view = await inspect();
+  assert.equal(view.child, true);
+  await run({ action: 'stop', token: view.stopToken });
+  assert.deepEqual(calls, [{ method: 'turn/interrupt', threadId: other, turnId: 'child-turn' }]);
 });

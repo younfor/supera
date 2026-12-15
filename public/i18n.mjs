@@ -48,7 +48,7 @@ const templates = [
   [/^(重命名分类|取消收藏|收藏|跳到提问|已发送到|工作目录|进入|选择|跳过归线，直接发送到|终端最近使用的模型|当前会话模型|退出码|上次调用|上下文) ([\s\S]+)$/, (_, k, raw) => word(k) + ' ' + raw],
   [/^(回复|返回|发送到|将刚才的消息发给|只将下一条消息发到)「([\s\S]+)」(.*)$/, (_, k, raw, tail) => word(k + '「') + raw + '”' + tail],
   [/^「(.+)」可在工作目录外读写文件、运行命令和访问网络，无需再次询问你。$/, '“$1” can read and write outside the working folder, run commands and use the network without further approval.'],
-  [/^切回请求批准或帮我批准，将恢复(.+)$/, (_, scope) => 'Switch back to restore ' + word(scope).toLowerCase()],
+  [/^切回请求批准或自动审核，将恢复(.+)$/, (_, scope) => 'Switch back to restore ' + word(scope).toLowerCase()],
   [/^已提交到 (.+) · 等待 Claude 处理。$/, 'Sent to $1 · Waiting for Claude.'],
   [/^已提交到终端 · (.+)$/, 'Submitted to terminal · $1'],
   [/^明确的追问在本机接回。无法确定时，(.+) 根据消息、候选标题和摘要决定续聊或新建。$/, (_, name) => 'Clear follow-ups stay local. When needed, ' + word(name) + ' uses your message, candidate titles and summaries to choose an existing or new session.'],

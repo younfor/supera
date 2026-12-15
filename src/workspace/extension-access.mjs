@@ -1,6 +1,7 @@
 // Transport permissions only. A paired browser still needs the workspace
 // setting, an owned live session and the operation's own checks on the server.
 const grants = new Map([
+  ['codex-auto-review',  { setting: 'local' }],
   ['codex-http',         { setting: 'paired' }],
   ['workspace-routing',  { setting: 'paired' }],
   ['retrieval',          { setting: 'paired' }],

@@ -803,6 +803,7 @@ export async function createSuperA({
     },
   }, {
     'available-terminals': null,
+    'codex-auto-review': null,
     async 'session-message'(terminal, body, signal, read) {
       const { sessionMessage } = await import('./src/sessions/session-message.mjs');
       return sessionMessage(terminal, body, signal, {
@@ -988,6 +989,7 @@ export async function createSuperA({
       await checkHttpMode(directory);
       if (extensions.preferences()['codex-http']) argv.push('--openai-http');
     }
+    if (socket && extensions.preferences()['codex-auto-review']) argv.push('--auto-review');
     if (initialModel) argv.push('--model', initialModel);
     const params = {
       argv,
@@ -1073,7 +1075,8 @@ export async function createSuperA({
       t.cwd === localCwd && !isTemporary(t) && availableModelSession(t) &&
       !t.labels['supera.lastDelivered'] && !t.labels[MANUAL_TITLE] && !t.labels[MANUAL_CATEGORY] &&
       !t.turn && !['working', 'done', 'error'].includes(t.status?.state) &&
-      slot.httpRevision === httpRevision && (!slot.terminal ||
+      slot.httpRevision === httpRevision && slot.autoReview === extensions.preferences()['codex-auto-review'] &&
+      (!slot.terminal ||
         (t.address === slot.terminal.address && t.created_ms === slot.terminal.created_ms && t.pid === slot.terminal.pid));
   }
   function startupIdentity(terminals) {
@@ -1092,7 +1095,8 @@ export async function createSuperA({
     if (!startup) {
       if (startupAttempted) return null;
       startupAttempted = true;
-      const slot = startup = { token: randomUUID().replaceAll('-', '').slice(0, 20), httpRevision };
+      const slot = startup = { token: randomUUID().replaceAll('-', '').slice(0, 20), httpRevision,
+        autoReview: extensions.preferences()['codex-auto-review'] };
       slot.pending = (async () => {
         if ((await ownedTerminals()).length) return null;
         slot.terminal = await launch({ harness: 'codex' }, { startupToken: slot.token });

@@ -51,7 +51,7 @@ export function httpServerArgs(env = process.env) {
   return ['-c', 'model_provider="' + id + '"', '-c', 'model_providers.' + id + '={' + toml + '}'];
 }
 
-export async function verifyHttpConfig({ config, layers }, requirements, applied = false) {
+export async function verifyHttpConfig({ config, layers }, requirements, applied = false, autoReview = false) {
   if (!config || !Array.isArray(layers) || !layers.some(l => l.name?.type === 'user')) reject();
   verifyRequirements(requirements?.requirements);
   if (config.forced_login_method || config.forced_chatgpt_workspace_id) reject(managed);
@@ -63,7 +63,9 @@ export async function verifyHttpConfig({ config, layers }, requirements, applied
   for (const { name, config: raw, disabledReason } of layers) {
     if (!raw || !name) reject();
     if (name.type === 'sessionFlags' && applied) {
-      if (!isDeepStrictEqual(raw, { model_provider: id, model_providers: { [id]: provider } })) reject(customized);
+      const expected = { model_provider: id, model_providers: { [id]: provider } };
+      if (autoReview) expected.approvals_reviewer = 'auto_review';
+      if (!isDeepStrictEqual(raw, expected)) reject(customized);
       overrides++;
       continue;
     }

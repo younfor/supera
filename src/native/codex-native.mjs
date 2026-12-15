@@ -59,7 +59,10 @@ async function main(executable, socketPath) {
   try {
     const endpoint = `unix://${socketPath}`;
     const http = process.argv[4] === '--openai-http' ? await import('./codex-http.mjs') : null;
+    const autoReview = process.argv[http ? 5 : 4] === '--auto-review';
     const args = ['app-server', '--listen', endpoint];
+    // Only choose the reviewer. --approve-for-me would also replace the sandbox.
+    if (autoReview) args.push('-c', 'approvals_reviewer="auto_review"');
     // The terminal daemon can have inherited a different environment.
     if (http) args.push(...http.httpServerArgs());
     server = launch(executable, args, 'ignore');
@@ -80,7 +83,7 @@ async function main(executable, socketPath) {
       const client = await openCodex(socketPath);
       try {
         const snapshot = await client.request('config/read', { includeLayers: true, cwd: process.cwd() });
-        await http.verifyHttpConfig(snapshot, await client.request('configRequirements/read', {}), true);
+        await http.verifyHttpConfig(snapshot, await client.request('configRequirements/read', {}), true, autoReview);
       } finally { client.close(); }
       if (signal) return signalExitCode(signal);
     }

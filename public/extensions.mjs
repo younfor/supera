@@ -190,6 +190,11 @@ const catalog = [
     load: () => import('./extensions/permissions.mjs'),
   },
   {
+    id: 'codex-auto-review', group: 'devices', title: '新建 Codex 会话默认 Auto',
+    local: true, workspace: true, settingOnly: true, defaultOn: false,
+    note: '由 Codex 自动审核权限请求。保留原有沙箱和管理策略，已有会话不变。',
+  },
+  {
     id: 'approvals', group: 'devices', operation: true, title: '命令确认卡片', workspace: true,
     note: '在对话中处理 Codex 的单次本机命令请求。其他确认仍在终端完成。',
     load: () => import('./extensions/approvals.mjs'),
@@ -351,6 +356,7 @@ export const chatImpact = Object.freeze({
   'relay-notes': ['消息收发', '处理跨会话消息来源和回执。'],
   relay: ['消息渲染', '识别并绘制跨会话卡片。'],
   compact: ['消息渲染', '精简汇总内容，减少主栏渲染。'],
+  'codex-auto-review': ['新建会话', '仅设置新会话的审核方式，不修改 Codex 全局配置。'],
   permissions: ['会话切换', '为当前会话加载权限选项。'],
   approvals: ['等待批准', '仅在检测到待确认请求时读取终端。'],
   drafts: ['刷新时', '仅在本标签页保存草稿，恢复时不会发送。'],

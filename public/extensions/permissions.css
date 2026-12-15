@@ -15,8 +15,12 @@
 .permission-menu .choice-row span { white-space: normal; }
 .permission-menu .choice-row small { font-size: 12px; font-weight: 400; line-height: 1.4; }
 .permission-note { padding: 9px 10px 5px; margin-top: 4px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
-.permission-warning { padding: 10px; font-size: 14px; }
-.permission-warning p { margin: 7px 0; line-height: 1.55; font-size: 13px; color: var(--secondary); overflow-wrap: anywhere; }
+.permission-running, .permission-warning { padding: 10px; font-size: 14px; }
+.permission-running p, .permission-warning p { margin: 7px 0; line-height: 1.55; font-size: 13px; color: var(--secondary); overflow-wrap: anywhere; }
 .permission-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 0 5px 5px; }
 .permission-actions button { font-size: 13px; }
-.permission-actions button:last-child { background: var(--hub-accent); color: var(--accent-fg); }
+.permission-actions button:not(.subtle) { background: var(--hub-accent); color: var(--accent-fg); }
+.permission-actions .permission-stop::before {
+  content: ''; width: 9px; height: 9px; background: currentColor; border-radius: 2px;
+}
+.permission-running p { margin-bottom: 3px; }
