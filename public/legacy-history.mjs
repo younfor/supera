@@ -1,3 +1,4 @@
+import { replyStamp } from './chat-usage.mjs';
 import { ui } from './i18n.mjs';
 import { draftKeyFor } from './inbox.mjs';
 
@@ -78,6 +79,10 @@ export function installLegacyHistory({ current, request, markdown }) {
         if (role === 'assistant') markdown(body, text);
         else body.textContent = text;
         row.append(body);
+        if (role === 'assistant') {
+          const stamp = replyStamp(snapshot.trace?.find(turn => turn.answerId === id));
+          if (stamp) row.append(stamp);
+        }
         rendered.set(id, row);
       }
       if (!rendered.size) return ui(status, '暂无可核实的历史对话。');

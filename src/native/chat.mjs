@@ -1,6 +1,7 @@
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { artifactName, codexActivity } from './activity.mjs';
+import { codexSample, readCodexSample, turnUsage } from './chat-usage.mjs';
 import { openCodex } from './codex-rpc.mjs';
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -146,6 +147,12 @@ function appendPatch(files, item) {
   }
 }
 
+function completion(turn) {
+  const seconds = turn.completedAt;
+  return turn.status === 'completed' && Number.isFinite(seconds) && seconds > 0 && seconds < 1e11 &&
+    !(seconds < turn.startedAt) ? { completedAt: Math.floor(seconds * 1000) } : {};
+}
+
 function inboxHistory(turns) {
   const timeline = [];
   for (const turn of turns) {
@@ -155,7 +162,7 @@ function inboxHistory(turns) {
     const messages = displayMessages(turn);
     if (!messages.length && !files.length) continue;
     timeline.push({
-      id: turn.id, messages, files, ...activity, ...publishedSummary(turn),
+      id: turn.id, messages, files, ...activity, ...publishedSummary(turn), ...completion(turn),
       startedAt: Number.isFinite(turn.startedAt) && turn.startedAt > 0 && turn.startedAt < 1e11
         ? Math.floor(turn.startedAt * 1000) : null,
       durationMs: Number.isSafeInteger(turn.durationMs) && turn.durationMs >= 0 ? turn.durationMs : null,
@@ -182,7 +189,7 @@ function displayHistory(turns) {
     const prompt = visible.find(message => message.role === 'user');
     const answer = visible.findLast(message => message.role === 'assistant');
     trace.push({ promptId: prompt?.id, answerId: answer?.id, status, startedAt, durationMs,
-      ...activity, ...published, ...(files?.length && { files }) });
+      ...activity, ...published, ...completion(turn), ...(files?.length && { files }) });
   }
   return trace.length ? { messages, trace } : { messages };
 }
@@ -485,24 +492,15 @@ export function createChat({ open = openCodex } = {}) {
       function onNotification(method, params) {
         if (!threadId || signal.aborted || params?.threadId !== threadId) return;
         if (method === 'turn/completed' && params.turn?.id === turnId) {
-          const data = metrics.get(threadId);
-          const ms = params.turn.durationMs;
-          if (data?.turnId === turnId && Number.isFinite(ms) && ms > 0 && data.output) {
-            data.rate = Math.round(data.output * 1000 / ms);
-          }
           return finish();
         }
         if (params.turnId !== turnId) return;
         if (method === 'thread/tokenUsage/updated') {
-          const { total, last, modelContextWindow: limit } = params.tokenUsage || {};
-          if (![last?.totalTokens, last?.outputTokens, total?.totalTokens].every(n => Number.isSafeInteger(n) && n >= 0)) return;
           const old = metrics.get(threadId);
-          if (old?.turnId === turnId && old.total >= total.totalTokens) return;
+          const next = codexSample(old, turnId, params.tokenUsage || {});
+          if (!next || next === old) return;
           if (metrics.size >= 128 && !old) metrics.delete(metrics.keys().next().value);
-          metrics.set(threadId, {
-            turnId, total: total.totalTokens, output: (old?.turnId === turnId ? old.output : 0) + last.outputTokens,
-            ...(Number.isSafeInteger(limit) && limit > 0 && { used: last.totalTokens, limit }),
-          });
+          metrics.set(threadId, next);
           return;
         }
         const item = params.item;
@@ -728,7 +726,11 @@ export function createChat({ open = openCodex } = {}) {
       }
     },
     async read(socket, { inbox = false, detail = false, switching = false } = {}) {
-      const display = inbox ? inboxHistory : displayHistory;
+      let latestTurn;
+      const display = turns => {
+        latestTurn = turns.at(-1);
+        return inbox ? inboxHistory(turns) : displayHistory(turns);
+      };
       if (!socket) return blocked('unavailable', '此终端使用原生输入。新建支持聊天的 Codex 会话即可切换视图。');
       let rpc;
       try {
@@ -741,12 +743,22 @@ export function createChat({ open = openCodex } = {}) {
         const { thread, view, hasActiveSubagent } = await identifyThread(rpc);
         if (!thread) return view;
         if (switching && hasActiveSubagent) return blocked('busy', '还有子任务在运行。');
-        const usage = metrics.get(thread.id);
-        const snapshot = { ...view, threadId: thread.id, ...(usage && { usage }) };
+        const snapshot = { ...view, threadId: thread.id };
+        const withUsage = async result => {
+          if (!latestTurn?.id) return result;
+          const live = metrics.get(thread.id);
+          const current = live?.turnId === latestTurn.id ? live : null;
+          // In the inbox we poll many sessions. Only open native logs for
+          // the selected chat, and never let missing stats break its history.
+          const saved = !inbox && (!current || latestTurn.status === 'completed')
+            ? await readCodexSample(thread, latestTurn.id).catch(() => null) : null;
+          const usage = turnUsage(saved || current, latestTurn);
+          return usage ? { ...result, usage } : result;
+        };
         if (limitedHistories.get(socket) !== thread.id) {
           limitedHistories.delete(socket);
           try {
-            return { ...snapshot, ...await history(rpc, thread, display, inbox && !detail ? 12 : 24) };
+            return withUsage({ ...snapshot, ...await history(rpc, thread, display, inbox && !detail ? 12 : 24) });
           } catch (error) {
             if (error.code !== 'CODEX_RPC_OVERSIZE') throw error;
           }
@@ -767,7 +779,7 @@ export function createChat({ open = openCodex } = {}) {
           if (error.reason !== 'unmaterialized' && !['CODEX_RPC_OVERSIZE', -32601, -32602].includes(error.code)) throw error;
           hint = '请在终端查看聊天记录。';
         }
-        return { ...snapshot, ...latest, message: [view.message, hint].filter(Boolean).join(' ') };
+        return withUsage({ ...snapshot, ...latest, message: [view.message, hint].filter(Boolean).join(' ') });
       } finally {
         rpc?.close();
       }

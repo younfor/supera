@@ -1,3 +1,4 @@
+import { renderUsage, replyStamp } from './chat-usage.mjs';
 import { monitorCodex } from './codex-startup.mjs';
 import { agyVisiblePrompt } from './antigravity-prompt.mjs';
 import { installSubscription } from './subscription.mjs';
@@ -158,6 +159,7 @@ const terminalTab = byId('terminal-tab');
 const chatTab = byId('chat-tab');
 const sessionMenu = byId('session-menu');
 const chatCount = byId('chat-count');
+const chatUsage = byId('chat-usage');
 const chatPanel = byId('chat-panel');
 const chatHistory = byId('chat-history');
 const chatScroll = byId('chat-scroll');
@@ -2244,6 +2246,7 @@ function renderMode() {
   byId('terminal-find').hidden = mode !== 'terminal';
   document.querySelector('.chat-footer').hidden = mode === 'terminal';
   chatCount.hidden = mode === 'terminal' || !chatCount.textContent;
+  if (mode === 'terminal') chatUsage.hidden = true;
   renderTerminalInput();
   renderDraftActions();
 }
@@ -3579,6 +3582,7 @@ function stopChat() {
   byId('chat-jump').hidden = true;
   ui(chatCount, '');
   chatCount.hidden = true;
+  chatUsage.hidden = true;
   if (!view) return;
   clearInterval(view.clock);
   clearTimeout(view.timer);
@@ -3745,9 +3749,11 @@ const chatTime = new Intl.DateTimeFormat('zh-CN', {
 
 const englishChatTime = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
-function messageActions(body, startedAt) {
+function messageActions(body, startedAt, turn) {
   const actions = element('div', 'message-actions');
   if (startedAt) actions.append(ui(element('time', ''), chatTime.format(startedAt), '', englishChatTime.format(startedAt)));
+  const reply = replyStamp(turn);
+  if (reply) actions.append(reply);
   const copy = element('button', 'button subtle icon-button');
   copy.type = 'button';
   ui(copy, '复制消息', 'title');
@@ -3861,17 +3867,19 @@ function renderChat(view) {
       const previous = finishing ? byId('chat-live') : row.querySelector('.turn-details');
       const summaryOpen = finishing || row.querySelector('.thinking-summary')?.open;
       rowTraces.set(row, { turn: displayed, stamp });
-      row.replaceChildren(body, messageActions(body, stamp));
+      row.replaceChildren(body, messageActions(body, stamp, !user && displayed));
       if (displayed?.summary) {
         const summary = activityView.summary(displayed.summary, summaryOpen);
         if (user) row.append(summary);
         else row.prepend(summary);
       }
       if (displayed?.steps?.length || displayed?.progress?.length) {
-        const details = activityView.history(displayed.steps, turnSummary(displayed), previous?.open, previous, displayed.progress);
+        const title = !user && displayed.status === 'completed'
+          ? '处理过程' + stepCountLabel(displayed.steps) : turnSummary(displayed);
+        const details = activityView.history(displayed.steps, title, previous?.open, previous, displayed.progress);
         if (user) row.append(details);
         else row.prepend(details);
-      } else if (!user && displayed) {
+      } else if (!user && displayed && displayed.status !== 'completed') {
         const title = turnSummary(displayed);
         if (title) row.prepend(ui(element('div', 'turn-details'), title));
       }
@@ -3884,16 +3892,8 @@ function renderChat(view) {
   if (view.partial) paintPartial(view);
   renderTurnNav(view, prompts);
   const steps = turns.flatMap(turn => turn.steps).reduce((total, step) => total + step.count, 0);
-  const usage = view.snapshot?.usage;
-  const count = [
-    turns.length && (turns.length + ' 轮' + (steps ? ' ' + steps + ' 步' : '')),
-    usage?.rate && ('≈' + usage.rate + ' tok/s'),
-    usage?.limit && ('上下文 ' + Math.round(100 * usage.used / usage.limit) + '%'),
-  ].filter(Boolean).join('  ·  ');
-  ui(chatCount, usage ? [
-    usage.limit && ('上次调用 ' + usage.used.toLocaleString() + ' / ' + usage.limit.toLocaleString() + ' tokens'),
-    usage.rate && '速率按已记录的输出 token 和整轮耗时估算',
-  ].filter(Boolean).join(' · ') : '', 'title');
+  renderUsage(chatUsage, view.verified ? view.snapshot : null);
+  const count = turns.length ? turns.length + ' 轮' + (steps ? ' ' + steps + ' 步' : '') : '';
   if (original(chatCount) !== count) ui(chatCount, count);
   chatCount.hidden = !chatCount.textContent;
   byId('chat-empty').hidden = records.length > 0 || !view.verified || view.snapshot?.status !== 'ready';
@@ -3948,7 +3948,10 @@ function renderChatStatus(view) {
     if (!view.clock || since !== view.since) {
       view.since = since;
       const time = live.querySelector('time');
-      const tick = () => updateElapsed(time, Date.now() - view.since);
+      const tick = () => {
+        updateElapsed(time, Date.now() - view.since);
+        if (view === activeChat && view.verified && view.snapshot?.usage?.output) renderUsage(chatUsage, view.snapshot);
+      };
       tick();
       view.clock ??= setInterval(tick, 1000);
     }
@@ -5417,7 +5420,7 @@ const startup = monitorCodex({
 const panelSizes = resizablePanels(workspace);
 const inbox = createInbox({
   hasDraft: () => routeBusy || routeComposing || routeInput.value.trim() || routeImages.length,
-  request, element, chatMessageBody, messageActions, durationLabel, activityView, markdown, renderDraft: renderDraftActions, renderRouter,
+  request, element, chatMessageBody, messageActions, activityView, markdown, renderDraft: renderDraftActions, renderRouter,
   renderSelection: renderSessions, showDetailTerminal, routeRequest,
   submitted: session => notificationWatcher?.sent(session),
   home() {

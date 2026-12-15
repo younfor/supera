@@ -187,3 +187,25 @@ test('polling reuses parsed history and reads only the boundary and new bytes on
   assert.equal(first.timeline[0].messages.length, 1);
   assert.equal(next.timeline[0].messages.at(-1).text, '完成');
 });
+
+test('Claude times and usage follow the current turn and deduplicate streamed blocks and cache reads', async t => {
+  const { log, read } = await liveTranscript(t);
+  const block = (uuid, id, count, flags) => line('assistant', uuid, '', {
+    timestamp: '2026-12-15T01:00:05Z', ...flags, message: { role: 'assistant', content: 'done', id,
+      usage: { input_tokens: 30, cache_creation_input_tokens: 50, cache_read_input_tokens: 500, output_tokens: count } },
+  });
+  await writeFile(log, line('user', 'u', 'go') + block('a', 'private-id', 10) + block('b', 'private-id', 20));
+  const live = await read('working');
+  assert.deepEqual(live.usage, { used: 600, output: 20 });
+  assert.equal(live.trace[0].completedAt, undefined);
+  await appendFile(log, block('c', 'other-id', 30) + block('d', 'agent', 800, { isSidechain: true }) +
+    JSON.stringify({ sessionId: id, type: 'system', subtype: 'turn_duration', durationMs: 6250,
+      timestamp: '2026-12-15T01:00:07Z' }) + '\n');
+  const result = await read('done');
+  assert.deepEqual(result.usage, { used: 610, output: 50, rate: 8 });
+  assert.equal(result.trace[0].durationMs, 6250);
+  assert.equal(result.trace[0].completedAt, Date.parse('2026-12-15T01:00:07Z'));
+  assert.doesNotMatch(JSON.stringify(result), /private-id|other-id/);
+  await appendFile(log, line('user', 'q', 'next'));
+  assert.equal((await read()).usage, undefined);
+});
