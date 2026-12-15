@@ -400,7 +400,7 @@ async function run(page, n, { server, html, shot }) {
         window.flight = [];
         Element.prototype.animate = function (...args) {
           const animation = play.apply(this, args);
-          if (document.querySelector('.route-flight')) {
+          if (document.querySelector('.route-flight[data-phase="switch"]')) {
             animation.pause();
             window.flight.push(animation);
           }
@@ -410,8 +410,8 @@ async function run(page, n, { server, html, shot }) {
       await step('直接问两人份的配比', send);
       await wait(page.locator('#chat-history').getByText('两人份用 30 克咖啡豆', { exact: false }));
       await pause(240);
-      if (await page.evaluate(() => window.flight.length === 4)) {
-        for (const t of Array.from({ length: 23 }, (_, i) => 10 + i * 25)) {
+      if (await page.evaluate(() => window.flight.length > 0)) {
+        for (const t of Array.from({ length: 30 }, (_, i) => 10 + i * 36)) {
           await page.evaluate((t) => window.flight.forEach((a) => (a.currentTime = t)), t);
           await shot(page, '消息飞向侧栏，原会话展开', null, { hold: 5, wait: 0 });
         }
