@@ -34,16 +34,17 @@ const shortcuts = { bm25: 'BM25', retrieval: '近期检索', title: '本机匹�
 
 export function explainRoute({ timing, source, reason, durationMs }) {
   if (!timing || !Number.isFinite(durationMs)) return reason;
-  const { modelMs } = timing;
+  const { modelMs, continuityMs } = timing;
   const steps = [];
+  if (Number.isFinite(continuityMs)) steps.push('续聊判断 ' + routeTime(continuityMs));
   if (timing.retrieved > 0 && source !== 'context') steps.push('匹配到 ' + timing.retrieved + ' 个相关会话');
   if (Number.isFinite(modelMs)) {
-    const prep = durationMs - modelMs;
+    const prep = durationMs - modelMs - (continuityMs || 0);
     if (prep >= 100) steps.push('准备候选 ' + routeTime(prep));
     const model = modelName(timing) || '路由模型';
     steps.push(timing.bm25 ? 'BM25 → ' + model + ' · ' + routeTime(modelMs) : model + ' ' + routeTime(modelMs));
   } else if (shortcuts[source]) steps.push(shortcuts[source]);
-  if (!Number.isFinite(modelMs) || routeTime(durationMs) !== routeTime(modelMs)) {
+  if ((!Number.isFinite(modelMs) && !Number.isFinite(continuityMs)) || routeTime(durationMs) !== routeTime(modelMs ?? continuityMs)) {
     steps.push('共 ' + routeTime(durationMs));
   }
   return [reason, steps.join(' · ')].filter(Boolean).join('\n');
@@ -1334,9 +1335,9 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     ui(byId('settings-routing-note'), !configured && choice
       ? '上次选择的路由模型不可用。请重新检测或选择其他模型。'
       : configured && chosen.provider.split(':')[0] === 'magpie'
-      ? '开启近期会话检索后，优先用 BM25 在本机匹配。拿不准时，消息和候选摘要会通过 Magpie 发给所选模型，可能消耗供应商额度。'
+      ? '先通过 Magpie 判断是否续聊。开启近期检索时会附上当前会话最近 3 条提问的短摘。换题后再检索候选并判断去向，可能消耗两次模型额度。'
       : configured
-      ? '明确的追问在本机接回。无法确定时，' + providerName(chosen.provider) + ' 根据消息、候选标题和摘要决定续聊或新建。'
+      ? '简短确认在本机接回。其余由' + providerName(chosen.provider) + ' 先判断是否续聊，换题再检索。开启近期检索时会附上当前会话最近 3 条提问的短摘。'
       : localOnly ? '说出项目名，接回已有会话。匹配不明确时由你选择。' : '先选择一个模型。独立会话仍可直接发送。');
     const follow = categorySelect.querySelector('option[value=""]');
     if (follow) follow.textContent = configured ? '跟随路由 · ' + modelName(chosen) : '跟随路由';

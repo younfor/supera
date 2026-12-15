@@ -48,21 +48,39 @@ function snippets(snapshot) {
       answers.push(text.slice(0, 160) + ' ' + text.slice(-80));
     }
   }
-  return { questions: terms(questions.slice(-3).join(' ')), answers: terms(answers.slice(-3).join(' ')) };
+  // Only a fixed hint can leave the index. Never send answer text to a router.
+  const last = answers.at(-1);
+  const awaitingReply = messages.at(-1)?.role === 'assistant' && /[?？]\s*$/u.test(last || '');
+  return { questions: terms(questions.slice(-3).join(' ')), answers: terms(answers.slice(-3).join(' ')), awaitingReply };
+}
+
+const lifetime = 30 * 60_000;
+function turnKey({ id, createdAt, cwd, harness, revision }) {
+  return JSON.stringify([id, createdAt, cwd, harness, revision]);
 }
 
 export function createRecentIndex(now = Date.now) {
+  // Unlike the native keyword index, composer receipts survive a turn change.
+  // Keep only short excerpts of confirmed user sends, not the native transcript.
+  const sent = new Map();
   const rows = new Map();
   let eviction;
   function clear() {
     clearTimeout(eviction);
     eviction = undefined;
     rows.clear();
+    sent.clear();
   }
   function expire() {
     const at = now();
     for (const [id, row] of rows) if (row.until <= at) rows.delete(id);
-    eviction = rows.size ? setTimeout(expire, Math.max(1, rows.values().next().value.until - at)) : undefined;
+    let next = rows.values().next().value?.until ?? Infinity;
+    for (const [id, row] of sent) {
+      row.turns = row.turns.filter(turn => turn.until > at);
+      if (!row.turns.length) sent.delete(id);
+      else next = Math.min(next, row.turns[0].until);
+    }
+    eviction = Number.isFinite(next) ? setTimeout(expire, Math.max(1, next - at)) : undefined;
     eviction?.unref();
   }
   function observe(terminal, snapshot, tag) {
@@ -71,7 +89,7 @@ export function createRecentIndex(now = Date.now) {
     const old = rows.get(terminal.address);
     if (old?.key === key && old.tag === tag) return;
     rows.delete(terminal.address);
-    rows.set(terminal.address, { key, tag, until: now() + 30 * 60_000, ...snippets(snapshot) });
+    rows.set(terminal.address, { key, tag, until: now() + lifetime, ...snippets(snapshot) });
     if (rows.size > 64) rows.delete(rows.keys().next().value);
     if (!eviction) expire();
   }
@@ -79,7 +97,28 @@ export function createRecentIndex(now = Date.now) {
     const row = rows.get(terminal.address);
     return row && row.until > now() && row.key === identity(terminal) ? row : null;
   }
-  return { observe, lookup, clear };
+  function record(session, text, image) {
+    if (session.temporary) return;
+    const key = turnKey(session);
+    const old = sent.get(session.id);
+    const turns = old?.key === key ? old.turns.slice(-2) : [];
+    const excerpt = Array.from(text.replace(/\s+/gu, ' ').trim()).slice(0, 80).join('');
+    turns.push({ text: excerpt, ...(image && { image: true }), until: now() + lifetime });
+    sent.delete(session.id);
+    sent.set(session.id, { key, turns });
+    if (sent.size > 64) sent.delete(sent.keys().next().value);
+    if (!eviction) expire();
+  }
+  function context(session, terminal) {
+    if (session.temporary) return;
+    const row = sent.get(session.id);
+    const turns = row?.key === turnKey(session) ? row.turns.filter(t => t.until > now()) : [];
+    return {
+      ...(turns.length && { turns: turns.map(({ until, ...turn }) => turn) }),
+      ...(terminal && lookup(terminal)?.awaitingReply && { awaitingReply: true }),
+    };
+  }
+  return { observe, lookup, record, context, clear };
 }
 
 // Require two non-overlapping clues in the same short excerpt, in the

@@ -58,7 +58,7 @@ const catalog = [
   },
   {
     id: 'retrieval', group: 'routing', title: '近期会话检索', workspace: true, settingOnly: true,
-    note: '从标题、任务摘要和已读问答匹配追问。问答关键词仅在本机保留 30 分钟，关闭即清空。',
+    note: '路由模型可参考最近 3 条已发提问的短摘。问答关键词仅在本机检索。缓存保留 30 分钟，关闭即清空。',
   },
   {
     id: 'temporary', group: 'routing', title: '临时会话', apiVersion: 1, workspace: true, defaultOn: false,

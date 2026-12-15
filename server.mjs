@@ -1414,6 +1414,9 @@ export async function createSuperA({
       // Recheck the source after reading, before delivery checks the receiver.
       if (await current()) return snapshot;
     },
+    recordTurn(session, text, image) {
+      if (extensions.preferences().retrieval) recentIndex.record(session, text, image);
+    },
     sampleRetrieval: (text, sessions) => extensions.preferences().retrieval ? retrieveRecent(text, sessions) : undefined,
     router, alternatives, primaryProvider: routes.current().provider,
     harnesses,
@@ -1440,13 +1443,14 @@ export async function createSuperA({
           terminal.labels?.['supera.lastDelivered']].filter(Boolean).join(' · ');
         return { ...session, summary };
       });
-      let retrieve;
+      let retrieve, currentContext;
       if (extensions.preferences().retrieval) {
         const byId = new Map(terminals.map(t => [t.address, t]));
+        currentContext = session => recentIndex.context(session, byId.get(session.id));
         retrieve = (text, eligible) => retrieveRecent(text, eligible, s => recentIndex.lookup(byId.get(s.id)));
       }
-      if (!includeRecaps || !router.canGenerateTitle) return { sessions, retrieve };
-      return { sessions, retrieve, loadRecaps(ids) {
+      if (!includeRecaps || !router.canGenerateTitle) return { sessions, retrieve, currentContext };
+      return { sessions, retrieve, currentContext, loadRecaps(ids) {
         const candidates = terminals.filter(t => ids.has(t.address) && !isTemporary(t) && !archiving.has(t.address) && claudeRecapCandidate(t));
         if (candidates.length) return withCore(check => readClaudeRoutingRecaps(candidates, currentSessionId, check));
       } };
