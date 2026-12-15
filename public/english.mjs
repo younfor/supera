@@ -240,6 +240,7 @@ export const english = {
   "各任务的最近消息": "Recent messages by task",
   "回到最新": "Jump to latest",
   "当前会话": "Current session",
+  "当前会话与新任务": "Current session and new tasks",
   "终端查找": "Terminal search",
   "查找终端内容": "Find in terminal",
   "上一个匹配": "Previous match",

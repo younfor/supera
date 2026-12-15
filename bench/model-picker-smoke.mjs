@@ -156,6 +156,18 @@ async function check(browser, url, lang) {
     assert.deepEqual(writes, []);
     await click('#active-tool');
     assert.equal(await page.locator('#picker-tool-list [aria-checked=true]').getAttribute('data-harness'), 'codex');
+    await click('#picker-tool-list [data-harness="claude"]');
+    await capture('harness-same');
+    assert.equal(await preference.isVisible(), false);
+    const trigger = page.locator('#active-tool');
+    assert.equal((await trigger.innerText()).trim(), 'Claude Code');
+    const shared = lang === 'en' ? 'Current session and new tasks' : '当前会话与新任务';
+    assert.equal(await trigger.getAttribute('title'), shared + ' · Claude Code');
+    assert.equal((await trigger.getAttribute('aria-label')).match(/Claude Code/g)?.length, 1);
+    assert.equal(await page.locator('#route-draft').inputValue(), 'draft');
+    assert.deepEqual(writes, []);
+    await click('#active-tool');
+    assert.equal(await page.locator('#picker-tool-list [aria-checked=true]').getAttribute('data-harness'), 'claude');
     await click('#picker-tool-list [data-harness=""]');
     assert.equal(await preference.isVisible(), false);
     await click('#active-tool');
