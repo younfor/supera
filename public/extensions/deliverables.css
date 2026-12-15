@@ -58,7 +58,7 @@
 .output-workspace p { flex: 1 1 164px; }
 .output-record bdi { user-select: text; -webkit-user-select: text; }
 .output-selectable bdi { white-space: normal; overflow-wrap: anywhere; }
-.chat-message-body .output-located, #chat-history .output-located {
+.chat-message-body .output-located, #chat-history .output-located, #legacy-history-messages .output-located {
   outline: 2px solid var(--hub-accent); outline-offset: 3px; border-radius: 3px;
 }
 @media (max-width: 520px) {

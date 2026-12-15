@@ -52,6 +52,24 @@ To use the light theme from the feature demos, choose **Settings → Appearance 
 - **Archive, resume, reattach.** One click archives a session. Undo within six seconds or use **Categories → Archived** to restore it. The same menu contains the **Running** filter. The session list refreshes automatically.
 - **Works on a phone.** On a phone, swipe open the session drawer, search for a conversation, or find text in the terminal. Add it to the home screen and it opens full screen.
 
+### Read history from an older Claude Code terminal
+
+On the local computer, select a live Claude Code terminal started by SuperA without a session hook label. Choose **… → View conversation history**. The read-only dialog shows public prompts and replies from up to 24 recent turns in the last 1 MiB of the current transcript. Choose **Refresh** to read again. With **Artifacts** enabled, its button inside the dialog lists confirmed write filenames and references from completed replies in this snapshot only.
+
+Opening or refreshing checks the foreground process, working folder and Claude session registration. SuperA never searches by title, imports another session or polls this history. Closing the dialog, switching sessions, archiving or exiting clears the snapshot. It stays out of combined chat, search, the reading window and shared caches. The terminal keeps `chat: false`. Temporary, archived, linked and finished sessions, paired devices and SSH connections are excluded. Setting `SUPERA_CLAUDE_HOOKS=0` also disables this viewer.
+
+The local API accepts `POST /api/sessions/:id/legacy-history` with the workspace `Origin`, `X-SuperA-Local: 1`, `Content-Type: application/json` and only `{"createdAt": 123}` using the selected session’s creation timestamp. A successful, uncached response has this shape.
+
+```json
+{
+  "id": "t1", "createdAt": 123, "readOnly": true,
+  "messages": [{"id": "q", "role": "user", "text": "Update the guide"}, {"id": "a", "role": "assistant", "text": "Done."}],
+  "trace": [{"promptId": "q", "answerId": "a", "status": "completed", "files": [{"name": "guide.md", "kind": "update"}]}]
+}
+```
+
+Each turn has a `promptId`, an optional final `answerId` and status `completed` or `inProgress`. Optional `files` contain only safe basenames from successful `write` or `update` receipts on completed turns. Missing, empty or unverifiable history returns HTTP 409 with `{"error":"…"}` and no messages.
+
 ## Standard features
 
 These features are built in and work by default, without individual switches.
@@ -181,7 +199,7 @@ If Codex keeps retrying its WebSocket connection, **Settings → Extensions → 
 | `SUPERA_CODEX` | `codex` from `PATH` | Absolute path to the Codex CLI, for machines with several versions |
 | `SUPERA_TRAE`, `SUPERA_GEMINI` | `traecli`, `gemini` | CLI executable paths |
 | `SUPERA_AGY` | `agy` | Antigravity CLI executable for native sessions and quota checks |
-| `SUPERA_CLAUDE_HOOKS` | enabled | Set to `0` to launch new Claude Code sessions without the session hooks |
+| `SUPERA_CLAUDE_HOOKS` | enabled | Set to `0` to disable hooks for new Claude Code sessions and the on-demand history viewer |
 | `SUPERA_HOME` | `${XDG_STATE_HOME:-~/.local/state}/supera` | State directory (sessions, sockets, config) |
 | `SUPERA_ROUTE_PROVIDER` | `http` | Default router, one of `dsh`, `codex`, `deepseek`, `http` |
 | `SUPERA_DSH` | Installed DSH CLI or macOS app | Override the executable used for DeepSeek Harness |
