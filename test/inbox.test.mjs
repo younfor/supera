@@ -2,12 +2,30 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   detailSelection, directRoute, includesHistory, inboxRows, latestDelivery, nextHistoryReads, sameSession, sameTurnMessages,
-  deliveryNotice, explainRoute, routeIdentity, turnPresentation,
+  deliveryNotice, explainRoute, routeIdentity, routingModel, turnPresentation,
 } from '../public/inbox.mjs';
-import { inlinePanelSize } from '../public/controls.mjs';
+import { inlinePanelSize, modelChoices } from '../public/controls.mjs';
 import { createRouteControl } from '../src/routing/route-control.mjs';
 import { sameTrace } from '../public/activity-view.mjs';
 import { conversation } from '../public/extensions.mjs';
+
+test('the model picker groups routing titles without conflating provider keys or model IDs', () => {
+  const entries = [
+    { provider: 'magpie', model: 'traex/deepseek-v4.1-flash' },
+    { provider: 'magpie:studio/ds', model: 'studio/ds', displayName: 'DeepSeek Flash' },
+    { provider: 'dsh', model: 'deepseek-flash' },
+    { provider: 'deepseek:api', model: 'deepseek-flash' },
+    { provider: 'codex', model: 'gpt-6.3-astra' },
+    { provider: 'ollama:alpha', model: 'alpha' },
+  ].map(profile => routingModel(profile, true));
+  const choices = modelChoices(entries);
+  assert.deepEqual(choices.map(row => row.title), ['DeepSeek Flash', 'GPT-6.3 Astra', 'alpha']);
+  assert.deepEqual(choices[0].options.map(row => row.targetId), ['magpie', 'magpie:studio/ds', 'dsh', 'deepseek:api']);
+  assert.deepEqual(modelChoices(entries, 'Magpie studio')[0].options, [entries[1]]);
+  assert.deepEqual(modelChoices(entries, 'traex/deepseek-v4.1-flash')[0].options, [entries[0]]);
+  assert.equal(entries[4].source.detail, '本机模型目录');
+  assert.deepEqual(entries.map(row => row.source.kind), ['magpie', 'magpie', 'client', 'api', 'client', 'local']);
+});
 
 test('dispatch warnings distinguish an unsent turn from an unacknowledged one', () => {
   for (const [delivery, message] of [['not_sent', '消息未发送。终端暂不可用。'], ['unknown', '请先检查目标会话。']]) {
