@@ -123,7 +123,7 @@
           <div class="session-identity">
             <span id="temporary-label" hidden title="不参与汇总、自动路由和分类。原生工具仍可能保留记录。">临时</span>
             <h1 id="active-title"></h1>
-            <span class="session-meta"><span id="active-symbol" aria-hidden="true"></span><span id="active-harness"></span></span>
+            <button type="button" id="active-tool" class="session-meta" popovertarget="picker-tools" aria-controls="picker-tools" aria-haspopup="menu" aria-expanded="false" aria-label="选择执行工具"><span id="active-symbol" aria-hidden="true"></span><span id="active-harness"></span></button>
           </div>
           <div class="session-actions">
             <button id="chat-jump" class="button subtle chat-jump" type="button" aria-label="回到最新" title="回到最新" aria-controls="chat-scroll" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg><span>最新</span></button>
@@ -299,11 +299,14 @@
                 <select id="hub-provider" aria-label="路由模型"></select>
               </div>
               <span id="active-model-control" class="session-model-control" hidden>
-                <button type="button" id="active-tool" class="choice-trigger" popovertarget="picker-tools" aria-controls="picker-tools" aria-haspopup="menu" aria-expanded="false" aria-label="选择执行工具"></button>
+                <button type="button" id="model-fast" class="model-setting" aria-haspopup="dialog" aria-controls="model-picker" aria-label="Fast 模式" hidden>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.8 1.6c.8-1 2.4-.3 2.1 1L14.2 10h5.1a1.2 1.2 0 0 1 .9 2L10 22.4c-.9.9-2.4.2-2.1-1.1L9.8 14H4.7a1.2 1.2 0 0 1-.9-2z"/></svg>
+                </button>
                 <span id="session-model-field" hidden>
                   <span id="active-model" class="session-model" role="status" hidden><span id="active-model-name" class="session-model-name"></span><span id="active-model-source" class="session-model-source" hidden></span></span>
-                  <button id="active-model-toggle" class="session-model-toggle" type="button" aria-label="切换当前会话模型" aria-haspopup="dialog" aria-controls="model-picker" aria-expanded="false" title="切换当前会话模型" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+                  <button id="active-model-toggle" class="session-model-toggle" type="button" aria-label="切换当前会话模型" aria-haspopup="dialog" aria-controls="model-picker" aria-expanded="false" title="切换当前会话模型" hidden></button>
                 </span>
+                <button type="button" id="model-effort" class="model-setting" aria-haspopup="dialog" aria-controls="model-picker" hidden></button>
               </span>
               <button id="route-cancel" class="button" type="button" hidden title="取消归线，保留输入" aria-label="取消归线，保留输入">
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2"/></svg>
@@ -357,13 +360,9 @@
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a7 7 0 1 1 2 5M5 6v6h6"/></svg>
   </template>
   <dialog id="model-picker" class="model-picker" aria-labelledby="model-picker-title">
-    <div id="model-harnesses" hidden>
-      <span class="picker-caption" id="catalog-caption">模型目录</span>
-      <div id="model-harness-list" role="group" aria-labelledby="catalog-caption"></div>
-    </div>
     <div class="picker-main">
     <div id="quick-catalog" hidden>
-      <div class="quick-scope"><span id="model-scope"></span><span id="directory-cache"></span><span id="source-gateway" hidden>via Magpie</span><span id="model-scope-note">当前会话</span></div>
+      <div class="quick-scope"><button type="button" id="model-sources-back" hidden><span class="quick-chevron" aria-hidden="true"></span><span>返回</span></button><span id="model-scope"></span><span id="directory-cache"></span><span id="source-gateway" hidden>via Magpie</span><span id="model-scope-note">当前会话</span></div>
       <div class="quick-toolbar">
         <label class="model-picker-search">
           <span class="sr-only">搜索模型</span>

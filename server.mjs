@@ -1144,7 +1144,7 @@ export async function createSuperA({
     return terminal.state === 'live' && !archiveState(terminal) && !archiving.has(terminal.address);
   }
 
-  async function sessionModel(id) {
+  async function sessionModel(id, includeControls) {
     return withCore(async request => {
       const terminal = await ownedSession(id, request);
       if (!availableModelSession(terminal)) return { model: null };
@@ -1153,7 +1153,7 @@ export async function createSuperA({
       switch (terminal.labels['supera.harness']) {
         case 'codex': {
           const socket = chatSocket(env.XDG_RUNTIME_DIR, terminal.labels);
-          const current = await chat.readModel(socket, { signal: AbortSignal.timeout(2200), includeEffort: true });
+          const current = await chat.readModel(socket, { signal: AbortSignal.timeout(2200), includeEffort: true, includeControls });
           return current ? { ...current, source } : { model: null };
         }
         case 'claude': {
@@ -1823,7 +1823,7 @@ export async function createSuperA({
     }
     const modelRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/model$/i);
     if (request.method === 'GET' && modelRoute) {
-      sendJson(response, 200, await sessionModel(modelRoute[1].toLowerCase()));
+      sendJson(response, 200, await sessionModel(modelRoute[1].toLowerCase(), searchParams.has('controls')));
       return;
     }
     if (request.method === 'PATCH' && modelRoute) {

@@ -115,6 +115,19 @@ export function matchingModels(models, query, priority = []) {
   return [...models].sort((a, b) => rank(a) - rank(b));
 }
 
+// A title only groups rows visually. Keep the original objects so that
+// selecting a source can never fall back to a different route or profile.
+export function modelChoices(entries, query = '', priority = []) {
+  const choices = new Map();
+  for (const entry of matchingModels(entries, query, priority)) {
+    const title = entry.source.title.trim();
+    const key = title.toLowerCase();
+    if (!choices.has(key)) choices.set(key, { key, title, options: [] });
+    choices.get(key).options.push(entry);
+  }
+  return [...choices.values()];
+}
+
 // The serving account and the gateway are independent. A GPT model name
 // alone says nothing about whether it uses a ChatGPT subscription.
 export function modelSource({ harness, provider, subscription, magpie }, model) {

@@ -609,6 +609,30 @@ test('composer can read the actual reasoning level without loading the model cat
   assert.ok(calls.every(({ method }) => ['thread/loaded/list', 'thread/read'].includes(method)));
 });
 
+test('composer reads only supported idle controls and keeps the model when discovery fails', async () => {
+  const metadata = { [threadId]: { modelProvider: 'openai', model: 'm', reasoningEffort: 'high' } };
+  const options = { includeEffort: true, includeControls: true };
+  const label = { model: 'm', effort: 'high' };
+  for (const mode of ['active', 'unsupported', 'fast', 'error']) {
+    const { chat, calls } = fixture({
+      metadata, status: { type: mode === 'active' ? 'active' : 'idle' },
+      override(method) {
+        if (method === 'model/list' && mode === 'error') throw new Error('offline');
+        if (method === 'model/list') return { data: [{ model: 'm',
+          serviceTiers: mode === 'fast' ? [{ id: 'priority' }] : [],
+          supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }] };
+        if (method === 'thread/resume') return { thread: { id: threadId }, serviceTier: 'priority' };
+      },
+    });
+    const result = await chat.readModel('/managed.sock', options);
+    assert.deepEqual(result, mode === 'fast' ? { ...label, efforts: ['high'], fast: true }
+      : mode === 'unsupported' ? { ...label, efforts: ['high'] } : label);
+    assert.equal(calls.some(c => c.method === 'model/list'), mode !== 'active');
+    assert.equal(calls.some(c => c.method === 'thread/resume'), mode === 'fast');
+    assert.ok(!calls.some(c => ['thread/settings/update', 'config/read', 'account/read'].includes(c.method)));
+  }
+});
+
 test('inbox history contains visible turns and safe patch filenames only', async () => {
   const { chat } = fixture({ turns: [{
     id: 'turn', startedAt: 123, durationMs: 456, status: 'completed',
