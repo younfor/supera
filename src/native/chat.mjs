@@ -535,7 +535,7 @@ export function createChat({ open = openCodex } = {}) {
         rpc?.close();
       }
     },
-    async readModel(socket, { signal, includeEffort = false } = {}) {
+    async readModel(socket, { signal, includeEffort = false, includeControls = false } = {}) {
       if (!socket || signal?.aborted) return null;
       let rpc;
       const close = () => {
@@ -546,9 +546,22 @@ export function createChat({ open = openCodex } = {}) {
         rpc = await open(socket);
         if (signal?.aborted) return null;
         signal?.addEventListener('abort', close, { once: true });
-        const { thread } = await identifyThread(rpc);
+        const { thread, view } = await identifyThread(rpc);
         const model = signal?.aborted ? null : nativeModel(thread);
-        return model && includeEffort ? { model, effort: nativeEffort(thread.reasoningEffort) } : model;
+        if (!model || !includeEffort) return model;
+        const result = { model, effort: nativeEffort(thread.reasoningEffort) };
+        // Ordinary polls only read thread metadata. On entry, skip config,
+        // accounts and foreign catalogs. Failure must not hide the label.
+        if (!includeControls || view.status !== 'ready' || mutating.has(socket)) return result;
+        const catalog = await modelCatalog(rpc, thread.modelProvider).catch(() => null);
+        const entry = catalog?.get(model);
+        if (!entry || signal?.aborted) return result;
+        result.efforts = entry.efforts || [];
+        if (entry.fastTier && !mutating.has(socket)) {
+          const prefs = await preferences(rpc, thread, catalog).catch(() => null);
+          if (typeof prefs?.fast === 'boolean') result.fast = prefs.fast;
+        }
+        return result;
       } catch {
         return null;
       } finally {

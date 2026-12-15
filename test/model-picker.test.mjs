@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { coreEnvironment, createSuperA } from '../server.mjs';
 import { HerdrClient } from '../src/native/herdr.mjs';
-import { alternateModels, catalogRows, matchingModels, modelSource, modelGroups } from '../public/controls.mjs';
+import { alternateModels, catalogRows, matchingModels, modelSource, modelChoices, modelGroups } from '../public/controls.mjs';
 
 const catalog = [
   { id: 'lab/luna-large', label: 'Luna Large' },
@@ -30,6 +30,21 @@ test('search keeps native order and checks both displayed names and exact model 
   assert.deepEqual(matchingModels(catalog, 'unknown'), []);
   assert.deepEqual(matchingModels(catalog, ' lab/luna '), [catalog[1], catalog[0]]);
   assert.deepEqual(matchingModels(catalog, 'gpt-5.4'), [catalog[4], catalog[3]]);
+});
+
+test('model titles merge without merging targets, origin or effort variants', () => {
+  const options = [
+    { id: 'studio/fast', label: 'Alpha · Studio', targetId: 'studio/fast' },
+    { id: 'codex/alpha', label: 'ALPHA · ChatGPT', magpie: true, targetId: 'codex/alpha[1m]' },
+    { id: 'codex/alpha', label: 'Alpha', origin: 'profile', targetId: null },
+    { id: 'alpha-max', label: 'Alpha (High)', targetId: null },
+  ].map(item => ({ ...item, source: modelSource({ harness: 'claude' }, item) }));
+  const grouped = modelChoices(options, '', ['codex/alpha']);
+  assert.deepEqual(grouped.map(item => item.key), ['alpha', 'alpha (high)']);
+  assert.deepEqual(grouped[0].options, [options[1], options[0], options[2]]);
+  assert.deepEqual(modelChoices(options, 'studio/fast')[0].options, [options[0]]);
+  assert.deepEqual(modelChoices(options, 'ChatGPT')[0].options, [options[1]]);
+  assert.equal(modelChoices(options, 'missing').length, 0);
 });
 
 test('grouping keeps plan, gateway, route, and custom provenance separate', () => {
