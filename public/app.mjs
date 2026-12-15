@@ -14,7 +14,7 @@ import { choiceFolders, workspaceFolders } from './choice-folders.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
-import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, catalogRows, modelGroups, modelSource, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows } from './controls.mjs';
+import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, catalogRows, alternateModels, modelGroups, modelSource, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows } from './controls.mjs';
 import { createInbox, categoryColor, deliveryNotice, directRoute, draftKeyFor, draftRecipient, explainRoute, readChatSnapshot, readReplyStream, recentChats, routeIdentity, sameRecipient, sameSession, sessionKey } from './inbox.mjs';
 
 installLanguage();
@@ -1014,6 +1014,7 @@ function renderModelHarnesses(view) {
 }
 
 function filterCatalog(view, kind = 'all') {
+  if ((view.filter === 'alternate') !== (kind === 'alternate')) quickSearch.value = '';
   view.filter = kind;
   renderModelOrigins(view);
   renderQuickCatalog(view);
@@ -1021,8 +1022,10 @@ function filterCatalog(view, kind = 'all') {
   placeModelPicker();
 }
 
-function categoryEntries(view) {
-  return view.filter === 'all' ? view.entries : view.entries.filter(m => m.source.kind === view.filter);
+function categoryEntries(view, kind = view.filter) {
+  if (kind === 'alternate') return view.alternatives;
+  if (kind === 'available') return view.entries.filter(m => m.targetId);
+  return kind === 'all' ? view.entries : view.entries.filter(m => m.source.kind === kind);
 }
 
 // Sources narrow the selected category within a single harness directory.
@@ -1059,10 +1062,12 @@ modelTerminalOpen.addEventListener('click', () => {
 const sourceKinds = { all: '全部', plan: '订阅', third: '第三方', route: '路由组', configured: '其他' };
 
 function renderSourceTabs(view) {
-  byId('source-gateway').hidden = !view.entries.length || !view.entries.every(model => model.source.magpie);
+  const kinds = view.compareAgyRoutes
+    ? { all: '全部', available: '可切换', alternate: '其他来源' } : sourceKinds;
   const tabs = [];
-  for (const [key, label] of Object.entries(sourceKinds)) {
-    const count = key === 'all' ? view.entries.length : view.entries.filter(item => item.source.kind === key).length;
+  for (const [key, label] of Object.entries(kinds)) {
+    const count = categoryEntries(view, key).length;
+    if (key === 'available' && count === view.entries.length) continue;
     if (!count) continue;
     const button = element('button');
     button.type = 'button';
@@ -1112,6 +1117,16 @@ function renderQuickCatalog(view) {
   modelOrigin.disabled = Boolean(view.read || modelAction);
   const category = categoryEntries(view);
   const entries = view.origin ? category.filter(m => m.source.name === view.origin) : category;
+  byId('source-gateway').hidden = !entries.length || !entries.every(model => model.source.magpie);
+  const note = byId('catalog-note');
+  const alternate = view.filter === 'alternate';
+  const message = alternate ? '同名模型，使用下方所选来源的额度和设置。'
+    : view.ownerUnavailable ? '暂时无法读取当前会话的模型列表，请重新打开。'
+    : view.compareAgyRoutes && view.entries.length && !view.entries.some(m => m.targetId)
+      ? '当前会话没有可直接切换的 Antigravity 线路。' : '';
+  note.hidden = !message;
+  ui(note, message);
+  byId('directory-cache').hidden = alternate;
   const ids = new Map(entries.map(m => [m.targetId, m.id]));
   const priority = [view.model, ...favorites, ...recent].filter(Boolean).map(id => ids.get(id)).filter(Boolean);
   const groups = modelGroups(entries, quickSearch.value, priority);
@@ -1123,7 +1138,7 @@ function renderQuickCatalog(view) {
       if (seen.has(source.title)) duplicates.add(source.title);
       seen.add(source.title);
     }
-    for (const { id, label, source, targetId } of group.models) {
+    for (const { id, label, source, targetId, ambiguous } of group.models) {
       const enabled = Boolean(targetId) && view.kind !== 'browse';
       const lastUsed = enabled && view.harness === 'claude' && view.recent && targetId === view.model;
       const current = enabled && targetId === view.model && !lastUsed;
@@ -1139,8 +1154,10 @@ function renderQuickCatalog(view) {
       if (!enabled) {
         option.setAttribute('aria-disabled', 'true');
         if (view.kind !== 'browse') {
-          option.append(ui(element('span', 'quick-value'), '仅查看'));
-          ui(option, '当前会话未配置对应模型', 'title');
+          const reason = ambiguous ? '匹配到多条线路，请在当前会话目录中选择具体来源'
+            : view.compareAgyRoutes ? '当前会话没有匹配此模型和思考强度的 Antigravity 线路' : '当前会话未配置对应模型';
+          option.append(ui(element('span', 'quick-value'), ambiguous ? '多条线路' : '仅查看'));
+          ui(option, view.ownerUnavailable ? message : reason, 'title');
         }
         section.append(option);
         continue;
@@ -1178,7 +1195,11 @@ function renderQuickCatalog(view) {
       (entries.length ? '没有匹配的模型'
         : view.kind === 'managed' && view.directory === view.harness ? '暂无可用模型，可在管理中刷新' : '未找到可读取的模型配置'));
   }
-  highlightQuickModel(quickOptions.querySelector('[role="option"]:not([aria-disabled="true"])'), false);
+  const first = quickOptions.querySelector('[role="option"]:not([aria-disabled="true"])');
+  if (view.harness === 'claude' && view.compareAgyRoutes) {
+    ui(modelPickerNativeNote, first ? '↑↓ 选择　↵ 切换' : '仅查看');
+  }
+  highlightQuickModel(first, false);
 }
 
 function renderQuickModels(view, busy) {
@@ -1403,10 +1424,10 @@ function normalizeCatalog(harness, data) {
     if (!validModelValue(id) || catalog.has(id)) continue;
     const efforts = modelValues(option.efforts, 20);
     const label = validModelValue(option.label) ? option.label : id;
-    const source = modelSource(scope, { label, magpie: option.magpie === true,
-      provider: validModelValue(option.provider) ? option.provider : null });
+    const provider = validModelValue(option.provider) ? option.provider : null;
+    const source = modelSource(scope, { label, magpie: option.magpie === true, provider });
     catalog.set(id, {
-      id, label, source, efforts, cached: data.cached === true,
+      id, label, source, provider: provider || scope.provider, efforts, cached: data.cached === true,
       defaultEffort: efforts.includes(option.defaultEffort) ? option.defaultEffort : null,
     });
   }
@@ -1440,26 +1461,31 @@ async function readModelCatalog(view) {
       return data;
     };
     const foreign = view.directory !== view.harness;
-    // Antigravity has its own model IDs. Browsing this read-only directory
-    // never needs another CLI, nor should its latency block other directories.
-    const readOnly = view.kind === 'browse' || view.directory === 'antigravity';
+    // A browsed catalog supplies the list, never the target session ID.
+    // If the session lookup fails, preserve browsing without enabling writes.
+    const readOnly = view.kind === 'browse';
     const [data, other] = await Promise.all([
-      foreign && readOnly ? { models: [] } : read(view.harness),
+      foreign && readOnly ? { models: [] } : read(view.harness).catch(error => {
+        if (!foreign) throw error;
+        return null;
+      }),
       foreign ? read(view.directory) : null,
     ]);
     if (!modelPickerOwns(view) || view.read !== pending) return;
-    const catalog = normalizeCatalog(view.harness, data);
-    view.provider = validModelValue(data.provider) ? data.provider : null;
+    view.ownerUnavailable = !data;
+    const catalog = normalizeCatalog(view.harness, data ?? {});
+    view.provider = validModelValue(data?.provider) ? data.provider : null;
     view.models = [...catalog.values()];
     view.entries = catalogRows(view.harness, view.models, view.directory,
       foreign ? [...normalizeCatalog(view.directory, other).values()] : view.models);
+    view.alternatives = view.compareAgyRoutes ? alternateModels(view.harness, view.models, view.entries) : [];
     const directory = other ?? data;
     if (directory.cached) ui(byId('directory-cache'), '本机缓存');
     if (view.directory === 'antigravity' && !view.entries.length) {
       view.catalogError = agyModelIssue(directory.issue || 'empty');
     }
     renderSourceTabs(view);
-    if (readOnly) return;
+    if (readOnly || !data) return;
     if (native) {
       view.catalogRevision = data.revision;
       view.catalogReady = true;
@@ -1515,6 +1541,7 @@ function openModelPicker(kind, directory = selected.harness) {
   const view = {
     id: selected.id, harness: selected.harness, revision: modelPickerView?.revision ?? ++viewRevision, kind,
     directory, entries: [], origin: '', catalogs: modelPickerView?.catalogs ?? new Map(),
+    compareAgyRoutes: directory === 'antigravity' && kind !== 'browse', alternatives: [],
     read: null, model: state?.model ?? null, recent: state?.recent ?? false, effort: state?.effort ?? null,
     page: 'home', filter: 'all',
     tab: 'available', provider: null, models: [], catalogReady: false,

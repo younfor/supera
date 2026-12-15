@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { coreEnvironment, createSuperA } from '../server.mjs';
 import { HerdrClient } from '../src/native/herdr.mjs';
-import { catalogRows, matchingModels, modelSource, modelGroups } from '../public/controls.mjs';
+import { alternateModels, catalogRows, matchingModels, modelSource, modelGroups } from '../public/controls.mjs';
 
 const catalog = [
   { id: 'lab/luna-large', label: 'Luna Large' },
@@ -109,6 +109,48 @@ test('no selection by similar display names, unrelated providers or ambiguous al
   ];
   for (const models of candidates) assert.equal(catalogRows('claude', models, 'codex', cache)[0].targetId, null);
   assert.equal(catalogRows('claude', [base], 'antigravity', [{ ...base, source: { name: 'Other' } }])[0].targetId, null);
+});
+
+test('Antigravity resolves unique session routes including the native effort and original wrappers', () => {
+  const native = [{ id: 'neon-high', source: { name: 'Antigravity CLI', title: 'Neon (High)' } },
+    { id: 'neon-low', source: { name: 'Antigravity CLI', title: 'Neon (Low)' } }];
+  const channel = { name: 'Antigravity CLI', magpie: true, detail: 'Remote 1', title: 'Neon' };
+  for (const [owner, model] of [
+    ['claude', { id: 'agy-cli/neon-high[1m]', source: channel }],
+    ['pi', { id: 'magpie/remote/agy-cli/neon-high', source: channel }],
+    ['pi', { id: 'google-antigravity/neon-high', provider: 'google-antigravity', source: { name: 'google-antigravity' } }],
+    ['codex', { id: 'antigravity/neon-high', source: { name: 'Magpie', magpie: true } }],
+    ['codex', { id: 'neon-high', provider: 'agy-cli', source: { name: 'agy-cli' } }],
+  ]) {
+    const rows = catalogRows(owner, [model], 'antigravity', native);
+    assert.deepEqual(rows.map(m => m.targetId), [model.id, null]);
+    assert.equal(rows[0].source.title, 'Neon (High)');
+    assert.equal(rows[0].source.magpie, !!model.source.magpie);
+    assert.equal(rows[0].source.detail, model.source.detail || '');
+  }
+  const duplicate = ['one', 'two'].map(host => ({ id: host + '/agy-cli/neon-high', source: channel }));
+  const ambiguous = catalogRows('claude', duplicate, 'antigravity', native);
+  assert.equal(ambiguous[0].targetId, null);
+  assert.equal(ambiguous[0].ambiguous, true);
+});
+
+test('same-name plans and routing groups require a separate choice and never impersonate a native route', () => {
+  const native = [{ id: 'opus-low', source: { name: 'Antigravity CLI', title: 'Opus (Low)' } }];
+  const models = [
+    { id: 'auto/opus-low', label: 'Opus · routing group', magpie: true },
+    { id: 'remote/claude/opus-low[1m]', label: 'Opus · Claude Code', magpie: true },
+    { id: 'agy-cli/opus-low', label: 'Different · Studio', magpie: true },
+    { id: 'other/opus-low', label: 'Other · Antigravity CLI', magpie: true },
+    { id: 'opus-low', label: 'Opus (Low) · Antigravity CLI', cached: true },
+    { id: 'agy-cli/opus-high', label: 'Opus (High) · Antigravity CLI', magpie: true },
+    { id: 'opus-low', label: 'Other' },
+  ].map(model => ({ ...model, source: modelSource({ harness: 'claude' }, model) }));
+  for (const model of models) {
+    assert.equal(catalogRows('claude', [model], 'antigravity', native)[0].targetId, null);
+  }
+  const options = alternateModels('claude', models, native);
+  assert.deepEqual(options.map(m => m.targetId), ['auto/opus-low', 'remote/claude/opus-low[1m]']);
+  assert.deepEqual(options.map(m => m.source.kind), ['route', 'plan']);
 });
 
 test('browsing is read-only and new terminals only accept a current catalog ID for their harness', async t => {

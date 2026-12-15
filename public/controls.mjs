@@ -136,30 +136,61 @@ export function modelSource({ harness, provider, subscription, magpie }, model) 
 
 // Resolve through the current session's allowlist. A display name, family
 // or arbitrary ID suffix does not tell us which provider will execute a turn.
+function routeId(harness, id) {
+  // Normalize only the wrapper. Always apply the original session ID.
+  return harness === 'pi' ? id.replace(/^magpie\//i, '')
+    : harness === 'claude' ? id.replace(/\[1m\]$/i, '') : id;
+}
+
 function catalogKey(harness, model) {
   const { id, source } = model;
   if (source.magpie) {
-    // Pi qualifies the provider. Claude can append a window size to the
-    // same Magpie route. Retain the original ID when applying the choice.
-    const route = harness === 'pi' ? id.replace(/^magpie\//i, '')
-      : harness === 'claude' ? id.replace(/\[1m\]$/i, '') : id;
+    const route = routeId(harness, id);
     if (/^codex\/[^/]+$/.test(route) && source.name === 'ChatGPT') return route;
     return 'magpie:' + route;
   }
   if (harness === 'codex' && (model.cached || source.name === 'ChatGPT')) return 'codex/' + id;
-  if (harness === 'antigravity') return 'antigravity:' + id;
   return JSON.stringify([source.name, source.detail, id]);
+}
+
+// Native agy IDs include the effort. Only unwrap an attributed provider,
+// never an arbitrary suffix, a routing group or a similar display label.
+const agyProvider = /^(?:agy-cli|antigravity(?:[ -]cli)?|google-antigravity)$/i;
+function agyRoute(harness, { id, provider, source, cached }) {
+  if (cached || source.kind === 'route') return null;
+  const parts = routeId(harness, id).split('/');
+  const explicit = agyProvider.test(source.name) || agyProvider.test(provider);
+  if (!explicit && !(source.magpie && source.name === 'Magpie')) return null;
+  if (parts.length === 1) return explicit ? parts[0] : null;
+  // A remote Magpie connection adds one namespace before the provider.
+  if (parts.length === 3 && explicit && source.magpie && !/^(?:auto|group)$/i.test(parts[0])) parts.shift();
+  return parts.length === 2 && agyProvider.test(parts[0]) ? parts[1] : null;
+}
+
+// These are independent choices from the owner's own picker. A name can
+// help discover another source, but never authorizes a native route match.
+export function alternateModels(owner, models, entries) {
+  const title = name => name.replace(/ \((?:low|medium|high|xhigh|max|none)\)$/i, '').toLowerCase();
+  const names = new Set(entries.map(entry => title(entry.source.title)));
+  return models.filter(model => !model.cached && !agyRoute(owner, model) &&
+    names.has(title(model.source.title))).map(model => ({ ...model, targetId: model.id }));
 }
 
 export function catalogRows(owner, models, directory, entries) {
   if (directory === owner) return models.map(model => ({ ...model, targetId: model.id }));
+  const agy = directory === 'antigravity';
   const byKey = new Map();
   for (const model of models) {
-    const key = catalogKey(owner, model);
-    byKey.set(key, byKey.has(key) ? null : model);
+    const key = agy ? agyRoute(owner, model) : catalogKey(owner, model);
+    if (key) byKey.set(key, byKey.has(key) ? null : model);
   }
   return entries.map(entry => {
-    const target = byKey.get(catalogKey(directory, entry));
+    const target = byKey.get(agy ? entry.id : catalogKey(directory, entry));
+    if (agy) {
+      const source = { ...entry.source, symbol: 'antigravity', magpie: !!target?.source.magpie,
+        detail: target?.source.detail || '' };
+      return { ...entry, source, targetId: target?.id ?? null, ambiguous: target === null };
+    }
     // A cache has no billing information. When it maps to a known session
     // route, show that route's source instead of inferring one from a slug.
     const source = entry.cached && target ? target.source : entry.source;
