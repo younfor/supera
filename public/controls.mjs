@@ -105,18 +105,28 @@ export function matchingModels(models, query, priority = []) {
     return matches;
   }
   if (!priority.length) return models;
-  const catalog = new Map(models.map(model => [model.id, model]));
-  const pinned = [];
-  for (const id of priority) {
-    if (catalog.has(id)) pinned.push(catalog.get(id));
-    catalog.delete(id);
-  }
-  return [...pinned, ...catalog.values()];
+  // Configured profiles can share an ID with a live model. Keep both
+  // sources, and only pin the actual session option.
+  const order = [...new Set(priority)];
+  const rank = model => {
+    const index = model.origin ? -1 : order.indexOf(model.id);
+    return index < 0 ? order.length : index;
+  };
+  return [...models].sort((a, b) => rank(a) - rank(b));
 }
 
 // The serving account and the gateway are independent. A GPT model name
 // alone says nothing about whether it uses a ChatGPT subscription.
 export function modelSource({ harness, provider, subscription, magpie }, model) {
+  if (model.origin) {
+    const plan = model.subscription;
+    const third = model.origin === 'custom' || (harness === 'codex' && model.provider && model.provider !== 'openai');
+    return {
+      name: plan || (harness === 'claude' ? 'Claude Code' : third ? model.provider : 'Codex'),
+      kind: plan ? 'plan' : third ? 'third' : 'configured',
+      title: model.label, detail: '', symbol: harness, magpie: model.magpie === true, origin: model.origin,
+    };
+  }
   const via = magpie === true || model.magpie === true;
   const parts = model.label.split(' · ');
   const channel = parts[1] || '';
@@ -193,7 +203,7 @@ export function catalogRows(owner, models, directory, entries) {
     }
     // A cache has no billing information. When it maps to a known session
     // route, show that route's source instead of inferring one from a slug.
-    const source = entry.cached && target ? target.source : entry.source;
+    const source = target && (entry.cached || directory === 'codex' && target.source.magpie) ? target.source : entry.source;
     return { ...entry, source, targetId: target?.id ?? null };
   });
 }
@@ -203,8 +213,8 @@ export function modelGroups(models, query, priority, filter = 'all') {
   const matches = matchingModels(visible, query, priority);
   const groups = new Map();
   for (const model of matches) {
-    const { name, detail, kind, magpie } = model.source;
-    const key = JSON.stringify([kind, name, detail, magpie]);
+    const { name, detail, kind, magpie, origin } = model.source;
+    const key = JSON.stringify([kind, name, detail, magpie, origin]);
     if (!groups.has(key)) groups.set(key, { source: model.source, models: [] });
     groups.get(key).models.push(model);
   }

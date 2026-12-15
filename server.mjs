@@ -19,6 +19,7 @@ import { terminalListReader } from './src/native/terminal-list.mjs';
 import { hookArgs, hookFile, readClaudeChat, readClaudeHistory } from './src/native/claude-hook.mjs';
 import { chatSocket, createChat } from './src/native/chat.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
+import { claudeDirectory, codexDiscovery } from './src/native/model-directory.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
 import { agyCatalog, agyForeground, agyMessage, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
 import { imageCaptionAllowed, imagePlan, submitNativeInput } from './src/native/image-submit.mjs';
@@ -857,10 +858,12 @@ export async function createSuperA({
   const chat = createChat();
   const agy = harnesses.find(item => item.id === 'antigravity').executable;
   const agyModels = agyCatalog(agy, home, { cacheFile: join(home, 'state', 'antigravity-models.json') });
+  const codex = harnesses.find(item => item.id === 'codex').executable;
+  const discoverCodex = codexDiscovery(codex, home);
   const readSubscription = subscriptionReader({
     cwd: home,
     agy,
-    codex: harnesses.find(item => item.id === 'codex').executable,
+    codex,
     claude: harnesses.find(item => item.id === 'claude').executable,
   });
   // Resolve executables and endpoints on the server. The browser can only
@@ -872,7 +875,7 @@ export async function createSuperA({
   const routes = createRouteProfiles({ environment: profiles, findExecutable: name => findExecutable(name, path) });
   const { router, alternatives } = routes;
   const [codexChat] = await Promise.all([
-    supportsCodexChat(harnesses.find(choice => choice.id === 'codex').executable),
+    supportsCodexChat(codex),
     routes.refresh(),
   ]);
   const readProject = router.canGenerateTitle ? createProjectReader() : undefined;
@@ -912,21 +915,23 @@ export async function createSuperA({
   const canCreateTemporary = () => extensions.preferences().temporary;
   // Preview only configuration that can be used to start a separate terminal.
   // A live Codex catalog is scoped to its workspace. Never return its thread settings.
-  async function launchCatalog(harness, directory) {
-    if (harness === 'claude') return { models: await readClaudeChoices() };
+  async function launchCatalog(harness, directory, browse = false, preview = false) {
+    if (harness === 'claude') return browse ? claudeDirectory(directory) : { models: await readClaudeChoices() };
     if (harness === 'pi') return { models: await readPiChoices() };
     if (harness !== 'codex') return { models: [] };
-    const terminal = (await ownedTerminals()).find(t => t.cwd === directory && !isTemporary(t) &&
+    const terminals = browse ? await ownedTerminals().catch(() => []) : await ownedTerminals();
+    const terminal = terminals.find(t => t.cwd === directory && !isTemporary(t) &&
       t.labels['supera.harness'] === 'codex' && availableModelSession(t) && chatSocket(env.XDG_RUNTIME_DIR, t.labels));
     if (terminal) {
       const socket = chatSocket(env.XDG_RUNTIME_DIR, terminal.labels);
       const data = await chat.listModels(socket, { signal: AbortSignal.timeout(5500), includePreferences: true }).catch(() => null);
       if (data?.models?.length) {
         const { models, provider, magpie, subscription } = data;
-        return { models, provider, magpie, subscription };
+        const live = { models, provider, magpie, subscription };
+        return browse ? discoverCodex(directory, live, preview) : live;
       }
     }
-    return { models: await readCodexChoices(), cached: true };
+    return browse ? discoverCodex(directory, null, preview) : { models: await readCodexChoices(), cached: true };
   }
 
   async function launch({ harness, title, cwd, category, temporary = false, reference, antigravityModel, initialModel },
@@ -1179,22 +1184,24 @@ export async function createSuperA({
     });
   }
 
-  async function codexModelSocket(id) {
+  async function codexModelTarget(id) {
     const terminal = await ownedSession(id);
     const socket = terminal.labels['supera.harness'] === 'codex' ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
     if (!socket || !availableModelSession(terminal)) throw new RequestError(409, '当前会话未连接到 Codex 模型选择器。');
-    return socket;
+    return { socket, cwd: terminal.cwd };
   }
 
-  async function nativeCatalog(terminal, harness) {
+  async function nativeCatalog(terminal, harness, browse = false) {
     if (terminal.labels['supera.harness'] !== harness || !availableModelSession(terminal)) {
       throw new RequestError(409, '请等原生终端回到输入界面后再切换模型。');
     }
-    const models = harness === 'pi' ? await readPiChoices() : await readClaudeChoices();
+    const catalog = harness === 'pi' ? { models: await readPiChoices() }
+      : browse ? await claudeDirectory(terminal.cwd) : { models: await readClaudeChoices() };
+    const { models } = catalog;
     const revision = createHash('sha256').update(JSON.stringify([
       terminal.address, terminal.created_ms, terminal.pid, terminal.cwd, terminal.link?.info.stamp, models,
     ])).digest('hex');
-    return { models, revision };
+    return { ...catalog, revision };
   }
 
   async function openNativeModelPicker(id, choice = null) {
@@ -1742,8 +1749,8 @@ export async function createSuperA({
       if (!harnesses.some(item => item.id === harness && item.executable)) {
         throw new RequestError(400, '找不到所选工具，请检查安装或选择其他工具。');
       }
-      const cwd = harness === 'codex' && /^t[0-9a-z]+$/i.test(from) ? (await ownedSession(from)).cwd : localCwd;
-      return sendJson(response, 200, await launchCatalog(harness, cwd));
+      const cwd = harness !== 'pi' && /^t[0-9a-z]+$/i.test(from) ? (await ownedSession(from)).cwd : localCwd;
+      return sendJson(response, 200, await launchCatalog(harness, cwd, true, searchParams.has('preview')));
     }
     if (request.method === 'GET' && pathname === '/api/antigravity/models') {
       sendJson(response, 200, await agyModels({ browse: searchParams.has('from') || searchParams.has('preview') }));
@@ -1826,14 +1833,14 @@ export async function createSuperA({
           (useDefault && (model !== undefined || effort !== undefined))) {
         throw new RequestError(400, '请选择模型和思考强度，或恢复默认模型。');
       }
-      const socket = await codexModelSocket(modelRoute[1].toLowerCase());
+      const { socket } = await codexModelTarget(modelRoute[1].toLowerCase());
       const result = await chat.setModel(socket, model, { effort, useDefault, signal: AbortSignal.timeout(7500) });
       sendJson(response, 200, { ...result, source: 'current' });
       return;
     }
     const nativeModels = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/(claude|pi)-models$/i);
     if (request.method === 'GET' && nativeModels) {
-      sendJson(response, 200, await nativeCatalog(await ownedSession(nativeModels[1].toLowerCase()), nativeModels[2].toLowerCase()));
+      sendJson(response, 200, await nativeCatalog(await ownedSession(nativeModels[1].toLowerCase()), nativeModels[2].toLowerCase(), true));
       return;
     }
     if (request.method === 'PATCH' && nativeModels) {
@@ -1844,14 +1851,16 @@ export async function createSuperA({
     }
     const modelsRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/models$/i);
     if (request.method === 'GET' && modelsRoute) {
-      const socket = await codexModelSocket(modelsRoute[1].toLowerCase());
-      sendJson(response, 200, await chat.listModels(socket, { signal: AbortSignal.timeout(5500), includePreferences: true }));
+      const id = modelsRoute[1].toLowerCase();
+      const { socket, cwd } = await codexModelTarget(id);
+      const live = await chat.listModels(socket, { signal: AbortSignal.timeout(5500), includePreferences: true });
+      sendJson(response, 200, await discoverCodex(cwd, live, searchParams.has('preview')));
       return;
     }
     const preferenceRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/preferences$/i);
     if (request.method === 'PATCH' && preferenceRoute) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
-      const socket = await codexModelSocket(preferenceRoute[1].toLowerCase());
+      const { socket } = await codexModelTarget(preferenceRoute[1].toLowerCase());
       const { approval, fast } = await readJson(request, 2048);
       sendJson(response, 200, await chat.changePreference(socket, { approval, fast, signal: AbortSignal.timeout(7000) }));
       return;

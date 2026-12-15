@@ -1041,11 +1041,20 @@ function categoryEntries(view, kind = view.filter) {
 // Sources narrow the selected category within a single harness directory.
 function renderModelOrigins(view) {
   const counts = new Map();
-  for (const { source } of categoryEntries(view)) {
+  const entries = categoryEntries(view);
+  const mixed = entries.some(m => m.source.magpie) && entries.some(m => !m.source.magpie);
+  for (const { source } of entries) {
     counts.set(source.name, (counts.get(source.name) || 0) + 1);
   }
-  byId('model-origins').hidden = counts.size < 2;
+  byId('model-origins').hidden = !mixed && counts.size < 2;
   modelOrigin.replaceChildren(ui(new Option('', ''), '全部来源'));
+  if (mixed) {
+    const native = ui(new Option('', ':native'), '原生配置');
+    const gateway = new Option('via Magpie', ':magpie');
+    native.dataset.gateway = 'no';
+    gateway.dataset.gateway = 'yes';
+    modelOrigin.append(native, gateway);
+  }
   for (const [name, count] of counts) {
     const label = name + ' · ' + count;
     const option = new Option(label, name);
@@ -1095,6 +1104,9 @@ function renderSourceTabs(view) {
   renderModelOrigins(view);
 }
 
+const originLabels = { settings: '本机配置', alias: '原生别名', custom: '自定义模型', allowed: '允许列表',
+  profile: '配置档案', cache: '本机缓存', cli: '原生目录' };
+
 function sourceSection({ source, models }, index) {
   const group = element('div', 'model-group');
   const heading = element('div', 'source-heading');
@@ -1104,6 +1116,7 @@ function sourceSection({ source, models }, index) {
   if (source.kind === 'route' || source.name === '自定义模型') ui(name, source.name);
   heading.append(icon(source.symbol), name, element('small', 'source-count', models.length));
   if (source.kind === 'plan') heading.append(ui(element('span', 'plan-label'), '订阅'));
+  if (source.origin) heading.append(ui(element('span', 'source-detail'), originLabels[source.origin]));
   if (source.detail) {
     const detail = element('span', 'source-detail', source.detail);
     detail.title = source.detail;
@@ -1126,7 +1139,9 @@ function renderQuickCatalog(view) {
   }
   modelOrigin.disabled = Boolean(view.read || modelAction);
   const category = categoryEntries(view);
-  const entries = view.origin ? category.filter(m => m.source.name === view.origin) : category;
+  const gateway = modelOrigin.selectedOptions[0]?.dataset.gateway;
+  const entries = gateway ? category.filter(m => Boolean(m.source.magpie) === (gateway === 'yes'))
+    : view.origin ? category.filter(m => m.source.name === view.origin) : category;
   byId('source-gateway').hidden = !entries.length || !entries.every(model => model.source.magpie);
   const note = byId('catalog-note');
   const alternate = view.filter === 'alternate';
@@ -1148,7 +1163,7 @@ function renderQuickCatalog(view) {
       if (seen.has(source.title)) duplicates.add(source.title);
       seen.add(source.title);
     }
-    for (const { id, label, source, targetId, ambiguous } of group.models) {
+    for (const { id, label, source, targetId, ambiguous, origin } of group.models) {
       const enabled = Boolean(targetId) && view.kind !== 'browse';
       const lastUsed = enabled && view.harness === 'claude' && view.recent && targetId === view.model;
       const current = enabled && targetId === view.model && !lastUsed;
@@ -1163,7 +1178,11 @@ function renderQuickCatalog(view) {
       option.append(text);
       if (!enabled) {
         option.setAttribute('aria-disabled', 'true');
-        if (view.kind !== 'browse') {
+        if (origin) {
+          const nativeClaude = view.directory === 'claude' && view.harness === 'claude';
+          option.append(ui(element('span', 'quick-value'), nativeClaude ? '在终端选择' : '仅查看'));
+          ui(option, nativeClaude ? '请用下方终端选择器确认此模型。' : '已在本机发现，当前会话未提供此选项。', 'title');
+        } else if (view.kind !== 'browse') {
           const reason = ambiguous ? '匹配到多条线路，请在当前会话目录中选择具体来源'
             : view.compareAgyRoutes ? '当前会话没有匹配此模型和思考强度的 Antigravity 线路' : '当前会话未配置对应模型';
           option.append(ui(element('span', 'quick-value'), ambiguous ? '多条线路' : '仅查看'));
@@ -1191,7 +1210,7 @@ function renderQuickCatalog(view) {
   });
   quickManage.disabled = Boolean(modelAction);
   ui(quickSearch, entries.length ? '搜索 ' + entries.length + ' 个模型' : '搜索模型或 ID', 'placeholder');
-  ui(quickSearch, [toolLabel(view.directory), view.origin, '搜索名称或模型 ID'].filter(Boolean).join(' · '), 'title');
+  ui(quickSearch, [toolLabel(view.directory), view.origin && modelOrigin.selectedOptions[0]?.textContent, '搜索名称或模型 ID'].filter(Boolean).join(' · '), 'title');
   quickSearch.disabled = Boolean(modelAction);
   quickOptions.setAttribute('aria-busy', String(Boolean(view.read || modelAction)));
   quickOptions.replaceChildren(...sections);
@@ -1206,8 +1225,8 @@ function renderQuickCatalog(view) {
         : view.kind === 'managed' && view.directory === view.harness ? '暂无可用模型，可在管理中刷新' : '未找到可读取的模型配置'));
   }
   const first = quickOptions.querySelector('[role="option"]:not([aria-disabled="true"])');
-  if (view.harness === 'claude' && view.compareAgyRoutes) {
-    ui(modelPickerNativeNote, first ? '↑↓ 选择　↵ 切换' : '仅查看');
+  if (view.harness === 'claude') {
+    ui(modelPickerNativeNote, first ? '↑↓ 选择　↵ 切换' : view.directory === 'claude' ? '在终端选择' : '仅查看');
   }
   highlightQuickModel(first, false);
 }
@@ -1444,6 +1463,23 @@ function normalizeCatalog(harness, data) {
   return catalog;
 }
 
+// Native profiles and configuration are useful for discovery, but must
+// never enter the session allowlist, matching, keyboard actions or PATCH.
+function showDirectory(view, data) {
+  const directory = view.directory;
+  const foreign = directory !== view.harness;
+  const entries = foreign ? [...normalizeCatalog(directory, data).values()] : view.models;
+  view.entries = catalogRows(view.harness, view.models, directory, entries);
+  for (const option of data.discovered || []) {
+    if (!validModelValue(option?.id) || !validModelValue(option.label) || !Object.hasOwn(originLabels, option.origin)) continue;
+    const source = modelSource({ harness: directory }, option);
+    view.entries.push({ id: option.id, label: option.label, origin: option.origin, source, targetId: null });
+  }
+  view.alternatives = view.compareAgyRoutes ? alternateModels(view.harness, view.models, view.entries) : [];
+  ui(byId('directory-cache'), data.cached ? '本机缓存' : '');
+  renderSourceTabs(view);
+}
+
 async function readModelCatalog(view) {
   const native = view.kind === 'native';
   if (!modelPickerOwns(view) || view.read || modelAction) return;
@@ -1456,18 +1492,19 @@ async function readModelCatalog(view) {
   try {
     // Cache only completed reads for this open menu. A refresh, closing the
     // dialog or switching sessions discards the cache and its native revision.
-    const read = async harness => {
-      if (view.catalogs.has(harness)) return view.catalogs.get(harness);
+    const read = async (harness, refresh = false) => {
+      if (!refresh && view.catalogs.has(harness)) return view.catalogs.get(harness);
       const owner = harness === view.harness && view.kind !== 'browse';
       if (!owner && !readableCatalogs.has(harness)) return { models: [] };
       const session = encodeURIComponent(view.id);
       const path = owner ? '/api/sessions/' + session + (native ? '/' + harness + '-models' : '/models')
         : '/api/' + harness + '/models?from=' + session;
       const agy = harness === 'antigravity';
-      const data = await request(path, { signal: pending.signal, headers: { 'X-SuperA-Local': '1' } },
+      const preview = harness === 'codex' && !refresh ? (owner ? '?preview=1' : '&preview=1') : '';
+      const data = await request(path + preview, { signal: pending.signal, headers: { 'X-SuperA-Local': '1' } },
         agy ? agyCatalogTimeout : 10000);
       // Let the server recheck Antigravity snapshots. A failed lookup must be retryable.
-      if (!pending.signal.aborted && !agy) view.catalogs.set(harness, data);
+      if (!pending.signal.aborted && !agy && !data.refreshing && modelPickerOwns(view)) view.catalogs.set(harness, data);
       return data;
     };
     const foreign = view.directory !== view.harness;
@@ -1486,15 +1523,23 @@ async function readModelCatalog(view) {
     const catalog = normalizeCatalog(view.harness, data ?? {});
     view.provider = validModelValue(data?.provider) ? data.provider : null;
     view.models = [...catalog.values()];
-    view.entries = catalogRows(view.harness, view.models, view.directory,
-      foreign ? [...normalizeCatalog(view.directory, other).values()] : view.models);
-    view.alternatives = view.compareAgyRoutes ? alternateModels(view.harness, view.models, view.entries) : [];
     const directory = other ?? data;
-    if (directory.cached) ui(byId('directory-cache'), '本机缓存');
+    showDirectory(view, directory);
+    if (view.directory === 'codex' && directory.refreshing) {
+      // Never steal focus or change a keyboard selection while the user
+      // browses the first results. A completed lookup survives reopening.
+      void read('codex', true).then(latest => {
+        if (!modelPickerOwns(view) || modelAction || view.page !== 'home' ||
+            quickSearch.value || view.origin || view.filter !== 'all' || quickOptions.scrollTop) return;
+        const highlighted = quickOptions.querySelector('.highlight');
+        if (highlighted && highlighted !== quickOptions.querySelector('[role="option"]')) return;
+        showDirectory(view, latest);
+        renderModelPicker(view);
+      }).catch(() => {}); // The primary list remains usable offline.
+    }
     if (view.directory === 'antigravity' && !view.entries.length) {
       view.catalogError = agyModelIssue(directory.issue || 'empty');
     }
-    renderSourceTabs(view);
     if (readOnly || !data) return;
     if (native) {
       view.catalogRevision = data.revision;

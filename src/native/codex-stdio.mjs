@@ -27,14 +27,17 @@ export async function readCodex(executable, cwd, env, requests, { strict = false
       buffer = lines.pop();
       for (const line of lines) {
         const { id, result, error } = JSON.parse(line);
-        if (error) throw new Error('Invalid Codex response');
+        // An older CLI may support model/list but not account or config
+        // metadata. Keep required requests strict, even in a mixed batch.
+        if (error && !requests[pending.get(id)]?.optional) throw new Error('Invalid Codex response');
         if (!initialized && id === 1 && result) {
           initialized = true;
           send({ method: 'initialized' });
-          requests.forEach((request, index) => send({ id: index + 2, ...request }));
+          requests.forEach(({ method, params }, index) => send({ id: index + 2, method, params }));
         } else if (initialized && pending.has(id)) {
-          if (!result) throw new Error('Missing Codex response');
-          results[pending.get(id)] = result;
+          const index = pending.get(id);
+          if (!result && !requests[index].optional) throw new Error('Missing Codex response');
+          results[index] = error ? null : result;
           pending.delete(id);
           if (!pending.size) return results;
         }
