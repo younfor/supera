@@ -25,6 +25,7 @@
 #handoff-preview summary span:first-child { color: var(--hub-accent); font-weight: 500; }
 #handoff-preview pre { max-height: min(128px, 15vh); }
 #cancel-handoff { height: 26px; min-height: 26px; font-size: 18px; }
-#route-form:has(#handoff-preview:not([hidden])) :is(.route-harness, #route-direct, #route-image-pick, #active-model-control, #hub-route, #route-resume) { display: none; }
+.main-area:has(#handoff-preview:not([hidden])) .route-harness,
+#route-form:has(#handoff-preview:not([hidden])) :is(#active-tool, #route-direct, #route-image-pick, #active-model-control, #hub-route, #route-resume) { display: none; }
 #route-form:has(#handoff-preview:not([hidden])) #route-send { margin-inline-start: auto; }
 #route-panel:has(#handoff-preview:not([hidden])) .router-info { display: none; }

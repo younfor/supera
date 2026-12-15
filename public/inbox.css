@@ -564,7 +564,6 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
   #hub-provider-button svg:first-child { display: none; }
   #route-send, #route-cancel { margin-left: 1px; }
 }
-@media (max-width: 365px) { #route-harness-button svg:first-child { display: none; } }
 
 .hub-approval { border-radius: 9px; border: 0; padding: 8px 12px; color: var(--hub-accent); background: var(--muted-surface); font-size: 13px; }
 .hub-stream { white-space: normal; overflow-wrap: anywhere; font-size: 15px; line-height: 1.8; }

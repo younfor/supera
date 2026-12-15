@@ -123,7 +123,9 @@
           <div class="session-identity">
             <span id="temporary-label" hidden title="不参与汇总、自动路由和分类。原生工具仍可能保留记录。">临时</span>
             <h1 id="active-title"></h1>
-            <button type="button" id="active-tool" class="session-meta" popovertarget="picker-tools" aria-controls="picker-tools" aria-haspopup="menu" aria-expanded="false" aria-label="选择执行工具"><span id="active-symbol" aria-hidden="true"></span><span id="active-harness"></span></button>
+            <div class="route-harness" title="发送方式" hidden>
+              <select id="route-harness" aria-label="发送方式"><option value="">自动路由</option></select>
+            </div>
           </div>
           <div class="session-actions">
             <button id="chat-jump" class="button subtle chat-jump" type="button" aria-label="回到最新" title="回到最新" aria-controls="chat-scroll" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg><span>最新</span></button>
@@ -292,9 +294,7 @@
               <div id="new-tool" hidden><select id="harness" aria-label="执行工具"></select></div>
               <div id="new-agy-model" hidden><select id="agy-model" aria-label="Antigravity 模型"></select></div>
               <button type="button" id="launch" class="button subtle" hidden title="直接打开终端" aria-label="直接打开终端"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg><span>打开终端</span></button>
-              <div class="route-harness" title="发送方式">
-                <select id="route-harness" aria-label="发送方式"><option value="">自动路由</option></select>
-              </div>
+              <button type="button" id="active-tool" hidden popovertarget="picker-tools" aria-controls="picker-tools" aria-haspopup="menu" aria-expanded="false" aria-label="选择执行工具"><span id="active-symbol" aria-hidden="true"></span><span id="active-harness"></span></button>
               <div id="hub-route" title="智能路由模型">
                 <select id="hub-provider" aria-label="路由模型"></select>
               </div>

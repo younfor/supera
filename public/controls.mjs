@@ -496,7 +496,9 @@ export function bindPopover(trigger, menu, kind, build = () => {}, signal) {
     if (!shown()) return;
     if (!trigger.getClientRects().length) return menu.hidePopover();
     const rect = trigger.getBoundingClientRect();
-    const left = kind === 'rail' ? rect.left : kind === 'view' ? group.parentElement.getBoundingClientRect().left : kind === 'target' ? rect.left - 3 : rect.right - menu.offsetWidth;
+    const alignStart = kind === 'target' || kind === 'session-tool';
+    const left = kind === 'rail' ? rect.left : kind === 'view' ? group.parentElement.getBoundingClientRect().left
+      : alignStart ? rect.left - 3 : rect.right - menu.offsetWidth;
     const frame = window.visualViewport;
     const inset = kind === 'rail' ? parseFloat(getComputedStyle(menu).getPropertyValue('--mac-head')) || 0 : 0;
     const top = (frame?.offsetTop || 0) + 8 + inset;
@@ -505,7 +507,7 @@ export function bindPopover(trigger, menu, kind, build = () => {}, signal) {
     menu.style.maxHeight = Math.max(80, (above ? rect.top - top : bottom - rect.bottom) - 8) + 'px';
     menu.style.left = Math.max(8, Math.min(left, innerWidth - menu.offsetWidth - 8)) + 'px';
     menu.style.top = (above ? rect.top - menu.offsetHeight - 7 : rect.bottom + 7) + 'px';
-    menu.style.transformOrigin = (above ? 'bottom ' : 'top ') + (kind === 'target' ? 'left' : 'right');
+    menu.style.transformOrigin = (above ? 'bottom ' : 'top ') + (alignStart ? 'left' : 'right');
   }
   menu.addEventListener('beforetoggle', event => {
     const show = event.newState === 'open';

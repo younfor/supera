@@ -1025,7 +1025,7 @@ function renderPickerTools() {
   pickerToolList.replaceChildren(...rows);
 }
 
-bindPopover(activeTool, pickerTools, 'harness', renderPickerTools);
+bindPopover(activeTool, pickerTools, 'session-tool', renderPickerTools);
 pickerHandoff.addEventListener('click', () => pickerTools.hidePopover());
 
 // The directory is only a filter. The session owns the execution harness,
@@ -1783,11 +1783,6 @@ function renderSessionTool() {
   const next = tools.get(newSessionHarness)?.label || '自动选择';
   const harness = setup ? handoffUI.pending.to : selected?.harness || newSessionHarness;
   const label = selected ? toolLabel(harness) + (setup ? ' · 待接续' : '') : next;
-  const anchor = selected ? byId('active-title') : byId('hub-live');
-  if (activeTool.parentElement !== anchor.parentElement) {
-    pickerTools.hidePopover();
-    anchor.after(activeTool);
-  }
   activeTool.hidden = composingNew || (!selected && ![...tools.values()].some(t => t.available && t.id !== 'shell'));
   activeTool.disabled = Boolean(modelAction || routeBusy || isTemporary() || handoffUI.pending);
   if (activeTool.dataset.harness !== harness) {
