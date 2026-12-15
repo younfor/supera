@@ -23,14 +23,11 @@ test('routing explanations identify the real fallback and never suggest disabled
   const plan = { durationMs: 1270, reason };
   const model = { modelMs: 1200, model: 'deepseek-flash', provider: 'dsh' };
   assert.equal(explainRoute(plan), reason);
-  assert.equal(explainRoute({ ...plan, timing: model }), reason + '\nEdgeJev 未参与 · DeepSeek Flash 1.2 秒 · 共 1.3 秒');
-  assert.equal(explainRoute({ timing: model, durationMs: 1200 }), 'EdgeJev 未参与 · DeepSeek Flash 1.2 秒');
-  assert.match(explainRoute({ ...plan, timing: { ...model, jevSkipped: 'off' } }), /EdgeJev 已关闭/);
-  assert.match(explainRoute({ ...plan, timing: { ...model, jevMs: 60 } }), /EdgeJev 60 ms → DeepSeek Flash 兜底 1.2 秒/);
+  assert.equal(explainRoute({ ...plan, timing: model }), reason + '\nDeepSeek Flash 1.2 秒 · 共 1.3 秒');
+  assert.equal(explainRoute({ timing: model, durationMs: 1200 }), 'DeepSeek Flash 1.2 秒');
   assert.match(explainRoute({ durationMs: 1350, timing: model }), /^准备候选 150 ms/);
   assert.equal(explainRoute({ source: 'context', durationMs: 3, timing: {} }), '本机续聊 · 共 3 ms');
   assert.equal(explainRoute({ source: 'title', durationMs: 0, timing: {} }), '本机匹配 · 共 <1 ms');
-  assert.equal(explainRoute({ source: 'jev', durationMs: 63, timing: { jevMs: 60 } }), 'EdgeJev · 共 63 ms');
 });
 
 test('native order determines the latest reply when timestamps are equal or missing', () => {

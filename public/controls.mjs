@@ -327,20 +327,86 @@ export function taskDirectory(path) {
   return button;
 }
 
+// Filtering only changes the open menu. A click on a model is the sole
+// commit point, so searching never changes routing or the active terminal.
+function routeOptions(menu, options, label) {
+  const filters = document.createElement('div');
+  filters.className = 'route-filters';
+  const search = document.createElement('input');
+  search.type = 'search';
+  search.autocomplete = 'off';
+  ui(search, '搜索模型或 ID', 'placeholder');
+  ui(search, '搜索模型', 'aria-label');
+  const source = document.createElement('select');
+  ui(source, '全部来源', 'aria-label');
+  const all = new Option('', '');
+  ui(all, '全部来源');
+  source.add(all);
+  for (const name of new Set(options.map(o => o.dataset.source).filter(Boolean))) {
+    const option = new Option('', name);
+    ui(option, name);
+    source.add(option);
+  }
+  source.hidden = source.length < 3;
+  filters.append(icon('search'), search, source);
+  const list = document.createElement('div');
+  list.className = 'route-options';
+  list.setAttribute('role', 'menu');
+  ui(list, label, 'aria-label');
+  const empty = document.createElement('div');
+  empty.className = 'route-no-matches';
+  empty.setAttribute('role', 'status');
+  ui(empty, '没有匹配的模型');
+  empty.hidden = true;
+  menu.append(filters, list, empty);
+
+  function filter() {
+    const query = search.value.trim().toLowerCase();
+    let index = 0, count = 0, heading;
+    for (const row of list.children) {
+      if (row.classList.contains('choice-heading')) {
+        heading = row;
+        row.hidden = true;
+        continue;
+      }
+      const option = options[index++];
+      const text = [row.textContent, option.dataset.source, option.value].join(' ').toLowerCase();
+      row.hidden = Boolean(source.value && option.dataset.source !== source.value) || !text.includes(query);
+      if (!row.hidden) {
+        if (heading) heading.hidden = false;
+        count++;
+      }
+    }
+    empty.hidden = count > 0;
+    list.scrollTop = 0;
+  }
+  search.addEventListener('input', filter);
+  source.addEventListener('change', filter);
+  search.addEventListener('keydown', event => {
+    if (event.isComposing || event.key !== 'Enter') return;
+    event.preventDefault();
+    const matches = list.querySelectorAll('button:not([hidden])');
+    if (matches.length === 1) matches[0].click();
+    else matches[0]?.focus();
+  });
+  return list;
+}
+
 export function choiceControl(select, kind) {
   const group = select.parentElement;
   const trigger = document.createElement('button');
   trigger.id = select.id + '-button';
   trigger.className = 'choice-trigger';
   trigger.type = 'button';
-  trigger.setAttribute('aria-haspopup', 'menu');
+  const searchable = ['router', 'category', 'settings'].includes(kind);
+  trigger.setAttribute('aria-haspopup', searchable ? 'dialog' : 'menu');
   trigger.setAttribute('aria-expanded', 'false');
   const name = document.createElement('span');
   const menu = document.createElement('div');
   menu.id = select.id + '-menu';
   menu.className = 'choice-menu';
   menu.popover = 'auto';
-  menu.setAttribute('role', 'menu');
+  menu.setAttribute('role', searchable ? 'dialog' : 'menu');
   const label = kind === 'target' ? '发送方式' : kind === 'view' ? '对话显示方式'
     : kind === 'antigravity' ? 'Antigravity 模型' : kind === 'harness' ? '执行工具' : kind === 'category' ? '自动分类模型' : '自动路由模型';
   ui(menu, label, 'aria-label');
@@ -372,21 +438,22 @@ export function choiceControl(select, kind) {
     if (kind === 'harness') trigger.dataset.harness = select.value;
     else delete trigger.dataset.harness;
   }
-  function heading(text) {
+  function heading(list, text) {
     const row = document.createElement('div');
     row.className = 'choice-heading';
     ui(row, text);
-    menu.append(row);
+    list.append(row);
   }
   function build() {
     menu.replaceChildren();
-    if (!select.querySelector('[data-source]')) heading(label);
+    const options = [...select.options].filter(option => !option.disabled && !option.hidden);
+    const list = searchable ? routeOptions(menu, options, label) : menu;
+    if (!select.querySelector('[data-source]')) heading(list, label);
     let source;
-    for (const option of select.options) {
-      if (option.disabled || option.hidden) continue;
+    for (const option of options) {
       if (option.dataset.source && source !== option.dataset.source) {
         source = option.dataset.source;
-        heading(source);
+        heading(list, source);
       }
       const row = document.createElement('button');
       row.className = 'choice-row';
@@ -397,7 +464,7 @@ export function choiceControl(select, kind) {
       row.setAttribute('role', 'menuitemradio');
       row.setAttribute('aria-checked', String(option.selected));
       const text = document.createElement('span');
-      ui(text, option.textContent, '', englishOption(option));
+      ui(text, option.dataset.name || option.textContent, '', option.dataset.name || englishOption(option));
       if (kind === 'view' || option.dataset.detail) {
         const detail = document.createElement('small');
         ui(detail, option.dataset.detail || (option.value === 'follow' ? '自动切到实际执行的会话' : '汇总消息，自动展开任务详情'));
@@ -416,12 +483,14 @@ export function choiceControl(select, kind) {
       } else row.append(icon(option.value.split(':')[0]), text);
       if (option.selected) row.append(icon('check'));
       row.addEventListener('click', () => {
+        // A background detection can replace the catalog while this menu is open.
+        if (!select.contains(option)) return menu.hidePopover();
         select.value = option.value;
         select.dispatchEvent(new Event('change', { bubbles: true }));
         menu.hidePopover();
         trigger.focus({ preventScroll: true });
       });
-      menu.append(row);
+      list.append(row);
     }
   }
   bindPopover(trigger, menu, kind, build);
@@ -519,9 +588,10 @@ export function bindPopover(trigger, menu, kind, build = () => {}, signal) {
       if (!shown()) return;
       position();
       menu.style.visibility = '';
+      const search = menu.querySelector('.route-filters input');
       const current = menu.querySelector('[aria-checked="true"]') ||
         [...menu.querySelectorAll('button:enabled')].find(button => button.getClientRects().length);
-      current?.focus({ preventScroll: true });
+      (search && !matchMedia('(pointer: coarse)').matches ? search : current)?.focus({ preventScroll: true });
       current?.scrollIntoView({ block: 'nearest' });
     });
   });
@@ -542,10 +612,13 @@ export function bindPopover(trigger, menu, kind, build = () => {}, signal) {
       trigger.focus({ preventScroll: true });
       return;
     }
+    if (event.isComposing || event.target.tagName === 'SELECT') return;
+    if (event.target.tagName === 'INPUT' && !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     const rows = [...menu.querySelectorAll('button:enabled')].filter(button => button.getClientRects().length);
-    const next = rows.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : -1);
+    const index = rows.indexOf(document.activeElement);
+    const next = event.key === 'ArrowDown' ? index + 1 : index < 0 ? -1 : index - 1;
     rows[event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : (next + rows.length) % rows.length]?.focus();
   });
   window.addEventListener('resize', position, { signal });

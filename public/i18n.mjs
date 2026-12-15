@@ -33,9 +33,6 @@ const templates = [
   [/^(.+)，共 (\d+) 个$/, (_, status, count) => translateLabel(status) + ', ' + count + ' total'],
   [/^(重命名子任务|恢复子任务|归档子任务，保留原生进程|恢复) ([\s\S]+)$/, (_, action, title) => word(action) + ' ' + title],
   [/^未发送 · (.+) · ([^·]+)$/, (_, name, status) => 'Not sent · ' + name + ' · ' + word(status)],
-  [/^EdgeJev (未参与|未就绪|已关闭|忙碌|不可用)$/, (_, state) => 'EdgeJev ' + word(state)],
-  [/^EdgeJev ([^→]+) → (.+) 兜底 ([^·]+)$/, (_, time, name, fallback) =>
-    'EdgeJev ' + translateLabel(time) + ' → ' + name + ' fallback ' + translateLabel(fallback)],
   [/^DeepSeek 归线失败，(.+?)。$/, (_, reason) => 'DeepSeek routing failed. ' + word(reason) + '.'],
   [/^查找失败：(.+)$/, (_, reason) => 'Search failed: ' + word(reason)],
   [/^正在启动 (.+)…$/, 'Starting $1…'],

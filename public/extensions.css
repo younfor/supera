@@ -83,7 +83,6 @@
 .desktop-workspace::after { color: var(--muted); }
 .desktop-workspace:is(:hover, :focus-visible), .desktop-launch button:is(:hover, :focus-visible) { color: var(--ink); }
 .desktop-workspace:disabled, .desktop-launch button:disabled { opacity: .6; }
-.rail-footer:has(#local-activity:not([hidden])) .desktop-workspace::after { display: none; }
 @media (max-width: 768px) {
   .desktop-workspace, .desktop-launch button { min-height: 40px; }
 }

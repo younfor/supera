@@ -601,7 +601,6 @@ async function refreshSessions() {
     if (changed) renderToolOptions(data.harnesses);
     updateSubscription?.(tools);
     inbox.configure(data.router, engineIndicator.dataset.ready === 'false');
-    inbox.syncTransfer(data.localTransfer);
     inbox.update(sessions);
     if (initialView) {
       initialView = false;

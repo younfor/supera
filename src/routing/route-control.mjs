@@ -54,7 +54,7 @@ function routeImages(value, count) {
   return { images, key: hash.digest('hex') };
 }
 
-export function createRouteControl({ router, score, localReady, sampleRetrieval, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, remember, saveCategory, readProject, canReference, readReference, workspaceRouting, canCreateTemporary }) {
+export function createRouteControl({ router, sampleRetrieval, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, remember, saveCategory, readProject, canReference, readReference, workspaceRouting, canCreateTemporary }) {
   const jobs = new Map();
   const allowedHarnesses = harnesses.filter(item => item.executable && item.id !== 'shell');
 
@@ -73,7 +73,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
   // Exercise the full decision validator with a synthetic topic switch.
   // No inventory access, persisted plan, terminal launch or message delivery.
   async function probe({ provider, mode = 'model' }, signal) {
-    if (!['model', 'auto', 'jev'].includes(mode)) throw routeError(400, '未知的测试方式。');
+    if (!['model', 'auto'].includes(mode)) throw routeError(400, '未知的测试方式。');
     signal?.throwIfAborted();
     const classifier = resolveRouter(provider);
     const start = performance.now();
@@ -83,19 +83,13 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       { id: 't1', updatedAt: Date.now(), title: '西湖日落摄影', harness: 'codex', category: '旅行' },
       { id: 't2', updatedAt: Date.now(), title: '冰拿铁配比', harness: 'codex', category: '咖啡' },
     ];
-    if (mode === 'jev') {
-      // A model-only diagnostic cannot trigger first-time installation.
-      if (localReady?.() !== true || !score) return { matched: false, durationMs: 0, message: '请先开启本机语义匹配。' };
-      const matched = await score(text, sessions, signal) === 't1';
-      return { matched, source: 'jev', durationMs: elapsed(), message: matched ? '接回西湖日落' : '未可靠命中，实际路由会参考其他线索' };
-    }
     if (mode === 'auto') {
       // Exercise summary matching, leaving the title-only case for installations
       // that have turned off retrieval. These fixtures never touch real sessions.
       const examples = [{ ...sessions[0], title: '旅行摄影', summary: '西湖日落拍摄位置' }, sessions[1]];
       const retrieval = sampleRetrieval?.(text, examples);
       const result = await continuation({ text, sessions: retrieval ? examples : sessions,
-        foreground: sessions[1], score, signal, retrieval });
+        foreground: sessions[1], retrieval });
       if (result) return { matched: result.id === 't1', source: result.source, durationMs: elapsed(), message: '接回西湖日落' };
     }
     const decision = await classifier.decide({
@@ -110,7 +104,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
 
   const liveAgent = s => !s.archived && s.state !== 'finished' && allowedHarnesses.some(h => h.id === s.harness);
 
-  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, antigravityModel, createOnly = false, temporary = false, reference, title, category, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, local = true, localOnly = false }, signal) {
+  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, antigravityModel, createOnly = false, temporary = false, reference, title, category, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, localOnly = false }, signal) {
     const start = Date.now();
     signal?.throwIfAborted();
     const classifier = resolveRouter(provider);
@@ -189,8 +183,6 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       const harnessIds = allowedHarnesses.map(harness => harness.id);
       const preferred = harnessIds.includes(defaultHarness) ? defaultHarness : (foreground?.harness || harnessIds[0]);
       let decision;
-      // Measure the actual worker request. An installed but disabled or busy
-      // worker returns immediately and does not count as a fallback.
       const timing = {};
       // With no destination to choose, avoid a round trip just to generate a
       // title. Explicit tool requests still go to the router for interpretation.
@@ -201,18 +193,15 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       const byWorkspace = targetTask && (!defaultHarness || targetTask.harness === defaultHarness) && !mentionsTool;
       const canMatch = inbox && typed && !first && !createOnly && !currentOnly && !imageCount && !ambiguous && !byWorkspace;
       const retrieval = canMatch ? source.retrieve?.(text, eligible) : undefined;
-      const hybrid = (provider ?? primaryProvider) === 'magpie';
+      const magpie = (provider ?? primaryProvider)?.split(':')[0] === 'magpie';
+      // Every selected router gets the same local shortlist. Preserve the
+      // legacy local-only shortcuts when no router is selected.
+      const hybrid = !localOnly && (magpie || Boolean(retrieval && classifier?.configured));
       if (retrieval) timing.retrieved = retrieval.candidates;
-      let localStart;
       let followup = canMatch && await continuation({
-        hybrid: hybrid && !localOnly,
-        text, sessions: eligible, foreground, defaultHarness, retrieval, localOnly, score: local === true ? score : null, signal,
-        onLocal(state) {
-          if (state === 'started') localStart = Date.now();
-          else timing.jevSkipped = state;
-        },
+        hybrid,
+        text, sessions: eligible, foreground, defaultHarness, retrieval, localOnly,
       });
-      if (localStart !== undefined) timing.jevMs = Date.now() - localStart;
       let topics;
       if (!followup && retrieval && (hybrid || localOnly)) {
         topics = rankTopics(text, eligible);
@@ -238,7 +227,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       } else if (currentOnly || followup || (!typed && foreground)) {
         const reason = {
           bm25: '分组、标题和摘要的关键词匹配明确。', context: '承接上次发送的任务。', title: '追问与唯一任务标题匹配。',
-          retrieval: '近期内容与追问匹配，已在本机接回。', jev: '本机模型与会话线索匹配一致。',
+          retrieval: '近期内容与追问匹配，已在本机接回。',
         };
         decision = { mode: 'model', action: 'continue',
           match: followup?.source === 'bm25' && followup.id !== foreground?.id ? 'topic' : 'followup',
@@ -247,7 +236,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
           reason: followup ? reason[followup.source] : currentOnly ? '按你的选择直接发到当前会话。' : '图片会发到当前会话。', candidates: [] };
       } else if (localOnly) {
         decision = { mode: 'manual', action: 'clarify',
-          reason: timing.jevMs !== undefined ? 'EdgeJev 未能确定目标，请选择会话' : '本机匹配未能确定目标，请选择会话',
+          reason: '本机匹配未能确定目标，请选择会话',
           candidates: eligible.map(({ id, title, harness }) => ({ id, title, harness })) };
       } else {
         const ranked = retrieval?.ordered || eligible.slice().reverse().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
@@ -261,8 +250,8 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         signal?.throwIfAborted();
         const separateCategory = skipCategory || categoryModel !== classifier;
         const [project, recaps] = await Promise.all([
-          !hybrid && !separateCategory && classifier === router && readProject?.(cwd || foreground?.cwd),
-          !hybrid && source.loadRecaps?.(new Set(sessions.map(s => s.id))),
+          !magpie && !separateCategory && classifier === router && readProject?.(cwd || foreground?.cwd),
+          !magpie && source.loadRecaps?.(new Set(sessions.map(s => s.id))),
         ]);
         signal?.throwIfAborted();
         const modelStart = Date.now();

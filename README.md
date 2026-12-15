@@ -53,7 +53,7 @@ Ask Codex why checkout is slow. Ask Claude Code to fix dark mode. Then say **“
 - **Conversation references** let you bring one recent exchange into another Codex chat in the same folder. Review the excerpt and destination before sending. [Enable in Settings](docs/extensions.md#conversation-references)
 - **Remote workspaces** open in your browser through an [SSH alias](docs/ssh.md) or a [local pairing link](devices/README.md).
 - **[Standard features](docs/guide.md#standard-features)** include image previews, code controls and quotes. They work by default without individual switches.
-- **Optional extensions** add local retrieval, approval cards, subtask views and more. EdgeJev downloads only when enabled. [Extension guide](docs/extensions.md)
+- **Optional extensions** add local retrieval, approval cards, subtask views and more. [Extension guide](docs/extensions.md)
 
 <a id="install"></a>
 

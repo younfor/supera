@@ -3,7 +3,7 @@ import { lstat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseEnv, promisify } from 'node:util';
-import { createMagpieGateway } from './magpie.mjs';
+import { createMagpieGateway, MAGPIE_MODEL } from './magpie.mjs';
 import { deepseekCatalog } from './deepseek-catalog.mjs';
 import { readBounded } from '../native/native-model.mjs';
 import { createRouter, readBoundedJson } from './router.mjs';
@@ -57,7 +57,7 @@ async function userConfig(env, home) {
 export function createRouteProfiles({ environment: env, findExecutable, home = homedir(), login = loggedIn, fetchImpl = fetch }) {
   const primary = env.SUPERA_ROUTE_PROVIDER || 'http';
   const gateway = createMagpieGateway({ ...env, HOME: home }, fetchImpl);
-  const router = createRouter({ environment: env, gateway });
+  const router = createRouter({ environment: env, gateway: gateway.select() });
   const alternatives = new Map();
   const enabled = new Set((env.SUPERA_ROUTE_ALTERNATES ?? 'dsh,codex,deepseek,http,magpie').split(',').map(s => s.trim()));
   const restrict = env.SUPERA_ROUTE_ALTERNATES !== undefined;
@@ -82,12 +82,17 @@ export function createRouteProfiles({ environment: env, findExecutable, home = h
       allow('magpie') && gateway.discover(),
     ]);
     const next = new Map();
-    const add = (id, environment) => {
-      const entry = createRouter({ environment, gateway });
+    const add = (id, environment, model) => {
+      const entry = createRouter({ environment, gateway: model && gateway.select(model) });
       if (!entry.configured || id === primary || (restrict && !enabled.has(environment.SUPERA_ROUTE_PROVIDER))) return;
       next.set(id, entry);
     };
-    if (magpie) add('magpie', { SUPERA_ROUTE_PROVIDER: 'magpie' });
+    for (const model of magpie || []) {
+      // Retain the exact meaning of the saved 'magpie' choice, regardless of
+      // catalog order. Never substitute another model if Flash disappears.
+      const key = model === MAGPIE_MODEL ? 'magpie' : 'magpie:' + model;
+      add(key, { SUPERA_ROUTE_PROVIDER: 'magpie' }, model);
+    }
     if (dsh && account) {
       const base = { SUPERA_ROUTE_PROVIDER: 'dsh', SUPERA_DSH: dsh };
       if (primary === 'dsh' && router.model !== 'deepseek-flash') add('dsh:deepseek-flash', base);
@@ -127,7 +132,8 @@ export function createRouteProfiles({ environment: env, findExecutable, home = h
     alternatives.clear();
     for (const [id, entry] of next) alternatives.set(id, entry);
     function profile(provider, { model }) {
-      const displayName = provider.split(':')[0] === 'dsh' && names[model];
+      const type = provider.split(':')[0];
+      const displayName = type === 'magpie' ? gateway.details(model)?.displayName : type === 'dsh' && names[model];
       return { provider, model, ...(displayName && { displayName }) };
     }
     snapshot = {

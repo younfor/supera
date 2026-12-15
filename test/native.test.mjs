@@ -171,10 +171,10 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
     const listAfter = await (await fetch(app.url + '/api/sessions')).json();
     assert.ok(listAfter.sessions.every(s => s.category === '出行'));
     assert.equal((await renameFolder('出行', '初始分类')).status, 200);
-    assert.equal((await fetch(app.url + '/api/route/local', {
-      method: 'POST', headers: { Origin: 'https://example.invalid' }, body: '{"enabled":true}',
-    })).status, 403);
-    assert.deepEqual(await (await fetch(app.url + '/api/route/local')).json(), { state: 'off' });
+    for (const method of ['GET', 'POST']) {
+      const old = await fetch(app.url + '/api/route/local', { method, headers: { Origin: app.url } });
+      assert.equal(old.status, 404);
+    }
 
     const path = app.url + '/api/sessions/' + alpha.id + '/chat';
     const history = await fetch(path);

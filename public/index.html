@@ -92,7 +92,6 @@
           <span class="engine-indicator"></span>
         </span>
         <span>本地工作区</span>
-        <span id="local-activity" hidden></span>
         <button id="workspace-tools" type="button" class="button subtle icon-button" popovertarget="workspace-choices" aria-haspopup="menu" aria-expanded="false" title="工作区工具" aria-label="工作区工具">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 8 4 4-4 4m6 0h4"/></svg>
         </button>
@@ -493,7 +492,6 @@
           <p id="settings-routing-note" class="archive-description"></p>
           <div class="route-probe">
             <button type="button" id="probe-auto" data-mode="auto" class="button subtle">试试自动匹配</button>
-            <button type="button" id="probe-jev" data-mode="jev" class="button subtle" hidden>测 EdgeJev</button>
             <button type="button" id="route-probe" data-mode="model" class="button subtle">测试路由模型</button>
             <span id="route-probe-note" role="status">用示例消息从咖啡接回西湖日落，不会创建任务。</span>
           </div>
@@ -508,16 +506,8 @@
             <p id="category-review-hint" hidden>在侧栏点「自动分类 → 重新分类」，先预览，再勾选要移动的会话。</p>
           </details>
         </div>
-        <div class="setting-block">
-          <label id="local-route-row" class="settings-option"><span>本机语义匹配 · EdgeJev</span><input id="local-route" type="checkbox" role="switch" aria-describedby="local-route-note" disabled></label>
-          <p id="local-route-note" class="archive-description" role="status">正在读取本机状态…</p>
-          <div id="local-transfer" hidden>
-            <progress id="local-progress" max="100" aria-label="本机模型下载进度"></progress>
-            <div><span id="local-amount"></span><button id="local-action" type="button" class="button subtle"></button></div>
-          </div>
-        </div>
         <div class="setting-block detect-row">
-          <span id="route-found" role="status">正在查找本机模型…</span>
+          <span id="route-found" role="status">正在查找可用模型…</span>
           <button id="route-detect" type="button" class="button subtle">重新检测</button>
         </div>
       </section>
