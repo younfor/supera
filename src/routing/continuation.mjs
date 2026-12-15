@@ -85,7 +85,27 @@ export function localScorer(infer) {
   };
 }
 
-export async function continuation({ text, sessions, foreground, defaultHarness, score, signal, onLocal, retrieval }) {
+// A reply with an omitted subject often shares no searchable terms with
+// the task. In local-only mode recognize complete utterances, not prefixes.
+const acknowledgement = /^(?:好[吧的啊呀]?|嗯{1,2}[好啊]?|行[吧啊]?|可以[吧啊]?|明白了?|知道了|收到|就这样吧?|ok(?:ay)?|got it)$/iu;
+const followupQuestion = /^(?:那(?:怎么|咋)[办做弄]|然后呢|接下来呢|(?:现在|搞得|做得|进展)?(?:怎么样|咋样)了?|好了?没|好了吗|还要多久|为什么|为啥|what next|how's it going)$/iu;
+const delegation = /^(?:那就?|就)?(?:你|麻烦你)?(?:再|去|直接)?(?:让|叫|请)[他她]们?(?:去|再|来|直接)?(看|点|试|做|改|跑|查|处理|跟进|确认)(?:\1|一下|下|一遍)?(?:吧|啊|呀|就行)?$/u;
+
+function repliesInPlace(text) {
+  const message = text.normalize('NFKC').trim().replace(/[。.!?…]+$/u, '').trimEnd();
+  if (acknowledgement.test(message) || followupQuestion.test(message)) return true;
+  const parts = message.split(/\s*,\s*/u);
+  const request = delegation.exec(parts.pop());
+  if (!request || parts.length > 1) return false;
+  if (!parts.length) return true;
+  // A preceding explanation must describe the very same action. Don't
+  // absorb an unrelated instruction just because the final clause is short.
+  const action = parts[0].replace(/[了啊呀吧]+$/u, '');
+  if (!action.endsWith(request[1])) return false;
+  return /^(?:[\p{L} ]{1,12}(?:完了?|好了?|之后|以后))?(?:就|肯定|当然|应该|也|已经)*(?:可以|能|该)$/u.test(action.slice(0, -request[1].length));
+}
+
+export async function continuation({ text, sessions, foreground, defaultHarness, score, signal, onLocal, retrieval, localOnly = false }) {
   // Folder assignment is asynchronous. An explicit request to keep going
   // should not need an extra model call while the folder is being chosen.
   const compatible = s => Boolean(s?.id && (!defaultHarness || defaultHarness === s.harness));
@@ -95,12 +115,20 @@ export async function continuation({ text, sessions, foreground, defaultHarness,
     const task = sessions.find(s => s.id === retrieval.titleCandidate);
     if (compatible(task) && task.category && namesTitle(text, task.title)) return { id: task.id, source: 'title' };
   }
+  const inPlace = localOnly && compatible(foreground) && !retrieval?.conflict &&
+    (!retrieval?.winner || retrieval.winner === foreground.id) &&
+    (!retrieval?.titleCandidate || retrieval.titleCandidate === foreground.id);
+  if (inPlace && repliesInPlace(text)) return { id: foreground.id, source: 'context' };
   // Partial title evidence must agree with retrieval. Without a clear
   // winner, leave the decision to the router.
   if (retrieval && (!retrieval.winner || retrieval.conflict)) return;
   const explicit = reference.test(text);
   const question = /(?:怎么样|进度|多少|几点|哪里|多久|好了没|再来|还要|还有(?:什么|哪些|啥)(?:要|需要|没|待)|还剩|下一步|能否|接下来|如何|怎么|了吗|[呢吗]\s*$|[?？])|\b(?:how|when|what|where|again)\b/iu.test(text);
-  if (!explicit && !(retrieval && question)) return;
+  // With weaker wording, require the same independent retrieval and local
+  // model agreement as other partial matches. Never switch on a pronoun.
+  const refersBack = inPlace && retrieval?.winner === foreground.id &&
+    /^(?:那|所以|可是)?(?:你说的|[他她]们?|这件事|这个方案)/u.test(text.trim());
+  if (!explicit && !(retrieval && question) && !refersBack) return;
   const input = text.normalize('NFKC').toLowerCase();
   const words = new Set(input.split(/[^a-z0-9._-]/));
   let candidate;
@@ -114,14 +142,14 @@ export async function continuation({ text, sessions, foreground, defaultHarness,
   if (!compatible(s) || (retrieval && retrieval.winner !== s.id)) return;
   // A folder may be assigned asynchronously. Only an explicit, independently
   // verified topic can jump to a session which has no folder yet.
-  if (!s.category && !(explicit && retrieval?.named)) return;
+  if (!s.category && !refersBack && !(explicit && retrieval?.named)) return;
   if (retrieval && /[与和及、]|\band\b/iu.test(input)) {
     const parts = input.split(/[与和及、]|\band\b/iu);
     const known = (s.title || '') + ' ' + (s.summary || '');
     if (parts.some(part => !evidence(known, part, new Set(part.split(/[^a-z0-9._-]/))))) return;
   }
   if (explicit && candidate?.strength === 2) return { id: s.id, source: 'title' };
-  if (retrieval?.strong || (explicit && retrieval?.named)) return { id: s.id, source: 'retrieval' };
+  if ((retrieval?.strong && (question || explicit)) || (explicit && retrieval?.named)) return { id: s.id, source: 'retrieval' };
   const shortlist = retrieval ? retrieval.ordered.slice(0, 8) : sessions;
   if (!score || shortlist.length > 8) return;
   if (await score(text, shortlist, signal, onLocal) === s.id) return { id: s.id, source: 'jev' };
