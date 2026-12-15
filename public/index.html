@@ -294,7 +294,12 @@
               <div id="new-tool" hidden><select id="harness" aria-label="执行工具"></select></div>
               <div id="new-agy-model" hidden><select id="agy-model" aria-label="Antigravity 模型"></select></div>
               <button type="button" id="launch" class="button subtle" hidden title="直接打开终端" aria-label="直接打开终端"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg><span>打开终端</span></button>
-              <button type="button" id="active-tool" hidden popovertarget="picker-tools" aria-controls="picker-tools" aria-haspopup="menu" aria-expanded="false" aria-label="选择执行工具"><span id="active-symbol" aria-hidden="true"></span><span id="active-harness"></span></button>
+              <button type="button" id="active-tool" hidden popovertarget="picker-tools" aria-controls="picker-tools" aria-haspopup="menu" aria-expanded="false" aria-label="选择执行工具">
+                <span id="active-symbol" aria-hidden="true"></span><span id="active-harness"></span>
+                <span id="new-task-preference" hidden>
+                  <span>新任务</span><span id="preferred-symbol" aria-hidden="true"></span><span id="preferred-harness"></span>
+                </span>
+              </button>
               <div id="hub-route" title="智能路由模型">
                 <select id="hub-provider" aria-label="路由模型"></select>
               </div>

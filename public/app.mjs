@@ -1792,8 +1792,18 @@ function renderSessionTool() {
   }
   if (!activeTool.lastElementChild.matches('svg')) activeTool.append(icon('down'));
   ui(byId('active-harness'), label);
-  ui(activeTool, '选择执行工具 · ' + label, 'aria-label', 'Choose harness · ' + translateLabel(label));
-  ui(activeTool, (selected ? '当前会话 · ' + label + '\n' : '') + '新任务默认工具 · ' + next, 'title');
+  // The current task keeps its native harness. Show an explicit preference
+  // separately, even if it happens to match the current task.
+  const preference = byId('new-task-preference');
+  preference.hidden = !selected || !newSessionHarness || isTemporary() || Boolean(handoffUI.pending);
+  if (!preference.hidden && preference.dataset.harness !== newSessionHarness) {
+    preference.dataset.harness = newSessionHarness;
+    byId('preferred-symbol').replaceChildren(icon(newSessionHarness));
+  }
+  if (!preference.hidden) ui(byId('preferred-harness'), next);
+  const description = (selected ? '当前会话 · ' + label + '\n' : '') + '新任务默认工具 · ' + next;
+  ui(activeTool, '选择执行工具 · ' + description, 'aria-label');
+  ui(activeTool, description, 'title');
 }
 
 function renderSessionHeader() {
