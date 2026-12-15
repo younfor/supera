@@ -1290,6 +1290,15 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   border-bottom: 0;
   margin-bottom: 0;
 }
+/* Center immediately on narrow screens, even before the resize handler
+   updates the desktop trigger's inline coordinates. */
+@media (max-width: 540px) {
+  #model-picker[data-routing="true"][open] {
+    left: 0 !important;
+    right: 0;
+    margin-inline: auto;
+  }
+}
 .quick-toolbar {
   display: flex;
   gap: 4px;

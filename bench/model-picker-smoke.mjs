@@ -223,9 +223,10 @@ async function check(browser, url, lang, labelsOnly = false) {
     assert.equal(await page.locator('#model-scope-note').innerText(), lang === 'en' ? 'Category model' : '自动分类模型');
     assert.equal(await page.locator('#quick-option-follow').getAttribute('aria-selected'), 'true');
     await page.setViewportSize({ width: 375, height: 660 });
-    await capture('category-picker');
     const bounds = await page.locator('#model-picker').boundingBox();
     assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 375 && bounds.y + bounds.height <= 660);
+    assert.ok(Math.abs(bounds.x * 2 + bounds.width - 375) < 1);
+    await capture('category-picker');
     await page.locator('#model-origin').selectOption('Magpie · lab');
     assert.equal(await routeRows.count(), 2);
     await routeSearch.fill('missing');
