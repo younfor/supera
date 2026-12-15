@@ -3,7 +3,7 @@ import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { chooseClaudeModel, claudePickerReceipt, readClaudeChoices } from '../src/native/claude-picker.mjs';
+import { chooseClaudeModel, claudeModelDisplay, claudePickerReceipt, readClaudeChoices } from '../src/native/claude-picker.mjs';
 
 const cols = 104;
 const rule = '─'.repeat(cols);
@@ -18,6 +18,19 @@ const filtered = menu(option.id, '↓ to navigate · esc to clear');
 const sessionOnly = 's to use this session only · / to search · enter to save · esc to cancel';
 const focused = menu(option.id, sessionOnly, option.label + ' ✔');
 const confirmed = screen(receipt, '', '● high · /effort', ...prompt);
+
+test('Claude shows a unique context-window alias without changing the model or provider', () => {
+  const id = 'remote/claude/claude-opus-5-5';
+  const windowed = { id: id + '[1m]', label: 'Claude Opus 5.5 · Claude Code', magpie: true };
+  const plain = { id, label: 'Opus standard' };
+  assert.deepEqual(claudeModelDisplay(id, [windowed]), { id: windowed.id, label: windowed.label });
+  assert.deepEqual(claudeModelDisplay(id, [windowed, plain]), plain);
+  assert.deepEqual(claudeModelDisplay(windowed.id, [plain]), plain);
+  assert.equal(claudeModelDisplay(id, [{ ...windowed, id: id + '[1M]' }, windowed]), undefined);
+  assert.equal(claudeModelDisplay(id, [{ ...windowed, id: 'other/claude/claude-opus-5-5[1m]' }]), undefined);
+  assert.equal(claudeModelDisplay(id, []), undefined);
+  assert.equal(claudeModelDisplay('bad key', [plain]), undefined);
+});
 
 test('Claude catalog exposes only unambiguous labels and safe model IDs from local settings', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'supera-picker-'));

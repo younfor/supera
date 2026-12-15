@@ -34,6 +34,16 @@ export async function readClaudeChoices(dir = process.env.CLAUDE_CONFIG_DIR || j
   }
 }
 
+// The transcript may omit Claude's context-window suffix. Resolve only a
+// display label here. A switch still needs the exact ID and catalog revision.
+export function claudeModelDisplay(model, choices) {
+  if (!validId(model)) return;
+  const base = id => id.replace(/\[1m\]$/i, '');
+  const matches = choices.filter(choice => base(choice.id) === base(model));
+  const choice = matches.find(item => item.id === model) ?? (matches.length === 1 ? matches[0] : null);
+  if (choice) return { id: choice.id, label: choice.label };
+}
+
 function picker(screen, cols) {
   if (screen?.complete !== true || screen.how !== 'screen' || typeof screen.text !== 'string') return null;
   const lines = screen.text.trimEnd().split(/\r?\n/).map(line => line.trim());

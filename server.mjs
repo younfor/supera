@@ -16,7 +16,7 @@ import { createHandoff } from './src/sessions/handoff.mjs';
 import { nativeHandoff } from './src/native/handoff-native.mjs';
 import { HerdrClient } from './src/native/herdr.mjs';
 import { terminalListReader } from './src/native/terminal-list.mjs';
-import { hookArgs, hookFile, readClaudeChat } from './src/native/claude-hook.mjs';
+import { hookArgs, hookFile, readClaudeChat, readClaudeHistory } from './src/native/claude-hook.mjs';
 import { chatSocket, createChat } from './src/native/chat.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
@@ -29,7 +29,7 @@ import { createRecentIndex, retrieveRecent } from './src/routing/recent-routes.m
 import { localScorer } from './src/routing/continuation.mjs';
 import { createRouteControl } from './src/routing/route-control.mjs';
 import { hasNativeModelPrompt, readClaudeModel, readCodexChoices, readPiModel, usesNativeModelShortcut } from './src/native/native-model.mjs';
-import { chooseClaudeModel, claudePickerReceipt, readClaudeChoices } from './src/native/claude-picker.mjs';
+import { chooseClaudeModel, claudeModelDisplay, claudePickerReceipt, readClaudeChoices } from './src/native/claude-picker.mjs';
 import { filterPiPicker, readPiChoices } from './src/native/pi-picker.mjs';
 import { isClaudeProcess, claudeMessage, canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './src/native/native-submit.mjs';
 import { createProjectReader } from './src/workspace/project-context.mjs';
@@ -1156,9 +1156,9 @@ export async function createSuperA({
           if (isClaudeProcess(terminal)) {
             const screen = await request('terminal.read', { terminal: terminal.address, lines: 0 }, 1000).catch(() => null);
             const current = claudePickerReceipt(screen, terminal.cols);
-            if (current) return { model: current, source };
-            model = await readClaudeModel(foreground.pid, terminal.cwd);
-            source = 'recent';
+            model = current || await readClaudeModel(foreground.pid, terminal.cwd, { history: readClaudeHistory });
+            if (!current) source = 'recent';
+            if (model) return { model, source, display: claudeModelDisplay(model, await readClaudeChoices()) };
           }
           break;
         }

@@ -71,7 +71,7 @@ export async function readCodexChoices(dir = process.env.CODEX_HOME || join(home
   }
 }
 
-export async function readClaudeSession(pid, cwd, { claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude') } = {}) {
+export async function readClaudeSession(pid, cwd, { claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), history } = {}) {
   if (!Number.isSafeInteger(pid) || pid <= 0 || typeof cwd !== 'string' || !isAbsolute(cwd) || cwd.includes('\0')) return null;
   if (typeof claudeHome !== 'string' || !isAbsolute(claudeHome)) return null;
   try {
@@ -79,20 +79,31 @@ export async function readClaudeSession(pid, cwd, { claudeHome = process.env.CLA
     if (!await localDirectory(sessions)) return null;
     const current = JSON.parse(await readBounded(join(sessions, `${pid}.json`), MAX_REGISTRY_BYTES));
     if (current?.pid !== pid || current.cwd !== cwd || typeof current.sessionId !== 'string' || !SESSION_ID.test(current.sessionId)) return null;
-    return await readClaudeTranscript(current.sessionId, cwd, { claudeHome });
+    return await readClaudeTranscript(current.sessionId, cwd, { claudeHome, history });
   } catch {
     return null;
   }
 }
 
-export async function readClaudeTranscript(id, cwd, { claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude') } = {}) {
+export async function readClaudeTranscript(id, cwd, { claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), history } = {}) {
   if (typeof id !== 'string' || !SESSION_ID.test(id) || typeof cwd !== 'string' || !isAbsolute(cwd) || cwd.includes('\0') ||
       typeof claudeHome !== 'string' || !isAbsolute(claudeHome)) return null;
   try {
     const projects = join(claudeHome, 'projects');
     const project = join(projects, cwd.replace(/[^a-zA-Z0-9-]/g, '-'));
     if (!await localDirectory(projects) || !await localDirectory(project)) return null;
-    const view = await readBounded(join(project, id + '.jsonl'), MAX_TRANSCRIPT_BYTES, true);
+    const path = join(project, id + '.jsonl');
+    if (history) {
+      const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const info = await file.stat();
+        if (!info.isFile() || !owned(info)) return null;
+        return { id, ...await history(file, info, id, modelId) };
+      } finally {
+        await file.close();
+      }
+    }
+    const view = await readBounded(path, MAX_TRANSCRIPT_BYTES, true);
     if (!view) return null;
     const entries = [];
     for (const line of view.trimEnd().split('\n')) {
@@ -109,6 +120,7 @@ export async function readClaudeTranscript(id, cwd, { claudeHome = process.env.C
 
 export async function readClaudeModel(pid, cwd, options) {
   const session = await readClaudeSession(pid, cwd, options);
+  if (session?.timeline) return session.model;
   for (const entry of session?.entries.reverse() || []) {
     if (entry.type !== 'assistant') continue;
     const model = modelId(entry.message?.model);

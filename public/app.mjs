@@ -641,6 +641,10 @@ async function refreshSessions() {
   }
 }
 
+function pickerModelId(state) {
+  return state?.recent && state.display ? state.display.id : state?.model ?? null;
+}
+
 function renderActiveModel() {
   activeModel.hidden = activeModelState === null;
   if (!activeModelState) {
@@ -653,7 +657,7 @@ function renderActiveModel() {
     return;
   }
   const { model, recent, effort, display } = activeModelState;
-  const friendly = display && display.id === model ? display.label.split(' · ')[0] : null;
+  const friendly = display?.label.split(' · ')[0];
   const text = friendly || (model?.replace(/^(?:codex\/)?gpt-(\d+\.\d+)-(astra|sol|luna|terra)$/i, (_, number, family) =>
     'GPT-' + number + ' ' + family[0].toUpperCase() + family.slice(1)) ?? (model === undefined ? '—' : '模型未知'));
   const label = model ? (recent ? '终端最近使用的模型 ' : '当前会话模型 ') + model
@@ -669,8 +673,9 @@ function renderActiveModel() {
   renderModelTrigger();
   const view = modelPickerView;
   if (view?.kind === 'native' && modelPickerOwns(view) && view.id === activeModelState.id) {
-    if (view.page === 'home' && view.model === model && view.recent === recent) return;
-    view.model = model ?? null;
+    const pickerId = pickerModelId(activeModelState);
+    if (view.page === 'home' && view.model === pickerId && view.recent === recent) return;
+    view.model = pickerId;
     view.recent = recent;
     renderModelPicker(view);
   }
@@ -688,15 +693,20 @@ async function refreshActiveModel() {
   const pending = new AbortController();
   state.pending = pending;
   try {
-    const { model, source, effort } = await request('/api/sessions/' + encodeURIComponent(id) + '/model', { signal: pending.signal }, 6000);
+    const { model, source, effort, display } = await request('/api/sessions/' + encodeURIComponent(id) + '/model', { signal: pending.signal }, 6000);
     if (state.pending !== pending) return;
     state.checked = Date.now();
-    state.model = typeof model === 'string' ? model.trim() || null : null;
+    const next = typeof model === 'string' ? model.trim() || null : null;
+    if (selected?.harness === 'claude') {
+      state.display = next && validModelValue(display?.id) && validModelValue(display.label) ? display : null;
+    } else if (state.model !== next) state.display = null;
+    state.model = next;
     state.recent = source === 'recent';
     state.effort = validModelValue(effort) ? effort : null;
   } catch {
     if (state.pending !== pending) return;
     state.model = null;
+    state.display = null;
     state.effort = null;
     state.recent = false;
   } finally {
@@ -1506,6 +1516,7 @@ async function readModelCatalog(view) {
     if (!foreign && activeModelState?.id === view.id && view.model) {
       activeModelState.pending?.abort();
       activeModelState.pending = null;
+      if (activeModelState.model !== view.model) activeModelState.display = null;
       activeModelState.model = view.model;
       activeModelState.effort = view.effort;
       renderActiveModel();
@@ -1542,7 +1553,7 @@ function openModelPicker(kind, directory = selected.harness) {
     id: selected.id, harness: selected.harness, revision: modelPickerView?.revision ?? ++viewRevision, kind,
     directory, entries: [], origin: '', catalogs: modelPickerView?.catalogs ?? new Map(),
     compareAgyRoutes: directory === 'antigravity' && kind !== 'browse', alternatives: [],
-    read: null, model: state?.model ?? null, recent: state?.recent ?? false, effort: state?.effort ?? null,
+    read: null, model: pickerModelId(state), recent: state?.recent ?? false, effort: state?.effort ?? null,
     page: 'home', filter: 'all',
     tab: 'available', provider: null, models: [], catalogReady: false,
     choice: null, chosenEffort: null, defaultModel: null, defaultEffort: null,

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { claudeConversation, hookArgs, hookFile, readClaudeChat } from '../src/native/claude-hook.mjs';
+import { claudeConversation, hookArgs, hookFile, readClaudeChat, readClaudeHistory } from '../src/native/claude-hook.mjs';
+import { readClaudeModel } from '../src/native/native-model.mjs';
 
 const id = '12345678-abcd-1234-abcd-123456781234';
 const labels = { 'supera.harness': 'claude', 'supera.claude': id };
@@ -92,4 +93,97 @@ test('Claude only matches a successful edit result to an outstanding tool use in
   assert.deepEqual(turns.map(t => t.files), [[{ name: 'x.txt', kind: 'update' }], []]);
   assert.doesNotMatch(JSON.stringify(turns), /hidden|project/);
   assert.deepEqual(claudeConversation(entries).map(t => t.files), [[], []]);
+});
+
+async function liveTranscript(t) {
+  const home = await mkdtemp(join(tmpdir(), 'supera-live-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(join(home, 'sessions'));
+  await mkdir(join(home, 'projects', '-project'), { recursive: true });
+  const file = hookFile(home, labels);
+  const log = join(home, 'projects', '-project', id + '.jsonl');
+  await writeFile(join(home, 'sessions', '451.json'), JSON.stringify({ pid: 451, cwd: '/project', sessionId: id }));
+  await writeFile(file, JSON.stringify({ event: 'UserPromptSubmit', id }));
+  const read = (state = 'working', inbox = false) =>
+    readClaudeChat({ ...terminal, status: { state } }, file, { inbox, claudeHome: home });
+  const model = () => readClaudeModel(terminal.pid, terminal.cwd, { claudeHome: home, history: readClaudeHistory });
+  return { read, model, log };
+}
+
+function line(type, uuid, content, extra = {}) {
+  return JSON.stringify({ type, uuid, sessionId: id, timestamp: '2026-12-15T01:00:00Z',
+    message: { role: type, model: 'demo/opus', content }, ...extra }) + '\n';
+}
+
+test('large tool output preserves the prompt, time, activity, recent model and local-only receipts', async t => {
+  const { log, read, model } = await liveTranscript(t);
+  const edit = { type: 'tool_use', id: 'change', name: 'Edit', input: { file_path: '/private/guide.md' } };
+  const result = { type: 'tool_result', tool_use_id: 'change', is_error: false, content: 'secret'.repeat(250000) };
+  await writeFile(log, line('user', 'q', '核对文档') +
+    line('assistant', 'tool', [{ type: 'thinking', thinking: 'private' }, edit]) +
+    line('user', 'receipt', [result]));
+  const live = await read();
+  assert.equal(live.status, 'busy');
+  assert.deepEqual(live.messages.map(m => m.text), ['核对文档']);
+  assert.equal(live.trace[0].startedAt, Date.parse('2026-12-15T01:00:00Z'));
+  assert.equal(live.trace[0].status, 'inProgress');
+  assert.equal(live.trace[0].steps[0].detail, 'guide.md');
+  assert.equal(await model(), 'demo/opus');
+  await appendFile(log, line('assistant', 'tool', [edit]) +
+    line('user', 'other', 'private', { sessionId: 'another' }) +
+    line('assistant', 'nested', 'private', { isSidechain: true }) +
+    line('assistant', 'tool2', [{ type: 'tool_use', name: 'Bash', input: { command: 'git status --private' } }]));
+  const answer = Buffer.from(line('assistant', 'answer', '好了'));
+  await appendFile(log, answer.subarray(0, -6));
+  const mid = await read();
+  assert.equal(mid.messages.length, 1);
+  assert.deepEqual(mid.trace[0].steps.map(s => s.detail), ['guide.md', 'git status']);
+  await appendFile(log, answer.subarray(-6));
+  const inbox = await read('done', true);
+  assert.deepEqual(inbox.timeline[0].files, []);
+  assert.equal(inbox.timeline[0].status, 'completed');
+  const done = await read('done');
+  assert.deepEqual(done.messages.map(m => m.text), ['核对文档', '好了']);
+  assert.deepEqual(done.trace[0].files, [{ name: 'guide.md', kind: 'update' }]);
+  assert.equal(live.trace[0].steps.length, 1);
+  assert.doesNotMatch(JSON.stringify([live, mid, inbox, done]), /private|secret/);
+});
+
+test('history follows a growing turn, evicts old turns and rejects truncation, rewrite and symlink reuse', async t => {
+  const { log, read } = await liveTranscript(t);
+  await writeFile(log, Array.from({ length: 26 }, (_, i) => line('user', 'id' + i, 'task ' + i)).join(''));
+  assert.equal((await read()).trace.length, 24);
+  assert.equal((await read('working', true)).timeline.length, 12);
+  await appendFile(log, line('user', 'result', [{ type: 'tool_result', content: 'large'.repeat(250000) }]));
+  assert.equal((await read()).trace.at(-1).promptId, 'id25');
+  await writeFile(log, line('user', 'new', '新任务'));
+  assert.deepEqual((await read()).messages.map(m => m.text), ['新任务']);
+  await writeFile(log, line('user', 'replaced', '同一文件被重新写入，长度增加'));
+  assert.deepEqual((await read()).messages.map(m => m.id), ['replaced']);
+  await rm(log);
+  await writeFile(log + '.other', line('user', 'foreign', 'private'));
+  await symlink(log + '.other', log);
+  assert.equal((await read()).status, 'starting');
+});
+
+test('polling reuses parsed history and reads only the boundary and new bytes on append', async () => {
+  let bytes = Buffer.from(line('user', 'q', '继续') +
+    line('user', 'r', [{ type: 'tool_result', content: 'x'.repeat(1024 * 1024) }]));
+  let read = 0;
+  const file = {
+    async read(data, offset, length, position) {
+      read += length;
+      return { bytesRead: bytes.copy(data, offset, position, position + length) };
+    },
+  };
+  const poll = () => readClaudeHistory(file, { size: bytes.length, dev: 0, ino: 0, mtimeMs: bytes.length }, id, value => value);
+  const first = await poll();
+  read = 0;
+  await poll();
+  assert.equal(read, 0);
+  bytes = Buffer.concat([bytes, Buffer.from(line('assistant', 'a', '完成'))]);
+  const next = await poll();
+  assert.ok(read > 0 && read < 1024);
+  assert.equal(first.timeline[0].messages.length, 1);
+  assert.equal(next.timeline[0].messages.at(-1).text, '完成');
 });
