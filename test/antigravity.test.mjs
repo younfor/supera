@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -55,10 +55,71 @@ test('agy catalogs share slow lookups, refresh older previews and never launch f
   const fresh = catalog();
   reads[2].resolve({ stdout: 'new\tNew' });
   assert.deepEqual(await fresh, { models: [{ id: 'new', label: 'New' }] });
-  time += 600001;
+  time += 7 * 86400000;
   const expired = catalog({ browse: true });
   reads[3].reject(new Error('private'));
   assert.deepEqual(await expired, { models: [], issue: 'unavailable' });
+});
+
+test('restarting restores a private preview before the shared live lookup completes', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'supera-agy-preview-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const cacheFile = join(home, 'models.json');
+  const now = () => 10000;
+  const models = [{ id: 'neon', label: 'Gemini Neon' }];
+  const first = agyCatalog('agy', home, { cacheFile, now,
+    run: async () => ({ stdout: 'private diagnostic\nneon\tGemini Neon\n' }) });
+  assert.deepEqual(await first(), { models });
+  assert.equal((await stat(cacheFile)).mode & 0o777, 0o600);
+  const saved = await readFile(cacheFile, 'utf8');
+  assert.doesNotMatch(saved, /private diagnostic/);
+
+  const reads = [];
+  const restart = () => agyCatalog('agy', home, { cacheFile, now,
+    run: () => new Promise(resolve => reads.push(resolve)) });
+  const browse = { browse: true };
+  const restored = restart();
+  const fresh = restored();
+  assert.deepEqual(await restored(browse), { models, cached: true });
+  assert.equal(reads.length, 1);
+  reads[0]({ stdout: 'empty' });
+  assert.deepEqual(await fresh, { models: [], issue: 'empty' });
+  assert.equal(await readFile(cacheFile, 'utf8'), saved);
+
+  const again = restart();
+  assert.deepEqual(await again(browse), { models, cached: true });
+  assert.deepEqual(await again(browse), { models, cached: true });
+  assert.equal(reads.length, 2);
+  const launch = again();
+  reads[1]({ stdout: 'carbon\tGemini Carbon' });
+  const updated = [{ id: 'carbon', label: 'Gemini Carbon' }];
+  assert.deepEqual(await launch, { models: updated });
+  assert.deepEqual(await again(browse), { models: updated });
+  assert.deepEqual(await restart()(browse), { models: updated, cached: true });
+  reads[2]({ stdout: '' });
+});
+
+test('agy previews ignore expired, future, corrupt or mismatched snapshots and tolerate storage failures', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'supera-agy-cache-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const cacheFile = join(home, 'models.json');
+  const run = async () => ({ stdout: 'neon\tNeon' });
+  const at = 10000;
+  const live = { models: [{ id: 'neon', label: 'Neon' }] };
+  assert.deepEqual(await agyCatalog('agy', home, { cacheFile, run, now: () => at })(), live);
+  const offline = (time, cli = 'agy') => agyCatalog(cli, home, { cacheFile, now: () => time,
+    run: async () => { throw Error('offline'); } })({ browse: true });
+  const unavailable = { models: [], issue: 'unavailable' };
+  assert.deepEqual(await offline(at + 86400000), { ...live, cached: true });
+  assert.deepEqual(await offline(at + 7 * 86400000), unavailable);
+  assert.deepEqual(await offline(at - 1), unavailable);
+  assert.deepEqual(await offline(at, 'other-agy'), unavailable);
+  const saved = JSON.parse(await readFile(cacheFile, 'utf8'));
+  await writeFile(cacheFile, JSON.stringify({ ...saved, rows: 'good\tGood\n--bad\tBad' }));
+  assert.deepEqual(await offline(at), unavailable);
+  await writeFile(cacheFile, '{');
+  assert.deepEqual(await offline(at), unavailable);
+  assert.deepEqual(await agyCatalog('agy', home, { cacheFile: home, run })(), live);
 });
 
 test('agy empty output is distinguishable from a failure and retryable immediately', async () => {
@@ -266,6 +327,11 @@ test('SuperA launches agy separately from Gemini, pins chosen model and keeps th
   const { harnesses } = await api('sessions');
   for (const id of ['gemini', 'antigravity']) assert.ok(harnesses.some(h => h.id === id && h.available));
   assert.deepEqual((await api('antigravity/models')).models, [{ id: 'neon-medium', label: 'Gemini 4 Neon (Medium)' }]);
+  await app.close();
+  app = await createSuperA({ port: 0, home, defaultCwd: home });
+  const preview = await api('antigravity/models?from=t1');
+  assert.equal(preview.cached, true);
+  assert.equal(preview.models[0].id, 'neon-medium');
   for (const harness of ['gemini', 'antigravity']) {
     assert.equal((await api('sessions', { harness, antigravityModel: '--bad' })).status, 400);
   }

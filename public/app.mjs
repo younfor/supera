@@ -4309,9 +4309,13 @@ async function updateAgyModels() {
   syncAgyModel();
   group.hidden = false;
   try {
-    const { models } = await request('/api/antigravity/models', { signal: pending.signal }, agyCatalogTimeout);
+    const { models, cached } = await request('/api/antigravity/models?preview=1', { signal: pending.signal }, agyCatalogTimeout);
     if (pending.signal.aborted || !models?.length) return;
-    agyModel.append(...models.map(item => new Option(item.label, item.id)));
+    agyModel.append(...models.map(item => {
+      const option = new Option(item.label, item.id);
+      if (cached) option.dataset.source = '本机缓存';
+      return option;
+    }));
   } catch {
     // An offline or older CLI can still start with its own default model.
   } finally {
