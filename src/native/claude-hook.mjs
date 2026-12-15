@@ -1,6 +1,6 @@
 import { isClaudeProcess } from './native-submit.mjs';
 import { artifactName, claudeActivity } from './activity.mjs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,49 +39,123 @@ export async function recordHook(file) {
   await rename(tmp, file);
 }
 
+function conversation(artifacts) {
+  return { turns: [], seen: new Set(), pending: artifacts ? new Map() : null, model: null };
+}
+
 export function claudeConversation(entries, { artifacts = false } = {}) {
-  // Only local chat needs the write receipts. Do not add them to summaries,
-  // handoffs, routing input or persisted state.
-  const pending = artifacts ? new Map() : null;
-  const turns = [];
-  const seen = new Set();
-  for (const entry of entries) {
-    const { type, uuid: id, message } = entry;
-    if (!id || typeof id !== 'string' || seen.has(id) || entry.isMeta || entry.isCompactSummary ||
-        !['assistant', 'user'].includes(type) || message?.role !== type) continue;
-    seen.add(id);
-    const parts = message.content;
-    if (Array.isArray(parts) && type === 'user' && parts.some(p => p?.type === 'tool_result')) {
-      if (pending?.size) for (const part of parts) {
-        if (part?.type !== 'tool_result') continue;
-        const file = pending.get(part.tool_use_id);
-        pending.delete(part.tool_use_id);
-        if (file && part.is_error === false && turns.at(-1).files.length < 40) turns.at(-1).files.push(file);
-      }
+  const state = conversation(artifacts);
+  for (const entry of entries) appendEntry(state, entry);
+  return state.turns;
+}
+
+function appendEntry({ turns, seen, pending }, entry) {
+  const { type, uuid: id, message } = entry;
+  if (!id || typeof id !== 'string' || seen.has(id) || entry.isMeta || entry.isCompactSummary ||
+      !['assistant', 'user'].includes(type) || message?.role !== type) return;
+  seen.add(id);
+  const parts = message.content;
+  if (Array.isArray(parts) && type === 'user' && parts.some(p => p?.type === 'tool_result')) {
+    if (pending?.size) for (const part of parts) {
+      if (part?.type !== 'tool_result') continue;
+      const file = pending.get(part.tool_use_id);
+      pending.delete(part.tool_use_id);
+      if (file && part.is_error === false && turns.at(-1).files.length < 40) turns.at(-1).files.push(file);
+    }
+    return;
+  }
+  const text = typeof parts === 'string' ? parts : Array.isArray(parts)
+    ? parts.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n') : '';
+  if (type === 'user') {
+    if (!text.trim() || /^<(?:system-reminder|local-command-|command-name|task-notification|teammate-message)/.test(text)) return;
+    pending?.clear();
+    turns.push({ id, messages: [], files: [], steps: [], status: 'completed', startedAt: Date.parse(entry.timestamp) || null });
+  }
+  const turn = turns.at(-1);
+  if (!turn) return;
+  if (type === 'assistant' && Array.isArray(parts)) {
+    for (const part of parts) {
+      if (part?.type !== 'tool_use') continue;
+      const activity = claudeActivity(part);
+      turn.steps.push({ ...activity, count: 1, status: null });
+      if (!pending || activity.kind !== 'edit' || typeof part.id !== 'string' || !part.id) continue;
+      const name = artifactName(part.input?.file_path);
+      if (name) pending.set(part.id, { name, kind: part.name === 'Write' ? 'write' : 'update' });
+    }
+  }
+  if (text.trim()) turn.messages.push({ id, role: type, text });
+}
+
+// Keep only the conversation projection. Image data, reasoning, raw commands
+// and tool output are discarded as each JSONL record is consumed.
+const histories = new Map();
+const maxCatchUp = 32 * 1024 * 1024;
+const guardSize = 256;
+
+async function readBytes(file, start, end) {
+  const data = Buffer.alloc(end - start);
+  for (let offset = 0; offset < data.length;) {
+    const { bytesRead } = await file.read(data, offset, data.length - offset, start + offset);
+    if (!bytesRead) throw new Error('Transcript changed during read');
+    offset += bytesRead;
+  }
+  return data;
+}
+
+function fingerprint(bytes) {
+  return createHash('sha256').update(bytes.subarray(-guardSize)).digest('hex');
+}
+
+export async function readClaudeHistory(file, info, id, modelId) {
+  const { size, mtimeMs, ctimeMs } = info;
+  const key = id + ':' + info.dev + ':' + info.ino;
+  const old = histories.get(key);
+  if (old && size === old.size && mtimeMs === old.mtimeMs && ctimeMs === old.ctimeMs) return old.view;
+
+  // Check the append boundary before reusing any prompt. Rebuild on clear,
+  // truncation, replacement, same-size edits or an unusually large gap.
+  const resume = old && size > old.size && size - old.offset <= maxCatchUp &&
+    fingerprint(await readBytes(file, Math.max(0, old.offset - guardSize), old.offset)) === old.guard;
+  const state = resume ? structuredClone(old.state) : conversation(true);
+  const start = resume ? old.offset : Math.max(0, size - maxCatchUp);
+  const bytes = await readBytes(file, start, size);
+  let cursor = 0;
+  if (!resume && start) {
+    const first = bytes.indexOf(10);
+    cursor = first < 0 ? bytes.length : first + 1;
+  }
+  while (cursor < bytes.length) {
+    const newline = bytes.indexOf(10, cursor);
+    const end = newline < 0 ? bytes.length : newline;
+    let entry;
+    try {
+      entry = JSON.parse(bytes.toString('utf8', cursor, end));
+    } catch {
+      if (newline < 0) break; // Reread an incomplete last record on append.
+      cursor = newline + 1;
       continue;
     }
-    const text = typeof parts === 'string' ? parts : Array.isArray(parts)
-      ? parts.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n') : '';
-    if (type === 'user') {
-      if (!text.trim() || /^<(?:system-reminder|local-command-|command-name|task-notification|teammate-message)/.test(text)) continue;
-      pending?.clear();
-      turns.push({ id, messages: [], files: [], steps: [], status: 'completed', startedAt: Date.parse(entry.timestamp) || null });
-    }
-    const turn = turns.at(-1);
-    if (!turn) continue;
-    if (type === 'assistant' && Array.isArray(parts)) {
-      for (const part of parts) {
-        if (part?.type !== 'tool_use') continue;
-        const activity = claudeActivity(part);
-        turn.steps.push({ ...activity, count: 1, status: null });
-        if (!pending || activity.kind !== 'edit' || typeof part.id !== 'string' || !part.id) continue;
-        const name = artifactName(part.input?.file_path);
-        if (name) pending.set(part.id, { name, kind: part.name === 'Write' ? 'write' : 'update' });
-      }
-    }
-    if (text.trim()) turn.messages.push({ id, role: type, text });
+    cursor = newline < 0 ? end : newline + 1;
+    if (entry?.sessionId !== id || entry.isSidechain) continue;
+    if (entry.type === 'assistant') state.model = modelId(entry.message?.model) || state.model;
+    appendEntry(state, entry);
+    if (state.turns.length > 24) state.turns.shift();
   }
-  return turns;
+
+  const view = { timeline: state.turns, model: state.model };
+  const offset = start + cursor;
+  const guard = fingerprint(cursor >= guardSize || !start ? bytes.subarray(0, cursor)
+    : await readBytes(file, Math.max(0, offset - guardSize), offset));
+  const current = histories.get(key);
+  if (current === old) {
+    histories.delete(key);
+    // Bound both the number and size of hot sessions. Never keep raw JSONL.
+    if (state.seen.size <= 8192 && state.pending.size <= 1024 && JSON.stringify(view).length <= 1024 * 1024) {
+      histories.set(key, { state, view, size, offset, guard, mtimeMs, ctimeMs });
+      if (histories.size > 8) histories.delete(histories.keys().next().value);
+    }
+  }
+  return view;
 }
 
 export async function claudeMarker(file) {
@@ -98,12 +172,14 @@ export async function readClaudeChat(terminal, file, { inbox, detail, claudeHome
   if (!marker) return waiting;
   // Resolve the transcript independently via the native foreground PID and
   // workspace directory. Ignore stale hooks after /clear or a process change.
-  const session = await readClaudeSession(terminal.pid, terminal.cwd, { claudeHome });
+  const session = await readClaudeSession(terminal.pid, terminal.cwd, { claudeHome, history: readClaudeHistory });
   if (!session || marker.id !== session.id) return waiting;
   const state = terminal.status?.state;
   const status = ['blocked', 'waiting'].includes(state) ? 'approval' :
     state === 'working' || (!['idle', 'done'].includes(state) && marker.event === 'UserPromptSubmit') ? 'busy' : 'ready';
-  const timeline = claudeConversation(session.entries, { artifacts: !inbox }).slice(inbox && !detail ? -12 : -24);
+  // Keep per-request status and local write receipts out of the shared view.
+  const timeline = session.timeline.slice(inbox && !detail ? -12 : -24).map(turn =>
+    ({ ...turn, files: inbox ? [] : turn.files }));
   if (timeline.length && status !== 'ready') timeline.at(-1).status = 'inProgress';
   const view = { threadId: session.id, status, ...(status === 'approval' && { message: '请在 Claude Code 终端中处理。' }) };
   if (inbox) return { ...view, timeline };

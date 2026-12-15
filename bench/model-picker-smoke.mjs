@@ -12,7 +12,7 @@ const models = [
   { id: 'auto/alpha', label: 'Alpha · routing group', magpie: true },
   { id: 'codex/gpt-6.3-astra', label: 'GPT-6.3 Astra · ChatGPT', magpie: true },
   { id: 'codex/gpt-6.1-sol', label: 'GPT-6.1 Sol · ChatGPT', magpie: true },
-  { id: 'v/sonnet', label: 'Claude Sonnet · Claude Code', magpie: true },
+  { id: 'remote/claude/claude-sonnet-5-5[1m]', label: 'Claude Sonnet 5.5 · Claude Code', magpie: true },
   { id: 'v/opus', label: 'Claude Opus · Claude Code', magpie: true },
   { id: 'lab/alpha', label: 'Alpha · Studio' },
   { id: 'lab/beta', label: 'Beta · Studio' },
@@ -50,6 +50,9 @@ async function check(browser, url, lang) {
       writes.push([path, req.postDataJSON()]);
       return ok({ model: req.postDataJSON().model, source: 'current' });
     }
+    if (path === '/api/sessions/t1/model') return ok({
+      model: 'remote/claude/claude-sonnet-5-5', source: 'recent', display: models[3],
+    });
     if (path.endsWith('/model')) return ok({ model: models[1].id, source: 'recent' });
     if (path === '/api/pi/models') return ok({ models: [
       { ...models[4], id: 'magpie/v/opus' }, { id: 'pi-test', label: 'My default' },
@@ -84,6 +87,8 @@ async function check(browser, url, lang) {
   try {
     await page.goto(url);
     await click('.session-row[data-session-id="t1"]');
+    await page.locator('#active-model-name').filter({ hasText: 'Claude Sonnet 5.5' }).waitFor();
+    assert.match(await page.locator('#active-model').getAttribute('title'), /remote\/claude\/claude-sonnet-5-5$/);
     await page.locator('#route-draft').fill('draft');
     await click('#active-tool');
     assert.equal(await page.locator('#model-picker').isVisible(), false);
@@ -96,6 +101,8 @@ async function check(browser, url, lang) {
     assert.equal(await page.locator('#model-scope').textContent(), 'Claude Code');
     assert.equal(await page.locator('#quick-options .model-group').count(), 4);
     assert.equal(await page.locator('#quick-options .magpie-label').count(), 3);
+    assert.equal(await page.locator('#active-model-name').textContent(), 'Claude Sonnet 5.5');
+    assert.match(await page.locator('#quick-options [role=option]').filter({ hasText: 'Sonnet 5.5' }).textContent(), /最近使用|Recent/i);
     await capture('models');
     assert.ok(await page.locator('#model-picker-native-open').evaluate(node =>
       node.getBoundingClientRect().bottom <= node.closest('dialog').getBoundingClientRect().bottom));
@@ -189,6 +196,7 @@ async function check(browser, url, lang) {
     await search.fill('lab/beta');
     await search.press('Enter');
     await page.locator('#model-picker').waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#active-model-name').textContent(), 'Beta');
     assert.deepEqual(writes, [['/api/sessions/t1/claude-models', { model: 'lab/beta', revision: 'catalog' }]]);
     assert.equal(await page.locator('#route-draft').inputValue(), 'draft');
     await click('#active-model-toggle');
