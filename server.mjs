@@ -1431,7 +1431,7 @@ export async function createSuperA({
       } };
     },
     launch,
-    async deliver(session, text, images = [], { created = false, reference } = {}) {
+    async deliver(session, text, images = [], { created = false, reference, startupThreadId } = {}) {
       let terminal = await ownedSession(session.id).catch(error => {
         if (error instanceof RequestError) throw notSent(error.status, error.message);
         throw notSent(503, '暂时无法读取目标会话，请稍后再试。');
@@ -1466,6 +1466,10 @@ export async function createSuperA({
         throw notSent(409, '引用已失效，原文未发送。');
       }
       const adopted = adoptedSessions.get(session);
+      if (startupThreadId && (!adopted || !socket || !availableModelSession(terminal) ||
+          (adopted.threadId && startupThreadId !== adopted.threadId))) {
+        throw notSent(409, '会话已变化，请重新选择。草稿已保留。');
+      }
       if (adopted && (socket !== adopted.socket || terminal.pid !== adopted.pid || terminal.turn ||
           ['working', 'done', 'error'].includes(terminal.status?.state))) {
         throw notSent(409, '会话已变化，请重新选择。草稿已保留。');
@@ -1495,12 +1499,19 @@ export async function createSuperA({
       }
       const prepared = startup && terminal.labels['supera.chat'] === startup.token && startup;
       if (prepared) releaseStartup(terminal);
-      if (terminal.status?.state === 'blocked' || adopted?.blocked) {
-        return { delivery: 'draft', message: '目标终端在等待确认。原文已保留。' };
-      }
-      const starting = { delivery: 'draft', starting: true, message: '目标 Codex 尚未启动完成，原文已保留。' };
+      // Only a known pre-write pause on a fresh launch can be continued.
+      // Keep the process and socket identity server-side, tied to the route.
+      const pause = (blocked, threadId = adopted?.threadId ?? prepared?.threadId) => {
+        if (created) adoptedSessions.set(session, { socket, pid: terminal.pid, threadId });
+        return { delivery: 'draft', ...(created && { waitingFor: 'codex-startup' }),
+          ...(blocked ? { message: '目标终端在等待确认。原文已保留。' }
+            : { starting: true, message: '目标 Codex 尚未启动完成，原文已保留。' }) };
+      };
+      if (['blocked', 'waiting'].includes(terminal.status?.state) || (!startupThreadId && adopted?.blocked)) return pause(true);
+      // sendStartup verifies this exact native thread, cwd, idle state and
+      // empty raw history again immediately before turn/start.
+      let first = startupThreadId ? { threadId: startupThreadId, cwd: terminal.cwd } : adopted;
       try {
-        let first = adopted;
         if (!first && (created || prepared)) {
           first = await chat.inspectStartup(socket, terminal.cwd);
           const now = await ownedSession(session.id);
@@ -1511,19 +1522,19 @@ export async function createSuperA({
               (reference && first.threadId !== reference.threadId)) {
             return { delivery: 'draft', message: '会话已变化，请重新选择。草稿已保留。' };
           }
-          if (now.status?.state === 'blocked') return { delivery: 'draft', message: '目标终端在等待确认。原文已保留。' };
+          if (['blocked', 'waiting'].includes(now.status?.state)) return pause(true, first.threadId);
           first.cwd = terminal.cwd;
         }
-        if (first?.starting) return starting;
+        if (first?.starting) return pause(false);
         const { turnId } = first
           ? await chat.sendStartup(socket, reference ? text + '\n\n' + reference.block : text, images, first)
           : reference ? await chat.sendReference(socket, text, images, reference)
           : await chat.sendCurrent(socket, text, images, true);
         return { delivery: 'sent', ...(turnId && { turnId }) };
       } catch (error) {
-        if (!error.turnRequestStarted && (created || prepared) && error.starting) return starting;
+        if (!error.turnRequestStarted && (created || prepared) && error.starting) return pause(false, first?.threadId);
         if (!error.turnRequestStarted && (error.status === 409 || error.code === 'CODEX_SOCKET_UNAVAILABLE')) {
-          return { delivery: 'draft', message: error.status === 409 ? error.message : starting.message };
+          return { delivery: 'draft', message: error.status === 409 ? error.message : '目标 Codex 尚未启动完成，原文已保留。' };
         }
         if (!error.turnRequestStarted) throw notSent(502, '暂时无法连接 Codex，请检查目标会话。');
         throw new RequestError(502, 'Codex 未确认投递结果。请检查目标会话，原文已保留。');

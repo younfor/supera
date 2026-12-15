@@ -140,6 +140,8 @@ export const english = {
   "请在终端处理确认请求。": "Review the prompt in the terminal.",
   "请在终端中发送多行消息或命令。": "Use the terminal to send multiline messages or commands.",
   "会话已就绪": "Session ready",
+  "等待 Codex 就绪": "Waiting for Codex",
+  "如有登录或授权提示，请在终端处理。就绪后自动发送。": "Handle any sign-in or approval prompts in the terminal. Your message will send automatically when ready.",
   "等待目录确认": "Waiting for folder trust",
   "去确认": "Review in terminal",
   "请在终端选择是否信任此目录。按回车确认信任后自动发送。": "Choose whether to trust the folder in the terminal. Pressing Enter to accept will send the draft.",

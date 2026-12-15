@@ -324,11 +324,23 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
     const referenceKey = body.reference === undefined ? '' : createHash('sha256').update(JSON.stringify(body.reference)).digest('hex');
     const key = JSON.stringify(target);
     const { images, key: imageKey } = routeImages(body.images, job.imageCount);
+    const { startupThreadId } = body;
+    let resume;
     if (job.result) {
       if (job.referenceKey !== referenceKey) throw routeError(409, '这条消息已使用其他引用投递。');
       if (job.target !== key) throw routeError(409, '这条消息已有投递目标。');
       if (job.imageKey !== imageKey) throw routeError(409, '这条消息已使用其他图片投递。请重新归线。');
-      return job.result;
+      if (startupThreadId === undefined || startupThreadId === job.resumedThread) return job.result;
+      if (job.inProgress || !job.pendingStartup || typeof startupThreadId !== 'string' || !startupThreadId.trim()) {
+        throw routeError(409, '会话已变化，请重新选择。草稿已保留。');
+      }
+      // Consume the original unsent launch before any await. Repeated requests
+      // share the final receipt, including when the first turn lost its reply.
+      resume = job.pendingStartup;
+      job.pendingStartup = null;
+      job.resumedThread = startupThreadId;
+    } else if (startupThreadId !== undefined) {
+      throw routeError(409, '会话已变化，请重新选择。草稿已保留。');
     }
     job.target = key;
     job.referenceKey = referenceKey;
@@ -352,7 +364,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         }
       }
       const session = target.create
-        ? await launch(
+        ? resume ?? await launch(
           { harness: target.harness, title: target.title, cwd: job.cwd, category: target.category,
             ...(job.antigravityModel && { antigravityModel: job.antigravityModel }), ...(job.temporary && { temporary: true }) },
           { automaticTitle: !job.named && !job.temporary, ...(job.useStartup && { useStartup: true }),
@@ -397,6 +409,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       } else {
         submitting = true;
         if (reference) result = await deliver(session, job.text, images, { reference });
+        else if (resume) result = await deliver(session, job.text, images, { startupThreadId });
         else if (target.create) result = await deliver(session, job.text, images, { created: true });
         else if (images.length) result = await deliver(session, job.text, images);
         else result = await deliver(session, job.text);
@@ -408,11 +421,15 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
         const saved = await remember(session.id, savedSummary, category || undefined).catch(() => null);
         if (saved) session.category = saved;
       }
-      if (job.categorize && !session.category && (target.create || result.delivery === 'sent')) {
+      if (!resume && job.categorize && !session.category && (target.create || result.delivery === 'sent')) {
         // A slow or offline folder model must never delay or retry delivery.
         void Promise.resolve().then(job.categorize).then(category => {
           if (category) return saveCategory(session.id, category);
         }).catch(() => { /* Keep unclassified on failure. Never retry a sent turn. */ });
+      }
+      if (!resume && target.create && session.harness === 'codex' && session.chat &&
+          result.delivery === 'draft' && result.waitingFor === 'codex-startup' && !result.fillUnknown) {
+        job.pendingStartup = session;
       }
       const { summary, recap, ...publicSession } = session;
       return { session: publicSession, ...result };

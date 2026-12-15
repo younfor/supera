@@ -2875,6 +2875,7 @@ function renderDraftActions() {
     (here && activeChat?.verified && activeChat.snapshot?.status === 'approval');
   const canFill = Boolean(pasteTarget());
   const { phase, title, hint } = pendingDraftState({
+    starting: target.harness === 'codex' && startup.awaiting(target, routeEditorRevision),
     writing: routePrefill?.sent, unknown: routeDraftFillUnknown, sending: routeBusy, available, unchanged,
     ready, blocked, canFill, inTerminal, reason, claudeIdle, retryImages,
     trust, retryNative: (agyIdle && !ready) || (canResume && target.harness === 'claude' && !terminalOnly &&
@@ -3057,6 +3058,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     else if (plan.action === 'create' && plan.harness === 'codex') showProgress('正在启动 Codex…');
     else showProgress(plan.action === 'create' ? '新建 · ' + plan.title : '正在投递 · ' + (plannedSession?.title || '当前任务'));
     const body = { routeId: plan.routeId };
+    if (plan.startupThreadId) body.startupThreadId = plan.startupThreadId;
     if (plan.reference) body.reference = plan.reference;
     if (images.length) body.images = images.map(({ type, data }) => ({ type, data }));
     awaitingReceipt = true;
@@ -3119,9 +3121,11 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     }
     renderSessions();
     const needsSetup = delivery === 'draft' && session.harness === 'codex' && session.chat &&
-      (result.starting === true || session.state === 'blocked') && revision === viewRevision &&
+      (result.starting === true || result.waitingFor === 'codex-startup' || session.state === 'blocked') && revision === viewRevision &&
       !settingsDialog.open && editorRevision === routeEditorRevision && !routeComposing;
-    const openedSetup = startup.committed(session, needsSetup);
+    const autoStart = needsSetup && plan.action === 'create' && result.waitingFor === 'codex-startup' &&
+      !result.fillUnknown && sameEditorDraft(text, images) && sameRecipient(recipient, editorRecipient());
+    const openedSetup = startup.committed(session, autoStart ? { routeId: plan.routeId, editorRevision } : needsSetup);
     if (!alreadyActive && canNavigate && !openedSetup) {
       openRouteTarget(session, { animate: true, flight, created: plan.action === 'create' });
     } else {
@@ -5311,12 +5315,39 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
 const startupLocal = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) &&
   !document.querySelector('script[src="/_phone.mjs"], script[data-supera-ssh]');
 const updateSubscription = startupLocal ? installSubscription(request) : null;
+// Finish the original launch, without planning again or sending terminal keys.
+// The server only accepts this route once, against the same empty Codex thread.
+async function sendStartupDraft(session, pending, threadId) {
+  const text = routeOriginal.textContent;
+  const images = routeDraftImages;
+  if (!threadId || document.hidden || cannotSubmitDraft() || composingNew ||
+      pending.editorRevision !== routeEditorRevision || routeDraftFillUnknown || draftToolChanged() ||
+      !sameRecipient(selected, session) || !sameRecipient(routeDraftSession, session) ||
+      !sameEditorDraft(text, images) || !sameRecipient(routeDraftRecipient, editorRecipient()) ||
+      conversation.deliveryReview?.blocked(text, session, images)) return;
+  submittedRevision = routeEditorRevision;
+  routeBusy = true;
+  renderRouteControls();
+  try {
+    const plan = { action: 'continue', sessionId: session.id, routeId: pending.routeId, startupThreadId: threadId };
+    await dispatchRoute(plan, text, viewRevision, images, routePrefillActivity, routeEditorRevision,
+      false, false, routeDraftRecipient);
+  } finally {
+    showProgress('');
+    routeBusy = false;
+    renderRouteControls();
+  }
+}
+
 const startup = monitorCodex({
   request,
   indicate(phase, open) {
     const slot = byId('startupCheck');
     slot.replaceChildren();
-    if (!phase) return;
+    if (!phase) {
+      if (routeDraftSession) renderDraftActions();
+      return;
+    }
     const hint = document.createElement(open ? 'button' : 'span');
     if (open) {
       hint.type = 'button';
@@ -5325,10 +5356,15 @@ const startup = monitorCodex({
     ui(hint, open ? '打开 Codex 完成设置 ↗' : '正在准备 Codex…');
     slot.append(hint);
   },
+  waitingForSetup() {
+    if (!['blocked', 'waiting'].includes(selected?.state)) return false;
+    void refreshSessions();
+    return true;
+  },
   active({ session, opened, pending, view }) {
     // Focusing xterm increments viewRevision, including the first focus after
     // attachment. Keep watching this exact terminal until it is replaced.
-    if (opened) return attachment === view && mode === 'terminal' && sameRecipient(selected, session) &&
+    if (opened) return attachment === view && (mode === 'terminal' || Boolean(pending?.routeId)) && sameRecipient(selected, session) &&
       availableTarget(session) && (!pending || sameRecipient(routeDraftSession, session));
     return !selected && !routeBusy && !composingNew && !routeDraftSession &&
       (!newSessionHarness || newSessionHarness === 'codex') && defaultCwd === session.cwd;
@@ -5343,7 +5379,7 @@ const startup = monitorCodex({
           (newSessionHarness && newSessionHarness !== 'codex') || defaultCwd !== session.cwd || sessions.length) return;
       sessions = [session];
     }
-    openSession(session, null, { terminal: true, created: pending });
+    openSession(session, null, { terminal: true, created: Boolean(pending) });
     if (sameRecipient(selected, session) && mode === 'terminal') {
       if (manual) focusSessionInput(true);
       return attachment;
@@ -5353,9 +5389,8 @@ const startup = monitorCodex({
     if (routeBusy || routeComposing || document.querySelector('dialog[open]') ||
         result.messages?.length || result.timeline?.length || result.trace?.length) return;
     if (pending) {
-      // Approval was handled in Codex. Show the original text for explicit
-      // submission; a login is never permission to replay the draft.
       switchMode('chat', false);
+      if (pending.routeId) void sendStartupDraft(session, pending, result.threadId);
     } else if (!routeDraftSession && sessions.length === 1 && sameRecipient(sessions[0], session)) {
       sessions = [];
       clearSessionSelection();

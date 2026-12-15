@@ -246,6 +246,63 @@ test('a stalled readiness check returns a draft and never replays a cached dispa
   assert.equal(turns.length, 0);
 });
 
+test('an explicit cold launch finishes the original route exactly once with its text and images', async t => {
+  const { plan, request, connect, turns, thread, terminals, calls } = await fixture(t);
+  const { routeId } = await plan({ createOnly: true, defaultHarness: 'codex', imageCount: 1 });
+  const image = { type: 'image/png', data: 'iVBORw0KGgo=' };
+  const send = body => request('route/dispatch', { routeId, images: [image], ...body });
+  const resume = { startupThreadId: thread.id };
+  assert.equal((await send(resume)).status, 409);
+  assert.equal(terminals.length, 0);
+  const pending = await send();
+  assert.equal(pending.waitingFor, 'codex-startup');
+  await connect();
+  assert.equal((await send({ ...resume, images: [{ ...image, data: 'iVBORw0KGgoA' }] })).status, 409);
+  assert.equal((await send()).delivery, 'draft');
+  assert.equal(turns.length, 0);
+  const [result, duplicate] = await Promise.all([send(resume), send(resume)]);
+  assert.equal(result.delivery, 'sent');
+  assert.equal(result.session.id, pending.session.id);
+  assert.deepEqual(duplicate, result);
+  assert.deepEqual(await send(), result);
+  assert.equal((await send({ startupThreadId: 'different' })).status, 409);
+  assert.deepEqual(turns, [{ threadId: thread.id, input: [
+    { type: 'text', text: '你好' }, { type: 'image', url: 'data:image/png;base64,' + image.data },
+  ], summary: 'auto' }]);
+  assert.equal(terminals.length, 1);
+  assert.equal(calls.includes('terminal.send'), false);
+});
+
+for (const scenario of ['ready', 'blocked', 'history', 'thread', 'pid', 'workspace', 'lost receipt']) {
+  test('after Codex setup, resume checks the original empty thread once · ' + scenario, async t => {
+    const { plan, send, request, warm, connect, terminals, state, thread, turns } = await fixture(t);
+    await warm();
+    const terminal = terminals[0];
+    terminal.status = { state: 'blocked' };
+    const first = await plan();
+    const result = await send(first);
+    assert.equal(result.waitingFor, 'codex-startup');
+    assert.equal(result.delivery, 'draft');
+    assert.equal(result.session.id, terminal.address);
+    await connect();
+    const body = { routeId: first.routeId, startupThreadId: thread.id };
+    if (scenario !== 'blocked') terminal.status.state = 'idle';
+    if (scenario === 'history') state.data = [{ id: 'outside', items: [] }];
+    if (scenario === 'thread') thread.id = '01901234-1234-789a-8cde-987654321abc';
+    if (scenario === 'pid') terminal.pid++;
+    if (scenario === 'workspace') thread.cwd = '/elsewhere';
+    if (scenario === 'lost receipt') state.loseReceipt = true;
+    const resume = () => request('route/dispatch', body);
+    const resumed = await resume();
+    assert.deepEqual(await resume(), resumed);
+    assert.equal(turns.length, ['ready', 'lost receipt'].includes(scenario) ? 1 : 0);
+    if (scenario === 'ready') assert.equal(resumed.delivery, 'sent');
+    else if (scenario === 'lost receipt') assert.equal(resumed.delivery, 'unknown');
+    else assert.notEqual(resumed.delivery, 'sent');
+    assert.equal(terminals.length, 1);
+  });
+}
+
 test('a lost turn receipt is uncertain and is never retried', async t => {
   const { warm, state, connect, plan, send, turns } = await fixture(t);
   await warm();

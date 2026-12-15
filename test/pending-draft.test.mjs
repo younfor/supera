@@ -5,6 +5,17 @@ import { translateLabel } from '../public/i18n.mjs';
 
 const eligible = { available: true, unchanged: true, ready: true, canFill: true };
 
+test('a pending first send shows the automatic action until cancelled, changed or uncertain', () => {
+  const draft = { ...eligible, starting: true };
+  const state = pendingDraftState(draft);
+  assert.equal(state.phase, 'waiting');
+  assert.match(state.hint, /自动发送/);
+  assert.doesNotMatch(translateLabel(state.title + ' · ' + state.hint), /\p{Script=Han}/u);
+  assert.equal(pendingDraftState({ ...draft, unchanged: false }).phase, 'edited');
+  assert.equal(pendingDraftState({ ...draft, unknown: true }).phase, 'unknown');
+  assert.equal(pendingDraftState({ ...draft, available: false }).phase, 'unavailable');
+});
+
 test('directory confirmation always wins over idle, retry and fill controls', () => {
   const draft = { ...eligible, trust: true, retryImages: true };
   for (const blocked of [false, true]) {
