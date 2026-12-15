@@ -23,6 +23,7 @@ async function check(browser, url, lang) {
   page.setDefaultTimeout(4500);
   await page.addInitScript(locale => localStorage.setItem('supera.language', locale), lang);
   const errors = [], writes = [];
+  let agyReads = 0;
   const sessions = ['claude', 'codex', 'pi'].map((harness, i) => ({
     id: 't' + (i + 1), title: harnesses[i].label, cwd: '/demo', harness, state: 'done', chat: true,
     createdAt: Date.now() - 10000, updatedAt: Date.now() - i * 1000,
@@ -56,7 +57,13 @@ async function check(browser, url, lang) {
     if (path === '/api/codex/models') return ok({ cached: true, models: [
       { id: 'gpt-6.3-astra', label: 'gpt-6.3-astra' }, { id: 'gpt-6.1-sol', label: 'gpt-6.1-sol' },
     ] });
-    if (path === '/api/antigravity/models') return ok({ models: [{ id: 'test', label: 'Native model' }] });
+    if (path === '/api/antigravity/models') {
+      if (++agyReads === 1) return ok({ models: [], issue: 'timeout' });
+      if (lang === 'zh-CN' && process.env.SUPERA_SLOW_AGY) {
+        await new Promise(resolve => setTimeout(resolve, 11615));
+      }
+      return ok({ cached: true, models: [{ id: 'test', label: 'Native model' }] });
+    }
     if (path.endsWith('/claude-models')) return ok({ models, revision: 'catalog' });
     if (path.endsWith('/pi-models')) return ok({ models: [models[6]], revision: 'pi' });
     if (path.endsWith('/models')) return ok({ models: [{ id: 'alpha', label: 'Alpha', efforts: ['high'] }],
@@ -130,7 +137,14 @@ async function check(browser, url, lang) {
     assert.match(await page.locator('#model-scope-note').textContent(), /Claude Code/);
     await capture('other');
     await click(rail('antigravity'));
-    await page.getByText('Native model', { exact: true }).waitFor();
+    await page.locator('#quick-retry').waitFor();
+    assert.match(await page.locator('#quick-empty-message').textContent(), /超时|timed out/);
+    await click('#quick-retry');
+    await page.getByText('Native model', { exact: true }).waitFor({ timeout: 17000 });
+    assert.equal(agyReads, 2);
+    assert.equal(await page.locator('#quick-retry').isVisible(), false);
+    assert.equal(await page.locator('#directory-cache').isVisible(), true);
+    assert.equal(await page.locator('#quick-options .source-name').textContent(), 'Antigravity CLI');
     assert.equal(await page.locator('#quick-options [role="option"]').getAttribute('aria-disabled'), 'true');
     await page.locator('#quick-options [role="option"]').dispatchEvent('click');
     await page.locator('#quick-search').press('Enter');

@@ -376,7 +376,10 @@
       </div>
       <div id="source-tabs" role="group" aria-label="模型来源" hidden></div>
       <div id="quick-options" role="listbox" tabindex="-1" aria-label="切换当前会话模型"></div>
-      <p id="quick-empty" class="model-picker-empty" role="status" hidden></p>
+      <div id="quick-empty" class="model-picker-empty" hidden>
+        <span id="quick-empty-message" role="status"></span>
+        <button id="quick-retry" type="button" class="button subtle" hidden>重试</button>
+      </div>
     </div>
     <div id="model-terminal" hidden>
       <span>请在当前终端切换模型</span>

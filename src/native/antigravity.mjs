@@ -20,23 +20,35 @@ export function parseAgyModels(output) {
   return [...models.values()];
 }
 
-export function agyCatalog(executable, cwd) {
-  let pending, cached, expires = 0;
-  return async () => {
-    if (!executable) return [];
-    if (Date.now() < expires) return cached;
-    if (!pending) {
-      const env = { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
-      delete env.SUPERA_ROUTE_API_KEY;
-      delete env.DEEPSEEK_API_KEY;
-      pending = execute(executable, ['models'], { cwd, env, timeout: 8000, killSignal: 'SIGKILL',
-        windowsHide: true, maxBuffer: 128 * 1024 }).then(({ stdout }) => parseAgyModels(stdout))
-        .catch(() => []).then(models => {
-          cached = models;
-          expires = Date.now() + (models.length ? 60000 : 3000);
-          return models;
-        }).finally(() => { pending = null; });
+// A cold agy models can take longer than ten seconds. Keep a single
+// process in flight even if the user leaves and returns to the picker.
+export function agyCatalog(executable, cwd, { run = execute, now = Date.now } = {}) {
+  let pending, cached;
+  async function refresh() {
+    const env = { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+    delete env.SUPERA_ROUTE_API_KEY;
+    delete env.DEEPSEEK_API_KEY;
+    try {
+      const { stdout } = await run(executable, ['models'], { cwd, env, timeout: 30000,
+        killSignal: 'SIGKILL', windowsHide: true, maxBuffer: 128 * 1024 });
+      const models = parseAgyModels(stdout);
+      if (!models.length) return { models: [], issue: 'empty' };
+      cached = { models, at: now() };
+      return { models };
+    } catch (error) {
+      // Never send stderr, paths or account diagnostics to the picker.
+      return { models: [], issue: error.killed && error.signal === 'SIGKILL' ? 'timeout' : 'unavailable' };
     }
+  }
+
+  return async ({ browse = false } = {}) => {
+    if (!executable) return { models: [], issue: 'unavailable' };
+    const age = cached ? now() - cached.at : Infinity;
+    if (age >= 0 && age < 60000) return { models: cached.models };
+    pending ??= refresh().finally(() => { pending = null; });
+    // Only browsing may show an older snapshot while refreshing. A new
+    // terminal must still validate its model against the fresh CLI list.
+    if (browse && age >= 0 && age < 600000) return { models: cached.models, cached: true };
     return pending;
   };
 }

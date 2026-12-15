@@ -1326,7 +1326,8 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 .quick-id { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 11px var(--mono); }
 .quick-star { margin-left: auto; color: var(--warn); }
 #quick-options .quick-value { flex: none; font-size: 11px; }
-#quick-empty { padding-block: 12px; align-self: center; justify-self: center; }
+#quick-empty { padding-block: 12px; align-self: center; justify-self: center; text-align: center; }
+#quick-retry { display: block; margin: 6px auto 0; color: var(--accent-ink); font-size: 12px; }
 #model-picker-back .quick-chevron { transform: rotate(-135deg); margin: 0; width: 8px; height: 8px; }
 @media (pointer: coarse) {
   .quick-toolbar .model-picker-search input { font-size: 16px; }
