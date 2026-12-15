@@ -105,16 +105,26 @@ function repliesInPlace(text) {
   return /^(?:[\p{L} ]{1,12}(?:完了?|好了?|之后|以后))?(?:就|肯定|当然|应该|也|已经)*(?:可以|能|该)$/u.test(action.slice(0, -request[1].length));
 }
 
-export async function continuation({ text, sessions, foreground, defaultHarness, score, signal, onLocal, retrieval, localOnly = false }) {
+export async function continuation({ text, sessions, foreground, defaultHarness, score, signal, onLocal, retrieval, localOnly = false, hybrid = false }) {
   // Folder assignment is asynchronous. An explicit request to keep going
   // should not need an extra model call while the folder is being chosen.
   const compatible = s => Boolean(s?.id && (!defaultHarness || defaultHarness === s.harness));
   if (same.test(text.trim()) && compatible(foreground)) return { id: foreground.id, source: 'context' };
   if (text.length > 160 || bypassWorkspaceShortcut(text)) return;
+  // Only accept an entire acknowledgement. "好吧，换个话题" is not one.
+  if (hybrid && compatible(foreground)) {
+    const compact = text.normalize('NFKC').replace(/[\s,.。!?…]+/gu, '');
+    if (acknowledgement.test(compact) || /^(?:嗯|好[的吧]?)?(?:接着弄|再试(?:一次)?)$/u.test(compact)) {
+      return { id: foreground.id, source: 'context' };
+    }
+  }
   if (retrieval?.titleCandidate) {
     const task = sessions.find(s => s.id === retrieval.titleCandidate);
     if (compatible(task) && task.category && namesTitle(text, task.title)) return { id: task.id, source: 'title' };
   }
+  // The hybrid profile ranks the full scoped set with BM25. A weaker
+  // substring match must not override a failed coverage or ambiguity check.
+  if (hybrid) return;
   const inPlace = localOnly && compatible(foreground) && !retrieval?.conflict &&
     (!retrieval?.winner || retrieval.winner === foreground.id) &&
     (!retrieval?.titleCandidate || retrieval.titleCandidate === foreground.id);

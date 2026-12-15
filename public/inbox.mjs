@@ -15,6 +15,7 @@ const historyPending = (receipt, now) => now - (receipt.lastActivityAt ?? receip
 
 function modelName({ model, provider, displayName }) {
   if (displayName) return displayName;
+  if (provider === 'magpie') return 'DeepSeek Flash · Magpie';
   if (provider?.split(':')[0] === 'deepseek') return 'DeepSeek Flash · API';
   if (provider?.split(':')[0] === 'dsh') return model === 'deepseek-flash' ? 'DeepSeek Flash' : model;
   return model?.replace(/^gpt-(\d+(?:\.\d+)?)-(astra|sol|luna|terra)$/i, (_, version, family) =>
@@ -25,7 +26,7 @@ function routeTime(ms) {
   if (ms < 1) return '<1 ms';
   return ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' 秒';
 }
-const shortcuts = { retrieval: '近期检索', title: '本机匹配', context: '本机续聊', jev: 'EdgeJev', workspace: '工作区匹配' };
+const shortcuts = { bm25: 'BM25', retrieval: '近期检索', title: '本机匹配', context: '本机续聊', jev: 'EdgeJev', workspace: '工作区匹配' };
 
 export function explainRoute({ timing, source, reason, durationMs }) {
   if (!timing || !Number.isFinite(durationMs)) return reason;
@@ -37,7 +38,9 @@ export function explainRoute({ timing, source, reason, durationMs }) {
     if (prep >= 100) steps.push('准备候选 ' + routeTime(prep));
     const skipped = { off: '已关闭', busy: '忙碌', error: '不可用' };
     const model = modelName(timing) || '路由模型';
-    if (Number.isFinite(jevMs)) {
+    if (timing.bm25) {
+      steps.push('BM25 → ' + model + ' · ' + routeTime(modelMs));
+    } else if (Number.isFinite(jevMs)) {
       steps.push('EdgeJev ' + routeTime(jevMs) + ' → ' + model + ' 兜底 ' + routeTime(modelMs));
     } else {
       steps.push('EdgeJev ' + (jevSkipped ? skipped[jevSkipped] || '未就绪' : '未参与'), model + ' ' + routeTime(modelMs));
@@ -1326,7 +1329,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   dialog.addEventListener('close', () => { if (activity.hidden) clearTimeout(poll); });
   local.addEventListener('change', () => updateLocal(local.checked));
   localAction.addEventListener('click', () => updateLocal(lastState === 'unavailable' ? undefined : lastState === 'error'));
-  const providers = { dsh: 'DeepSeek 账号', codex: 'Codex', deepseek: 'DeepSeek API', http: '兼容接口', ollama: 'Ollama', studio: 'LM Studio' };
+  const providers = { magpie: 'Magpie', dsh: 'DeepSeek 账号', codex: 'Codex', deepseek: 'DeepSeek API', http: '兼容接口', ollama: 'Ollama', studio: 'LM Studio' };
   const providerName = id => providers[id?.split(':')[0]] || '路由服务';
   const syncProvider = choiceControl(selector, 'router');
   const syncSettings = choiceControl(settings, 'settings');
@@ -1409,7 +1412,9 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     ui(label, configured ? '智能路由 · 自动分类' : localOnly ? '仅在本机匹配' : '请选择路由模型');
     ui(selector.parentElement, configured ? '路由模型 · ' + providerName(chosen.provider) + ' · ' + chosen.model : '请选择路由模型', 'title',
       configured ? translateLabel('路由模型') + ' · ' + translateLabel(providerName(chosen.provider)) + ' · ' + chosen.model : undefined);
-    ui(byId('settings-routing-note'), configured
+    ui(byId('settings-routing-note'), configured && chosen.provider === 'magpie'
+      ? '优先在本机匹配。开启近期会话检索时使用 BM25。拿不准时，消息和候选摘要会经 Magpie 发给 traex 的 DeepSeek Flash（低推理）。'
+      : configured
       ? '明确的追问在本机接回。无法确定时，' + providerName(chosen.provider) + ' 根据消息、候选标题和摘要决定续聊或新建。'
       : localOnly ? '说出项目名，接回已有会话。匹配不明确时由你选择。' : '先选择一个模型。独立会话仍可直接发送。');
     const follow = categorySelect.querySelector('option[value=""]');
@@ -1487,7 +1492,9 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         const option = new Option(title, profile.provider);
         const type = profile.provider.split(':')[0];
         option.dataset.source = providerName(profile.provider);
-        if (type === 'dsh') {
+        if (type === 'magpie') {
+          option.dataset.detail = 'BM25 · ' + profile.model + ' · low';
+        } else if (type === 'dsh') {
           option.dataset.detail = profile.model + (profile.displayName ? ' · 客户端目录' : ' · 模型别名');
         } else if (type === 'codex') {
           option.dataset.source += router.codexCatalog ? ' · 本机模型目录' : ' · 默认配置';
@@ -1537,7 +1544,7 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
         modelName(router.alternatives?.find(item => item.provider === selector.value) || router);
       const fallback = Number.isFinite(plan.timing?.jevMs) && Number.isFinite(plan.timing?.modelMs);
       for (const id of ['route-model', 'hub-status']) {
-        ui(byId(id), (fallback ? 'EdgeJev → ' : '') + name + ' · ' + routeTime(plan.durationMs));
+        ui(byId(id), (fallback ? 'EdgeJev → ' : plan.timing?.bm25 && plan.timing.model ? 'BM25 → ' : '') + name + ' · ' + routeTime(plan.durationMs));
         ui(byId(id), plan.reason || '上次路由用时 ' + routeTime(plan.durationMs), 'title');
       }
     },

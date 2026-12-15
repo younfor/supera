@@ -201,7 +201,7 @@ If Codex keeps retrying its WebSocket connection, **Settings → Extensions → 
 | `SUPERA_AGY` | `agy` | Antigravity CLI executable for native sessions and quota checks |
 | `SUPERA_CLAUDE_HOOKS` | enabled | Set to `0` to disable hooks for new Claude Code sessions and the on-demand history viewer |
 | `SUPERA_HOME` | `${XDG_STATE_HOME:-~/.local/state}/supera` | State directory (sessions, sockets, config) |
-| `SUPERA_ROUTE_PROVIDER` | `http` | Default router, one of `dsh`, `codex`, `deepseek`, `http` |
+| `SUPERA_ROUTE_PROVIDER` | `http` | Default router, one of `magpie`, `dsh`, `codex`, `deepseek`, `http` |
 | `SUPERA_DSH` | Installed DSH CLI or macOS app | Override the executable used for DeepSeek Harness |
 | `DEEPSEEK_API_KEY` | — | Server-side key for the DeepSeek API profile |
 | `SUPERA_ROUTE_ALTERNATES` | Available profiles | Comma-separated allowed alternatives, or empty for none |
@@ -210,6 +210,10 @@ If Codex keeps retrying its WebSocket connection, **Settings → Extensions → 
 | `SUPERA_ROUTE_API_KEY` | — | API key, when the endpoint requires one |
 
 The server checks native CLI availability, the visible Codex catalog and loopback model lists on ports 11434 and 1234. The routing settings reuse detection results for one minute. After signing in, click **Scan again** to refresh the list immediately. Discovery also reads DeepSeek API and compatible endpoint settings from `$XDG_CONFIG_HOME/supera/.env` (default `~/.config/supera/.env`). Detection does not send a prompt. Try a sample to verify account access.
+
+**Use BM25 with Magpie.** Under **Settings → Routing**, choose **DeepSeek Flash · Magpie** or start with `SUPERA_ROUTE_PROVIDER=magpie`. SuperA looks for the running local gateway and the exact `traex/deepseek-v4.1-flash` entry. It never switches to the direct DeepSeek API on failure. Magpie can use provider quota. Existing router choices and terminal models stay independent.
+
+With Recent sessions enabled, BM25 scores the folder, title and short summary of eligible sessions. Short acknowledgements stay in the active session. A distinct, recent match needs at least two terms, 60% query coverage, a score of 3 and twice the runner-up score. New identifiers, sensitive actions and ambiguous matches cannot use that shortcut. For ordinary text that still needs classification, the current session and up to two candidates go with the message to Magpie at low effort. No terminal transcripts, project files or images are attached. If routing fails, the draft remains available.
 
 The **Recent sessions** extension checks titles, short summaries and keywords from the last three completed turns of recently viewed sessions. The keyword cache holds up to 64 sessions in memory for 30 minutes. Disabling it clears the cache. Answer text alone can promote a candidate but cannot trigger a direct send.
 

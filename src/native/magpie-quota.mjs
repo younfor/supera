@@ -5,7 +5,7 @@ import { readBounded } from './native-model.mjs';
 
 // Discover the running gateway, never launch a binary named "magpie" or
 // follow a provider URL. Only the port is taken from local runtime metadata.
-async function localPort(env) {
+export async function magpiePort(env) {
   const dir = env.XDG_CONFIG_HOME || join(env.HOME || homedir(), '.config');
   if (!isAbsolute(dir)) return null;
   const gateway = JSON.parse(await readBounded(join(dir, 'magpie', 'gateway.json'), 16384));
@@ -90,7 +90,7 @@ export function magpieLimits(cards, now = Date.now()) {
 
 export async function readMagpie(env) {
   try {
-    const port = await localPort(env);
+    const port = await magpiePort(env);
     return port ? magpieLimits(await gatewayQuotas(port)) : null;
   } catch {
     // Uninstalled, stopped, authenticated and older gateways are optional.
