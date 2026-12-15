@@ -856,7 +856,7 @@ export async function createSuperA({
   ].map(async ([id, label, name]) => ({ id, label, executable: await findExecutable(name, path) })));
   const chat = createChat();
   const agy = harnesses.find(item => item.id === 'antigravity').executable;
-  const agyModels = agyCatalog(agy, home);
+  const agyModels = agyCatalog(agy, home, { cacheFile: join(home, 'state', 'antigravity-models.json') });
   const readSubscription = subscriptionReader({
     cwd: home,
     agy,
@@ -1746,7 +1746,7 @@ export async function createSuperA({
       return sendJson(response, 200, await launchCatalog(harness, cwd));
     }
     if (request.method === 'GET' && pathname === '/api/antigravity/models') {
-      sendJson(response, 200, await agyModels({ browse: searchParams.has('from') }));
+      sendJson(response, 200, await agyModels({ browse: searchParams.has('from') || searchParams.has('preview') }));
       return;
     }
     if (request.method === 'POST' && pathname === '/api/sessions') {

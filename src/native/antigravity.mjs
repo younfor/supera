@@ -1,5 +1,8 @@
 import { execFile } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { rename, rm, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
+import { readBounded } from './native-model.mjs';
 import { agyFooter } from '../../public/antigravity-prompt.mjs';
 export { matchesAgyPrompt, agyTrustChoice } from '../../public/antigravity-prompt.mjs';
 
@@ -20,10 +23,42 @@ export function parseAgyModels(output) {
   return [...models.values()];
 }
 
+const previewLifetime = 7 * 24 * 60 * 60 * 1000;
+
+function catalogRows(models) {
+  return models.map(({ id, label }) => id + '\t' + label).join('\n');
+}
+
+// Persist only accepted rows in the private SuperA state directory. Parse
+// them again on read, even when written by a previous version of SuperA.
+async function readPreview(file, cli) {
+  const snapshot = JSON.parse(await readBounded(file, 128 * 1024));
+  if (snapshot?.version !== 1 || snapshot.cli !== cli || !Number.isSafeInteger(snapshot.at) ||
+      typeof snapshot.rows !== 'string') return;
+  const models = parseAgyModels(snapshot.rows);
+  if (models.length && catalogRows(models) === snapshot.rows) {
+    return { models, at: snapshot.at, restored: true };
+  }
+}
+
+async function savePreview(file, cli, { models, at }) {
+  const temp = file + '.' + randomUUID();
+  try {
+    await writeFile(temp, JSON.stringify({ version: 1, cli, at, rows: catalogRows(models) }),
+      { flag: 'wx', mode: 0o600 });
+    await rename(temp, file);
+  } catch (error) {
+    // Storage failures must not turn a successful CLI lookup into a failure.
+    if (error.code !== 'EEXIST') await rm(temp, { force: true }).catch(() => {});
+  }
+}
+
 // A cold agy models can take longer than ten seconds. Keep a single
 // process in flight even if the user leaves and returns to the picker.
-export function agyCatalog(executable, cwd, { run = execute, now = Date.now } = {}) {
+export function agyCatalog(executable, cwd, { run = execute, now = Date.now, cacheFile } = {}) {
   let pending, cached;
+  const cli = executable && cacheFile && createHash('sha256').update(executable).digest('hex');
+  const restore = cli && readPreview(cacheFile, cli).then(preview => { cached = preview; }).catch(() => {});
   async function refresh() {
     const env = { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
     delete env.SUPERA_ROUTE_API_KEY;
@@ -34,6 +69,7 @@ export function agyCatalog(executable, cwd, { run = execute, now = Date.now } = 
       const models = parseAgyModels(stdout);
       if (!models.length) return { models: [], issue: 'empty' };
       cached = { models, at: now() };
+      if (cli) await savePreview(cacheFile, cli, cached);
       return { models };
     } catch (error) {
       // Never send stderr, paths or account diagnostics to the picker.
@@ -43,12 +79,13 @@ export function agyCatalog(executable, cwd, { run = execute, now = Date.now } = 
 
   return async ({ browse = false } = {}) => {
     if (!executable) return { models: [], issue: 'unavailable' };
+    if (restore) await restore;
     const age = cached ? now() - cached.at : Infinity;
-    if (age >= 0 && age < 60000) return { models: cached.models };
+    if (age >= 0 && age < 60000 && !cached.restored) return { models: cached.models };
     pending ??= refresh().finally(() => { pending = null; });
     // Only browsing may show an older snapshot while refreshing. A new
     // terminal must still validate its model against the fresh CLI list.
-    if (browse && age >= 0 && age < 600000) return { models: cached.models, cached: true };
+    if (browse && age >= 0 && age < previewLifetime) return { models: cached.models, cached: true };
     return pending;
   };
 }
