@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { coreEnvironment, createSuperA } from '../server.mjs';
 import { HerdrClient } from '../src/native/herdr.mjs';
-import { matchingModels, modelSource, modelGroups } from '../public/controls.mjs';
+import { catalogRows, matchingModels, modelSource, modelGroups } from '../public/controls.mjs';
 
 const catalog = [
   { id: 'lab/luna-large', label: 'Luna Large' },
@@ -69,6 +69,46 @@ test('third-party catalogs stay searchable alongside plans, routes and unattribu
   assert.equal(modelGroups(models, 'alpha', [], 'plan')[0].models[0].id, 'fourth');
   assert.equal(modelSource({ harness: 'pi' }, { label: 'Alpha', provider: 'local-lab' }).kind, 'third');
   assert.equal(modelSource({ harness: 'pi' }, { label: 'Alpha', provider: 'magpie', magpie: true }).kind, 'configured');
+});
+
+test('directory filtering resolves only the original session IDs, preserving provider, window size and Pi prefix', () => {
+  const magpie = { name: 'ChatGPT', magpie: true };
+  const claude = [
+    { id: 'codex/gpt-one[1m]', source: magpie },
+    { id: 'studio/gpt-one', source: { name: 'Studio', magpie: true } },
+  ];
+  const pi = [{ id: 'magpie/codex/gpt-one', source: magpie }];
+  const codex = [
+    { id: 'gpt-one', cached: true, source: { name: 'Unknown' } },
+    { id: 'gpt-two', cached: true, source: { name: 'Unknown' } },
+  ];
+  const rows = catalogRows('claude', claude, 'codex', codex);
+  assert.deepEqual(rows.map(m => m.targetId), ['codex/gpt-one[1m]', null]);
+  assert.equal(rows[0].source, magpie);
+  assert.equal(rows[1].source.name, 'Unknown');
+  assert.equal(catalogRows('pi', pi, 'claude', claude)[0].targetId, 'magpie/codex/gpt-one');
+  assert.equal(catalogRows('claude', claude, 'pi', pi)[0].targetId, 'codex/gpt-one[1m]');
+  assert.equal(catalogRows('codex', [{ id: 'gpt-one', source: { name: 'ChatGPT' } }], 'pi', pi)[0].targetId, 'gpt-one');
+  assert.equal(catalogRows('claude', claude, 'claude')[0].targetId, claude[0].id);
+  assert.equal(Object.hasOwn(claude[0], 'targetId'), false);
+});
+
+test('no selection by similar display names, unrelated providers or ambiguous aliases', () => {
+  const plan = { name: 'ChatGPT', magpie: true, title: 'GPT' };
+  const base = { id: 'codex/gpt', source: plan };
+  const cache = [{ id: 'gpt', cached: true, source: { name: 'Unknown', title: 'GPT' } }];
+  const direct = { id: 'same/model', source: { name: 'Studio' } };
+  const other = { ...direct, source: { name: 'Other' } };
+  assert.equal(catalogRows('claude', [direct], 'pi', [other])[0].targetId, null);
+  assert.equal(catalogRows('claude', [direct], 'pi', [direct])[0].targetId, direct.id);
+  const candidates = [
+    [{ ...base, id: 'other/gpt' }],
+    [{ ...base, source: { name: 'ChatGPT', magpie: false } }],
+    [{ ...base, source: { name: 'Studio', magpie: true } }],
+    [base, { ...base, id: 'codex/gpt[1m]' }],
+  ];
+  for (const models of candidates) assert.equal(catalogRows('claude', models, 'codex', cache)[0].targetId, null);
+  assert.equal(catalogRows('claude', [base], 'antigravity', [{ ...base, source: { name: 'Other' } }])[0].targetId, null);
 });
 
 test('browsing is read-only and new terminals only accept a current catalog ID for their harness', async t => {

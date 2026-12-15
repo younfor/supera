@@ -357,13 +357,17 @@
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a7 7 0 1 1 2 5M5 6v6h6"/></svg>
   </template>
   <dialog id="model-picker" class="model-picker" aria-labelledby="model-picker-title">
-    <div id="model-harnesses" role="group" aria-label="执行工具" hidden>
-      <span class="picker-caption">Harness</span>
-      <div id="model-harness-list"></div>
+    <div id="model-harnesses" hidden>
+      <span class="picker-caption" id="catalog-caption">Harness 模型目录</span>
+      <div id="model-harness-list" role="group" aria-labelledby="catalog-caption"></div>
+      <div id="model-origins" hidden>
+        <span class="picker-caption" id="origins-caption">按来源筛选</span>
+        <div id="model-origin-list" role="group" aria-labelledby="origins-caption"></div>
+      </div>
     </div>
     <div class="picker-main">
     <div id="quick-catalog" hidden>
-      <div class="quick-scope"><span id="model-scope"></span><span id="source-gateway" hidden>via Magpie</span><span id="model-scope-note">当前会话</span></div>
+      <div class="quick-scope"><span id="model-scope"></span><span id="directory-cache"></span><span id="source-gateway" hidden>via Magpie</span><span id="model-scope-note">当前会话</span></div>
       <div class="quick-toolbar">
         <label class="model-picker-search">
           <span class="sr-only">搜索模型</span>
@@ -375,10 +379,9 @@
       <div id="quick-options" role="listbox" tabindex="-1" aria-label="切换当前会话模型"></div>
       <p id="quick-empty" class="model-picker-empty" role="status" hidden></p>
     </div>
-    <div id="model-launch" hidden>
-      <span id="model-launch-note"></span>
-      <button type="button" class="button subtle" id="model-handoff" hidden>接续当前任务</button>
-      <button type="button" class="button" id="model-create">新建会话</button>
+    <div id="model-terminal" hidden>
+      <span>请在当前终端切换模型</span>
+      <button type="button" class="button subtle" id="model-terminal-open">在终端选择</button>
     </div>
     <div id="quick-models" hidden></div>
     <div class="model-picker-header">

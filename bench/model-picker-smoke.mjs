@@ -35,10 +35,9 @@ async function check(browser, url, lang) {
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: html });
     if (!path.startsWith('/api/')) return route.continue();
     const ok = json => route.fulfill({ json });
-    if (path === '/api/sessions' && req.method() === 'POST') {
-      const body = req.postDataJSON();
-      writes.push([path, body]);
-      return ok({ session: sessions.find(s => s.harness === body.harness) });
+    if (req.method() === 'POST' && (path === '/api/sessions' || path.endsWith('/handoff'))) {
+      writes.push([path, req.postDataJSON()]);
+      return ok({});
     }
     if (path === '/api/sessions') return ok({
       sessions, harnesses, router: { configured: true, provider: 'http', model: 'fixture' },
@@ -50,7 +49,13 @@ async function check(browser, url, lang) {
       return ok({ model: req.postDataJSON().model, source: 'current' });
     }
     if (path.endsWith('/model')) return ok({ model: models[1].id, source: 'recent' });
-    if (path === '/api/pi/models') return ok({ models: [models[6], { id: 'pi-test', label: 'My default' }] });
+    if (path === '/api/pi/models') return ok({ models: [
+      { ...models[4], id: 'magpie/v/opus' }, { id: 'pi-test', label: 'My default' },
+    ] });
+    if (path === '/api/claude/models') return ok({ models });
+    if (path === '/api/codex/models') return ok({ cached: true, models: [
+      { id: 'gpt-6.3-astra', label: 'gpt-6.3-astra' }, { id: 'gpt-6.1-sol', label: 'gpt-6.1-sol' },
+    ] });
     if (path === '/api/antigravity/models') return ok({ models: [{ id: 'test', label: 'Native model' }] });
     if (path.endsWith('/claude-models')) return ok({ models, revision: 'catalog' });
     if (path.endsWith('/pi-models')) return ok({ models: [models[6]], revision: 'pi' });
@@ -84,7 +89,13 @@ async function check(browser, url, lang) {
       node.getBoundingClientRect().bottom <= node.closest('dialog').getBoundingClientRect().bottom));
     assert.ok(await page.locator('#model-harness-list [aria-current] span').evaluate(n => n.scrollWidth <= n.clientWidth));
     const rail = id => '#model-harness-list [data-harness="' + id + '"]';
-    assert.equal(await page.locator('#model-harness-list button').count(), 6);
+    assert.equal(await page.locator('#model-harness-list button').count(), 4);
+    assert.equal(await page.locator('#model-create, #model-handoff, #model-launch').count(), 0);
+    await click('#model-origin-list [data-origin="ChatGPT"]');
+    assert.equal(await page.locator('#quick-options [role="option"]').count(), 2);
+    await click('#model-origin-list [data-origin="Studio"]');
+    assert.equal(await page.locator('#quick-options .source-name').textContent(), 'Studio');
+    await click('#source-tabs [data-source="all"]');
     assert.ok(await page.locator('#model-harnesses').evaluate(n =>
       n.getBoundingClientRect().right <= document.querySelector('#quick-search').getBoundingClientRect().left));
     await click(rail('codex'));
@@ -92,20 +103,22 @@ async function check(browser, url, lang) {
     assert.equal(await page.locator(rail('codex')).getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator(rail('claude')).getAttribute('aria-current'), 'true');
     assert.equal(await page.locator('#quick-manage').isVisible(), false);
-    await click('#quick-options [role="option"]');
-    assert.equal(await page.locator('#model-launch-note').textContent(), 'Alpha');
+    assert.equal(await page.locator('#quick-options [role="option"]').count(), 2);
+    assert.match(await page.locator('#model-scope-note').textContent(), /Claude Code/);
     await capture('other');
     await click(rail('antigravity'));
     await page.getByText('Native model', { exact: true }).waitFor();
-    await click(rail('gemini'));
-    await page.locator('#quick-empty').waitFor();
-    assert.equal(await page.locator('#source-tabs').isVisible(), false);
+    assert.equal(await page.locator('#quick-options [role="option"]').getAttribute('aria-disabled'), 'true');
+    await page.locator('#quick-options [role="option"]').dispatchEvent('click');
+    await page.locator('#quick-search').press('Enter');
     await click(rail('pi'));
     await click('#source-tabs [data-source="configured"]');
     assert.equal(await page.locator('#quick-options .quick-label').textContent(), 'My default');
+    assert.equal(await page.locator('#quick-options [role="option"]').getAttribute('aria-disabled'), 'true');
+    await click('#source-tabs [data-source="plan"]');
+    assert.equal(await page.locator('#quick-options [role="option"]').getAttribute('aria-disabled'), null);
     await click(rail('claude'));
     await page.locator('#source-tabs [data-source="plan"]').waitFor();
-    assert.equal(await page.locator('#model-launch').isVisible(), false);
     assert.equal(await page.locator('#active-tool').getAttribute('data-harness'), 'gemini');
     assert.deepEqual(writes, []);
     await click('#source-tabs [data-source="plan"]');
@@ -124,6 +137,15 @@ async function check(browser, url, lang) {
     await search.press('Enter');
     await page.locator('#model-picker').waitFor({ state: 'hidden' });
     assert.deepEqual(writes, [['/api/sessions/t1/claude-models', { model: 'lab/beta', revision: 'catalog' }]]);
+    assert.equal(await page.locator('#route-draft').inputValue(), 'draft');
+    await click('#active-model-toggle');
+    await click(rail('pi'));
+    await page.locator('#quick-search').fill('opus');
+    await page.locator('#quick-options .quick-label').first().waitFor();
+    await page.locator('#quick-search').press('Enter');
+    await page.locator('#model-picker').waitFor({ state: 'hidden' });
+    assert.deepEqual(writes[1], ['/api/sessions/t1/claude-models', { model: 'v/opus', revision: 'catalog' }]);
+    assert.equal(await page.locator('#active-tool').getAttribute('data-harness'), 'gemini');
     assert.equal(await page.locator('#route-draft').inputValue(), 'draft');
     await click('.session-row[data-session-id="t2"]');
     await click('#active-model-toggle');
@@ -148,12 +170,11 @@ async function check(browser, url, lang) {
     await capture('phone');
     assert.ok(await page.locator('#model-picker').evaluate(node =>
       node.getBoundingClientRect().right <= innerWidth && node.scrollWidth <= node.clientWidth));
-    assert.equal(writes.length, 1);
+    assert.equal(writes.length, 2);
     await click(rail('codex'));
-    await click('#quick-options [role="option"]');
-    await click('#model-create');
-    await page.waitForFunction(() => !document.querySelector('#model-picker').open);
-    assert.deepEqual(writes.slice(1), [['/api/sessions', { harness: 'codex', cwd: '/demo', initialModel: 'alpha' }]]);
+    await page.getByText('GPT-6.1 Sol', { exact: true }).last().click();
+    await page.locator('#model-picker').waitFor({ state: 'hidden' });
+    assert.deepEqual(writes.slice(2), [['/api/sessions/t1/claude-models', { model: 'codex/gpt-6.1-sol', revision: 'catalog' }]]);
     assert.equal(await page.locator('#route-draft').inputValue(), 'draft');
     assert.deepEqual(errors, []);
   } catch (error) {

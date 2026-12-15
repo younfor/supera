@@ -134,6 +134,39 @@ export function modelSource({ harness, provider, subscription, magpie }, model) 
   return { kind, name, detail, symbol, magpie: via, title: channel ? parts[0] : model.label };
 }
 
+// Resolve through the current session's allowlist. A display name, family
+// or arbitrary ID suffix does not tell us which provider will execute a turn.
+function catalogKey(harness, model) {
+  const { id, source } = model;
+  if (source.magpie) {
+    // Pi qualifies the provider. Claude can append a window size to the
+    // same Magpie route. Retain the original ID when applying the choice.
+    const route = harness === 'pi' ? id.replace(/^magpie\//i, '')
+      : harness === 'claude' ? id.replace(/\[1m\]$/i, '') : id;
+    if (/^codex\/[^/]+$/.test(route) && source.name === 'ChatGPT') return route;
+    return 'magpie:' + route;
+  }
+  if (harness === 'codex' && (model.cached || source.name === 'ChatGPT')) return 'codex/' + id;
+  if (harness === 'antigravity') return 'antigravity:' + id;
+  return JSON.stringify([source.name, source.detail, id]);
+}
+
+export function catalogRows(owner, models, directory, entries) {
+  if (directory === owner) return models.map(model => ({ ...model, targetId: model.id }));
+  const byKey = new Map();
+  for (const model of models) {
+    const key = catalogKey(owner, model);
+    byKey.set(key, byKey.has(key) ? null : model);
+  }
+  return entries.map(entry => {
+    const target = byKey.get(catalogKey(directory, entry));
+    // A cache has no billing information. When it maps to a known session
+    // route, show that route's source instead of inferring one from a slug.
+    const source = entry.cached && target ? target.source : entry.source;
+    return { ...entry, source, targetId: target?.id ?? null };
+  });
+}
+
 export function modelGroups(models, query, priority, filter = 'all') {
   const visible = filter === 'all' ? models : models.filter(model => model.source.kind === filter);
   const matches = matchingModels(visible, query, priority);
