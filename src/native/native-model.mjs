@@ -71,7 +71,7 @@ export async function readCodexChoices(dir = process.env.CODEX_HOME || join(home
   }
 }
 
-export async function readClaudeSession(pid, cwd, { claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), history } = {}) {
+export async function readClaudeRegistration(pid, cwd, claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')) {
   if (!Number.isSafeInteger(pid) || pid <= 0 || typeof cwd !== 'string' || !isAbsolute(cwd) || cwd.includes('\0')) return null;
   if (typeof claudeHome !== 'string' || !isAbsolute(claudeHome)) return null;
   try {
@@ -79,10 +79,15 @@ export async function readClaudeSession(pid, cwd, { claudeHome = process.env.CLA
     if (!await localDirectory(sessions)) return null;
     const current = JSON.parse(await readBounded(join(sessions, `${pid}.json`), MAX_REGISTRY_BYTES));
     if (current?.pid !== pid || current.cwd !== cwd || typeof current.sessionId !== 'string' || !SESSION_ID.test(current.sessionId)) return null;
-    return await readClaudeTranscript(current.sessionId, cwd, { claudeHome, history });
+    return current.sessionId;
   } catch {
     return null;
   }
+}
+
+export async function readClaudeSession(pid, cwd, { claudeHome, history } = {}) {
+  const id = await readClaudeRegistration(pid, cwd, claudeHome);
+  return id && readClaudeTranscript(id, cwd, { claudeHome, history });
 }
 
 export async function readClaudeTranscript(id, cwd, { claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), history } = {}) {

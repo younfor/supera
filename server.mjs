@@ -16,7 +16,7 @@ import { createHandoff } from './src/sessions/handoff.mjs';
 import { nativeHandoff } from './src/native/handoff-native.mjs';
 import { HerdrClient } from './src/native/herdr.mjs';
 import { terminalListReader } from './src/native/terminal-list.mjs';
-import { hookArgs, hookFile, readClaudeChat, readClaudeHistory } from './src/native/claude-hook.mjs';
+import { hookArgs, hookFile, readClaudeChat, readClaudeHistory, readLegacyClaudeHistory } from './src/native/claude-hook.mjs';
 import { chatSocket, createChat } from './src/native/chat.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { claudeDirectory, codexDiscovery } from './src/native/model-directory.mjs';
@@ -133,6 +133,7 @@ const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/supera-mark.png', ['public/supera-mark.png', 'image/png']],
   ['/markdown.mjs', ['public/markdown.mjs', 'text/javascript; charset=utf-8']],
+  ['/legacy-history.mjs', ['public/legacy-history.mjs', 'text/javascript; charset=utf-8']],
   ['/vendor/marked.mjs', [fileURLToPath(import.meta.resolve('marked')), 'text/javascript; charset=utf-8']],
   ['/activity-view.mjs', ['public/activity-view.mjs', 'text/javascript; charset=utf-8']],
   ['/controls.mjs', ['public/controls.mjs', 'text/javascript; charset=utf-8']],
@@ -272,6 +273,22 @@ function archiveState(terminal) {
   return match ? { scope: match[1], threadId: match[2] } : null;
 }
 
+// Inventory eligibility is metadata only. Even an empty or malformed hook
+// label must stay on the ordinary hook path, never fall back to history.
+function legacyHistoryEligible(terminal) {
+  const labels = terminal.labels;
+  return process.env.SUPERA_CLAUDE_HOOKS !== '0' && owned(terminal) && labels['supera.harness'] === 'claude' &&
+    !Object.hasOwn(labels, 'supera.claude') && !labels['supera.chat'] && !labels['supera.parent'] &&
+    !labels[archiveLabel] && !labels[TEMPORARY] && terminal.parent == null && !terminal.link && !terminal.revision &&
+    typeof terminal.address === 'string' && /^t[0-9a-z]+$/.test(terminal.address) &&
+    terminal.state === 'live' && !['finished', 'exited', 'stopped'].includes(terminal.status?.state) &&
+    (!terminal.status?.app || terminal.status.app === 'claude-code') &&
+    Number.isSafeInteger(terminal.created_ms) && terminal.created_ms > 0 &&
+    typeof terminal.cwd === 'string' && isAbsolute(terminal.cwd) && !terminal.cwd.includes('\0') &&
+    Number.isSafeInteger(terminal.pid) && terminal.pid > 0 && terminal.foreground?.pid === terminal.pid &&
+    isClaudeProcess(terminal);
+}
+
 function sessionView(terminal) {
   const labels = terminal.labels || {};
   const archive = archiveState(terminal);
@@ -289,6 +306,7 @@ function sessionView(terminal) {
     archived: Boolean(archive),
     chat: terminal.state !== 'finished' && Boolean(labels['supera.harness'] === 'codex'
       ? chatSocket('', labels) : hookFile('', labels)),
+    ...(legacyHistoryEligible(terminal) && { legacyHistory: true }),
     ...(temporary && { temporary }),
     ...(category && { category }),
     ...(category && labels[MANUAL_CATEGORY] && labels['supera.harness'] !== 'shell' && { categoryLocked: true }),
@@ -1165,7 +1183,9 @@ export async function createSuperA({
           if (isClaudeProcess(terminal)) {
             const screen = await request('terminal.read', { terminal: terminal.address, lines: 0 }, 1000).catch(() => null);
             const current = claudePickerReceipt(screen, terminal.cols);
-            model = current || await readClaudeModel(foreground.pid, terminal.cwd, { history: readClaudeHistory });
+            // Model polling must never populate the chat cache for a hookless terminal.
+            model = current || (hookFile('', terminal.labels) &&
+              await readClaudeModel(foreground.pid, terminal.cwd, { history: readClaudeHistory }));
             if (!current) source = 'recent';
             if (model) return { model, source, display: claudeModelDisplay(model, await readClaudeChoices()) };
           }
@@ -1885,6 +1905,30 @@ export async function createSuperA({
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       sendJson(response, 200, await openNativeModelPicker(pickerRoute[1].toLowerCase()));
       return;
+    }
+    const legacyRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/legacy-history$/i);
+    if (request.method === 'POST' && legacyRoute) {
+      if (request.headers.origin !== origin || request.headers['x-supera-local'] !== '1') {
+        throw new RequestError(403, '请从本机工作区操作。');
+      }
+      const body = await readJson(request, 256);
+      const { createdAt } = body;
+      if (Object.keys(body).length !== 1 || !Number.isSafeInteger(createdAt) || createdAt <= 0) {
+        throw new RequestError(400, '请求格式无效。');
+      }
+      const id = legacyRoute[1].toLowerCase();
+      const unavailable = () => archiving.has(id) || handoff.busy(id) || response.destroyed;
+      const check = async () => {
+        const terminal = await ownedSession(id);
+        if (unavailable() || terminal.address !== id || terminal.created_ms !== createdAt || !legacyHistoryEligible(terminal)) {
+          throw new RequestError(409, '会话已变化，请重新查看。');
+        }
+        return terminal;
+      };
+      const snapshot = await readLegacyClaudeHistory(await check(), check);
+      if (!snapshot || unavailable()) throw new RequestError(409, '暂无可核实的历史对话。');
+      // No ETag, chat observation, index update or thread handle.
+      return sendJson(response, 200, { id, createdAt, readOnly: true, ...snapshot });
     }
     const chatRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/chat$/i);
     if (chatRoute && ['GET', 'POST'].includes(request.method)) {

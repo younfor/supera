@@ -58,6 +58,7 @@ async function check(page, width) {
       sessions, router, extensions: { approvals: true, permissions: false, subtasks: false, changes: false },
       harnesses: [{ id: 'codex', available: true, label: 'Codex' }, { id: 'claude', available: true, label: 'Claude Code' }],
     });
+    if (key === 'GET /api/subscription') return ok({ expiresAt: Date.now() + 60000, groups: [] });
     if (key === 'GET /api/route/local') return ok({ state: 'off' });
     if (key === 'POST /api/route/detect') return ok(router);
     if (req.method() === 'GET' && path.endsWith('/model')) return ok({ model: 'fixture' });
