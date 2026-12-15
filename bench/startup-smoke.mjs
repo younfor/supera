@@ -9,6 +9,35 @@ const html = await readFile(new URL('../public/index.html', import.meta.url), 'u
 const server = await serve();
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 
+async function checkWelcomeMotion(page) {
+  const emblem = page.locator('#hub-welcome .hub-emblem');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  // Sample animation time, not wall time, so the first frame and the gaps
+  // between branches are covered even on a slow CI machine.
+  const coverage = await emblem.evaluate(svg => {
+    const paths = [...svg.querySelectorAll('.hub-pulse')];
+    const motions = paths.map(p => p.getAnimations()[0]);
+    const duration = motions[0].effect.getTiming().duration;
+    const positions = paths.map(() => new Set());
+    for (const motion of motions) motion.pause();
+    for (let i = 0; i <= 60; i++) {
+      for (const motion of motions) motion.currentTime = duration * i / 60;
+      const visible = paths.map((p, index) => {
+        const style = getComputedStyle(p);
+        if (Number(style.opacity) < .5) return false;
+        positions[index].add(style.strokeDashoffset);
+        return true;
+      });
+      if (!visible.some(Boolean)) return { darkFrame: i };
+    }
+    return positions.map(offsets => offsets.size > 1);
+  });
+  assert.deepEqual(coverage, [true, true, true]);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await emblem.evaluate(svg => svg.getAnimations({ subtree: true }).length), 0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+}
+
 async function start(scenario) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
   page.setDefaultTimeout(6500);
@@ -62,6 +91,7 @@ async function start(scenario) {
     await page.locator('#hub-welcome').waitFor();
     await preflight;
     assert.ok(prepared);
+    if (scenario === 'warm') await checkWelcomeMotion(page);
     const terminal = page.locator('#terminal-panel');
     const editor = page.locator('#route-draft');
     if (scenario === 'native') {

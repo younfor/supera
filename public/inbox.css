@@ -223,21 +223,35 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
 .hub-branch circle { fill: currentColor; opacity: .77; }
 .hub-branch .hub-pulse { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
-  .hub-bird { animation: hub-glide 2.4s ease-in-out infinite; }
-  .hub-spark { animation: hub-glint 2.4s ease-in-out infinite; }
+  .hub-bird { animation: hub-glide 2s ease-in-out infinite; }
+  .hub-spark { animation: hub-glint 2s ease-in-out infinite; }
+  /* Start mid-flight. Each branch hands off to the next after 2s,
+     before its 2.4s light trail has faded, also when returning home. */
+  .hub-branch { --phase: -.6s; }
+  .hub-branch:nth-of-type(2) { --phase: -4.6s; }
+  .hub-branch:nth-of-type(3) { --phase: -2.6s; }
   .hub-branch .hub-pulse {
-    stroke-width: 3; stroke-dasharray: 9 112;
-    animation: hub-travel 7.2s linear infinite;
+    stroke: color-mix(in srgb, currentColor 65%, white);
+    stroke-width: 3.5; stroke-dasharray: 13 115;
+    filter: drop-shadow(0 0 3px currentColor);
+    animation: hub-travel 6s linear var(--phase) infinite;
   }
-  .hub-branch:nth-of-type(2) .hub-pulse { animation-delay: 2.4s; }
-  .hub-branch:nth-of-type(3) .hub-pulse { animation-delay: 4.8s; }
+  .hub-branch circle {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: hub-arrive 6s ease-in-out var(--phase) infinite;
+  }
 }
 @keyframes hub-glide { 50% { transform: translate(2px, -3px); } }
 @keyframes hub-glint { 50% { opacity: .36; } }
 @keyframes hub-travel {
-  0% { opacity: 0; stroke-dashoffset: 10; }
-  6%, 20% { opacity: 1; }
-  26%, 100% { opacity: 0; stroke-dashoffset: -101; }
+  0% { opacity: 0; stroke-dashoffset: 13; }
+  5%, 35% { opacity: 1; }
+  40%, 100% { opacity: 0; stroke-dashoffset: -100; }
+}
+@keyframes hub-arrive {
+  0%, 30%, 43%, 100% { transform: scale(1); opacity: .77; }
+  36% { transform: scale(1.45); opacity: 1; }
 }
 #hub-welcome h2 { font-size: clamp(22px, 4.2cqw, 31px); font-weight: 560; margin: 0; letter-spacing: -.03em; text-wrap: balance; }
 #hub-welcome > h2:lang(zh) { text-indent: .5em; }
