@@ -990,8 +990,15 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   gap: 6px; max-width: 48%; min-width: 0; height: 32px;
   margin-right: auto; padding-inline: 8px; color: var(--secondary); font-size: 13px;
 }
-#active-harness { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#active-symbol { display: flex; color: var(--brand, var(--muted)); }
+#active-harness, #preferred-harness { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#active-symbol, #preferred-symbol { display: flex; color: var(--brand, var(--muted)); }
+#new-task-preference {
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0;
+  border-left: 1px solid var(--line-strong); padding-left: 9px; margin-left: 3px;
+  font-size: 12px; white-space: nowrap;
+}
+#new-task-preference > :first-child { color: var(--muted); font-size: 11px; }
+#active-tool #preferred-symbol svg { width: 14px; height: 14px; }
 #active-tool > svg:last-child { width: 13px; height: 13px; }
 #active-tool[aria-expanded="true"] > svg { transform: rotate(180deg); }
 #active-tool:is(:hover,[aria-expanded="true"]):enabled,
@@ -1007,6 +1014,8 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 .session-model[data-known="true"] .session-model-name { color: var(--ink); font-weight: 500; }
 @container main-area (max-width: 625px) {
   #active-tool { padding-inline: 5px; gap: 3px; }
+  #new-task-preference { gap: 3px; padding-left: 5px; }
+  #active-tool:has(#new-task-preference:not([hidden])) #active-harness { display: none; }
   #active-model .session-model-source { display: none; }
 }
 .session-model-source { flex: none; color: var(--muted); font-size: 11px; }
@@ -1523,7 +1532,7 @@ label.settings-option { cursor: pointer; }
   .session-model-source { display: none; }
   .session-model-control { margin-right: 0; padding-left: 0; font-size: 12px; }
   .route-toolbar { gap: 6px; }
-  #active-harness, #route-harness-button span { display: none; }
+  #active-harness, #preferred-harness, #route-harness-button span { display: none; }
   .route-status { font-size: 11px; gap: 8px; }
   .route-status:has(#route-direct:not([hidden])) #chat-count { display: none; }
 }
@@ -1665,7 +1674,7 @@ label.settings-option { cursor: pointer; }
     .route-toolbar { max-width: max(58cqw, 208px); }
     .session-model-control { max-width: 49cqw; }
     .session-model-control:has(button:not([hidden])) { min-width: var(--touch); }
-    #active-harness, #route-harness-button span { display: none; }
+    #active-harness, #preferred-harness, #new-task-preference > :first-child, #route-harness-button span { display: none; }
     .chat-scroll, .terminal-frame { padding-block: 4px; }
   }
 }

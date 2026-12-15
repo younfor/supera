@@ -118,7 +118,13 @@ async function check(page, home, language) {
   const last = panel.locator('button[data-scope=last]');
   const activeLast = panel.locator('button[data-scope=last][aria-pressed=true]');
   const draft = 'Continue this task';
-  await open();
+  await click('#active-tool');
+  await click('#picker-tool-list [data-harness="claude"]');
+  assert.equal(bodies.length, 0);
+  assert.equal(await page.locator('#active-tool').getAttribute('data-harness'), 'codex');
+  await click('#active-tool');
+  await click('#native-handoff');
+  await page.locator('#handoff-preview summary').waitFor();
   assert.equal(await page.locator('#active-tool').isVisible(), false);
   assert.equal(await page.locator('#route-harness-button').isVisible(), false);
   assert.equal(await toggle.isChecked(), false);
