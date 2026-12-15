@@ -23,7 +23,8 @@ async function check(browser, url, lang) {
   page.setDefaultTimeout(4500);
   await page.addInitScript(locale => localStorage.setItem('supera.language', locale), lang);
   const errors = [], writes = [];
-  let agyReads = 0;
+  let agyReads = 0, routed = false;
+  const agyOption = { id: 'agy-cli/neon-high[1m]', label: 'Neon (High) · Antigravity CLI', magpie: true };
   const sessions = ['claude', 'codex', 'pi'].map((harness, i) => ({
     id: 't' + (i + 1), title: harnesses[i].label, cwd: '/demo', harness, state: 'done', chat: true,
     createdAt: Date.now() - 10000, updatedAt: Date.now() - i * 1000,
@@ -59,12 +60,16 @@ async function check(browser, url, lang) {
     ] });
     if (path === '/api/antigravity/models') {
       if (++agyReads === 1) return ok({ models: [], issue: 'timeout' });
-      if (lang === 'zh-CN' && process.env.SUPERA_SLOW_AGY) {
+      if (agyReads === 2 && lang === 'zh-CN' && process.env.SUPERA_SLOW_AGY) {
         await new Promise(resolve => setTimeout(resolve, 11615));
       }
-      return ok({ cached: true, models: [{ id: 'test', label: 'Native model' }] });
+      return ok({ cached: !routed, models: [
+        { id: 'neon-high', label: 'Neon (High)' }, { id: 'neon-low', label: 'Neon (Low)' },
+        { id: 'opus-low', label: 'Claude Opus (Low)' },
+      ] });
     }
-    if (path.endsWith('/claude-models')) return ok({ models, revision: 'catalog' });
+    if (path.endsWith('/claude-models')) return ok(routed
+      ? { models: [...models, agyOption], revision: 'with-route' } : { models, revision: 'catalog' });
     if (path.endsWith('/pi-models')) return ok({ models: [models[6]], revision: 'pi' });
     if (path.endsWith('/models')) return ok({ models: [{ id: 'alpha', label: 'Alpha', efforts: ['high'] }],
       provider: 'openai', model: 'alpha', subscription: 'ChatGPT', effort: 'high' });
@@ -140,14 +145,25 @@ async function check(browser, url, lang) {
     await page.locator('#quick-retry').waitFor();
     assert.match(await page.locator('#quick-empty-message').textContent(), /超时|timed out/);
     await click('#quick-retry');
-    await page.getByText('Native model', { exact: true }).waitFor({ timeout: 17000 });
+    await page.locator('#quick-options').getByText('Neon (High)', { exact: true }).waitFor({ timeout: 17000 });
     assert.equal(agyReads, 2);
     assert.equal(await page.locator('#quick-retry').isVisible(), false);
     assert.equal(await page.locator('#directory-cache').isVisible(), true);
     assert.equal(await page.locator('#quick-options .source-name').textContent(), 'Antigravity CLI');
-    assert.equal(await page.locator('#quick-options [role="option"]').getAttribute('aria-disabled'), 'true');
-    await page.locator('#quick-options [role="option"]').dispatchEvent('click');
+    assert.equal(await page.locator('#quick-options [aria-disabled=true]').count(), 3);
+    assert.match(await page.locator('#catalog-note').textContent(), /Antigravity/);
+    assert.match(await page.locator('#model-picker-native-note').textContent(), /仅查看|View only/);
+    await capture('agy-no-route');
+    await page.locator('#quick-options [role="option"]').first().dispatchEvent('click');
     await page.locator('#quick-search').press('Enter');
+    await click('#source-tabs [data-source="alternate"]');
+    assert.equal(await page.locator('#quick-options .source-name').textContent(), 'Claude Code');
+    assert.equal(await page.locator('#quick-options .quick-label').textContent(), 'Claude Opus');
+    assert.match(await page.locator('#catalog-note').textContent(), /额度|quota/);
+    assert.equal(await page.locator('#directory-cache').isVisible(), false);
+    assert.match(await page.locator('#model-picker-native-note').textContent(), /切换|Switch/);
+    await capture('agy-other');
+    assert.deepEqual(writes, []);
     await click(rail('pi'));
     await click('#source-tabs [data-source="configured"]');
     assert.equal(await page.locator('#quick-options .quick-label').textContent(), 'My default');
@@ -214,6 +230,29 @@ async function check(browser, url, lang) {
     await page.getByText('GPT-6.1 Sol', { exact: true }).last().click();
     await page.locator('#model-picker').waitFor({ state: 'hidden' });
     assert.deepEqual(writes.slice(2), [['/api/sessions/t1/claude-models', { model: 'codex/gpt-6.1-sol', revision: 'catalog' }]]);
+    assert.equal(await page.locator('#route-draft').inputValue(), 'draft');
+    await click('#active-model-toggle');
+    await click(rail('antigravity'));
+    await click('#source-tabs [data-source="alternate"]');
+    await rows.first().click();
+    await page.locator('#model-picker').waitFor({ state: 'hidden' });
+    assert.deepEqual(writes[3], ['/api/sessions/t1/claude-models', { model: 'v/opus', revision: 'catalog' }]);
+    routed = true;
+    await click('#active-model-toggle');
+    await click(rail('antigravity'));
+    await page.locator('#source-tabs [data-source="available"]').waitFor();
+    assert.equal(await page.locator('#quick-options [aria-disabled=true]').count(), 2);
+    assert.equal(await page.locator('#catalog-note').isVisible(), false);
+    await capture('agy-routed');
+    await click('#source-tabs [data-source="available"]');
+    assert.equal(await rows.count(), 1);
+    assert.equal(await rows.locator('.quick-label').textContent(), 'Neon (High)');
+    assert.equal(await page.locator('#source-gateway').isVisible(), true);
+    assert.equal(writes.length, 4);
+    await search.press('Enter');
+    await page.locator('#model-picker').waitFor({ state: 'hidden' });
+    assert.deepEqual(writes.slice(4), [['/api/sessions/t1/claude-models', { model: agyOption.id, revision: 'with-route' }]]);
+    assert.equal(await page.locator('#active-tool').getAttribute('data-harness'), 'gemini');
     assert.equal(await page.locator('#route-draft').inputValue(), 'draft');
     assert.deepEqual(errors, []);
   } catch (error) {

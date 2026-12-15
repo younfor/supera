@@ -1250,7 +1250,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 #model-terminal, #model-terminal button { font-size: 12px; }
 #quick-catalog {
   display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto auto minmax(0, 1fr);
   flex: 1 0 158px;
   min-height: 0;
   grid-template-columns: minmax(0, 1fr);
@@ -1267,7 +1267,8 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 .quick-toolbar .model-picker-search input { background: color-mix(in srgb, var(--ink) 5%, transparent); border-color: transparent; font-size: 13px; border-radius: 9px; }
 .quick-toolbar .model-picker-search input:focus { outline: none; border-color: color-mix(in srgb, var(--accent-ink) 35%, transparent); }
 #quick-manage { color: var(--accent-ink); font-size: 13px; padding: 7px 8px; }
-#quick-options, #quick-empty { grid-area: 4 / 1; }
+#catalog-note { grid-area: 4 / 1; margin: 2px 9px 7px; color: var(--secondary); font-size: 12px; line-height: 1.5; }
+#quick-options, #quick-empty { grid-area: 5 / 1; }
 .quick-scope, #model-scope, .source-heading { display: flex; align-items: center; gap: 7px; }
 .quick-scope { padding: 4px 7px 7px; font-size: 11px; color: var(--muted); }
 #model-scope-note { margin-left: auto; }
