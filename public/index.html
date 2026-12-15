@@ -358,12 +358,8 @@
   </template>
   <dialog id="model-picker" class="model-picker" aria-labelledby="model-picker-title">
     <div id="model-harnesses" hidden>
-      <span class="picker-caption" id="catalog-caption">Harness 模型目录</span>
+      <span class="picker-caption" id="catalog-caption">模型目录</span>
       <div id="model-harness-list" role="group" aria-labelledby="catalog-caption"></div>
-      <div id="model-origins" hidden>
-        <span class="picker-caption" id="origins-caption">按来源筛选</span>
-        <div id="model-origin-list" role="group" aria-labelledby="origins-caption"></div>
-      </div>
     </div>
     <div class="picker-main">
     <div id="quick-catalog" hidden>
@@ -373,6 +369,9 @@
           <span class="sr-only">搜索模型</span>
           <input id="quick-search" type="search" role="combobox" aria-autocomplete="list" aria-controls="quick-options" aria-expanded="true" placeholder="搜索模型或 ID" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false">
         </label>
+        <div id="model-origins" hidden>
+          <select id="model-origin" aria-label="按来源筛选" aria-controls="quick-options"></select>
+        </div>
         <button id="quick-manage" type="button" class="button subtle" title="管理模型、收藏和默认值">管理模型</button>
       </div>
       <div id="source-tabs" role="group" aria-label="模型来源" hidden></div>
