@@ -170,6 +170,7 @@ test('browsing is read-only and new terminals only accept a current catalog ID f
     await writeFile(join(home, name), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
   }
   await writeFile(join(home, 'settings.json'), JSON.stringify({
+    model: 'local-only', availableModels: ['demo'],
     modelPicker: { options: [{ model: 'lab/chat', label: 'Chat · Studio', description: 'via Magpie' }] },
   }));
   await writeFile(join(home, 'models.json'), JSON.stringify({ providers: { local: { models: [{ id: 'alpha' }] } } }));
@@ -194,9 +195,13 @@ test('browsing is read-only and new terminals only accept a current catalog ID f
     const response = await fetch(api + harness + '/models', { headers: { 'X-SuperA-Local': '1' } });
     const data = await response.json();
     assert.deepEqual(data.models.map(m => m.id), [id]);
-    if (harness === 'claude') assert.equal(data.models[0].magpie, true);
+    if (harness === 'claude') {
+      assert.equal(data.models[0].magpie, true);
+      assert.deepEqual(data.discovered.map(m => m.id), ['local-only', 'demo']);
+    }
     if (harness === 'codex') assert.equal(data.cached, true);
   }
+  assert.equal((await launch('claude', 'local-only')).status, 400);
   assert.equal((await launch('pi', 'lab/chat')).status, 400);
   assert.equal((await launch('codex', '--help')).status, 400);
   assert.equal((await launch('shell', 'codex-demo')).status, 400);

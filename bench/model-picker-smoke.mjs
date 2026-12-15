@@ -23,7 +23,7 @@ async function check(browser, url, lang) {
   page.setDefaultTimeout(4500);
   await page.addInitScript(locale => localStorage.setItem('supera.language', locale), lang);
   const errors = [], writes = [];
-  let agyReads = 0, routed = false;
+  let agyReads = 0, routed = false, localOnly = false;
   const agyOption = { id: 'agy-cli/neon-high[1m]', label: 'Neon (High) · Antigravity CLI', magpie: true };
   const sessions = ['claude', 'codex', 'pi'].map((harness, i) => ({
     id: 't' + (i + 1), title: harnesses[i].label, cwd: '/demo', harness, state: 'done', chat: true,
@@ -58,6 +58,19 @@ async function check(browser, url, lang) {
       { ...models[4], id: 'magpie/v/opus' }, { id: 'pi-test', label: 'My default' },
     ] });
     if (path === '/api/claude/models') return ok({ models });
+    if (localOnly && path.endsWith('/claude-models')) {
+      return ok({ models: [], revision: 'native', discovered: [
+        { id: 'sonnet', label: 'sonnet', origin: 'alias' },
+        { id: 'studio/beta', label: 'Beta', origin: 'custom' },
+      ] });
+    }
+    if (localOnly && path === '/api/codex/models') {
+      if (new URL(req.url()).searchParams.has('preview')) {
+        return ok({ cached: true, refreshing: true, models: [{ id: 'alpha', label: 'alpha' }] });
+      }
+      return ok({ provider: 'openai', subscription: 'ChatGPT', models: [{ id: 'alpha', label: 'Alpha' }],
+        discovered: [{ id: 'alpha', label: 'Studio Alpha', provider: 'Studio', origin: 'profile' }] });
+    }
     if (path === '/api/codex/models') return ok({ cached: true, models: [
       { id: 'gpt-6.3-astra', label: 'gpt-6.3-astra' }, { id: 'gpt-6.1-sol', label: 'gpt-6.1-sol' },
     ] });
@@ -115,6 +128,12 @@ async function check(browser, url, lang) {
     assert.equal(await page.locator('#model-harnesses').getByText('Claude Code', { exact: true }).count(), 1);
     assert.equal(await page.locator('.quick-toolbar #model-origin').count(), 1);
     assert.equal(await origin.locator('option').first().textContent(), lang === 'en' ? 'All sources' : '全部来源');
+    await origin.selectOption(':native');
+    assert.equal(await page.locator('#quick-options [role="option"]').count(), 2);
+    assert.equal(await page.locator('#source-gateway').isVisible(), false);
+    await origin.selectOption(':magpie');
+    assert.equal(await page.locator('#quick-options [role="option"]').count(), 5);
+    assert.equal(await page.locator('#source-gateway').isVisible(), true);
     await origin.selectOption('Studio');
     assert.equal(await page.locator('#quick-options .source-name').textContent(), 'Studio');
     await click('#source-tabs [data-source="plan"]');
@@ -262,6 +281,28 @@ async function check(browser, url, lang) {
     assert.deepEqual(writes.slice(4), [['/api/sessions/t1/claude-models', { model: agyOption.id, revision: 'with-route' }]]);
     assert.equal(await page.locator('#active-tool').getAttribute('data-harness'), 'gemini');
     assert.equal(await page.locator('#route-draft').inputValue(), 'draft');
+    localOnly = true;
+    await page.setViewportSize({ width: 1180, height: 795 });
+    await click('#active-model-toggle');
+    await rows.getByText('sonnet', { exact: true }).waitFor();
+    assert.equal(await rows.count(), 2);
+    assert.equal(await page.locator('#source-gateway').isVisible(), false);
+    assert.equal(await page.locator('#quick-options [aria-disabled=true]').count(), 2);
+    await search.fill('studio/beta');
+    await search.press('Enter');
+    assert.equal(writes.length, 5);
+    await click(rail('codex'));
+    await rows.getByText('Studio Alpha', { exact: true }).waitFor();
+    assert.equal(await rows.count(), 2);
+    assert.equal(await page.locator('#quick-options [aria-disabled=true]').count(), 2);
+    assert.equal(await page.locator('#directory-cache').isVisible(), false);
+    assert.equal(await page.locator('#source-gateway').isVisible(), false);
+    await capture('codex-native');
+    await click(rail('claude'));
+    await rows.getByText('sonnet', { exact: true }).waitFor();
+    await capture('claude-native');
+    assert.equal(await page.locator('#route-draft').inputValue(), 'draft');
+    assert.equal(writes.length, 5);
     assert.deepEqual(errors, []);
   } catch (error) {
     await capture('failure');

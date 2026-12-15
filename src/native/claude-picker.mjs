@@ -6,32 +6,40 @@ import { hasNativeModelPrompt, readBounded } from './native-model.mjs';
 const ID = /^[a-z0-9][a-z0-9._/:+-]{0,127}(?:\[1m\])?$/i;
 const validId = value => typeof value === 'string' && ID.test(value) && !/(?:^|\/)sk-|:\/\//i.test(value);
 
-export async function readClaudeChoices(dir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')) {
-  if (!isAbsolute(dir)) return [];
+export async function readClaudeSettings(dir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')) {
+  if (!isAbsolute(dir)) return {};
   try {
     const raw = await readBounded(join(dir, 'settings.json'), 1024 * 1024);
-    const options = JSON.parse(raw)?.modelPicker?.options;
-    if (!Array.isArray(options) || options.length > 500) return [];
-    const models = [], seen = new Set(), ambiguous = new Set();
-    for (const item of options) {
-      const id = item?.model;
-      if (!validId(id)) continue;
-      const label = item.label?.trim?.() || id;
-      if (label.length > 160 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(label)) continue;
-      // Search may return multiple prefix matches. Never guess from a duplicate display name.
-      for (const key of ['id:' + id, 'label:' + label]) {
-        if (seen.has(key)) ambiguous.add(key);
-        seen.add(key);
-      }
-      // Keep the exact native label for verification. Only expose this
-      // explicit attribution, never arbitrary descriptions or connection data.
-      const magpie = typeof item.description === 'string' && /^via magpie$/i.test(item.description.trim());
-      models.push({ id, label, ...(magpie && { magpie: true }) });
-    }
-    return models.filter(({ id, label }) => !ambiguous.has('id:' + id) && !ambiguous.has('label:' + label));
+    return JSON.parse(raw) ?? {};
   } catch {
-    return [];
+    return {};
   }
+}
+
+export async function readClaudeChoices(dir) {
+  return claudeChoices(await readClaudeSettings(dir));
+}
+
+export function claudeChoices(settings) {
+  const options = settings.modelPicker?.options;
+  if (!Array.isArray(options) || options.length > 500) return [];
+  const models = [], seen = new Set(), ambiguous = new Set();
+  for (const item of options) {
+    const id = item?.model;
+    if (!validId(id) || (item.label != null && typeof item.label !== 'string')) continue;
+    const label = item.label?.trim() || id;
+    if (label.length > 160 || /[\p{C}\p{Zl}\p{Zp}]|:\/\/|(?:^|\s)sk-/iu.test(label)) continue;
+    // Search may return multiple prefix matches. Never guess from a duplicate display name.
+    for (const key of ['id:' + id, 'label:' + label]) {
+      if (seen.has(key)) ambiguous.add(key);
+      seen.add(key);
+    }
+    // Keep the exact native label for verification. Only expose this
+    // explicit attribution, never arbitrary descriptions or connection data.
+    const magpie = typeof item.description === 'string' && /^via magpie$/i.test(item.description.trim());
+    models.push({ id, label, ...(magpie && { magpie: true }) });
+  }
+  return models.filter(({ id, label }) => !ambiguous.has('id:' + id) && !ambiguous.has('label:' + label));
 }
 
 // The transcript may omit Claude's context-window suffix. Resolve only a
