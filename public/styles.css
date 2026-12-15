@@ -1016,7 +1016,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   #active-tool { padding-inline: 5px; gap: 3px; }
   #new-task-preference { gap: 3px; padding-left: 5px; }
   #active-tool:has(#new-task-preference:not([hidden])) #active-harness { display: none; }
-  #active-model .session-model-source { display: none; }
+  #active-model[data-known="true"] .session-model-source { display: none; }
 }
 .session-model-source { flex: none; color: var(--muted); font-size: 11px; }
 .session-model[data-known="false"] { color: var(--muted); }
@@ -1547,7 +1547,7 @@ label.settings-option { cursor: pointer; }
   .terminal-frame { padding-inline: 12px; }
 }
 @container main-area (max-width: 505px) {
-  .session-model-source { display: none; }
+  .session-model[data-known="true"] .session-model-source { display: none; }
   .session-model-control { margin-right: 0; padding-left: 0; font-size: 12px; }
   .route-toolbar { gap: 6px; }
   #active-harness, #preferred-harness, #route-harness-button span { display: none; }

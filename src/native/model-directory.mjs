@@ -1,7 +1,7 @@
 import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { claudeChoices, readClaudeSettings } from './claude-picker.mjs';
+import { claudeChoices, claudeModelDisplay, readClaudeSettings } from './claude-picker.mjs';
 import { readCodex } from './codex-stdio.mjs';
 import { readBounded, readCodexChoices } from './native-model.mjs';
 import { claudeLimits } from './subscription.mjs';
@@ -27,6 +27,24 @@ async function projectSettings(cwd) {
   // Project data is never applied to process.env or to the native picker.
   const [project, local] = await Promise.all([readClaudeSettings(dir), localJSON(join(dir, 'settings.local.json'))]);
   return { ...project, ...local, env: { ...project.env, ...local.env } };
+}
+
+// A configuration hint is never proof of the model running in a terminal.
+// Do not inspect a transcript, fetch a catalog, or return any other settings.
+export async function claudeDefaultLabel(cwd, env = process.env) {
+  const dir = env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), '.claude');
+  const [settings, project] = await Promise.all([readClaudeSettings(dir), projectSettings(cwd)]);
+  const get = key => project.env?.[key] ?? settings.env?.[key] ?? env[key];
+  const name = get('ANTHROPIC_MODEL') ?? project.model ?? settings.model;
+  if (!safeId(name) || /^(?:synthetic|no-model)$/i.test(name)) return;
+  const family = name.replace(/\[1m\]$/i, '');
+  const target = /^(opus|sonnet|haiku|fable)$/i.test(family) && get('ANTHROPIC_DEFAULT_' + family.toUpperCase() + '_MODEL');
+  const id = target || name;
+  if (!safeId(id)) return;
+  const match = claudeModelDisplay(id, claudeChoices(settings));
+  const blocked = new Set([settings, project].flatMap(s => Array.isArray(s.deniedModels) ? s.deniedModels : []));
+  if (blocked.has(name) || blocked.has(id) || (match && blocked.has(match.id))) return;
+  return match?.label ?? id;
 }
 
 export async function claudeDirectory(cwd, env = process.env) {

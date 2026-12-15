@@ -218,6 +218,8 @@ try {
 let sessions = [];
 let selected = null;
 let activeModelState = null;
+// Presentation only. Never pass fallback labels to the picker or its actions.
+const recentModelLabels = new Map();
 let modelPickerView = null;
 let modelAction = null;
 let attachment = null;
@@ -618,7 +620,7 @@ async function refreshSessions() {
       if (current && !stale) selected = current;
       if (stale) leaveTemporary();
       else if (selected.archived) clearSessionSelection();
-      else if (before.revision !== selected.revision && !handoffUI.pending?.sending) reopenTool(selected);
+      else if (!sameRecipient(before, selected) && !handoffUI.pending?.sending) reopenTool(selected);
       else {
         renderSessionHeader();
         const changed = selected.state !== before.state || selected.updatedAt !== before.updatedAt;
@@ -656,6 +658,22 @@ function pickerModelId(state) {
   return state?.recent && state.display ? state.display.id : state?.model ?? null;
 }
 
+function modelLabel(state) {
+  return (state.display?.label || state.model)?.split(' · ')[0].replace(
+    /^(?:codex\/)?gpt-(\d+\.\d+)-(astra|sol|luna|terra)$/i,
+    (_, number, family) => 'GPT-' + number + ' ' + family[0].toUpperCase() + family.slice(1));
+}
+
+function rememberModelLabel(state) {
+  clearTimeout(state.retry);
+  state.missing = false;
+  state.checked = Date.now();
+  if (!state.key || !state.model) return;
+  recentModelLabels.delete(state.key);
+  recentModelLabels.set(state.key, { label: modelLabel(state), at: state.checked });
+  if (recentModelLabels.size > 32) recentModelLabels.delete(recentModelLabels.keys().next().value);
+}
+
 function renderActiveModel() {
   activeModel.hidden = activeModelState === null;
   if (!activeModelState) {
@@ -667,18 +685,22 @@ function renderActiveModel() {
     renderModelTrigger();
     return;
   }
-  const { model, recent, effort, display } = activeModelState;
-  const friendly = display?.label.split(' · ')[0];
-  const text = friendly || (model?.replace(/^(?:codex\/)?gpt-(\d+\.\d+)-(astra|sol|luna|terra)$/i, (_, number, family) =>
-    'GPT-' + number + ' ' + family[0].toUpperCase() + family.slice(1)) ?? (model === undefined ? '—' : '模型未知'));
+  const state = activeModelState;
+  const { model, recent, effort } = state;
+  const cached = !model && recentModelLabels.get(state.key);
+  const last = cached && Date.now() - cached.at < 5 * 60_000 ? cached.label : '';
+  const hint = !model && (last || state.configuredLabel);
+  const text = (model && modelLabel(state)) || hint || (model === undefined ? '—' : '选择模型');
+  const source = hint ? (last ? '最近使用' : '配置默认')
+    : model && recent ? '最近使用' : (effortLabels.get(effort) || effort || '');
   const label = model ? (recent ? '终端最近使用的模型 ' : '当前会话模型 ') + model
-    : model === undefined ? '正在读取当前会话模型' : '当前会话模型未知';
-  const source = model && recent ? '最近使用' : (effortLabels.get(effort) || effort || '');
+    : hint ? source + ' · ' + hint + ' · 当前模型尚未确认'
+    : model === undefined ? '正在读取当前会话模型' : '当前模型尚未确认';
   activeModel.dataset.known = String(Boolean(model));
   const tool = tools.get(selected?.harness)?.label;
-  if (original(activeModelName) !== text) ui(activeModelName, text, '', model ? text : undefined);
+  if (original(activeModelName) !== text) ui(activeModelName, text, '', model || hint ? text : undefined);
   if (original(activeModelSource) !== source) ui(activeModelSource, source);
-  activeModelSource.hidden = !source || modelPickerKind() === 'managed';
+  activeModelSource.hidden = !source || (!hint && modelPickerKind() === 'managed');
   ui(activeModel, tool ? tool + ' · ' + label : label, 'title');
   ui(activeModel, original(activeModel, 'title'), 'aria-label');
   renderModelTrigger();
@@ -699,48 +721,66 @@ function resetModelControls(state) {
 }
 
 async function refreshActiveModel() {
-  const id = selected && ['codex', 'claude', 'pi', 'antigravity'].includes(selected.harness) ? selected.id : null;
-  if ((activeModelState?.id ?? null) !== id) {
+  const id = selected && !selected.archived && selected.state !== 'finished' &&
+    ['codex', 'claude', 'pi', 'antigravity'].includes(selected.harness) ? selected.id : null;
+  const key = id && draftKeyFor(selected);
+  if ((activeModelState?.key ?? null) !== key) {
+    clearTimeout(activeModelState?.retry);
     activeModelState?.pending?.abort();
-    activeModelState = id ? { id, model: undefined, recent: false, pending: null } : null;
+    activeModelState = id ? { id, key, model: undefined, recent: false, pending: null } : null;
     renderActiveModel();
   }
   const state = activeModelState;
   if (!state || state.pending || modelAction?.state === state) return;
+  clearTimeout(state.retry);
   const pending = new AbortController();
   state.pending = pending;
+  let observed = false;
   try {
     // Piggyback on the existing session poll and limit capability reads.
     const controls = modelPickerKind() === 'managed' && selected.state !== 'working' &&
       (!state.controlsChecked || Date.now() - state.controlsChecked >= 60000);
     const path = '/api/sessions/' + encodeURIComponent(id) + '/model' + (controls ? '?controls=1' : '');
-    const { model, source, effort, display, fast, efforts } = await request(path, { signal: pending.signal }, 6000);
-    if (state.pending !== pending) return;
-    state.checked = Date.now();
-    const next = typeof model === 'string' ? model.trim() || null : null;
+    const headers = startupLocal && selected.harness === 'claude' ? { 'X-SuperA-Local': '1' } : {};
+    const { model, source, effort, display, fast, efforts, configuredLabel } =
+      await request(path, { signal: pending.signal, headers }, 6000);
+    if (state.pending !== pending || state !== activeModelState) return;
+    const next = typeof model === 'string' ? model.trim() : '';
+    state.configuredLabel = validModelValue(configuredLabel) ? configuredLabel.split(' · ')[0] : null;
+    if (!validModelValue(next) || /^(unknown|none|no-model|synthetic)$/i.test(next)) return;
     if (selected?.harness === 'claude') {
-      state.display = next && validModelValue(display?.id) && validModelValue(display.label) ? display : null;
+      state.display = validModelValue(display?.id) && validModelValue(display.label) ? display : null;
     } else if (state.model !== next) state.display = null;
     if (state.model !== next || selected?.state === 'working') resetModelControls(state);
     state.model = next;
     state.recent = source === 'recent';
     state.effort = validModelValue(effort) ? effort : null;
-    if (controls && next && selected?.state !== 'working') {
+    observed = true;
+    rememberModelLabel(state);
+    if (controls && selected?.state !== 'working') {
       state.controlsChecked = Date.now();
       state.fast = fast;
       state.efforts = modelValues(efforts, 20);
     }
   } catch {
-    if (state.pending !== pending) return;
-    resetModelControls(state);
-    state.model = null;
-    state.display = null;
-    state.effort = null;
-    state.recent = false;
+    // A transient read failure and an empty snapshot both lack a live model.
   } finally {
-    if (state.pending === pending) {
+    if (state.pending === pending && state === activeModelState && selected?.id === id) {
       state.pending = null;
-      if (state === activeModelState && selected?.id === id) renderActiveModel();
+      if (!observed) {
+        resetModelControls(state);
+        state.model = state.display = state.effort = null;
+        state.recent = false;
+        state.checked = 0;
+        // One quick retry per outage. Further reads follow normal session polls.
+        if (!state.missing && !selected.legacyHistory) {
+          state.retry = setTimeout(() => {
+            if (state === activeModelState && !document.hidden) void refreshActiveModel();
+          }, 1200);
+        }
+        state.missing = true;
+      }
+      renderActiveModel();
     }
   }
 }
@@ -1466,7 +1506,7 @@ function renderModelPicker(view) {
   const busy = Boolean(view.read || modelAction);
   const current = view.recent ? '最近使用' : '当前模型';
   const effort = view.effort && (effortLabels.get(view.effort) || view.effort);
-  ui(modelPickerCurrent, view.model ? [current, view.model, effort].filter(Boolean).join(' · ') : '当前会话模型未知',
+  ui(modelPickerCurrent, view.model ? [current, view.model, effort].filter(Boolean).join(' · ') : '当前模型尚未确认',
     '', view.model ? [translateLabel(current), view.model, translateLabel(effort)].filter(Boolean).join(' · ') : undefined);
   if (view.kind === 'native') {
     modelPickerNativeOpen.disabled = busy;
@@ -1617,6 +1657,8 @@ async function readModelCatalog(view) {
       view.catalogReady = true;
       if (!foreign && activeModelState?.id === view.id) {
         activeModelState.display = catalog.get(view.model);
+        const cached = recentModelLabels.get(activeModelState.key);
+        if (cached && activeModelState.model) cached.label = modelLabel(activeModelState);
         renderActiveModel();
         renderDirectRouteInput();
       }
@@ -1634,6 +1676,7 @@ async function readModelCatalog(view) {
       activeModelState.pending = null;
       if (activeModelState.model !== view.model) activeModelState.display = null;
       activeModelState.model = view.model;
+      rememberModelLabel(activeModelState);
       activeModelState.effort = view.effort;
       activeModelState.controlsChecked = Date.now();
       activeModelState.fast = view.fast;
@@ -1732,6 +1775,7 @@ async function applySessionModel(view, body, trigger) {
       state.display = view.models.find(option => option.id === result.model);
       state.effort = validModelValue(result.effort) ? result.effort : null;
       state.recent = false;
+      rememberModelLabel(state);
       renderActiveModel();
     }
     confirmed = true;
@@ -3276,6 +3320,7 @@ function startHandoff() {
 
 function reopenTool(session) {
   chatSnapshots.delete(session.id);
+  clearTimeout(activeModelState?.retry);
   activeModelState?.pending?.abort();
   activeModelState = null;
   openSession(session, null, { animate: false });
