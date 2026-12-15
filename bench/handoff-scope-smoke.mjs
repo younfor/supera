@@ -80,6 +80,7 @@ async function check(page, home, language) {
     if (!path.startsWith('/api/')) return route.continue();
     const key = req.method() + ' ' + path;
     const ok = json => route.fulfill({ json });
+    if (key === 'GET /api/subscription') return ok({ expiresAt: Date.now() + 60000, groups: [] });
     if (key === 'GET /api/sessions') return ok({
       sessions: [session()], handoffEnabled: true, handoffAvailable: true, router: { configured: false },
       harnesses: [{ id: 'codex', label: 'Codex', available: true }, { id: 'claude', label: 'Claude Code', available: true }],
@@ -118,11 +119,15 @@ async function check(page, home, language) {
   const activeLast = panel.locator('button[data-scope=last][aria-pressed=true]');
   const draft = 'Continue this task';
   await open();
+  assert.equal(await page.locator('#active-tool').isVisible(), false);
+  assert.equal(await page.locator('#route-harness-button').isVisible(), false);
   assert.equal(await toggle.isChecked(), false);
   assert.equal(await panel.count(), 0);
   assert.deepEqual(assets, []);
   assert.deepEqual(bodies[0], { action: 'preview', from: 'codex' });
   await click('#cancel-handoff');
+  await page.locator('#active-tool').waitFor();
+  await page.locator('#route-harness-button').waitFor();
   await toggleScope();
   await style.waitFor({ state: 'attached' });
   await open();
