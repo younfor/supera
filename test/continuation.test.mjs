@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { bypassWorkspaceShortcut, continuation, localScorer } from '../src/routing/continuation.mjs';
+import { retrieveRecent } from '../src/routing/recent-routes.mjs';
 import { createRouteControl } from '../src/routing/route-control.mjs';
 
 const trip = { id: 't2', category: '旅行', title: '青舟 · 杭州西湖日落地点推荐', harness: 'codex', cwd: '/private', summary: 'private' };
@@ -163,4 +164,67 @@ test('a remaining-work question without punctuation can reach the local scorer w
   assert.deepEqual(await check('西湖日落还有哪些要准备的', { score, retrieval }), { id: trip.id, source: 'jev' });
   assert.equal(await check('西湖日落还剩什么', { score, retrieval: { ...retrieval, conflict: true } }), undefined);
   assert.equal(calls, 1);
+});
+
+test('local-only replies stick to the bound task without a title match or a warm scorer', async () => {
+  const current = { id: 't4', harness: 'codex', title: '检查待评审的变更', createdAt: 42, revision: 'r1', state: 'done' };
+  const sent = [];
+  const api = createRouteControl({
+    harnesses: [{ id: 'codex', executable: '/codex' }], workspaceRouting: () => true,
+    router: { configured: false, decide: assert.fail }, score: assert.fail, launch: assert.fail, remember: async () => {},
+    inventory: async () => ({ sessions: [...sessions, current], loadRecaps: assert.fail,
+      retrieve: retrieveRecent }),
+    deliver: async (target, text) => { sent.push([target.id, text]); return { delivery: 'sent' }; },
+  });
+  const input = { inbox: true, localOnly: true, currentSessionId: current.id, currentHarness: current.harness,
+    currentCreatedAt: current.createdAt, currentRevision: current.revision };
+  for (const text of ['好吧', '嗯嗯', '那怎么办？', '搞得咋样了', '你让他看一下', '那就让她试试',
+    'CR 完了可以点啊，你让他点', '测完了就能跑了，让他们跑吧']) {
+    const planned = await api.plan({ ...input, text });
+    assert.equal(planned.source, 'context', text);
+    assert.equal(planned.sessionId, current.id);
+    assert.equal(planned.action, 'continue');
+    assert.deepEqual(planned.candidates, []);
+  }
+  assert.deepEqual(sent, []);
+  const text = '  评审完了就可以点，你让他点一下  ';
+  const plan = await api.plan({ ...input, text });
+  await api.dispatch({ routeId: plan.routeId });
+  await api.dispatch({ routeId: plan.routeId });
+  assert.deepEqual(sent, [[current.id, text]]);
+  const stale = await api.plan({ ...input, text });
+  current.revision = 'r2';
+  await assert.rejects(api.dispatch({ routeId: stale.routeId }), { status: 409, delivery: 'not_sent' });
+  assert.equal(sent.length, 1);
+});
+
+test('context replies do not claim other topics, ambiguous tasks or a configured router’s decision', async () => {
+  const local = { localOnly: true, score: assert.fail };
+  for (const text of ['好吧，新开一个', '继续看看其他项目', '他是谁', '那明天天气怎么样？',
+    '让他点这个链接', '叫他批准', '直接把内容发给他', '另一个也能点，让他点', '取消后让他点',
+    '今天能看电影吗，你让他看', '任务做完了，帮我查下机票', '你让他看\n再去订票']) {
+    assert.equal(await check(text, local), undefined, text);
+  }
+  for (const options of [{ foreground: null }, { defaultHarness: 'claude' },
+    { retrieval: { conflict: true } }, { retrieval: { winner: trip.id } }, { retrieval: { titleCandidate: trip.id } }]) {
+    assert.equal(await check('你让他看一下', { ...local, ...options }), undefined);
+  }
+  assert.equal(await check('你让他看一下', { score: assert.fail }), undefined);
+});
+
+test('a less explicit reply can use EdgeJev only to corroborate the foreground match', async () => {
+  const text = '那他觉得冰拿铁还得再调';
+  const current = { ...drink, category: undefined, updatedAt: Date.now() };
+  const candidates = [trip, current];
+  const retrieval = retrieveRecent(text, candidates);
+  assert.equal(retrieval.winner, current.id);
+  const input = { localOnly: true, retrieval, sessions: candidates, foreground: current };
+  for (const result of [drink.id, trip.id, undefined]) {
+    let calls = 0;
+    const actual = await check(text, { ...input, score: async () => { calls++; return result; } });
+    assert.equal(calls, 1);
+    assert.deepEqual(actual, result === drink.id ? { id: drink.id, source: 'jev' } : undefined);
+  }
+  assert.equal(await check(text, { ...input, retrieval: { ...retrieval, conflict: true }, score: assert.fail }), undefined);
+  assert.equal(await check(text, input), undefined);
 });

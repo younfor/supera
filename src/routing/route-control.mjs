@@ -203,7 +203,7 @@ export function createRouteControl({ router, score, localReady, sampleRetrieval,
       if (retrieval) timing.retrieved = retrieval.candidates;
       let localStart;
       const followup = inbox && typed && !first && !createOnly && !currentOnly && !imageCount && !ambiguous && !byWorkspace && await continuation({
-        text, sessions: eligible, foreground, defaultHarness, retrieval, score: local === true ? score : null, signal,
+        text, sessions: eligible, foreground, defaultHarness, retrieval, localOnly, score: local === true ? score : null, signal,
         onLocal(state) {
           if (state === 'started') localStart = Date.now();
           else timing.jevSkipped = state;

@@ -20,8 +20,8 @@ await nativeFixture(async ({ request, cwd }) => {
   }
   const project = await open('work/supera', '界面调整');
   const current = await open('work/studio', '晨雾冰拿铁');
-  const plan = text => request('route/plan', {
-    text, inbox: true, currentSessionId: current.id, currentCreatedAt: current.createdAt,
+  const plan = (text, localOnly = false) => request('route/plan', {
+    text, inbox: true, localOnly, currentSessionId: current.id, currentCreatedAt: current.createdAt,
     currentRevision: current.revision || '', currentHarness: current.harness,
   });
   async function expectManual(text) {
@@ -89,6 +89,15 @@ await nativeFixture(async ({ request, cwd }) => {
     '继续晨雾冰拿铁，给我订机票', 'What about timeout?', 'Pause Redis timeout',
   ];
   for (const text of uncertain) await expectManual(text);
+  // No configured router, no shared title terms, several competing sessions.
+  for (const text of ['好吧', '那怎么办？', '测试完了就能跑，你让他跑']) {
+    const route = await plan(text, true);
+    assert.equal(route.source, 'context');
+    assert.equal(route.sessionId, current.id);
+    assert.equal(route.action, 'continue');
+    await expectDraft(route, current);
+  }
+  assert.equal((await plan('好吧，另开一个任务', true)).action, 'clarify');
   await toggle('retrieval', false);
   await expectManual(followup);
   const { sessions } = await request('sessions');
