@@ -47,7 +47,7 @@ function routingPrompt(inbox, separateCategory, project) {
   if (inbox) lines.push(
     '同名任务优先引用能区分目标的摘要短语。多个任务都可能是追问目标且没有明确依据时，只列出相关候选，请用户选择，例如 {"action":"clarify","candidateIds":["会话 ID 1","会话 ID 2"]}。明确的新话题仍用 create。',
     '所有消息来自同一个输入框。currentSessionId 表示上次用户投递的任务。不能因为任务在后台就忽略它。',
-    '相同分类下可以有不同任务。跨任务续接必须有具体证据。不要把独立话题塞进最后一个任务。',
+    '相同分类下可以有不同任务。补充细节、纠正描述、指出位置时用 followup。跨任务续接必须有具体证据，单个重合词或分类名不足以切换。独立新问题另开。',
   );
   else lines.push('多条会话确实都匹配时优先当前会话。');
   return lines.join('\n');
@@ -388,7 +388,7 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
       const label = categoryLabel(result.category);
       return label && (options.get(categoryKey(label)) ?? label);
     },
-    async decide({ text, currentSessionId, defaultHarness, harnesses = [], sessions = [], workspace = sessions, project, signal, inbox = false, separateCategory = false } = {}) {
+    async decide({ text, currentSessionId, recentImage = false, defaultHarness, harnesses = [], sessions = [], workspace = sessions, project, signal, inbox = false, separateCategory = false } = {}) {
       const available = new Set();
       for (const entry of harnesses) {
         const item = typeof entry === 'string' ? { id: entry } : entry;
@@ -420,6 +420,7 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
           project: canGenerateTitle && !separateCategory ? projectDetails(project) : undefined,
         };
         const prompt = routingPrompt(inbox, separateCategory, data.project) +
+          (inbox && active && recentImage ? '\n当前会话刚收到图片。提到的项目名可能是图中的文字。补充图中问题时续接当前会话，明确换话题时正常分流。' : '') +
           (available.has('antigravity') ? '\nAntigravity CLI (agy) uses harness "antigravity". Gemini CLI uses "gemini".' : '');
         const decision = await complete(prompt, data, { signal, timeoutMs: ROUTE_TIMEOUT_MS, maxTokens: 384 });
         if (decision === undefined) return manual('自动归线暂不可用。');
