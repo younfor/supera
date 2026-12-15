@@ -90,6 +90,13 @@ const acknowledgement = /^(?:好[吧的啊呀]?|嗯{1,2}[好啊]?|行[吧啊]?|�
 const followupQuestion = /^(?:那(?:怎么|咋)[办做弄]|然后呢|接下来呢|(?:现在|搞得|做得|进展)?(?:怎么样|咋样)了?|好了?没|好了吗|还要多久|为什么|为啥|what next|how's it going)$/iu;
 const delegation = /^(?:那就?|就)?(?:你|麻烦你)?(?:再|去|直接)?(?:让|叫|请)[他她]们?(?:去|再|来|直接)?(看|点|试|做|改|跑|查|处理|跟进|确认)(?:\1|一下|下|一遍)?(?:吧|啊|呀|就行)?$/u;
 
+export function acknowledges(text) {
+  if (same.test(text.trim())) return true;
+  if (text.length > 160 || bypassWorkspaceShortcut(text)) return false;
+  const compact = text.normalize('NFKC').replace(/[\s,.。!?…]+/gu, '');
+  return acknowledgement.test(compact) || /^(?:嗯|好[的吧]?)?(?:接着弄|再试(?:一次)?)$/u.test(compact);
+}
+
 function repliesInPlace(text) {
   const message = text.normalize('NFKC').trim().replace(/[。.!?…]+$/u, '').trimEnd();
   if (acknowledgement.test(message) || followupQuestion.test(message)) return true;
@@ -111,12 +118,7 @@ export async function continuation({ text, sessions, foreground, defaultHarness,
   if (same.test(text.trim()) && compatible(foreground)) return { id: foreground.id, source: 'context' };
   if (text.length > 160 || bypassWorkspaceShortcut(text)) return;
   // Only accept an entire acknowledgement. "好吧，换个话题" is not one.
-  if (hybrid && compatible(foreground)) {
-    const compact = text.normalize('NFKC').replace(/[\s,.。!?…]+/gu, '');
-    if (acknowledgement.test(compact) || /^(?:嗯|好[的吧]?)?(?:接着弄|再试(?:一次)?)$/u.test(compact)) {
-      return { id: foreground.id, source: 'context' };
-    }
-  }
+  if (hybrid && compatible(foreground) && acknowledges(text)) return { id: foreground.id, source: 'context' };
   if (retrieval?.titleCandidate) {
     const task = sessions.find(s => s.id === retrieval.titleCandidate);
     if (compatible(task) && task.category && namesTitle(text, task.title)) return { id: task.id, source: 'title' };

@@ -1,4 +1,4 @@
-import { bypassWorkspaceShortcut, continuation, imageDetail } from './continuation.mjs';
+import { acknowledges, bypassWorkspaceShortcut, continuation, imageDetail } from './continuation.mjs';
 import { rankTopics } from './bm25.mjs';
 import { categoryLabel } from './router.mjs';
 import { checkTemporaryCreation, checkTemporaryReference, routeVisible, TEMPORARY_TITLE } from '../sessions/temporary.mjs';
@@ -55,7 +55,7 @@ function routeImages(value, count) {
   return { images, key: hash.digest('hex') };
 }
 
-export function createRouteControl({ router, sampleRetrieval, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, remember, saveCategory, readProject, canReference, readReference, workspaceRouting, canCreateTemporary }) {
+export function createRouteControl({ router, sampleRetrieval, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, remember, recordTurn, saveCategory, readProject, canReference, readReference, workspaceRouting, canCreateTemporary }) {
   const jobs = new Map();
   // Only retain the recipient identity of the last confirmed image, never
   // its bytes or caption. Follow-ups do not extend the original deadline.
@@ -172,11 +172,51 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
         lastImage.id === foreground.id && lastImage.createdAt === foreground.createdAt &&
         lastImage.revision === foreground.revision && lastImage.harness === foreground.harness &&
         lastImage.cwd === foreground.cwd && Date.now() < lastImage.expiresAt;
-      const detail = recentImage && typed && imageDetail(text, eligible);
+      const timing = {};
+      const automatic = inbox && typed && foreground && !temporaryTarget && !currentOnly && !createOnly;
+      const twoStage = automatic && !localOnly && typeof classifier?.isFollowup === 'function';
+      let decision, followup, otherTask = false, uncertain = false;
+      let routeSignal = signal;
+      if (twoStage) {
+        // Decide continuity before even matching a directory. The first call
+        // never sees candidates, a working directory, or a raw chat snapshot.
+        if (!imageCount && acknowledges(text)) {
+          followup = { id: foreground.id, source: 'context' };
+        } else {
+          const context = source.currentContext?.(foreground);
+          const current = {
+            title: foreground.title,
+            ...(context?.turns?.length ? { turns: context.turns } : { summary: foreground.summary?.slice(-240) }),
+            ...(context?.awaitingReply && { awaitingReply: true }),
+            ...(recentImage && { recentImage: true }),
+          };
+          // Keep both calls inside the composer's single request deadline.
+          const deadline = AbortSignal.timeout(22_000);
+          routeSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+          const began = Date.now();
+          const same = classifier.configured ? await classifier.isFollowup({
+            text, image: imageCount > 0, current, signal: routeSignal,
+          }) : undefined;
+          routeSignal.throwIfAborted();
+          timing.continuityMs = Date.now() - began;
+          timing.model = classifier.model;
+          timing.provider = provider ?? primaryProvider;
+          if (same === true) {
+            followup = { id: foreground.id, source: 'continuity' };
+          } else if (same === false) {
+            otherTask = true;
+          } else {
+            uncertain = true;
+          }
+        }
+      } else if (recentImage && typed && imageDetail(text, eligible)) {
+        followup = { id: foreground.id, source: 'context' };
+      }
+      const needsTarget = !uncertain && !followup;
       // Validate the original foreground first. An explicit project can then
       // remove it from consideration, including the classifier's context.
       let workspace, targetTask;
-      if (!detail && inbox && !cwd && !createOnly && !currentOnly && !imageCount && typed &&
+      if (needsTarget && inbox && !cwd && !createOnly && !currentOnly && !imageCount && typed &&
           eligible.length && workspaceRouting?.() && text.length <= 512 && !bypassWorkspaceShortcut(text)) {
         const { matchWorkspace, workspaceTarget } = await import('./workspace-match.mjs');
         signal?.throwIfAborted();
@@ -186,13 +226,16 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
           eligible = eligible.filter(session => paths.has(session.cwd));
           if (!paths.has(foreground?.cwd)) foreground = undefined;
           if (paths.size === 1) cwd = workspace.paths[0];
-          targetTask = workspaceTarget(text, workspace, eligible);
+          if (!otherTask) targetTask = workspaceTarget(text, workspace, eligible);
         }
       }
       const harnessIds = allowedHarnesses.map(harness => harness.id);
       const preferred = harnessIds.includes(defaultHarness) ? defaultHarness : (foreground?.harness || harnessIds[0]);
-      let decision;
-      const timing = {};
+      if (otherTask) {
+        // A negative answer is final. Neither local ranking nor the second
+        // model call can send this message back to the excluded conversation.
+        eligible = eligible.filter(session => session.id !== currentSessionId);
+      }
       // With no destination to choose, avoid a round trip just to generate a
       // title. Explicit tool requests still go to the router for interpretation.
       const mentionsTool = /(?:codex|claude|gemini|antigravity|\bagy\b|trae|\bpi\b|克劳德|切换工具)/iu.test(text);
@@ -200,29 +243,33 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
         (classifier.configured === false || !mentionsTool);
       const ambiguous = workspace?.paths.length > 1;
       const byWorkspace = targetTask && (!defaultHarness || targetTask.harness === defaultHarness) && !mentionsTool;
-      const canMatch = !detail && inbox && typed && !first && !createOnly && !currentOnly && !imageCount && !ambiguous && !byWorkspace;
+      const canMatch = needsTarget && inbox && typed && !first && !createOnly && !currentOnly &&
+        (!imageCount || otherTask) && !ambiguous && !byWorkspace;
       const retrieval = canMatch ? source.retrieve?.(text, eligible) : undefined;
       const magpie = (provider ?? primaryProvider)?.split(':')[0] === 'magpie';
       // Every selected router gets the same local shortlist. Preserve the
       // legacy local-only shortcuts when no router is selected.
-      const hybrid = !localOnly && (magpie || Boolean(retrieval && classifier?.configured));
+      const hybrid = !localOnly && (otherTask || magpie || Boolean(retrieval && classifier?.configured));
       if (retrieval) timing.retrieved = retrieval.candidates;
-      let followup = detail ? { id: foreground.id, source: 'context' } : canMatch && await continuation({
-        hybrid,
-        text, sessions: eligible, foreground, defaultHarness, retrieval, localOnly,
-      });
+      if (canMatch && !otherTask) {
+        followup = await continuation({ hybrid, text, sessions: eligible, foreground, defaultHarness, retrieval, localOnly });
+      }
       let topics;
       if (!followup && retrieval && (hybrid || localOnly)) {
         topics = rankTopics(text, eligible);
         timing.bm25 = true;
         timing.retrieved = topics.candidates.length;
         const target = topics.candidates[0];
-        if (topics.winner && !mentionsTool &&
+        if (!otherTask && topics.winner && !mentionsTool &&
             (!defaultHarness || target.harness === defaultHarness)) {
           followup = { id: topics.winner, source: 'bm25' };
         }
       }
-      if (ambiguous) {
+      if (uncertain) {
+        decision = { mode: 'manual', action: 'clarify', reason: '未能判断是否续聊，原文已保留。',
+          candidates: [foreground, ...eligible.filter(s => s !== foreground)]
+            .map(({ id, title, harness }) => ({ id, title, harness })) };
+      } else if (ambiguous) {
         decision = { mode: 'manual', action: 'clarify', ambiguous: true, reason: '找到同名工作区，选择要继续的会话。',
           candidates: eligible.map(({ id, title, harness }) => ({ id, title, harness })) };
       } else if (byWorkspace) {
@@ -235,6 +282,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
           title: (createOnly && title?.trim()) || (temporary ? TEMPORARY_TITLE : routeSummary(text, 28)) || '图片消息', candidates: [] };
       } else if (currentOnly || followup || (!typed && foreground)) {
         const reason = {
+          continuity: '根据当前对话判断为追问。',
           bm25: '分组、标题和摘要的关键词匹配明确。', context: '承接上次发送的任务。', title: '追问与唯一任务标题匹配。',
           retrieval: '近期内容与追问匹配，已在本机接回。',
         };
@@ -249,10 +297,14 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
           candidates: eligible.map(({ id, title, harness }) => ({ id, title, harness })) };
       } else {
         const ranked = retrieval?.ordered || eligible.slice().reverse().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-        // Keep the foreground even when two other topics score higher.
-        // With no lexical hits, supply recent candidates for paraphrases.
-        const shortlist = hybrid && inbox ? (topics?.candidates.length ? topics.candidates : ranked).slice(0, 2) : ranked;
-        const sessions = [foreground, ...shortlist.filter(session => session.id !== foreground?.id)]
+        // Use just the new query for retrieval. Fill a sparse shortlist with
+        // native keyword hits, falling back to recency only for paraphrases.
+        const hits = topics?.candidates || [];
+        const matches = otherTask && retrieval
+          ? [...new Set([...hits, ...ranked.slice(0, retrieval.candidates)])] : hits;
+        const shortlist = (hybrid || otherTask) && inbox ? (matches.length ? matches : ranked).slice(0, 2) : ranked;
+        const active = otherTask ? undefined : foreground;
+        const sessions = [active, ...shortlist.filter(session => session.id !== active?.id)]
           .filter(Boolean).slice(0, MAX_SESSIONS);
         // Cheap, unambiguous continuations never touch terminal scrollback.
         // Only enrich the final candidate set, alongside the project lookup.
@@ -263,16 +315,17 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
           !magpie && source.loadRecaps?.(new Set(sessions.map(s => s.id))),
         ]);
         signal?.throwIfAborted();
+        routeSignal?.throwIfAborted();
         const modelStart = Date.now();
         decision = await classifier.decide({
           text: typed ? text : '看看这张图片',
-          currentSessionId: foreground?.id,
-          ...(recentImage && foreground && { recentImage: true }),
+          currentSessionId: active?.id,
+          ...(otherTask && { otherTask: true }),
           defaultHarness: preferred,
           harnesses: harnessIds,
           ...(inbox && { inbox }),
           ...(separateCategory && { separateCategory: true }),
-          ...(signal && { signal }),
+          ...(routeSignal && { signal: routeSignal }),
           // A same-name task outside the model's shortlist can still veto
           // an ambiguous switch. The full inventory stays local.
           ...(inbox && eligible.length > sessions.length && { workspace: eligible }),
@@ -285,7 +338,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
           timing.provider = provider ?? primaryProvider;
         }
       }
-      signal?.throwIfAborted();
+      routeSignal?.throwIfAborted();
       // Direct sends never submit text to a classifier. The new-session action
       // bypasses destination matching but can still use the selected folder model.
       const separate = inbox && !currentOnly && (first || createOnly || skipCategory || categoryModel !== classifier);
@@ -296,7 +349,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
       }
       let categorize;
       const greeting = first && /^(?:你好[呀啊]?|您好|嗨|哈[啰喽]|hello|hey|hi)[！。.!…\s]*$/iu.test(text.trim());
-      if (separate && canCategorize && !greeting && followup?.source !== 'context' && followup?.source !== 'bm25') {
+      if (separate && canCategorize && !greeting && !['context', 'continuity', 'bm25'].includes(followup?.source)) {
         const categories = [...new Set(eligible.map(s => s.category).filter(Boolean))].slice(0, MAX_SESSIONS);
         const excerpt = routeSummary(text, 360);
         categorize = () => categoryModel.classifyMessage(excerpt, categories);
@@ -313,7 +366,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
         temporary: temporaryTarget,
         categorize, skipCategory, named: createOnly && Boolean(title?.trim()), expiresAt: Date.now() + PLAN_LIFETIME_MS });
       return { routeId: id, ...decision, ...(workspace && { workspace: true }), ...(inbox && { durationMs: Date.now() - start }),
-        ...(inbox && (followup || byWorkspace || timing.modelMs !== undefined) && { timing }) };
+        ...(inbox && (followup || byWorkspace || timing.continuityMs !== undefined || timing.modelMs !== undefined) && { timing }) };
     } catch (error) {
       jobs.delete(id);
       throw error;
@@ -437,6 +490,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
         else result = await deliver(session, job.text);
       }
       if (job.inbox && !job.temporary && result.delivery === 'sent') {
+        recordTurn?.(session, job.text, images.length > 0);
         // A verified native queue entry is also a real send. Drafts, plans
         // and retries of a cached receipt must not create or renew a hint.
         if (images.length) {
