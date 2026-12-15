@@ -1068,6 +1068,7 @@ export const english = {
   "确认": "Confirm",
   "新建": "New",
   "待接续": "Awaiting handoff",
+  "客户端": "Clients",
   "客户端目录": "Client catalog",
   "模型别名": "Model alias",
   "本机模型目录": "Local catalog",

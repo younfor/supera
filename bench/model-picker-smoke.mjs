@@ -21,8 +21,23 @@ const models = [
 async function check(browser, url, lang, labelsOnly = false) {
   const page = await browser.newPage({ viewport: { width: 1180, height: 795 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
   page.setDefaultTimeout(4500);
-  await page.addInitScript(locale => localStorage.setItem('supera.language', locale), lang);
+  await page.addInitScript(locale => {
+    localStorage.setItem('supera.language', locale);
+    if (locale === 'zh-CN') localStorage.setItem('supera.theme', 'gallery');
+  }, lang);
   const errors = [], writes = [];
+  const router = {
+    configured: true, detectedAt: Date.now(), provider: 'magpie', model: 'traex/deepseek-v4.1-flash',
+    alternatives: [
+      { provider: 'deepseek', model: 'deepseek-flash' },
+      { provider: 'magpie:cloud/alpha', model: 'cloud/alpha', displayName: 'Alpha' },
+      { provider: 'magpie:lab/alpha', model: 'lab/alpha', displayName: 'Alpha' },
+      { provider: 'magpie:lab/beta', model: 'lab/beta', displayName: 'Beta' },
+      { provider: 'dsh:deepseek-v4-pro', model: 'deepseek-v4-pro', displayName: 'DeepSeek V4 Pro' },
+      { provider: 'codex', model: 'gpt-6.3-astra' },
+      { provider: 'ollama:local', model: 'local' },
+    ],
+  };
   let fast = false, effort = 'high', modelRead;
   let agyReads = 0, routed = false, localOnly = false;
   const agyOption = { id: 'agy-cli/neon-high[1m]', label: 'Neon (High) · Antigravity CLI', magpie: true };
@@ -43,7 +58,7 @@ async function check(browser, url, lang, labelsOnly = false) {
       return ok({});
     }
     if (path === '/api/sessions') return ok({
-      sessions, harnesses, router: { configured: true, provider: 'http', model: 'fixture' },
+      sessions, harnesses, router,
       extensions: { subtasks: false, approvals: false, changes: false, permissions: false },
     });
     if (path.endsWith('/chat')) return ok({ threadId: 'fixture', status: 'ready', messages: [], timeline: [] });
@@ -155,6 +170,11 @@ async function check(browser, url, lang, labelsOnly = false) {
     await click('#conversation-mode-button');
     await click('#conversation-mode-menu [data-value="inbox"]');
     await page.locator('#route-toolbar #active-tool').waitFor();
+    await click('#hub-provider-button');
+    assert.equal(await page.locator('#model-picker[data-routing=true]').isVisible(), true);
+    assert.equal(await page.locator('#model-origin optgroup').count(), 0);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#hub-provider-button').getAttribute('aria-expanded'), 'false');
     await click('#active-tool');
     assert.equal(await page.locator('#picker-current-tool').isVisible(), false);
     await page.keyboard.press('Escape');
@@ -172,6 +192,64 @@ async function check(browser, url, lang, labelsOnly = false) {
     await checkToolbar();
     await capture('toolbar');
     await page.locator('#route-draft').fill('draft');
+    await click('#open-settings');
+    await click('#settings-provider-button');
+    const routeSearch = page.locator('#quick-search');
+    const routeRows = page.locator('#quick-options [role=option]');
+    const saved = () => page.evaluate(() => [localStorage.getItem('supera.route-provider'), localStorage.getItem('supera.category-provider')]);
+    assert.equal(await page.locator('#model-scope-note').innerText(), lang === 'en' ? 'Routing model' : '自动路由模型');
+    assert.equal(await page.locator('#quick-manage:visible, #quick-models:visible, #model-terminal:visible, #model-picker-native:visible').count(), 0);
+    assert.match(await routeRows.first().textContent(), /DeepSeek Flash/);
+    assert.match(await routeRows.first().textContent(), /Magpie · traex/);
+    assert.equal(await routeRows.first().getAttribute('aria-selected'), 'true');
+    await capture('route-picker');
+    await click('#source-tabs [data-source="magpie"]');
+    await routeSearch.fill('alpha');
+    assert.equal(await routeRows.count(), 1);
+    await routeSearch.press('Enter');
+    assert.equal(await routeRows.count(), 2);
+    await capture('route-sources');
+    await page.keyboard.press('Escape');
+    assert.equal(await routeSearch.inputValue(), 'alpha');
+    assert.equal(await page.locator('#source-tabs [aria-pressed=true]').getAttribute('data-source'), 'magpie');
+    assert.deepEqual(await saved(), [null, null]);
+    await routeRows.first().click();
+    await routeRows.filter({ hasText: 'lab/alpha' }).click();
+    assert.deepEqual(await saved(), ['magpie:lab/alpha', null]);
+    assert.equal(await page.locator('#hub-provider').inputValue(), 'magpie:lab/alpha');
+    assert.equal(await page.locator('#settings-provider-button:focus').count(), 1);
+    assert.match(await page.locator('#category-provider-button').textContent(), /Alpha/);
+    await click('#category-provider-button');
+    assert.equal(await page.locator('#model-scope-note').innerText(), lang === 'en' ? 'Category model' : '自动分类模型');
+    assert.equal(await page.locator('#quick-option-follow').getAttribute('aria-selected'), 'true');
+    await page.setViewportSize({ width: 375, height: 660 });
+    await capture('category-picker');
+    const bounds = await page.locator('#model-picker').boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 375 && bounds.y + bounds.height <= 660);
+    await page.locator('#model-origin').selectOption('Magpie · lab');
+    assert.equal(await routeRows.count(), 2);
+    await routeSearch.fill('missing');
+    assert.equal(await page.locator('#quick-empty').isVisible(), true);
+    await routeSearch.fill('lab/beta');
+    await routeSearch.press('Enter');
+    assert.deepEqual(await saved(), ['magpie:lab/alpha', 'magpie:lab/beta']);
+    await page.setViewportSize({ width: 1180, height: 795 });
+    await click('#category-provider-button');
+    assert.match(await page.locator('#quick-options .highlight').innerText(), /Beta/);
+    await routeSearch.fill(lang === 'en' ? 'use router' : '跟随路由');
+    assert.equal(await routeRows.count(), 1);
+    await click('#quick-option-follow');
+    assert.deepEqual(await saved(), ['magpie:lab/alpha', '']);
+    await click('#settings-provider-button');
+    await routeSearch.fill('lab/beta');
+    // Simulate re-detection replacing an option while the picker is open.
+    await page.locator('#settings-provider option[value="magpie:lab/beta"]').evaluate(o => o.replaceWith(o.cloneNode(true)));
+    await routeSearch.press('Enter');
+    assert.deepEqual(await saved(), ['magpie:lab/alpha', '']);
+    await click('#settings-close');
+    assert.equal(await page.locator('#route-draft').inputValue(), 'draft');
+    assert.equal(await page.locator('#active-model-name').textContent(), 'Claude Sonnet 5.5');
+    assert.deepEqual(writes, []);
     await click('#route-harness-button');
     await capture('routing');
     await click('#route-harness-menu [data-value="current"]');

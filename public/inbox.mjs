@@ -26,6 +26,28 @@ function modelName({ model, provider, displayName }) {
     'GPT-' + version + ' ' + family[0].toUpperCase() + family.slice(1));
 }
 
+const providers = { magpie: 'Magpie', dsh: 'DeepSeek 账号', codex: 'Codex', deepseek: 'DeepSeek API', http: '兼容接口', ollama: 'Ollama', studio: 'LM Studio' };
+const providerName = id => providers[id?.split(':')[0]] || '路由服务';
+
+// Only the detected routing profiles belong here. In particular a gateway
+// namespace does not imply a subscription or a switchable session model.
+export function routingModel(profile, codexCatalog) {
+  const { provider, model, displayName } = profile;
+  const type = provider.split(':')[0];
+  const magpie = type === 'magpie';
+  const kind = magpie ? 'magpie' : ['dsh', 'codex'].includes(type) ? 'client'
+    : ['studio', 'ollama'].includes(type) ? 'local' : 'api';
+  const title = magpie ? displayName || (provider === 'magpie' ? 'DeepSeek Flash' : model.split('/').at(-1))
+    : type === 'deepseek' ? 'DeepSeek Flash' : modelName(profile);
+  const name = magpie ? 'Magpie · ' + model.split('/')[0] : providerName(provider);
+  const detail = type === 'codex' ? (codexCatalog ? '本机模型目录' : '默认配置')
+    : type === 'dsh' ? (displayName ? '客户端目录' : '模型别名')
+    : type === 'deepseek' ? '模型别名' : type === 'http' ? '本机配置' : kind === 'local' ? '本机服务' : '';
+  const symbol = magpie ? 'cloud' : kind === 'client' ? type : kind === 'local' ? 'shell' : 'api';
+  return { id: model, label: [title, provider, detail].join(' '), targetId: provider,
+    source: { title, name, detail, kind, symbol, magpie } };
+}
+
 function routeTime(ms) {
   if (ms < 1) return '<1 ms';
   return ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' 秒';
@@ -223,7 +245,7 @@ function action(label, className, onClick) {
   return button;
 }
 
-export function createInbox({ request, element, chatMessageBody, messageActions, activityView, markdown, open, home, renderDraft, renderRouter, renderSelection, showDetailTerminal, routeRequest, submitted, hasDraft }) {
+export function createInbox({ request, openRoutePicker, element, chatMessageBody, messageActions, activityView, markdown, open, home, renderDraft, renderRouter, renderSelection, showDetailTerminal, routeRequest, submitted, hasDraft }) {
   const root = document.querySelector('.workspace');
   const scroll = byId('hub-scroll');
   const log = byId('hub-log');
@@ -1248,11 +1270,26 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
   byId('open-settings').addEventListener('click', () => {
     if (!byId('routing-settings').hidden) selectTab(tabs[0]);
   });
-  const providers = { magpie: 'Magpie', dsh: 'DeepSeek 账号', codex: 'Codex', deepseek: 'DeepSeek API', http: '兼容接口', ollama: 'Ollama', studio: 'LM Studio' };
-  const providerName = id => providers[id?.split(':')[0]] || '路由服务';
-  const syncProvider = choiceControl(selector, 'router');
-  const syncSettings = choiceControl(settings, 'settings');
-  const syncCategory = choiceControl(categorySelect, 'category');
+  let routingModels = [];
+  function pickRoute(select, trigger, label) {
+    // Save the actual option, not a model name. A new detection replaces
+    // the option nodes, even when a provider key is reused for a new model.
+    const options = new Map([...select.options].filter(o => !o.disabled && !o.hidden).map(o => [o.value, o]));
+    openRoutePicker({
+      trigger, label, model: select.value,
+      entries: routingModels.filter(m => options.has(m.targetId)),
+      follow: options.has('') ? (selector.value ? selector.selectedOptions[0].textContent : '') : null,
+      choose(id) {
+        const option = options.get(id);
+        if (!option || !select.contains(option) || select.disabled || option.disabled || option.hidden) return;
+        select.value = id;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      },
+    });
+  }
+  const syncProvider = choiceControl(selector, 'router', pickRoute);
+  const syncSettings = choiceControl(settings, 'settings', pickRoute);
+  const syncCategory = choiceControl(categorySelect, 'category', pickRoute);
   const probe = byId('route-probe');
   const probes = [probe, byId('probe-auto')];
   const updateProbes = () => {
@@ -1405,35 +1442,11 @@ export function createInbox({ request, element, chatMessageBody, messageActions,
     router = config;
     const profiles = [...(router.configured ? [router] : []), ...(router.alternatives || [])];
     const selected = choice ? profiles.find(option => option.provider === choice) : router.configured && router;
-    const source = profile => profile.provider.split(':')[0] === 'magpie'
-      ? 'Magpie · ' + profile.model.split('/')[0] : providerName(profile.provider);
-    const sourceOrder = new Map();
-    for (const item of profiles) {
-      if (!sourceOrder.has(source(item))) sourceOrder.set(source(item), sourceOrder.size);
-    }
-    profiles.sort((a, b) => sourceOrder.get(source(a)) - sourceOrder.get(source(b)));
+    routingModels = profiles.map(profile => routingModel(profile, router.codexCatalog));
     for (const input of [selector, settings, categorySelect]) {
-      const options = profiles.map(profile => {
-        const title = modelName(profile);
-        const option = new Option(title, profile.provider);
-        const type = profile.provider.split(':')[0];
-        option.dataset.source = source(profile);
-        if (type === 'magpie') {
-          option.dataset.name = profile.displayName || profile.model.split('/').at(-1);
-          option.dataset.detail = profile.model;
-        } else if (type === 'dsh') {
-          option.dataset.detail = profile.model + (profile.displayName ? ' · 客户端目录' : ' · 模型别名');
-        } else if (type === 'codex') {
-          option.dataset.source += router.codexCatalog ? ' · 本机模型目录' : ' · 默认配置';
-        } else if (type === 'deepseek') option.dataset.detail = profile.model + ' · 模型别名';
-        else if (type === 'http') option.dataset.source += ' · 本机配置';
-        else if (['studio', 'ollama'].includes(type)) option.dataset.source += ' · 本机服务';
-        return option;
-      });
+      const options = profiles.map(profile => new Option(modelName(profile), profile.provider));
       if (input === categorySelect) {
-        const follow = new Option('跟随路由', '');
-        follow.dataset.source = '与自动路由同步';
-        options.unshift(follow);
+        options.unshift(new Option('跟随路由', ''));
         const missing = categoryChoice && !profiles.some(p => p.provider === categoryChoice);
         if (missing) {
           const lost = new Option('模型不可用', 'unavailable');

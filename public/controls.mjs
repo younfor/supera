@@ -327,92 +327,18 @@ export function taskDirectory(path) {
   return button;
 }
 
-// Filtering only changes the open menu. A click on a model is the sole
-// commit point, so searching never changes routing or the active terminal.
-function routeOptions(menu, options, label) {
-  const filters = document.createElement('div');
-  filters.className = 'route-filters';
-  const search = document.createElement('input');
-  search.type = 'search';
-  search.autocomplete = 'off';
-  ui(search, '搜索模型或 ID', 'placeholder');
-  ui(search, '搜索模型', 'aria-label');
-  const source = document.createElement('select');
-  ui(source, '全部来源', 'aria-label');
-  const all = new Option('', '');
-  ui(all, '全部来源');
-  source.add(all);
-  for (const name of new Set(options.map(o => o.dataset.source).filter(Boolean))) {
-    const option = new Option('', name);
-    ui(option, name);
-    source.add(option);
-  }
-  source.hidden = source.length < 3;
-  filters.append(icon('search'), search, source);
-  const list = document.createElement('div');
-  list.className = 'route-options';
-  list.setAttribute('role', 'menu');
-  ui(list, label, 'aria-label');
-  const empty = document.createElement('div');
-  empty.className = 'route-no-matches';
-  empty.setAttribute('role', 'status');
-  ui(empty, '没有匹配的模型');
-  empty.hidden = true;
-  menu.append(filters, list, empty);
-
-  function filter() {
-    const query = search.value.trim().toLowerCase();
-    let index = 0, count = 0, heading;
-    for (const row of list.children) {
-      if (row.classList.contains('choice-heading')) {
-        heading = row;
-        row.hidden = true;
-        continue;
-      }
-      const option = options[index++];
-      const text = [row.textContent, option.dataset.source, option.value].join(' ').toLowerCase();
-      row.hidden = Boolean(source.value && option.dataset.source !== source.value) || !text.includes(query);
-      if (!row.hidden) {
-        if (heading) heading.hidden = false;
-        count++;
-      }
-    }
-    empty.hidden = count > 0;
-    list.scrollTop = 0;
-  }
-  search.addEventListener('input', filter);
-  source.addEventListener('change', filter);
-  search.addEventListener('keydown', event => {
-    if (event.isComposing || event.key !== 'Enter') return;
-    event.preventDefault();
-    const matches = list.querySelectorAll('button:not([hidden])');
-    if (matches.length === 1) matches[0].click();
-    else matches[0]?.focus();
-  });
-  return list;
-}
-
-export function choiceControl(select, kind) {
+export function choiceControl(select, kind, openPicker) {
   const group = select.parentElement;
   const trigger = document.createElement('button');
   trigger.id = select.id + '-button';
   trigger.className = 'choice-trigger';
   trigger.type = 'button';
-  const searchable = ['router', 'category', 'settings'].includes(kind);
-  trigger.setAttribute('aria-haspopup', searchable ? 'dialog' : 'menu');
+  trigger.setAttribute('aria-haspopup', openPicker ? 'dialog' : 'menu');
   trigger.setAttribute('aria-expanded', 'false');
   const name = document.createElement('span');
-  const menu = document.createElement('div');
-  menu.id = select.id + '-menu';
-  menu.className = 'choice-menu';
-  menu.popover = 'auto';
-  menu.setAttribute('role', searchable ? 'dialog' : 'menu');
   const label = kind === 'target' ? '发送方式' : kind === 'view' ? '对话显示方式'
     : kind === 'antigravity' ? 'Antigravity 模型' : kind === 'harness' ? '执行工具' : kind === 'category' ? '自动分类模型' : '自动路由模型';
-  ui(menu, label, 'aria-label');
-  trigger.setAttribute('aria-controls', menu.id);
-  trigger.popoverTargetElement = menu;
-  group.append(trigger, menu);
+  group.append(trigger);
   select.hidden = true;
 
   function englishOption(option) {
@@ -420,7 +346,7 @@ export function choiceControl(select, kind) {
     if (kind === 'category' && !option?.value && text.startsWith('跟随路由 · ')) {
       return translateLabel('跟随路由') + text.slice('跟随路由'.length);
     }
-    const model = option?.value && ['router', 'category', 'settings'].includes(kind) && !option.disabled;
+    const model = option?.value && openPicker && !option.disabled;
     return model ? text : translateLabel(text);
   }
   function sync() {
@@ -438,22 +364,44 @@ export function choiceControl(select, kind) {
     if (kind === 'harness') trigger.dataset.harness = select.value;
     else delete trigger.dataset.harness;
   }
-  function heading(list, text) {
+  select.addEventListener('change', sync);
+  sync();
+  if (openPicker) {
+    trigger.setAttribute('aria-controls', 'model-picker');
+    const open = () => openPicker(select, trigger, label);
+    trigger.addEventListener('click', open);
+    trigger.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      event.preventDefault();
+      open();
+    });
+    return sync;
+  }
+
+  const menu = document.createElement('div');
+  menu.id = select.id + '-menu';
+  menu.className = 'choice-menu';
+  menu.popover = 'auto';
+  menu.setAttribute('role', 'menu');
+  ui(menu, label, 'aria-label');
+  trigger.setAttribute('aria-controls', menu.id);
+  trigger.popoverTargetElement = menu;
+  group.append(menu);
+  function heading(text) {
     const row = document.createElement('div');
     row.className = 'choice-heading';
     ui(row, text);
-    list.append(row);
+    menu.append(row);
   }
   function build() {
     menu.replaceChildren();
     const options = [...select.options].filter(option => !option.disabled && !option.hidden);
-    const list = searchable ? routeOptions(menu, options, label) : menu;
-    if (!select.querySelector('[data-source]')) heading(list, label);
+    if (!select.querySelector('[data-source]')) heading(label);
     let source;
     for (const option of options) {
       if (option.dataset.source && source !== option.dataset.source) {
         source = option.dataset.source;
-        heading(list, source);
+        heading(source);
       }
       const row = document.createElement('button');
       row.className = 'choice-row';
@@ -464,10 +412,10 @@ export function choiceControl(select, kind) {
       row.setAttribute('role', 'menuitemradio');
       row.setAttribute('aria-checked', String(option.selected));
       const text = document.createElement('span');
-      ui(text, option.dataset.name || option.textContent, '', option.dataset.name || englishOption(option));
-      if (kind === 'view' || option.dataset.detail) {
+      ui(text, option.textContent, '', englishOption(option));
+      if (kind === 'view') {
         const detail = document.createElement('small');
-        ui(detail, option.dataset.detail || (option.value === 'follow' ? '自动切到实际执行的会话' : '汇总消息，自动展开任务详情'));
+        ui(detail, option.value === 'follow' ? '自动切到实际执行的会话' : '汇总消息，自动展开任务详情');
         text.append(detail);
       }
       if (kind === 'antigravity') {
@@ -490,12 +438,10 @@ export function choiceControl(select, kind) {
         menu.hidePopover();
         trigger.focus({ preventScroll: true });
       });
-      list.append(row);
+      menu.append(row);
     }
   }
   bindPopover(trigger, menu, kind, build);
-  select.addEventListener('change', sync);
-  sync();
   return sync;
 }
 
@@ -588,10 +534,9 @@ export function bindPopover(trigger, menu, kind, build = () => {}, signal) {
       if (!shown()) return;
       position();
       menu.style.visibility = '';
-      const search = menu.querySelector('.route-filters input');
       const current = menu.querySelector('[aria-checked="true"]') ||
         [...menu.querySelectorAll('button:enabled')].find(button => button.getClientRects().length);
-      (search && !matchMedia('(pointer: coarse)').matches ? search : current)?.focus({ preventScroll: true });
+      current?.focus({ preventScroll: true });
       current?.scrollIntoView({ block: 'nearest' });
     });
   });
