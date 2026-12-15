@@ -6,6 +6,7 @@ All notable changes to SuperA are documented here. The format follows [Keep a Ch
 
 ### Added
 
+- View up to 24 recent turns on demand in a read-only dialog for older local SuperA Claude Code terminals without hook labels. The optional Artifacts view stays within that snapshot.
 - Detect a running local Magpie gateway and show provider allowances alongside local plan limits.
 - See remaining Codex and cached Claude Code plan limits and reset times in the local sidebar.
 - Install the web workspace with `npm install -g github:younfor/supera`. Release notes also include a pinned npm command.

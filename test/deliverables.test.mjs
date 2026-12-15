@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collect, eligible, finalAnswers } from '../public/extensions/deliverables.mjs';
+import { collect, collectHistory, eligible, finalAnswers } from '../public/extensions/deliverables.mjs';
 
 test('ordinary web targets survive intact, signed or ambiguous targets are not copied', () => {
   for (const url of ['https://docs.example/test#install', 'https://example.org/search?q=setup&page=2',
@@ -78,6 +78,23 @@ test('only completed final messages that match the exact visible text and genera
     mutate(bad);
     assert.deepEqual(finalAnswers(bad), []);
   }
+});
+
+test('read-only artifacts require the exact history host and expire with its snapshot', () => {
+  const { snapshot, rendered, bodies } = fixture();
+  const history = { id: 'legacy-history-messages' };
+  const lifetime = new AbortController();
+  const scope = { history, rendered, signal: lifetime.signal, snapshot: { ...snapshot, readOnly: true } };
+  snapshot.trace[1].files = [{ kind: 'write', name: 'result.md' }, { kind: 'write', name: '/private/result.md' }];
+  bodies[1].nodes = [{ textContent: 'docs/result.md', matches: s => s === 'code.chat-code-inline', closest: () => false }];
+  assert.deepEqual(collectHistory(scope).items, []); // Ordinary chat rows are outside this host.
+  for (const row of rendered.values()) row.parentNode = history;
+  assert.deepEqual(collectHistory(scope).items.map(i => [i.kind, i.value]), [['file', 'result.md'], ['path', 'docs/result.md']]);
+  assert.deepEqual(collectHistory({ ...scope, history: { ...history } }).items, []);
+  assert.deepEqual(collect(scope).items, []);
+  assert.deepEqual(finalAnswers(scope), []);
+  lifetime.abort();
+  assert.deepEqual(collectHistory(scope).items, []);
 });
 
 test('one row per exact target, newest visible source wins, with bounded work', () => {

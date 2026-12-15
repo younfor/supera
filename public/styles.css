@@ -1416,6 +1416,24 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   box-shadow: 0 16px 62px var(--shadow);
 }
 .session-dialog::backdrop { background: var(--scrim); backdrop-filter: blur(3px); }
+#legacy-history-dialog[open] {
+  display: flex; flex-direction: column; width: min(780px, var(--overlay-width));
+  height: min(76dvh, var(--overlay-height));
+}
+#legacy-history-dialog header {
+  display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px;
+  padding: 10px 14px; border-bottom: 1px solid var(--line);
+}
+#legacy-history-heading { flex: 1 1 166px; margin: 0; font-size: 16px; }
+#legacy-history-dialog .button { padding: 7px 9px; font-size: 13px; }
+@media (max-width: 520px) {
+  #legacy-history-heading { flex-basis: 100%; }
+}
+#legacy-history-status { margin: auto; padding: 16px; color: var(--muted); text-align: center; }
+#legacy-history-status:empty, #legacy-history-status:not(:empty) + div { display: none; }
+#legacy-history-scroll { flex: 1; min-height: 0; padding: 20px clamp(12px, 4vw, 32px); overflow: auto; overscroll-behavior: contain; }
+#legacy-history-messages .chat-message-body { user-select: text; -webkit-user-select: text; }
+#legacy-history-messages .user .chat-message-body { white-space: pre-wrap; }
 .session-dialog form { padding: 21px; }
 .dialog-header { display: flex; align-items: center; gap: 11px; margin-bottom: 18px; }
 .dialog-header h2 { margin: 0 0 2px; font-size: 18px; }

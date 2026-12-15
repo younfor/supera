@@ -442,7 +442,7 @@ export function moduleHooks(entry, { request, activeSession, guard, signal }) {
 }
 
 export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, collaborationHost, pairedHost,
-  categoryHost, temporaryHost, messageHost, referenceRows, currentEditor, inspectDelivery,
+  categoryHost, temporaryHost, messageHost, historyArtifacts, referenceRows, currentEditor, inspectDelivery,
   runPreviewHost, deskHost, worktreeHost, attentionHost }) {
   const shared = new Map();
   const controls = new Map();
@@ -607,6 +607,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
           register: render => install('handoffScope', guard(render), signal),
         }),
         ...(['deliverables', 'session-window'].includes(entry.id) && { current: messageHost.current }),
+        ...(entry.id === 'deliverables' && { onHistory: show => historyArtifacts(guard(show), signal) }),
         ...(entry.id === 'desks' && { host: deskHost }),
         ...(entry.id === 'attention' && {
           host: attentionHost,

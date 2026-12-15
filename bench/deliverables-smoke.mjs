@@ -81,6 +81,7 @@ async function check(page, width) {
     if (key === 'GET /api/sessions') return ok({
       sessions, router, harnesses: [{ id: sessions[0].harness, available: true, label: 'Demo' }], extensions: { changes: !narrow },
     });
+    if (key === 'GET /api/subscription') return ok({ expiresAt: Date.now() + 60000, groups: [] });
     if (key === 'GET /api/route/local') return ok({ state: 'off' });
     if (key === 'POST /api/route/detect') return ok(router);
     if (key === 'GET /api/sessions/t1/model') return ok({ model: 'fixture' });

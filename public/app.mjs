@@ -13,6 +13,7 @@ import { conversation, lifecycle, mountExtensions, needsSetup, suggestions } fro
 import { choiceFolders, workspaceFolders } from './choice-folders.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
+import { installLegacyHistory } from './legacy-history.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, catalogRows, alternateModels, modelGroups, modelChoices, modelSource, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows } from './controls.mjs';
 import { createInbox, categoryColor, deliveryNotice, directRoute, draftKeyFor, draftRecipient, explainRoute, readChatSnapshot, readReplyStream, recentChats, routeIdentity, sameRecipient, sameSession, sessionKey } from './inbox.mjs';
@@ -251,6 +252,13 @@ let creating = false;
 let renameTarget = null;
 let savingTitle = false;
 const pendingArchives = new Set();
+const startupLocal = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) &&
+  !document.querySelector('script[src="/_phone.mjs"], script[data-supera-ssh]');
+const legacyHistory = installLegacyHistory({
+  request, markdown,
+  current: () => startupLocal && selected?.legacyHistory && !pendingArchives.has(selected.id)
+    ? sessions.find(session => sameRecipient(session, selected)) : null,
+});
 let workingDirectory = '';
 let directoryView = null;
 let directoryBase = '';
@@ -584,6 +592,7 @@ async function refreshSessions() {
     const data = await request('/api/sessions' + active);
     if (requestId !== listRequest) return;
     sessions = startup.sync(data, newSessionHarness, startupLocal, selected, !composingNew && !routeBusy && !routeDraftSession);
+    legacyHistory.sync();
     chatSnapshots.retain(sessions);
     handoffUI.configure(data);
     syncExtensions(data.extensions, data.desktopWindow, needsSetup(data.harnesses, sessions));
@@ -1808,6 +1817,7 @@ function renderSessionTool() {
 }
 
 function renderSessionHeader() {
+  legacyHistory.sync();
   handoffUI.render();
   byId('temporary-label').hidden = !selected.temporary || selected.title === '临时会话';
   renderTitle(byId('active-title'), selected);
@@ -1830,6 +1840,7 @@ function renderSessionHeader() {
 }
 
 function setConnection(state, error = '') {
+  if (state === 'closed' && !detailTerminal) legacyHistory.reset();
   const label = byId('connection');
   const labels = { connecting: '连接中', attached: '',
     closed: (detailTerminal || selected)?.state === 'finished' ? '已退出' : '已断开', error: '连接异常' };
@@ -1904,6 +1915,7 @@ function showDetailTerminal(session, focus = false) {
 }
 
 function stopTerminal() {
+  legacyHistory.reset();
   cancelSwitchMotion();
   if (detailTerminal) {
     detailTerminal = null;
@@ -4336,6 +4348,7 @@ async function toggleArchive(target, undo = false) {
   const archived = !target.archived;
   if (pendingArchives.has(id)) return;
   pendingArchives.add(id);
+  legacyHistory.sync();
   ++viewRevision;
   const notice = element('div', 'archive-notice');
   const label = ui(element('span', ''), archived ? '正在归档…' : '正在恢复…');
@@ -4376,6 +4389,7 @@ async function toggleArchive(target, undo = false) {
     void refreshSessions();
   } finally {
     pendingArchives.delete(id);
+    legacyHistory.sync();
     renderSessions(true);
     setTimeout(() => notice.remove(), timeout);
   }
@@ -5148,6 +5162,7 @@ function canChangeWorkspace() {
 }
 
 const syncExtensions = mountExtensions(byId('extensions-settings'), {
+  historyArtifacts: legacyHistory.onArtifacts,
   inspectDelivery({ id, revision, createdAt }) {
     const find = () => sessions.find(s => s.id === id && s.revision === revision && s.createdAt === createdAt &&
       !s.archived && s.state !== 'finished');
@@ -5312,8 +5327,6 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
     },
   },
 });
-const startupLocal = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) &&
-  !document.querySelector('script[src="/_phone.mjs"], script[data-supera-ssh]');
 const updateSubscription = startupLocal ? installSubscription(request) : null;
 // Finish the original launch, without planning again or sending terminal keys.
 // The server only accepts this route once, against the same empty Codex thread.

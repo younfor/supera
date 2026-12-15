@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readBounded, readClaudeSession } from './native-model.mjs';
+import { readBounded, readClaudeRegistration, readClaudeSession } from './native-model.mjs';
 
 const events = ['SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd'];
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -47,6 +47,31 @@ export function claudeConversation(entries, { artifacts = false } = {}) {
   const state = conversation(artifacts);
   for (const entry of entries) appendEntry(state, entry);
   return state.turns;
+}
+
+// One bounded tail, independent of the incremental chat reader below. Recheck
+// the registration without following a replacement session after /clear.
+export async function readLegacyClaudeHistory(terminal, recheck, { claudeHome } = {}) {
+  const { pid, cwd } = terminal;
+  const session = await readClaudeSession(pid, cwd, { claudeHome });
+  if (!session?.entries.length) return null;
+  const entries = session.entries.filter(entry => !entry.agentId && !entry.isApiErrorMessage &&
+    entry.message?.model !== '<synthetic>' && (entry.cwd === undefined || entry.cwd === cwd));
+  const turns = claudeConversation(entries, { artifacts: true }).slice(-24);
+  if (!turns.length) return null;
+  const current = await recheck();
+  if (current?.pid !== pid || current.cwd !== cwd || await readClaudeRegistration(pid, cwd, claudeHome) !== session.id) return null;
+
+  const busy = ['working', 'running', 'blocked', 'waiting'].includes(current.status?.state);
+  const trace = turns.map(({ id, messages, files }, index) => {
+    const pending = busy && index === turns.length - 1;
+    return {
+      promptId: id, answerId: messages.findLast(m => m.role === 'assistant')?.id,
+      status: pending ? 'inProgress' : 'completed',
+      ...(!pending && files.length && { files }),
+    };
+  });
+  return { messages: turns.flatMap(turn => turn.messages), trace };
 }
 
 function appendEntry({ turns, seen, pending }, entry) {

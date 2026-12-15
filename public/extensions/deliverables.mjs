@@ -65,8 +65,8 @@ function identity(view) {
 
 // Link only completed native turns to their exact, visible final replies.
 // Never mine intermediate prose, command captions or raw tool output.
-function visibleTurns(view) {
-  if (!identity(view)) return [];
+function visibleTurns(view, history) {
+  if (!history && !identity(view)) return [];
   const { messages, trace } = view.snapshot;
   const index = new Map((messages || []).map(m => [m.id, m]));
   const answers = [];
@@ -80,7 +80,8 @@ function visibleTurns(view) {
     // scroll anchor when there is no reply, never to extract references.
     const anchor = turn.answerId ? reply : prompt;
     const row = view.rendered?.get(anchor.id);
-    if (!row?.isConnected || row.parentNode?.id !== 'chat-history' || !row.matches('article.chat-message.' + anchor.role)) continue;
+    if (!row?.isConnected || !row.matches('article.chat-message.' + anchor.role)) continue;
+    if (history ? row.parentNode !== history : row.parentNode?.id !== 'chat-history') continue;
     const body = row.querySelector(':scope > .chat-message-body' + (turn.answerId ? '.markdown' : ''));
     if (body && body.dataset.source === anchor.text) answers.push({ body, turn, latest: turn === trace.at(-1) });
   }
@@ -130,9 +131,22 @@ function* records({ turn, body }) {
 }
 
 export function collect(view) {
+  return collectTurns(visibleTurns(view));
+}
+
+// Only the dialog host can supply these rows. Keep normal chat identity and
+// finalAnswers strict, even if another consumer gets a history snapshot.
+export function collectHistory(scope) {
+  if (scope?.snapshot?.readOnly !== true || scope.signal?.aborted !== false || scope.history?.id !== 'legacy-history-messages') {
+    return { items: [], clipped: false };
+  }
+  return collectTurns(visibleTurns(scope, scope.history));
+}
+
+function collectTurns(turns) {
   const items = [], seen = new Set();
   let size = 0;
-  for (const entry of visibleTurns(view)) {
+  for (const entry of turns) {
     for (const item of records(entry)) {
       const native = item.node === entry.body;
       const key = JSON.stringify([item.kind, item.value, item.operation, native && entry.turn.promptId]);
@@ -185,15 +199,14 @@ function description(item) {
   return details;
 }
 
-function reveal(node) {
-  const scroll = document.getElementById('chat-scroll');
+function reveal(node, scroll) {
   cancelLatestJump(scroll);
   const top = node.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
   scroll.scrollTop += top - Math.min(84, scroll.clientHeight / 4);
   scroll.focus({ preventScroll: true });
 }
 
-export function activate({ current, signal }) {
+export function activate({ current, signal, onHistory }) {
   const style = element('link', '');
   style.rel = 'stylesheet';
   style.href = '/extensions/deliverables.css';
@@ -216,7 +229,27 @@ export function activate({ current, signal }) {
     const view = current(), key = identity(view);
     if (!key) return sync();
     menu.open = false;
-    const { items, clipped } = collect(view);
+    show({
+      history: document.getElementById('chat-history'), scroll: document.getElementById('chat-scroll'),
+      read: () => {
+        const next = current();
+        return identity(next) === key ? collect(next) : null;
+      },
+      valid: () => identity(current()) === key,
+    });
+  };
+  onHistory?.(scope => {
+    // A located row can outlive the artifact panel, but never the snapshot.
+    scope.signal.addEventListener('abort', clear, { once: true });
+    show({
+      history: scope.history, scroll: scope.scroll, lifetime: scope.signal,
+      read: () => collectHistory(scope), valid: () => !scope.signal.aborted,
+    });
+  });
+  function show({ history, scroll, lifetime, read, valid }) {
+    const result = read();
+    if (!result || !valid()) return;
+    const { items, clipped } = result;
     const panel = dialog = element('dialog', 'session-dialog reply-outputs');
     panel.setAttribute('aria-labelledby', 'outputs-heading');
     const header = element('header', '');
@@ -233,8 +266,7 @@ export function activate({ current, signal }) {
     if (!items.length) ui(status, '暂无可展示的产物。', '', 'No artifacts to show yet.');
     else if (clipped) ui(status, '仅显示最近的部分内容。', '', 'Only the most recent items are shown.');
     function fresh(item) {
-      const next = current();
-      if (panel.open && identity(next) === key && collect(next).items.some(found =>
+      if (panel.open && read()?.items.some(found =>
           found.node === item.node && found.body === item.body && found.promptId === item.promptId &&
           found.kind === item.kind && found.value === item.value && found.operation === item.operation)) return true;
       panel.close();
@@ -268,7 +300,7 @@ export function activate({ current, signal }) {
           }
         }
         marked.classList.add('output-located');
-        reveal(marked);
+        reveal(marked, scroll);
         timer = setTimeout(clear, 1800);
       };
       copy.onclick = async () => {
@@ -290,32 +322,41 @@ export function activate({ current, signal }) {
     panel.append(header, intro, list, status);
     // Reuse the enabled, local workspace viewer. No directory listing or
     // Git operation until the user deliberately opens it.
-    const changes = menu.parentElement.querySelector(':scope > .workspace-changes');
+    const changes = !lifetime && menu.parentElement.querySelector(':scope > .workspace-changes');
     if (changes && !changes.hidden && !changes.disabled) {
       const footer = element('footer', 'output-workspace');
       const jump = element('button', 'button subtle', '查看工作区改动', 'View workspace changes');
       jump.append(icon('open'));
       jump.onclick = () => {
         panel.close();
-        if (identity(current()) === key && changes.isConnected && !changes.hidden) changes.click();
+        if (valid() && changes.isConnected && !changes.hidden) changes.click();
       };
       footer.append(jump, element('p', '', '可能包含其他会话或手动修改。', 'May include other sessions and manual edits.'));
       panel.append(footer);
     }
     document.body.append(panel);
     const observer = new MutationObserver(() => {
-      if (identity(current()) !== key || items.some(item => !item.node.isConnected)) panel.close();
+      if (!valid() || items.some(item => !item.node.isConnected)) panel.close();
     });
-    observer.observe(document.getElementById('chat-history'), { childList: true, subtree: true });
-    observer.observe(document.getElementById('chat-panel'), { attributes: true, attributeFilter: ['hidden'] });
-    observer.observe(document.getElementById('active-workspace'), { attributes: true, attributeFilter: ['hidden'] });
+    observer.observe(history, { childList: true, subtree: true });
+    if (!lifetime) {
+      observer.observe(document.getElementById('chat-panel'), { attributes: true, attributeFilter: ['hidden'] });
+      observer.observe(document.getElementById('active-workspace'), { attributes: true, attributeFilter: ['hidden'] });
+    }
+    function dismiss() {
+      observer.disconnect();
+      panel.close();
+      panel.remove();
+    }
+    lifetime?.addEventListener('abort', dismiss, { once: true });
     panel.onclose = () => {
+      lifetime?.removeEventListener('abort', dismiss);
       observer.disconnect();
       panel.remove();
       if (dialog === panel) dialog = null;
     };
     panel.showModal();
-  };
+  }
   signal.addEventListener('abort', () => {
     clear();
     dialog?.close();

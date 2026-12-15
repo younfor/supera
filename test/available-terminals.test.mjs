@@ -141,6 +141,7 @@ for (const ssh of [false, true]) test((ssh ? 'SSH' : 'LAN') + ' pairing grants n
     const google = await fetch(origin + '/api/subscription?source=gemini', { headers: { Cookie: cookie, 'X-SuperA-Local': '1' } });
     assert.equal(google.status, 403);
     for (const [method, endpoint] of [['PATCH', '/api/settings/extensions/project-files'],
+      ['POST', '/api/sessions/t7/legacy-history'],
       ['POST', '/api/sessions/t7/extensions/project-files'], ['PATCH', '/api/settings/extensions/worktrees'],
       ['POST', '/api/sessions/t7/extensions/worktrees']]) {
       const result = await fetch(origin + endpoint, {

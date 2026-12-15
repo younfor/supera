@@ -135,6 +135,10 @@
               <div class="session-options">
                 <code id="active-cwd"></code>
                 <button id="active-handoff" type="button" class="session-rename" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18l-4-4m4 14H3l4 4"/></svg><span></span></button>
+                <button id="legacy-history-open" class="session-rename" type="button" aria-haspopup="dialog" aria-controls="legacy-history-dialog" hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg>
+                  查看历史对话
+                </button>
                 <button id="active-rename" class="session-rename" type="button" aria-label="重命名当前会话" title="重命名会话">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15z"/></svg>
                   重命名会话
@@ -586,6 +590,19 @@
     </form>
   </dialog>
   <div id="archive-notices" role="status" aria-live="polite" aria-atomic="false"></div>
+  <dialog id="legacy-history-dialog" class="session-dialog" aria-labelledby="legacy-history-heading">
+    <header>
+      <h2 id="legacy-history-heading">历史对话（只读）</h2>
+      <button id="legacy-history-artifacts" class="button subtle" type="button" aria-haspopup="dialog" hidden>产物</button>
+      <button id="legacy-history-refresh" class="button subtle" type="button">刷新</button>
+      <button id="legacy-history-close" class="button subtle" type="button" autofocus>关闭</button>
+    </header>
+    <p id="legacy-history-status" role="status"></p>
+    <div id="legacy-history-scroll" tabindex="0">
+      <div id="legacy-history-messages" class="chat-history"></div>
+    </div>
+  </dialog>
+
   <dialog id="rename-dialog" class="session-dialog" aria-labelledby="rename-heading">
     <form id="rename-form">
       <div class="dialog-header"><h2 id="rename-heading">重命名会话</h2></div>
