@@ -7,7 +7,7 @@
   <key>CFBundleName</key><string>SuperA</string>
   <key>CFBundleExecutable</key><string>SuperA</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleIconFile</key><string>SuperAAmber.icns</string>
+  <key>CFBundleIconFile</key><string>SuperALoop.icns</string>
   <key>CFBundleShortVersionString</key><string>0.2.0</string>
   <key>CFBundleVersion</key><string>2</string>
   <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>

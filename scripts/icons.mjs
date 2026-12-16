@@ -1,4 +1,4 @@
-// After changing supera.svg, run `node scripts/icons.mjs` with librsvg installed.
+// After changing supera.svg or the Dock artwork, run `node scripts/icons.mjs` with librsvg installed.
 // Commit the results so building or running SuperA needs no extra graphics tools.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -31,13 +31,19 @@ icon('icon-192.png', 192, { radius: 284 });
 icon('icon-512.png', 512, { inset: 110, radius: 284 });
 icon('supera-mark.png', 144, { inset: 55, radius: 284, small: true });
 
-// Give the Dock its own finish without changing the flat in-app mark or
-// mobile assets. Use the wider gaps and omit soft shadows at 16 and 32 px.
+// The Dock bird has a folded wing. The lower tail flows into the body.
+// Open the gaps between the plumes and omit the shadow at 16 and 32 px.
 function dockIcon(file, size, small = false) {
-  const inset = small ? 55 : 110;
-  const colors = ['wing', 'upper', 'middle', 'lower'];
-  const bird = (wing + (small ? smallTrails : trails)).replace(/fill="[^"]+"/g, () => `fill="url(#${colors.shift()})"`);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1254 1254">
+  const gutter = small ? 19 : 43;
+  const width = 400 + 2 * gutter;
+  const tail = small
+    ? `C168 289 119 320 67 353 C118 295 177 274 226 253
+       C157 268 103 269 30 304 C91 239 156 267 230 231
+       C172 250 92 236 27 244 C101 201 179 249 248 220`
+    : `C169 287 121 312 68 340 C118 289 178 269 226 255
+       C159 268 102 277 40 306 C103 247 172 258 232 235
+       C179 254 102 242 33 252 C111 206 178 251 248 220`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="-${gutter} -${gutter} ${width} ${width}">
     <defs>
       <linearGradient id="rim" x2="0" y2="1">
         <stop stop-color="#ffffff"/><stop offset="1" stop-color="#ffe3bc"/>
@@ -45,30 +51,32 @@ function dockIcon(file, size, small = false) {
       <linearGradient id="ivory" x2=".25" y2="1">
         <stop stop-color="#fffdf9"/><stop offset="1" stop-color="#fff0db"/>
       </linearGradient>
-      <linearGradient id="wing" x1=".45" y1=".1" x2=".34" y2="1">
-        <stop stop-color="#ffbe00"/><stop offset=".44" stop-color="#ff8900"/>
-        <stop offset=".78" stop-color="#ef5900"/><stop offset="1" stop-color="#c63900"/>
+      <linearGradient id="wing" x1=".45" y1=".02" x2=".4" y2=".94">
+        <stop stop-color="#ffb900"/><stop offset=".4" stop-color="#ff8800"/>
+        <stop offset=".7" stop-color="#f45600"/><stop offset="1" stop-color="#dc4000"/>
       </linearGradient>
-      <linearGradient id="upper" x2=".9" y2=".6">
-        <stop stop-color="#ff8a00"/><stop offset="1" stop-color="#ee4b00"/>
+      <linearGradient id="fold" x1=".04" y1=".13" x2=".85" y2=".85">
+        <stop stop-color="#dc4a00"/><stop offset=".48" stop-color="#ff7400"/>
+        <stop offset="1" stop-color="#ff9200"/>
       </linearGradient>
-      <linearGradient id="middle" x2=".85" y2=".55">
-        <stop stop-color="#ff6600"/><stop offset="1" stop-color="#d93700"/>
-      </linearGradient>
-      <linearGradient id="lower" x2=".35" y2="1">
-        <stop stop-color="#ed5000"/><stop offset="1" stop-color="#b93000"/>
-      </linearGradient>
-      <g id="bird">${bird}</g>
+      <g id="bird">
+        <path fill="url(#fold)" d="M59 159 C59 194 115 215 190 224
+          C102 196 94 144 124 145 C97 127 65 132 59 159Z"/>
+        <path fill="url(#wing)" d="M59 159 C59 114 96 80 143 82
+          C207 84 257 169 283 169 C301 169 307 137 332 138
+          C341 138 345 143 353 144 L368 146
+          C341 151 336 165 321 193 C300 232 273 249 230 264
+          ${tail} C204 186 151 145 124 145
+          C98 136 67 138 59 159Z"/>
+      </g>
       <filter id="shade" color-interpolation-filters="sRGB">
-        <feGaussianBlur stdDeviation="14"/>
+        <feGaussianBlur stdDeviation="4"/>
       </filter>
     </defs>
-    <g transform="translate(${inset} ${inset}) scale(${1 - 2 * inset / 1254})">
-      <rect width="1254" height="1254" rx="284" fill="url(#rim)"/>
-      <rect x="10" y="17" width="1234" height="1217" rx="274" fill="url(#ivory)"/>
-      ${small ? '' : '<use xlink:href="#bird" y="23" filter="url(#shade)" opacity=".2"/>'}
-      <use xlink:href="#bird"/>
-    </g>
+    <rect width="400" height="400" rx="91" fill="url(#rim)"/>
+    <rect x="3" y="5" width="394" height="389" rx="88" fill="url(#ivory)"/>
+    ${small ? '' : '<use xlink:href="#bird" y="5" filter="url(#shade)" opacity=".14"/>'}
+    <use xlink:href="#bird"/>
   </svg>`;
   writeFileSync(new URL('../mac/' + file, import.meta.url), raster(svg, size));
 }
