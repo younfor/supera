@@ -56,8 +56,9 @@ async function userConfig(env, home) {
 
 export function createRouteProfiles({ environment: env, findExecutable, home = homedir(), login = loggedIn, fetchImpl = fetch }) {
   const primary = env.SUPERA_ROUTE_PROVIDER || 'http';
-  const gateway = createMagpieGateway({ ...env, HOME: home }, fetchImpl);
-  const router = createRouter({ environment: env, gateway: gateway.select() });
+  const gateway = createMagpieGateway({ ...env, HOME: home }, fetchImpl, refresh);
+  const flash = gateway.select();
+  const router = createRouter({ environment: env, gateway: flash });
   const alternatives = new Map();
   const enabled = new Set((env.SUPERA_ROUTE_ALTERNATES ?? 'dsh,codex,deepseek,http,magpie').split(',').map(s => s.trim()));
   const restrict = env.SUPERA_ROUTE_ALTERNATES !== undefined;
@@ -83,15 +84,14 @@ export function createRouteProfiles({ environment: env, findExecutable, home = h
     ]);
     const next = new Map();
     const add = (id, environment, model) => {
-      const entry = createRouter({ environment, gateway: model && gateway.select(model) });
+      const entry = createRouter({ environment, gateway: id === 'magpie' ? flash : model && gateway.select(model) });
       if (!entry.configured || id === primary || (restrict && !enabled.has(environment.SUPERA_ROUTE_PROVIDER))) return;
       next.set(id, entry);
     };
     for (const model of magpie || []) {
-      // Retain the exact meaning of the saved 'magpie' choice, regardless of
-      // catalog order. Never substitute another model if Flash disappears.
-      const key = model === MAGPIE_MODEL ? 'magpie' : 'magpie:' + model;
-      add(key, { SUPERA_ROUTE_PROVIDER: 'magpie' }, model);
+      // Keep a previously pinned date addressable separately from the default.
+      if (model === flash.model) add('magpie', { SUPERA_ROUTE_PROVIDER: 'magpie' });
+      if (model !== MAGPIE_MODEL) add('magpie:' + model, { SUPERA_ROUTE_PROVIDER: 'magpie' }, model);
     }
     if (dsh && account) {
       const base = { SUPERA_ROUTE_PROVIDER: 'dsh', SUPERA_DSH: dsh };
@@ -144,11 +144,9 @@ export function createRouteProfiles({ environment: env, findExecutable, home = h
     return snapshot;
   }
 
-  return {
-    router, alternatives, current: () => snapshot,
-    refresh() {
-      request ??= discover().finally(() => { request = null; });
-      return request;
-    },
-  };
+  function refresh() {
+    request ??= discover().finally(() => { request = null; });
+    return request;
+  }
+  return { router, alternatives, current: () => snapshot, refresh };
 }

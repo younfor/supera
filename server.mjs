@@ -1458,7 +1458,7 @@ export async function createSuperA({
       let retrieve, currentContext;
       if (extensions.preferences().retrieval) {
         const byId = new Map(terminals.map(t => [t.address, t]));
-        currentContext = session => recentIndex.context(session, byId.get(session.id));
+        currentContext = (session, text) => recentIndex.context(session, byId.get(session.id), text);
         retrieve = (text, eligible) => retrieveRecent(text, eligible, s => recentIndex.lookup(byId.get(s.id)));
       }
       if (!includeRecaps || !router.canGenerateTitle) return { sessions, retrieve, currentContext };

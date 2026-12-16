@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   detailSelection, directRoute, includesHistory, inboxRows, latestDelivery, nextHistoryReads, sameSession, sameTurnMessages,
-  deliveryNotice, explainRoute, routeIdentity, routingModel, turnPresentation,
+  deliveryNotice, explainRoute, routeIdentity, routingModel, turnPresentation, visibleRouteProfiles,
 } from '../public/inbox.mjs';
 import { inlinePanelSize, modelChoices } from '../public/controls.mjs';
 import { createRouteControl } from '../src/routing/route-control.mjs';
@@ -25,6 +25,17 @@ test('the model picker groups routing titles without conflating provider keys or
   assert.deepEqual(modelChoices(entries, 'traex/deepseek-v4.1-flash')[0].options, [entries[0]]);
   assert.equal(entries[4].source.detail, '本机模型目录');
   assert.deepEqual(entries.map(row => row.source.kind), ['magpie', 'magpie', 'client', 'api', 'client', 'local']);
+});
+
+test('the route and category pickers each preserve a saved Flash pin without duplicate rows', () => {
+  const alias = { provider: 'magpie', model: 'traex/deepseek-v4.1-flash-1214' };
+  const pin = { provider: 'magpie:' + alias.model, model: alias.model };
+  const other = { provider: 'magpie:other/flash', model: 'other/flash' };
+  const all = [alias, pin, other];
+  assert.deepEqual(visibleRouteProfiles(all), [alias, other]);
+  assert.deepEqual(visibleRouteProfiles(all, 'magpie'), [alias, other]);
+  assert.deepEqual(visibleRouteProfiles(all, pin.provider), [pin, other]);
+  assert.deepEqual(visibleRouteProfiles([pin, other]), [pin, other]);
 });
 
 test('dispatch warnings distinguish an unsent turn from an unacknowledged one', () => {

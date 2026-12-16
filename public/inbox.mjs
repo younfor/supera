@@ -14,7 +14,7 @@ export function deliveryNotice(error) {
 const historyPending = (receipt, now) => now - (receipt.lastActivityAt ?? receipt.startedAt) < 60000;
 
 function modelName({ model, provider, displayName }) {
-  if (provider === 'magpie') return 'DeepSeek Flash · Magpie';
+  if (provider === 'magpie') return (displayName || 'DeepSeek Flash') + ' · Magpie';
   if (provider?.startsWith('magpie:')) {
     const id = model || provider.slice(7);
     return (displayName || id.split('/').at(-1)) + ' · ' + id.split('/')[0];
@@ -28,6 +28,16 @@ function modelName({ model, provider, displayName }) {
 
 const providers = { magpie: 'Magpie', dsh: 'DeepSeek 账号', codex: 'Codex', deepseek: 'DeepSeek API', http: '兼容接口', ollama: 'Ollama', studio: 'LM Studio' };
 const providerName = id => providers[id?.split(':')[0]] || '路由服务';
+
+// A dated Flash release can be both the current default and a previously
+// pinned choice. Show one row, preserving each picker's saved binding.
+export function visibleRouteProfiles(profiles, saved) {
+  const flash = profiles.find(p => p.provider === 'magpie');
+  if (!flash) return profiles;
+  const pinned = 'magpie:' + flash.model;
+  const hide = saved === pinned && profiles.some(p => p.provider === pinned) ? 'magpie' : pinned;
+  return profiles.filter(p => p.provider !== hide);
+}
 
 // Only the detected routing profiles belong here. In particular a gateway
 // namespace does not imply a subscription or a switchable session model.
@@ -1372,7 +1382,7 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
     ui(byId('settings-routing-note'), !configured && choice
       ? '上次选择的路由模型不可用。请重新检测或选择其他模型。'
       : configured && chosen.provider.split(':')[0] === 'magpie'
-      ? '先通过 Magpie 判断是否续聊。开启近期检索时会附上当前会话最近 3 条提问的短摘。换题后再检索候选并判断去向，可能消耗两次模型额度。'
+      ? 'Magpie 先判断是否续聊。近期检索会附上最近 3 条提问的短摘和上轮回复的进展提示。换题时可能调用两次模型。'
       : configured
       ? '简短确认在本机接回。其余由' + providerName(chosen.provider) + ' 先判断是否续聊，换题再检索。开启近期检索时会附上当前会话最近 3 条提问的短摘。'
       : localOnly ? '说出项目名，接回已有会话。匹配不明确时由你选择。' : '先选择一个模型。独立会话仍可直接发送。');
@@ -1445,7 +1455,8 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
     const selected = choice ? profiles.find(option => option.provider === choice) : router.configured && router;
     routingModels = profiles.map(profile => routingModel(profile, router.codexCatalog));
     for (const input of [selector, settings, categorySelect]) {
-      const options = profiles.map(profile => new Option(modelName(profile), profile.provider));
+      const saved = input === categorySelect ? categoryChoice : choice;
+      const options = visibleRouteProfiles(profiles, saved).map(profile => new Option(modelName(profile), profile.provider));
       if (input === categorySelect) {
         options.unshift(new Option('跟随路由', ''));
         const missing = categoryChoice && !profiles.some(p => p.provider === categoryChoice);

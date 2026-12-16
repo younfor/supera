@@ -34,6 +34,16 @@ function identity(terminal) {
   return [terminal.address, terminal.created_ms, terminal.cwd, token, terminal.turn].join('\0');
 }
 
+// Describe the last public answer without forwarding any of its words.
+// Keep these hints separate from the multi-turn search index.
+function answerOutcome(text) {
+  if (/未能|失败|报错|阻塞|冲突未解决|\b(?:failed|blocked|error)\b/iu.test(text)) return 'blocked';
+  if (/(?:已(?:经)?(?:全部)?|全部)(?:合入|合并)|(?:合入|合并)(?:完成|成功)|\b(?:was|were|successfully) merged\b/iu.test(text)) return 'merged';
+  if (/(?:已(?:经)?(?:完成)?(?:修改|更新|修复|实现|改好)|改好了|修好了)|\b(?:fixed|implemented|updated)\b/iu.test(text)) return 'updated';
+  if (/(?:测试|验收|回归|检查)(?:已|全部|均|都)*通过|\btests? passed\b/iu.test(text)) return 'verified';
+  if (/建议|方案|可以考虑|\b(?:recommend|propose)\b/iu.test(text)) return 'proposal';
+}
+
 function snippets(snapshot) {
   const turns = snapshot.timeline?.slice(-3).filter(t => t.status === 'completed');
   const messages = turns?.flatMap(t => t.messages.slice(-5)) ?? snapshot.messages?.slice(-10) ?? [];
@@ -48,10 +58,12 @@ function snippets(snapshot) {
       answers.push(text.slice(0, 160) + ' ' + text.slice(-80));
     }
   }
-  // Only a fixed hint can leave the index. Never send answer text to a router.
-  const last = answers.at(-1);
-  const awaitingReply = messages.at(-1)?.role === 'assistant' && /[?？]\s*$/u.test(last || '');
-  return { questions: terms(questions.slice(-3).join(' ')), answers: terms(answers.slice(-3).join(' ')), awaitingReply };
+  const latest = snapshot.timeline?.at(-1);
+  const last = (!latest || latest.status === 'completed' && latest.messages.length) &&
+    messages.at(-1)?.role === 'assistant' && answers.at(-1);
+  const reply = last ? { terms: terms(last), outcome: answerOutcome(last),
+    question: /[?？]\s*$/u.test(last), completedAt: latest?.completedAt } : undefined;
+  return { questions: terms(questions.slice(-3).join(' ')), answers: terms(answers.slice(-3).join(' ')), reply };
 }
 
 const lifetime = 30 * 60_000;
@@ -109,13 +121,21 @@ export function createRecentIndex(now = Date.now) {
     if (sent.size > 64) sent.delete(sent.keys().next().value);
     if (!eviction) expire();
   }
-  function context(session, terminal) {
+  function context(session, terminal, text = '') {
     if (session.temporary) return;
     const row = sent.get(session.id);
     const turns = row?.key === turnKey(session) ? row.turns.filter(t => t.until > now()) : [];
+    const current = terminal && terminal.address === session.id && terminal.created_ms === session.createdAt &&
+      (!terminal.cwd || terminal.cwd === session.cwd) && !session.revision &&
+      (!terminal.labels?.['supera.harness'] || terminal.labels['supera.harness'] === session.harness);
+    const reply = current && lookup(terminal)?.reply;
+    const recent = reply && (!reply.completedAt || reply.completedAt + lifetime > now());
+    const overlap = recent && [...terms(text.slice(0, 512))].some(term => term.length >= 3 && reply.terms.has(term));
     return {
       ...(turns.length && { turns: turns.map(({ until, ...turn }) => turn) }),
-      ...(terminal && lookup(terminal)?.awaitingReply && { awaitingReply: true }),
+      ...(recent && reply.question && { awaitingReply: true }),
+      ...(recent && reply.outcome && { lastOutcome: reply.outcome }),
+      ...(overlap && { mentionsReply: true }),
     };
   }
   return { observe, lookup, record, context, clear };

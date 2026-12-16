@@ -1,4 +1,4 @@
-import { acknowledges, bypassWorkspaceShortcut, continuation, imageDetail } from './continuation.mjs';
+import { acknowledges, bypassWorkspaceShortcut, continuation, imageDetail, offlineFollowup } from './continuation.mjs';
 import { rankTopics } from './bm25.mjs';
 import { categoryLabel } from './router.mjs';
 import { checkTemporaryCreation, checkTemporaryReference, routeVisible, TEMPORARY_TITLE } from '../sessions/temporary.mjs';
@@ -208,7 +208,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
       const timing = {};
       const automatic = inbox && typed && foreground && !temporaryTarget && !currentOnly && !createOnly;
       const twoStage = automatic && !localOnly && typeof classifier?.isFollowup === 'function';
-      let decision, followup, otherTask = false, uncertain = false;
+      let decision, followup, otherTask = false, uncertain = false, failure;
       let routeSignal = signal;
       if (twoStage) {
         // Decide continuity before even matching a directory. The first call
@@ -216,11 +216,13 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
         if (!imageCount && acknowledges(text)) {
           followup = { id: foreground.id, source: 'context' };
         } else {
-          const context = source.currentContext?.(foreground);
+          const context = source.currentContext?.(foreground, text);
           const current = {
             title: foreground.title,
             ...(context?.turns?.length ? { turns: context.turns } : { summary: foreground.summary?.slice(-240) }),
             ...(context?.awaitingReply && { awaitingReply: true }),
+            ...(context?.lastOutcome && { lastOutcome: context.lastOutcome }),
+            ...(context?.mentionsReply && { mentionsReply: true }),
             ...(recentImage && { recentImage: true }),
           };
           // Keep both calls inside the composer's single request deadline.
@@ -229,7 +231,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
           const began = Date.now();
           const same = classifier.configured ? await classifier.isFollowup({
             text, image: imageCount > 0, current, signal: routeSignal,
-          }) : undefined;
+          }) : 'unavailable';
           routeSignal.throwIfAborted();
           timing.continuityMs = Date.now() - began;
           timing.model = classifier.model;
@@ -238,11 +240,17 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
             followup = { id: foreground.id, source: 'continuity' };
           } else if (same === false) {
             otherTask = true;
+          } else if ((same === 'missing' || same === 'unavailable') && !imageCount && offlineFollowup(text, context)) {
+            followup = { id: foreground.id, source: 'context' };
           } else {
+            if (same === 'missing') failure = 'Magpie 找不到所选模型，请在智能路由中重新选择。原文已保留。';
+            if (same === 'unavailable') failure = '路由模型暂不可用，原文已保留。';
             uncertain = true;
           }
         }
       } else if (recentImage && typed && imageDetail(text, eligible)) {
+        followup = { id: foreground.id, source: 'context' };
+      } else if (automatic && localOnly && !imageCount && offlineFollowup(text, source.currentContext?.(foreground, text))) {
         followup = { id: foreground.id, source: 'context' };
       }
       const needsTarget = !uncertain && !followup;
@@ -299,7 +307,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
         }
       }
       if (uncertain) {
-        decision = { mode: 'manual', action: 'clarify', reason: '未能判断是否续聊，原文已保留。',
+        decision = { mode: 'manual', action: 'clarify', reason: failure || '未能判断是否续聊，原文已保留。',
           candidates: [foreground, ...eligible.filter(s => s !== foreground)]
             .map(({ id, title, harness }) => ({ id, title, harness })) };
       } else if (ambiguous) {
