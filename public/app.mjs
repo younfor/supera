@@ -2789,6 +2789,7 @@ function clearRouteOriginal(text, sessionId, images = []) {
       routeDraftImages.length !== images.length || routeDraftImages.some((image, index) => image !== images[index])) return;
   if (routeDraftSession.harness === 'codex') startup.stop();
   routeDraftSession = null;
+  if (inlineApproval && activeChat) renderChatStatus(activeChat);
   routeDraftRecipient = null;
   routeDraftImages = [];
   routeDraftNativeInput = '';
@@ -4148,10 +4149,10 @@ function renderChatStatus(view) {
     }
   }
   const card = phase === 'approval' && view.session.harness === 'codex' && conversation.approval;
-  // A folder/login gate can precede the first readable thread. Show that
-  // prompt inline, but never attach a terminal just because startup is slow.
-  const setupGate = ['blocked', 'waiting'].includes(selected?.state) &&
-    startup.awaiting(routeDraftSession, routeEditorRevision);
+  // Both new launches and targeted replies can be blocked before the chat
+  // snapshot reports a prompt. Only show it for the actual draft recipient.
+  const setupGate = selected?.harness === 'codex' && ['blocked', 'waiting'].includes(selected.state) &&
+    sameRecipient(selected, routeDraftSession) && !draftToolChanged();
   showApproval(!card && (phase === 'approval' || setupGate));
   if (card && !byId('chat-approval')) {
     const slot = element('div', 'approval-slot');
@@ -5547,7 +5548,6 @@ const startup = monitorCodex({
     const slot = byId('startupCheck');
     slot.replaceChildren();
     if (!phase) {
-      if (routeDraftSession && activeChat) renderChatStatus(activeChat);
       if (routeDraftSession) renderDraftActions();
       return;
     }

@@ -174,9 +174,10 @@ async function check(browser, url, language) {
     if (scenario === 'waiting') {
       delayed.release.resolve();
       await page.locator('#route-handoff[data-phase="waiting"]').waitFor();
-      // Blocked Codex opens its setup pane. Return to the inbox to
-      // choose a second recipient without submitting the original draft.
-      await page.locator('#terminal-panel').waitFor();
+      // A blocked reply shows its native prompt inline, even though it
+      // does not have a new thread's automatic first-send reservation.
+      await page.locator('.awaiting-confirmation #terminal-panel').waitFor();
+      assert.ok(await page.locator('#chat-tab[aria-selected=true]').isVisible());
       await Promise.race([setup.promise, page.waitForTimeout(4000).then(() => assert.fail('No setup terminal'))]);
       const writes = dispatches.length;
       await click('#route-fold');
