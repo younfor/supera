@@ -803,10 +803,16 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
   position: absolute; top: 0; left: 0; opacity: 0;
   will-change: transform, opacity;
 }
-.flight-slot {
-  display: flex; justify-content: flex-end; align-items: flex-start;
-  margin: 16px auto 0; max-width: var(--content-width); pointer-events: none;
+/* The local echo occupies the same space as a confirmed chat message. */
+.pending-prompt { max-width: var(--content-width); margin: 16px auto 0; }
+.chat-scroll:has(.pending-prompt) .chat-empty { display: none; }
+.pending-status {
+  display: inline-flex; align-items: center; gap: 5px; margin-right: 4px;
+  color: var(--secondary); font-size: 12px; white-space: nowrap;
 }
+.pending-status .live-wave { gap: 2px; }
+.pending-status .live-wave i { width: 2px; }
+.route-flight .chat-message { pointer-events: none; }
 .flight-message, .flight-session {
   white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--ink);
   box-shadow: 0 5px 16px #0002;
@@ -816,7 +822,6 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
   font-size: 14px; line-height: 22px;
 }
 .route-flight:not([data-phase="switch"]) > .flight-message { opacity: 1; }
-.flight-slot .flight-message { position: relative; top: -6px; }
 .flight-message:not(.landing) {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-ink) 50%, transparent), 0 5px 18px #0002;
   background-image: linear-gradient(108deg, transparent 30%, #ffffff20 50%, transparent 70%);

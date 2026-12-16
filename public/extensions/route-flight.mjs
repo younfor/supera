@@ -1,7 +1,6 @@
 // Visual only. A preview is never a chat record or an instruction to dispatch.
 export const apiVersion = 1;
 
-const lift = 185;
 const ease = 'cubic-bezier(.19,.74,.23,1)';
 const at = ([x, y], scale = 1) => 'translate3d(' + x + 'px,' + y + 'px,0) translate(-50%,-50%) scale(' + scale + ')';
 const middle = box => [box.left + box.width / 2, box.top + box.height / 2];
@@ -30,7 +29,6 @@ export function activate({ signal, register }) {
     current = null;
     if (!run) return;
     clearTimeout(run.timer);
-    run.slot?.remove();
     run.layer.remove();
     for (const animation of run.animations) animation.cancel();
   }
@@ -55,84 +53,43 @@ export function activate({ signal, register }) {
     return current;
   }
 
-  function begin({ input, text, panel, scroll }) {
+  // Terminal panes have no chat rows. Keep this overlay visual only and
+  // never type into a PTY until the router has picked its destination.
+  function begin({ text, panel }) {
     cancel();
     if (document.hidden || reduced.matches || !text?.trim() || !panel?.animate) return;
-    const from = input.getBoundingClientRect(), pane = panel.getBoundingClientRect();
-    if (!from.width || !pane.width || pane.height < 90) return;
+    const pane = panel.getBoundingClientRect();
+    if (!pane.width || pane.height < 90) return;
     const run = start();
-    const msg = run.message = decoration(run.layer, 'flight-message', text);
-    msg.style.maxWidth = Math.min(540, from.width * .82) + 'px';
-    const size = msg.getBoundingClientRect();
-    const origin = [from.left + size.width / 2 - 12, from.top + Math.min(14, from.height / 2)];
-    // Reserve a visual slot below the transcript, never inside the live log.
-    // Leave the reading position alone when viewing earlier messages.
-    let x = from.left + from.width, y = pane.bottom - size.height / 2 - 32;
-    if (scroll) {
-      const slot = run.slot = decoration(scroll, 'flight-slot');
-      slot.setAttribute('aria-hidden', 'true');
-      slot.style.height = size.height + 23 + 'px';
-      scroll.scrollTop = scroll.scrollHeight;
-      const box = slot.getBoundingClientRect();
-      x = box.right;
-      y = box.top + size.height / 2;
-    }
-    const rest = run.rest = [x - size.width / 2, y - 6];
-    run.text = text.trim();
     run.layer.dataset.phase = 'matching';
-    msg.style.transform = at(rest);
-    run.lift = run.animate(msg, [
-      { transform: at(origin, .96), opacity: .8 }, { transform: at(rest), opacity: 1 },
-    ], lift, 0, ease);
-    // Once in place the preview follows output, reflow and the slow-route bar.
-    run.lift.finished.then(() => {
-      if (current !== run || !run.slot) return;
-      run.slot.append(msg);
-      msg.style.transform = '';
-    }, () => {});
+    const msg = run.message = decoration(run.layer, 'flight-message', text);
+    msg.style.maxWidth = Math.min(540, pane.width * .82) + 'px';
+    const size = msg.getBoundingClientRect();
+    msg.style.transform = at([pane.right - size.width / 2 - 20, pane.bottom - size.height / 2 - 32]);
     return true;
   }
 
   function settle() {
-    const run = current;
-    if (!run?.message) return;
-    run.layer.dataset.phase = 'landing';
-    run.message.classList.add('landing');
-    run.animate(run.message, [{ translate: '0 0' }, { translate: '0 6px' }],
-      100, Math.max(0, lift - run.lift.currentTime), ease, 'both');
-  }
-
-  // A native prompt may be painted before the HTTP receipt. Replace the
-  // preview in that same paint, including when a local match was immediate.
-  function echo(text, body) {
-    const run = current;
-    if (!run?.message || run.layer.dataset.phase !== 'landing' || text.trim() !== run.text) return;
-    const before = run.message.getBoundingClientRect();
-    cancel();
-    const after = body.getBoundingClientRect();
-    if (!after.width) return;
-    const dx = before.right - after.right, dy = before.top - after.top;
-    body.parentElement.classList.remove('turn-enter');
-    if (Math.abs(dx) + Math.abs(dy) > 3) {
-      body.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }], { duration: 150, easing: ease });
-    }
+    if (!current?.message) return;
+    current.layer.dataset.phase = 'landing';
+    current.message.classList.add('landing');
   }
 
   function finish(sent) {
     const run = current;
     if (!run?.message) return;
     if (!sent || run.layer.dataset.phase !== 'landing') return cancel();
-    // Terminal-only sessions and queued prompts may have no chat echo.
-    run.timer = setTimeout(() => { if (current === run) cancel(); }, run.slot ? 2400 : 320);
+    run.timer = setTimeout(() => { if (current === run) cancel(); }, 320);
   }
 
-  // Navigation tears down the old view. Take just the coordinates so the
-  // outbound leg can continue from the moving bubble across that boundary.
-  function departure() {
-    const run = current;
-    if (!run?.message) return;
-    const box = run.message.getBoundingClientRect();
-    return { origin: middle(box), width: box.width, rest: run.rest, remaining: Math.max(0, lift - run.lift.currentTime) };
+  // Capture geometry before navigation tears down the old view. The detached
+  // chat bubble itself can fly, preserving line wraps, links and code blocks.
+  function departure(body) {
+    const message = body || current?.message;
+    if (!message || document.hidden || reduced.matches) return;
+    const box = message.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    return { origin: middle(box), width: box.width, body };
   }
 
   function play({ input, row, list, panel, text, title, departure, color }) {
@@ -150,7 +107,6 @@ export function activate({ signal, register }) {
     const run = start(), { layer, animate } = run;
     layer.dataset.phase = 'switch';
     if (color) layer.style.setProperty('--flight-color', color);
-    const delay = departure?.remaining || 0;
     const cover = decoration(layer, 'flight-cover');
     const diameter = Math.ceil(Math.hypot(pane.width, pane.height) * 1.14);
     Object.assign(cover.style, {
@@ -159,28 +115,35 @@ export function activate({ signal, register }) {
     animate(cover, [
       { maskSize: '0px 0px, 100% 100%', opacity: .78 },
       { maskSize: diameter + 'px ' + diameter + 'px, 100% 100%', opacity: 0 },
-    ], 340, delay + 550, ease);
-    const message = decoration(layer, 'flight-message', text);
-    message.style.maxWidth = (departure?.width || Math.min(width, 232)) + 'px';
+    ], 340, 550, ease);
+    const message = departure?.body
+      ? decoration(layer, 'chat-message user')
+      : decoration(layer, 'flight-message', text);
+    if (departure?.body) {
+      message.style.width = departure.width + 'px';
+      departure.body.style.maxWidth = '100%';
+      message.append(departure.body);
+    } else {
+      message.style.maxWidth = (departure?.width || Math.min(width, 232)) + 'px';
+    }
     const session = decoration(layer, 'flight-session', title);
     session.style.width = width + 'px';
-    const origin = departure ? (delay ? departure.rest : departure.origin) : path.origin;
-    if (delay) animate(message, [{ transform: at(departure.origin), opacity: 1 }, { transform: at(origin), opacity: 1 }], delay, 0, ease);
+    const origin = departure?.origin || path.origin;
     const travel = [
       { transform: at(origin), opacity: 1 },
       { transform: at(arc(origin, target), .76), opacity: 1, offset: .48 },
       { transform: at(target, .12), opacity: 0 },
     ];
-    animate(message, travel, 300, delay, 'ease-in-out', 'none');
+    animate(message, travel, 300, 0, 'ease-in-out', 'none');
     for (let i = 0; i < 5; i++) {
       const spark = decoration(layer, 'flight-spark');
       animate(spark, [
         { transform: at(origin), opacity: 0 },
         { transform: at(arc(origin, target), 1 - i * .14), opacity: .95 - i * .16, offset: .48 },
         { transform: at(target, .7), opacity: 0 },
-      ], 300, delay + i * 10, 'ease-in-out');
+      ], 300, i * 10, 'ease-in-out');
     }
-    if (visible) animate(row, [{ opacity: 1 }, { opacity: .5 }, { opacity: 1 }], 230, delay + 205);
+    if (visible) animate(row, [{ opacity: 1 }, { opacity: .5 }, { opacity: 1 }], 230, 205);
     animate(session, [
       { transform: at(target, .9), opacity: 0 },
       { transform: at(target), opacity: 1, offset: .14 },
@@ -188,7 +151,7 @@ export function activate({ signal, register }) {
       { transform: at(arc(target, center), 1.05), opacity: 1, offset: .56 },
       { transform: at(center, .94), opacity: 1, offset: .84 },
       { transform: at(center, 1.23), opacity: 0 },
-    ], 425, delay + 233, 'ease-in-out');
+    ], 425, 233, 'ease-in-out');
     for (let i = 0; i < 12; i++) {
       const ray = decoration(layer, 'flight-ray');
       const angle = i * Math.PI / 6;
@@ -197,15 +160,15 @@ export function activate({ signal, register }) {
       animate(ray, [
         { transform: at(center) + ' rotate(' + angle + 'rad)', opacity: .95 },
         { transform: at(end, .28) + ' rotate(' + angle + 'rad)', opacity: 0 },
-      ], 330, delay + 550, ease, 'none');
+      ], 330, 550, ease, 'none');
     }
     const ring = decoration(layer, 'flight-ring');
     const end = animate(ring, [{ transform: at(center, .08), opacity: .92 }, { transform: at(center), opacity: 0 }],
-      360, delay + 540, ease, 'none');
+      360, 540, ease, 'none');
 
     const cleanup = () => { if (current === run) cancel(); };
     end.finished.then(cleanup, cleanup);
     return true;
   }
-  register({ begin, settle, echo, departure, play, finish, cancel });
+  register({ begin, settle, departure, play, finish, cancel });
 }
