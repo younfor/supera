@@ -1263,6 +1263,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   height: auto;
   max-height: min(415px, var(--overlay-height));
 }
+#model-picker[data-launch="true"][open] { max-height: min(var(--launch-height, 440px), var(--overlay-height)); }
 #model-picker[data-drill="true"] :is(.quick-toolbar, #source-tabs, #quick-models, #source-gateway, #directory-cache) { display: none; }
 #model-picker:is([data-drill="true"], [data-compact="true"]) #quick-catalog { flex-basis: auto; }
 #quick-options:focus .highlight { background: var(--muted-surface); }

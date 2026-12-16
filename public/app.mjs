@@ -833,15 +833,22 @@ function renderModelTrigger() {
 
 function placeModelPicker() {
   if (!modelPicker.open) return;
-  const trigger = modelPickerView?.kind === 'launch' ? newModel : modelPickerView?.route?.trigger || activeModelToggle;
+  const launch = modelPickerView?.kind === 'launch';
+  const trigger = launch ? newModel : modelPickerView?.route?.trigger || activeModelToggle;
   const anchor = trigger.getBoundingClientRect();
-  const popup = { width: modelPicker.offsetWidth, height: modelPicker.offsetHeight };
   const viewport = window.visualViewport;
-  const bottom = viewport ? viewport.offsetTop + viewport.height : innerHeight;
+  const edge = (viewport?.offsetTop || 0) + 8;
+  const bottom = (viewport ? viewport.offsetTop + viewport.height : innerHeight) - 8;
+  const above = anchor.top - 5 - edge;
+  const below = bottom - anchor.bottom - 5;
+  // The new composer is centered. Keep the menu on the same side as the
+  // catalog loads, search results shrink or the user drills into sources.
+  if (launch) modelPicker.style.setProperty('--launch-height', Math.max(230, above, below) + 'px');
+  const popup = { width: modelPicker.offsetWidth, height: modelPicker.offsetHeight };
   const left = modelPickerView?.page === 'full' ? anchor.left : anchor.right - popup.width;
-  const below = anchor.bottom + 5;
-  const top = below + popup.height <= bottom - 8 ? below : anchor.top - 5 - popup.height;
-  modelPicker.style.top = Math.max((viewport?.offsetTop || 0) + 8, top) + 'px';
+  const openBelow = launch ? below > above : below >= popup.height;
+  const top = openBelow ? anchor.bottom + 5 : anchor.top - 5 - popup.height;
+  modelPicker.style.top = Math.max(edge, Math.min(top, bottom - popup.height)) + 'px';
   modelPicker.style.left = Math.max(8, Math.min(left, innerWidth - popup.width - 8)) + 'px';
 }
 
