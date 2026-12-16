@@ -35,6 +35,7 @@ async function check(page, width) {
   const router = { configured: true, provider: 'http', model: 'fixture' };
   const errors = [], writes = [], terminals = [];
   let target = 0, reject = false, gate, pending, hold, setup = false;
+  let running;
   page.on('pageerror', error => errors.push(error.message));
   await page.routeWebSocket('**/*', socket => {
     const id = new URL(socket.url()).searchParams.get('sessionId');
@@ -57,6 +58,7 @@ async function check(page, width) {
     if (path.endsWith('/model')) return ok({ model: 'fixture' });
     if (path.endsWith('/chat') && req.method() === 'GET') {
       const index = sessions.findIndex(s => path === '/api/sessions/' + s.id + '/chat');
+      if (index === 0 && running) return ok({ status: 'busy', threadId: path, messages: chats[index], trace: [running] });
       return ok({ status: 'ready', threadId: path, messages: chats[index], trace: [] });
     }
     if (path === '/api/route/plan') {
@@ -130,10 +132,25 @@ async function check(page, width) {
   await preview.getByText('正在投递').waitFor();
   assert.deepEqual(await bubble.boundingBox(), anchor);
   assert.equal(await layer.count(), 0);
+  // A busy snapshot can beat both the delivery receipt and the native echo.
+  running = { status: 'inProgress', startedAt: Date.now(), steps: [],
+    progress: [{ id: 'p1', text: '正在核对', after: 0 }] };
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.locator('#chat-live').getByText('正在处理').waitFor();
+  const checkOrder = async message => {
+    assert.ok(await message.evaluate(el => {
+      const row = el.closest('.chat-message').getBoundingClientRect();
+      const update = document.querySelector('#chat-scroll > .progress-preview').getBoundingClientRect();
+      const status = document.querySelector('#chat-live').getBoundingClientRect();
+      return row.bottom <= update.top && update.bottom <= status.top;
+    }), 'Progress must stay below the user message');
+  };
+  await checkOrder(original);
   hold.resolve();
   await log.getByText(question).waitFor();
   await idle();
   assert.ok(await original.evaluate(el => el.isConnected && !!el.closest('#chat-history')));
+  await checkOrder(original);
   assert.equal(await log.getByText(question).count(), 1);
   assert.equal(await editor.inputValue(), '下一条草稿');
   assert.deepEqual(writes, ['fixture-0']);
@@ -142,6 +159,8 @@ async function check(page, width) {
   hold = null;
   await ask('西湖日落画好了吗？');
   await bubble.waitFor();
+  await checkOrder(bubble);
+  running = null;
   const outgoing = await bubble.elementHandle();
   assert.equal(await layer.count(), 0);
   assert.deepEqual(writes, ['fixture-0']);

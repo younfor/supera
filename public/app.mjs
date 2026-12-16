@@ -3226,7 +3226,9 @@ function previewPrompt(view, text, direct) {
   row.append(body, actions);
   cancelLatestJump(chatScroll);
   view.follow = true;
-  chatScroll.append(row);
+  // Keep the local echo ahead of streaming output and live progress, just
+  // like the confirmed message, without adding it to the transcript yet.
+  chatHistory.after(row);
   chatScroll.scrollTop = chatScroll.scrollHeight;
   let timer;
   const prompt = {
