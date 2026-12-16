@@ -597,7 +597,15 @@
 
   <dialog id="rename-dialog" class="session-dialog" aria-labelledby="rename-heading">
     <form id="rename-form">
-      <div class="dialog-header"><h2 id="rename-heading">重命名会话</h2></div>
+      <div class="dialog-header">
+        <h2 id="rename-heading">重命名会话</h2>
+        <button type="button" id="rename-generate" class="button" aria-controls="rename-title" hidden>
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path d="M8 3c.9 5.6 2 6.8 7.5 8C10 12 8.9 13.4 8 19c-1-5.6-2-7-7.5-8C6 9.8 7 8.6 8 3ZM15.5 0c.5 3 1 3.5 4 4-3 .5-3.5 1-4 4-.5-3-1-3.5-4-4 3-.5 3.5-1 4-4Z"/>
+          </svg>
+          <span aria-live="polite">智能生成标题</span>
+        </button>
+      </div>
       <div class="dialog-fields">
         <label class="sr-only" for="rename-title">会话标题</label>
         <input id="rename-title" name="title" type="text" autocomplete="off" aria-describedby="rename-error" autofocus>
@@ -605,6 +613,7 @@
       <p id="rename-note" class="archive-description" hidden></p>
       <p id="rename-error" class="create-error" role="alert" hidden></p>
       <div class="dialog-actions">
+        <button id="rename-undo" type="button" class="button subtle" hidden>撤销生成</button>
         <button id="rename-cancel" type="button" class="button subtle">取消</button>
         <button id="rename-save" type="submit" class="button primary">保存</button>
       </div>

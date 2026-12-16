@@ -10,12 +10,17 @@ function reject(message, status = 409) {
   throw Object.assign(new Error(message), { status });
 }
 
-export async function reviewCategory(terminal, body, signal, { routes, read, write, defaultTitle, categoryRevision }) {
-  signal.throwIfAborted();
-  const { action, provider, model } = body;
+export function selectedCategoryModel(routes, { provider, model }) {
   const main = routes.current();
   const router = provider === main.provider ? main.configured && routes.router : routes.alternatives.get(provider);
   if (!router?.configured || !model || router.model !== model) reject('分类模型已变化，请重新选择。');
+  return router;
+}
+
+export async function reviewCategory(terminal, body, signal, { routes, read, write, defaultTitle, categoryRevision }) {
+  signal.throwIfAborted();
+  const { action, provider, model } = body;
+  const router = selectedCategoryModel(routes, body);
 
   function inspect(t) {
     const labels = t.labels;

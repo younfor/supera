@@ -1815,6 +1815,16 @@ export async function createSuperA({
       sendJson(response, 201, { session });
       return;
     }
+    if (request.method === 'POST' && pathname === '/api/title-suggestion') {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const controller = new AbortController();
+      response.once('close', () => { if (!response.writableFinished) controller.abort(); });
+      const body = await readJson(request, 8192);
+      const { suggestRename } = await import('./src/sessions/title-suggestion.mjs');
+      const suggestion = await suggestRename(body, controller.signal, { routes, list: ownedTerminals, defaultTitle });
+      if (!response.destroyed) sendJson(response, 200, suggestion);
+      return;
+    }
     if (request.method === 'PATCH' && pathname === '/api/categories') {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       const { previous, name } = await readJson(request);

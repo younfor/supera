@@ -1563,7 +1563,10 @@ label.settings-option { cursor: pointer; }
 #directory-confirm:enabled, #rename-save:enabled { background: var(--ink); color: var(--shell); }
 #directory-confirm:hover:enabled, #rename-save:hover:enabled { opacity: .88; }
 #rename-dialog { width: min(365px, var(--overlay-width)); }
-#rename-dialog .dialog-header { margin-bottom: 13px; }
+#rename-dialog .dialog-header { margin-bottom: 13px; flex-wrap: wrap; gap: 5px; }
+#rename-generate { margin: -5px -7px -5px auto; padding: 5px 7px; font-size: 13px; gap: 5px; color: var(--hub-accent); }
+#rename-generate:hover:enabled { background: var(--hover); }
+#rename-undo { margin-right: auto; }
 #rename-dialog .dialog-header h2 { font-size: 15px; font-weight: 560; }
 #rename-title { font-size: 14px; padding: 10px 12px; }
 #rename-dialog .dialog-actions { margin-top: 15px; }
