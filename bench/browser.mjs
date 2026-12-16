@@ -49,6 +49,9 @@ export function installFixture(onReady) {
         extensions: { subtasks: false, approvals: false, permissions: false, changes: false, 'category-review': false },
       });
     }
+    if (method === 'GET' && pathname === '/api/subscription') {
+      return Response.json({ expiresAt: Date.now() + 60000, groups: [] });
+    }
     if (method === 'GET' && chats.has(pathname)) return Response.json(chats.get(pathname));
     unexpected.push(method + ' ' + pathname);
     return Response.json({ error: 'Unknown benchmark request' }, { status: 404 });
