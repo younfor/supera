@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { claudeChoices, claudeModelDisplay, readClaudeSettings } from './claude-picker.mjs';
 import { readCodex } from './codex-stdio.mjs';
-import { readBounded, readCodexChoices } from './native-model.mjs';
+import { codexCapabilities, readBounded, readCodexChoices } from './native-model.mjs';
 import { claudeLimits } from './subscription.mjs';
 
 // 'models' are supplied by a picker or CLI. 'discovered' is display-only.
@@ -161,11 +161,20 @@ export function codexDirectory({ config, account, list }) {
       const id = entry?.model;
       if (!safeId(id) || entry.hidden || ids.has(id) || ids.size >= 200) continue;
       ids.add(id);
-      models.push({ id, label: labelFor(entry.displayName, id) });
+      models.push({ id, label: labelFor(entry.displayName, id), ...codexCapabilities(entry) });
     }
     if (models.length && !services?.openai?.base_url && !config.openai_base_url) {
       Object.assign(result, { models, provider: native, cached: false }, identity(native));
       for (const m of models) seen.add(key(native, m.id));
+      if (provider === native) {
+        const defaults = list.data.filter(m => m?.isDefault && !m.hidden);
+        const id = config.model ?? (defaults.length === 1 ? defaults[0].model : null);
+        if (ids.has(id)) result.defaultModel = id;
+        result.defaultFast = ['fast', 'priority'].includes(config.service_tier);
+        for (const m of models) {
+          if (m.efforts?.includes(config.model_reasoning_effort)) m.defaultEffort = config.model_reasoning_effort;
+        }
+      }
     } else {
       for (const m of models) add(m.id, native, 'cli', m.label);
     }

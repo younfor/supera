@@ -391,13 +391,16 @@ test('only explicit new sessions can pin a model and dispatch keeps the original
   const body = { text: '继续', inbox: true, createOnly: true, skipCategory: true };
   for (const [defaultHarness, initialModel] of Object.entries({ claude: 'lab/opus[1m]', pi: 'studio/demo', codex: 'gpt-demo' })) {
     const state = fixture(null, 'sent', null, {}, { chat: defaultHarness === 'codex' });
-    const { routeId } = await state.api.plan({ ...body, defaultHarness, initialModel });
+    const settings = defaultHarness === 'codex' ? { initialEffort: 'xhigh', initialFast: false } : {};
+    const { routeId } = await state.api.plan({ ...body, defaultHarness, initialModel, ...settings });
     assert.equal(state.launches.length, 0);
-    const result = await state.api.dispatch({ routeId, initialModel: 'other' });
+    const result = await state.api.dispatch({ routeId, initialModel: 'other', initialEffort: 'low', initialFast: true });
     await state.api.dispatch({ routeId });
     assert.equal(state.launches.length, 1);
     assert.equal(state.launches[0].input.harness, defaultHarness);
     assert.equal(state.launches[0].input.initialModel, initialModel);
+    assert.equal(state.launches[0].input.initialEffort, settings.initialEffort);
+    assert.equal(state.launches[0].input.initialFast, settings.initialFast);
     if (defaultHarness === 'pi') {
       assert.equal(result.delivery, 'draft');
       assert.equal(state.deliveries.length, 0);
@@ -409,7 +412,9 @@ test('only explicit new sessions can pin a model and dispatch keeps the original
   }
   const { api } = fixture();
   for (const override of [{ createOnly: false }, { defaultHarness: 'antigravity' }, { defaultHarness: 'gemini' },
-    { initialModel: '--flag' }, { initialModel: ['invalid'] }, { initialModel: '' }]) {
+    { initialModel: undefined, initialFast: true }, { initialFast: 'yes' }, { initialEffort: ['high'] },
+    { initialEffort: 'high" --help' }, { defaultHarness: 'claude', initialFast: false },
+    { defaultHarness: 'pi', initialEffort: 'high' }, { initialModel: '--flag' }, { initialModel: ['invalid'] }, { initialModel: '' }]) {
     await assert.rejects(api.plan({ ...body, initialModel: 'demo', defaultHarness: 'codex', ...override }), { status: 400 });
   }
 });

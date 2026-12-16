@@ -105,9 +105,9 @@ const archiveNotices = byId('archive-notices');
 const settingsDialog = byId('settings-dialog');
 const appearanceThemeChoices = settingsDialog.querySelectorAll('input[type="radio"][name="appearance-theme"]');
 const archiveToggle = byId('toggle-archives');
-const harnessPicker = byId('harness');
-const syncCreateTool = choiceControl(harnessPicker, 'harness');
-const newModel = byId('new-model');
+let createHarness = '';
+let launchDefaults = null;
+let launchRead = null;
 let initialModel = null;
 const chooseDirectory = byId('choose-directory');
 const directoryDialog = byId('directory-dialog');
@@ -334,21 +334,14 @@ async function request(path, init, timeoutMs = 12000) {
 }
 
 function renderToolOptions(harnesses) {
-  const previous = harnessPicker.value;
+  const previous = createHarness;
   tools.clear();
   for (const item of harnesses) tools.set(item.id, item);
-  const options = harnesses.map(item => {
-    const option = new Option(item.available ? item.label : item.label + ' · 不可用', item.id);
-    option.disabled = !item.available;
-    return option;
-  });
-  harnessPicker.replaceChildren(...options);
   const first = harnesses.find(item => item.available);
-  harnessPicker.value = tools.get(previous)?.available ? previous : first?.id ?? '';
+  createHarness = tools.get(previous)?.available ? previous : first?.id ?? '';
   const routeTools = harnesses.filter(item => item.available && item.id !== 'shell');
   routeHarness.replaceChildren(new Option('自动路由', ''), new Option('仅当前会话', 'current'));
-  syncCreateTool();
-  if (previous !== harnessPicker.value) resetNewModel();
+  if (previous !== createHarness) resetNewModel();
   renderRouteControls();
   ui(byId('empty-message'), routeTools.length ? '直接输入任务，或选择工具新建会话。'
     : first ? '新建终端，选择工作目录后即可开始。' : '当前没有可用工具。');
@@ -796,10 +789,12 @@ function modelPickerKind() {
 
 function renderModelTrigger() {
   renderSessionTool();
-  const kind = modelPickerKind();
-  modelField.hidden = composingNew || (!kind && !activeModelState);
+  const kind = composingNew ? (readableCatalogs.has(createHarness) ? 'launch' : '') : modelPickerKind();
+  modelField.hidden = !kind && !activeModelState;
   activeModelControl.hidden = modelField.hidden;
-  const state = kind === 'managed' && activeModelState?.id === selected.id ? activeModelState : null;
+  const state = composingNew ? launchModelState()
+    : kind === 'managed' && activeModelState?.id === selected.id ? activeModelState : null;
+  const pending = Boolean(modelAction || (composingNew && (routeBusy || creating)));
   modelFast.hidden = typeof state?.fast !== 'boolean';
   modelFast.dataset.fast = String(state?.fast === true);
   const speed = state?.fast ? 'Fast 模式' : '标准速度';
@@ -808,17 +803,25 @@ function renderModelTrigger() {
   }
   const effort = effortLabels.get(state?.effort) || state?.effort || '默认';
   modelEffort.hidden = !state?.model || (!state.effort && !state.efforts?.length);
-  modelEffort.disabled = Boolean(modelAction || !state?.efforts?.length);
+  modelEffort.disabled = pending || !state?.efforts?.length;
   ui(modelEffort, effort);
   ui(modelEffort, modelEffort.disabled ? 'Codex 暂未提供此模型的可选推理等级。' : '推理等级', 'title');
   ui(modelEffort, '推理等级 · ' + effort, 'aria-label', 'Reasoning effort · ' + translateLabel(effort));
-  modelFast.disabled = Boolean(modelAction);
-  if (!activeModelState) {
+  modelFast.disabled = pending;
+  if (composingNew) {
+    activeModel.hidden = !kind;
+    activeModelSource.hidden = true;
+    activeModel.dataset.known = String(Boolean(state));
+    const name = state?.source.title;
+    ui(activeModelName, name || '默认模型', '', name);
+    const detail = state ? [name, sourceLabel(state.source), state.id].join(' · ') : '';
+    ui(activeModel, detail || '默认模型', 'title', detail || undefined);
+    ui(activeModel, detail || '默认模型', 'aria-label', detail || undefined);
+  } else if (!activeModelState) {
     activeModel.hidden = !kind;
     ui(activeModelName, kind ? '选择模型' : '');
   }
-  const pending = Boolean(modelAction);
-  const label = kind === 'browse' ? '选择模型' : '切换当前会话模型';
+  const label = kind === 'browse' || composingNew ? '选择模型' : '切换当前会话模型';
   activeModelToggle.hidden = !kind;
   activeModelToggle.disabled = pending;
   const title = original(activeModel, 'title');
@@ -834,7 +837,7 @@ function renderModelTrigger() {
 function placeModelPicker() {
   if (!modelPicker.open) return;
   const launch = modelPickerView?.kind === 'launch';
-  const trigger = launch ? newModel : modelPickerView?.route?.trigger || activeModelToggle;
+  const trigger = modelPickerView?.route?.trigger || activeModelToggle;
   const anchor = trigger.getBoundingClientRect();
   const viewport = window.visualViewport;
   const edge = (viewport?.offsetTop || 0) + 8;
@@ -860,7 +863,7 @@ function setModelPickerStatus(message, error = false) {
 }
 
 function isCurrentModelView(view) {
-  if (view.kind === 'launch') return composingNew && harnessPicker.value === view.harness && workingDirectory === view.cwd;
+  if (view.kind === 'launch') return composingNew && createHarness === view.harness && workingDirectory === view.cwd;
   if (view.route) return view.trigger.isConnected;
   return view.id === selected?.id && view.revision === viewRevision;
 }
@@ -876,7 +879,7 @@ function closeModelPicker(restoreFocus = true) {
   modelPickerView = null;
   view.read?.abort();
   modelPicker.close();
-  if (view.route || view.kind === 'launch') {
+  if (view.route) {
     view.trigger.setAttribute('aria-expanded', 'false');
     if (restoreFocus) view.trigger.focus({ preventScroll: true });
     return;
@@ -1001,6 +1004,7 @@ function quickModelPage(view, page, focusKey) {
     modelPickerOptions.scrollTop = 0;
   }
   view.page = page;
+  if (view.kind === 'launch' && page === 'home' && !view.models.length && !view.read) void readModelCatalog(view);
   renderModelPicker(view);
   modelPicker.scrollTop = 0;
   const target = page === 'full' ? modelPickerSearch
@@ -1013,6 +1017,7 @@ function quickModelPage(view, page, focusKey) {
 
 const approvalLabels = { 'on-request': '按需确认', untrusted: '谨慎确认', never: '从不询问' };
 async function applyPreference(view, setting) {
+  if (view.kind === 'launch') return setLaunchPreference(view, setting);
   if (view.kind !== 'managed' || !modelPickerOwns(view) || modelAction || view.read) return;
   const action = modelAction = { id: view.id, state: activeModelState };
   activeModelState?.pending?.abort();
@@ -1069,21 +1074,30 @@ function renderPickerTools() {
     current.replaceChildren(icon(session.harness), element('span', '', toolLabel(session.harness)));
   }
   pickerHandoff.disabled = Boolean(modelAction || routeBusy || isTemporary());
-  const available = [...tools.values()].filter(tool => tool.available && tool.id !== 'shell');
-  const choices = [{ id: '', label: '自动选择' }, ...available];
-  const rows = choices.map(({ id, label }) => {
+  const launching = composingNew;
+  const checked = launching ? createHarness : newSessionHarness;
+  ui(byId('picker-tools-label'), launching ? '执行工具' : '新任务默认工具');
+  const choices = launching ? [...tools.values()] : [{ id: '', label: '自动选择', available: true },
+    ...[...tools.values()].filter(tool => tool.available && tool.id !== 'shell')];
+  const rows = choices.map(({ id, label, available }) => {
     const button = element('button', 'picker-tool');
     button.type = 'button';
     button.dataset.harness = id;
-    button.disabled = Boolean(modelAction);
+    button.disabled = Boolean(modelAction || !available);
     button.setAttribute('role', 'menuitemradio');
-    button.setAttribute('aria-checked', String(newSessionHarness === id));
+    button.setAttribute('aria-checked', String(checked === id));
     button.append(icon(id), ui(element('span'), label));
-    if (newSessionHarness === id) button.append(icon('check'));
+    if (checked === id) button.append(icon('check'));
     button.addEventListener('click', () => {
       pickerTools.hidePopover();
-      if (modelAction || routeBusy || selected?.id !== session?.id || (id && !tools.get(id)?.available)) return;
-      newSessionHarness = id;
+      if (modelAction || routeBusy || creating || selected?.id !== session?.id || (id && !tools.get(id)?.available)) return;
+      if (composingNew !== launching) return;
+      if (!launching) newSessionHarness = id;
+      else if (createHarness !== id) {
+        createHarness = id;
+        resetNewModel();
+        renderRouteControls();
+      }
       renderDirectRouteInput();
       activeTool.focus({ preventScroll: true });
     });
@@ -1282,7 +1296,8 @@ function catalogOption(view, choice, index, favorites, recent) {
     if (!modelPickerOwns(view) || view.page !== 'home' || modelAction || view.read || !option.isConnected) return;
     if (multiple) return showSources(view, choice.key);
     if (view.kind === 'launch') {
-      setNewModel(choice.follow ? null : options[0]);
+      if (choice.follow) initialModel = null;
+      else if (!current) initialModel = options[0];
       return closeModelPicker();
     }
     if (view.route) {
@@ -1390,7 +1405,7 @@ function renderQuickModels(view, busy) {
     rows.push(button);
     return button;
   }
-  const current = view.models.find(option => option.id === view.model);
+  const current = view.kind === 'launch' ? launchModelState() : view.models.find(option => option.id === view.model);
   if (view.page === 'home') {
     const link = (key, title, value, disabled) => {
       const button = row(key, title, () => quickModelPage(view, key), disabled);
@@ -1398,9 +1413,12 @@ function renderQuickModels(view, busy) {
       ui(button, title + ' · ' + value, 'title');
     };
     renderQuickCatalog(view);
-    link('effort', '推理等级', effortLabels.get(view.effort) || view.effort || (view.read ? '…' : current?.efforts.length ? '默认' : '不可用'),
-      busy || !current?.efforts.length);
-    if (!busy && !current?.efforts.length) {
+    if (view.kind !== 'launch' || current?.efforts.length) {
+      const value = effortLabels.get(view.effort) || view.effort ||
+        (view.read ? '…' : current?.efforts.length ? '默认' : '不可用');
+      link('effort', '推理等级', value, busy || !current?.efforts.length);
+    }
+    if (view.kind !== 'launch' && !busy && !current?.efforts.length) {
       ui(rows.at(-1), 'Codex 暂未提供此模型的可选推理等级。', 'title');
       if (view.effort) rows.at(-1).lastChild.remove();
     }
@@ -1443,6 +1461,7 @@ function renderQuickModels(view, busy) {
       const active = effort === view.effort;
       const button = row('option-' + index, effortLabels.get(effort) || effort, trigger => {
         if (active) return closeModelPicker();
+        if (view.kind === 'launch') return setLaunchPreference(view, { effort });
         void applySessionModel(view, { model: view.model, effort }, trigger);
       });
       button.setAttribute('aria-current', String(active));
@@ -1534,9 +1553,11 @@ function renderModelPicker(view) {
   modelPicker.dataset.quick = String(quick);
   modelPicker.dataset.native = String(native);
   const browse = view.kind === 'browse';
-  const catalogOnly = view.kind !== 'managed' || view.directory !== view.harness;
+  const launch = view.kind === 'launch' ? launchModelState() : null;
+  const showControls = view.kind === 'managed' || launch?.efforts.length || typeof launch?.fast === 'boolean';
+  const catalogOnly = !showControls || view.directory !== view.harness;
   modelTerminal.hidden = !browse;
-  quickManage.hidden = catalogOnly;
+  quickManage.hidden = view.kind === 'launch' || catalogOnly;
   quickCatalog.hidden = view.page !== 'home';
   modelPickerBack.hidden = quick || native;
   modelPickerBack.disabled = Boolean(modelAction);
@@ -1614,6 +1635,7 @@ function normalizeCatalog(harness, data) {
     catalog.set(id, {
       id, label, source, provider: provider || scope.provider, efforts, cached: data.cached === true,
       defaultEffort: efforts.includes(option.defaultEffort) ? option.defaultEffort : null,
+      defaultFast: option.supportsFast === true ? data.defaultFast === true : undefined,
     });
   }
   return catalog;
@@ -1684,6 +1706,7 @@ async function readModelCatalog(view) {
     const catalog = normalizeCatalog(view.harness, data ?? {});
     view.provider = validModelValue(data?.provider) ? data.provider : null;
     view.models = [...catalog.values()];
+    if (launching) syncLaunchCatalog(view, catalog, data);
     const directory = other ?? data;
     showDirectory(view, directory);
     if (view.directory === 'codex' && directory.refreshing) {
@@ -1695,7 +1718,9 @@ async function readModelCatalog(view) {
         const highlighted = quickOptions.querySelector('.highlight');
         if (highlighted && highlighted !== quickOptions.querySelector('[role="option"]')) return;
         if (launching) {
-          view.models = [...normalizeCatalog(view.harness, latest).values()];
+          const catalog = normalizeCatalog(view.harness, latest);
+          view.models = [...catalog.values()];
+          syncLaunchCatalog(view, catalog, latest);
           view.provider = latest.provider;
         }
         showDirectory(view, latest);
@@ -1812,7 +1837,7 @@ function showModelPicker(view) {
     modelPicker.showModal();
   }
   placeModelPicker();
-  if (route || kind === 'launch') view.trigger.setAttribute('aria-expanded', 'true');
+  if (route) view.trigger.setAttribute('aria-expanded', 'true');
   else renderModelTrigger();
   if (page === 'home' && !matchMedia('(pointer: coarse)').matches) quickSearch.focus({ preventScroll: true });
 }
@@ -1908,10 +1933,10 @@ async function openNativeModelPicker(view, piModel) {
 function renderSessionTool() {
   const setup = mode === 'terminal' && handoffUI.pending?.setup;
   const next = tools.get(newSessionHarness)?.label || '自动选择';
-  const harness = setup ? handoffUI.pending.to : selected?.harness || newSessionHarness;
-  const label = selected ? toolLabel(harness) + (setup ? ' · 待接续' : '') : next;
-  activeTool.hidden = composingNew || (!selected && ![...tools.values()].some(t => t.available && t.id !== 'shell'));
-  activeTool.disabled = Boolean(modelAction || routeBusy || isTemporary() || handoffUI.pending);
+  const harness = composingNew ? createHarness : setup ? handoffUI.pending.to : selected?.harness || newSessionHarness;
+  const label = composingNew ? toolLabel(harness) : selected ? toolLabel(harness) + (setup ? ' · 待接续' : '') : next;
+  activeTool.hidden = !composingNew && !selected && ![...tools.values()].some(t => t.available && t.id !== 'shell');
+  activeTool.disabled = Boolean(modelAction || routeBusy || creating || (!composingNew && isTemporary()) || handoffUI.pending);
   if (activeTool.dataset.harness !== harness) {
     activeTool.dataset.harness = harness;
     byId('active-symbol').replaceChildren(icon(harness));
@@ -1927,7 +1952,7 @@ function renderSessionTool() {
     byId('preferred-symbol').replaceChildren(icon(newSessionHarness));
   }
   if (!preference.hidden) ui(byId('preferred-harness'), next);
-  const description = sharedHarness
+  const description = composingNew ? label : sharedHarness
     ? '当前会话与新任务 · ' + label
     : (selected ? '当前会话 · ' + label + '\n' : '') + '新任务默认工具 · ' + next;
   ui(activeTool, '选择执行工具 · ' + description, 'aria-label');
@@ -2492,7 +2517,7 @@ function renderDirectRouteInput() {
   syncHarness();
   routeHarness.parentElement.dataset.direct = String(Boolean(direct));
   ui(routeHarness.parentElement, direct ? '跳过归线，直接发送到 ' + selected.title : '自动匹配任务或仅发给当前会话', 'title');
-  ui(routeInput, composingNew ? (harnessPicker.value === 'shell' ? '打开终端后输入命令' : '描述你想做的事…') : direct ? '发送到当前会话' : '说说你想做的事，或直接追问…', 'placeholder');
+  ui(routeInput, composingNew ? (createHarness === 'shell' ? '打开终端后输入命令' : '描述你想做的事…') : direct ? '发送到当前会话' : '说说你想做的事，或直接追问…', 'placeholder');
   if (handoffUI.pending) ui(routeInput, '交给 ' + toolLabel(handoffUI.pending.to) + ' 继续…', 'placeholder');
   const terminalOnly = selected?.harness === 'shell';
   byId('route-direct').hidden = !selected || selected.state === 'finished' || (!terminalOnly && routeModel.dataset.configured !== 'false');
@@ -2601,11 +2626,12 @@ function endRouteResize(event) {
 }
 
 function renderRouteControls() {
-  const shell = composingNew && harnessPicker.value === 'shell';
+  const shell = composingNew && createHarness === 'shell';
   const busy = routeBusy || creating;
   renderTemporary?.(composingTemporary, busy);
-  chooseDirectory.disabled = newModel.disabled = byId('harness-button').disabled = byId('session-title').disabled = busy;
-  const cannotCreate = busy || !harnessPicker.value;
+  chooseDirectory.disabled = byId('session-title').disabled = busy;
+  if (composingNew) renderModelTrigger();
+  const cannotCreate = busy || !createHarness;
   if (newSession.disabled !== cannotCreate) {
     newSession.disabled = cannotCreate;
     for (const button of list.querySelectorAll('.category-create')) button.disabled = cannotCreate;
@@ -2613,6 +2639,11 @@ function renderRouteControls() {
   byId('launch').hidden = !composingNew;
   if (routePanel.hasAttribute('data-new-shell') !== shell) {
     routePanel.toggleAttribute('data-new-shell', shell);
+    // Shell has no editor or Send button. Keep its primary action next to the tool.
+    if (shell) {
+      setComposerFolded(false);
+      activeTool.after(byId('launch'));
+    } else chooseDirectory.after(byId('launch'));
     ui(byId('new-intro').querySelector('h2'), shell ? '选择终端工作区' : '今天想做什么？');
   }
   routeInput.readOnly = shell || selected?.harness === 'shell';
@@ -3595,7 +3626,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
   if (localOnly) Object.assign(body, { localOnly: true, skipCategory: true });
   if (images.length) body.imageCount = images.length;
   if (fresh) {
-    Object.assign(body, newSessionOptions(), { createOnly: true, defaultHarness: harnessPicker.value });
+    Object.assign(body, newSessionOptions(), { createOnly: true, defaultHarness: createHarness });
     if (!profile && !body.temporary && !body.category) Object.assign(body, inbox.categoryProfile());
   } else if (firstTool && !profile) {
     Object.assign(body, inbox.categoryProfile(), { defaultHarness: firstTool });
@@ -4216,8 +4247,9 @@ let chosenPath = '';
 const folderName = path => path?.split('/').filter(Boolean).at(-1) || '/';
 
 function setWorkingDirectory(path) {
-  if (composingNew && workingDirectory !== path) resetNewModel();
+  const changed = workingDirectory !== path;
   workingDirectory = path;
+  if (composingNew && changed) resetNewModel();
   byId('cwd-display').textContent = folderName(path);
   chooseDirectory.title = path;
   ui(chooseDirectory, '工作区 ' + path + '，点击更换', 'aria-label');
@@ -4631,7 +4663,7 @@ function toggleTemporary() {
 }
 
 function setNewView(open) {
-  if (open) setComposerFolded(false);
+  setComposerFolded(false);
   composingNew = open;
   resetNewModel();
   composingTemporary = false;
@@ -4639,7 +4671,7 @@ function setNewView(open) {
   otherTitle = '';
   routeHandoff.toggleAttribute('data-new-draft', open && Boolean(routeDraftSession));
   workspace.toggleAttribute('data-new', open);
-  for (const id of ['new-heading', 'choose-directory', 'new-tool', 'new-intro']) byId(id).hidden = !open;
+  for (const id of ['new-heading', 'choose-directory', 'new-intro']) byId(id).hidden = !open;
   routeHarness.parentElement.hidden = open;
   if (open) {
     byId('hub-heading').hidden = byId('hub-route').hidden = true;
@@ -4661,37 +4693,72 @@ function setNewCategory(category) {
 
 // Keep the launch choice on this draft. Nothing is written to a running
 // session or to the tool's preferences while browsing.
-function setNewModel(model) {
-  initialModel = model && { id: model.id, harness: harnessPicker.value };
-  const name = model?.source.title;
-  ui(newModel.querySelector('span'), name || '默认模型', '', name);
-  newModel.toggleAttribute('data-selected', Boolean(model));
-  const detail = model ? [name, sourceLabel(model.source), model.id].join(' · ') : '默认模型';
-  ui(newModel, detail, 'title', model ? detail : undefined);
-  ui(newModel, '选择模型 · ' + detail, 'aria-label', 'Choose model · ' + (model ? detail : 'Default model'));
+function launchModelState() {
+  const choice = initialModel || launchDefaults;
+  return choice && { ...choice, model: choice.id, effort: choice.effort ?? choice.defaultEffort,
+    fast: choice.fast ?? choice.defaultFast };
+}
+
+function setLaunchPreference(view, setting) {
+  const choice = initialModel || launchDefaults;
+  if (!choice || !modelPickerOwns(view) || view.read) return;
+  initialModel = { ...choice, ...setting };
+  Object.assign(view, setting, { model: choice.id });
+  if (view.page !== 'home') return closeModelPicker();
+  renderModelTrigger();
+  renderModelPicker(view);
+}
+
+function syncLaunchCatalog(view, catalog, data) {
+  if (view.harness !== 'codex' || data.refreshing) return;
+  launchDefaults = catalog.get(data.defaultModel) || null;
+  const refreshed = catalog.get(initialModel?.id);
+  if (refreshed) initialModel = { ...initialModel, ...refreshed };
+  const state = launchModelState();
+  view.effort = state?.effort;
+  view.fast = state?.fast;
+  renderModelTrigger();
 }
 
 function resetNewModel() {
   if (modelPickerView?.kind === 'launch') closeModelPicker(false);
-  setNewModel(null);
-  newModel.hidden = !composingNew || !readableCatalogs.has(harnessPicker.value);
+  launchRead?.abort();
+  launchDefaults = initialModel = null;
+  if (!composingNew || createHarness !== 'codex') return;
+  // Show the workspace default without pinning it or borrowing a live thread's settings.
+  const controller = launchRead = new AbortController();
+  request('/api/codex/models?cwd=' + encodeURIComponent(workingDirectory), {
+    signal: controller.signal, headers: { 'X-SuperA-Local': '1' },
+  }, 10000).then(data => {
+    if (controller.signal.aborted || initialModel) return;
+    launchDefaults = normalizeCatalog('codex', data).get(data.defaultModel) || null;
+    renderModelTrigger();
+  }).catch(() => {}); // The default launch and a manual retry remain available.
 }
 
-newModel.addEventListener('click', () => {
-  const harness = harnessPicker.value;
-  if (!composingNew || creating || routeBusy || modelPickerView || modelAction || !readableCatalogs.has(harness)) return;
+function openLaunchPicker(trigger, page = 'home') {
+  const harness = createHarness;
+  if (creating || routeBusy || modelPickerView || modelAction || !readableCatalogs.has(harness)) return;
+  launchRead?.abort();
+  const state = launchModelState();
   const view = {
-    kind: 'launch', harness, directory: harness, cwd: workingDirectory, trigger: newModel,
-    model: initialModel?.id || '', page: 'home', filter: 'all', entries: [], origin: '', catalogs: new Map(), models: [],
+    kind: 'launch', harness, directory: harness, cwd: workingDirectory, trigger,
+    model: initialModel?.id || '', effort: state?.effort, fast: state?.fast,
+    page, filter: 'all', entries: [], origin: '', catalogs: new Map(), models: [],
   };
   showModelPicker(view);
-  void readModelCatalog(view);
-});
+  // The two shortcuts use the capabilities we already have. Check them
+  // again at launch, without delaying every click on a preference.
+  if (page === 'home') void readModelCatalog(view);
+  else quickModels.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
+}
 
 function newSessionOptions() {
   const options = { cwd: workingDirectory };
-  if (initialModel?.harness === harnessPicker.value) {
-    options[initialModel.harness === 'antigravity' ? 'antigravityModel' : 'initialModel'] = initialModel.id;
+  if (initialModel) {
+    options[createHarness === 'antigravity' ? 'antigravityModel' : 'initialModel'] = initialModel.id;
+    if (initialModel.effort !== undefined) options.initialEffort = initialModel.effort;
+    if (initialModel.fast !== undefined) options.initialFast = initialModel.fast;
   }
   const title = byId('session-title').value.trim();
   if (title) options.title = title;
@@ -4713,8 +4780,7 @@ function showCreate(harness, category = '') {
     const preferred = [harness, newSessionHarness, context?.harness, 'codex']
       .map(id => tools.get(id)).find(tool => tool?.available) || [...tools.values()].find(tool => tool.available);
     setWorkingDirectory(context?.cwd || defaultCwd);
-    harnessPicker.value = preferred?.id || '';
-    syncCreateTool();
+    createHarness = preferred?.id || '';
     byId('session-title').value = '';
     ++viewRevision;
     closeModelPicker(false);
@@ -4728,24 +4794,19 @@ function showCreate(harness, category = '') {
     renderSessions(true);
   }
   setDrawer(false);
-  if (harnessPicker.value === 'shell') chooseDirectory.focus({ preventScroll: true });
+  if (createHarness === 'shell') chooseDirectory.focus({ preventScroll: true });
   else routeInput.focus({ preventScroll: true });
 }
 
-harnessPicker.addEventListener('change', () => {
-  if (initialModel?.harness !== harnessPicker.value) resetNewModel();
-  renderDirectRouteInput();
-  renderRouteControls();
-});
 byId('session-title').addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.isComposing) {
-    if (harnessPicker.value === 'shell') chooseDirectory.focus();
+    if (createHarness === 'shell') chooseDirectory.focus();
     else routeInput.focus();
   }
 });
 byId('launch').addEventListener('click', () => {
   if (!composingNew || creating || routeBusy || directoryDialog.open) return;
-  void launchSession({ harness: harnessPicker.value, ...newSessionOptions() });
+  void launchSession({ harness: createHarness, ...newSessionOptions() });
 });
 
 async function launchSession(body) {
@@ -4958,11 +5019,13 @@ activeModelToggle.addEventListener('keydown', event => {
 });
 for (const [button, page] of [[modelEffort, 'effort'], [modelFast, 'speed']]) {
   button.addEventListener('click', () => {
+    if (composingNew) return openLaunchPicker(button, page);
     if (modelAction || modelPickerView || modelPickerKind() !== 'managed' || button.hidden) return;
     openModelPicker('managed', selected.harness, page);
   });
 }
 activeModelToggle.addEventListener('click', () => {
+  if (composingNew) return openLaunchPicker(activeModelToggle);
   if (modelAction || modelPickerView) return;
   const kind = modelPickerKind();
   if (kind) openModelPicker(kind);

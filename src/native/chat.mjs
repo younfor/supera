@@ -577,7 +577,7 @@ export function createChat({ open = openCodex } = {}) {
           sessionPermissions({ rpc, socket, body, verify, checkSignal }));
       } finally { if (applying) mutating.delete(socket); }
     },
-    async listModels(socket, { signal, includePreferences = false } = {}) {
+    async listModels(socket, { signal, includePreferences = false, includeAccount = includePreferences } = {}) {
       return withModelConnection(socket, signal, async (rpc, checkSignal) => {
         const current = await identifyThread(rpc);
         const thread = requireModelThread(current);
@@ -586,7 +586,7 @@ export function createChat({ open = openCodex } = {}) {
         // account response local and never refresh credentials to open a menu.
         const [catalog, config, chatgpt] = await Promise.all([
           modelCatalog(rpc, provider), readModelConfig(rpc, thread.cwd),
-          includePreferences && provider === 'openai' && rpc.request('account/read', { refreshToken: false })
+          includeAccount && provider === 'openai' && rpc.request('account/read', { refreshToken: false })
             .then(data => data?.account?.type === 'chatgpt').catch(() => false),
         ]);
         checkSignal();
@@ -597,7 +597,9 @@ export function createChat({ open = openCodex } = {}) {
           ...(magpie ? { magpie: true } : chatgpt && !service?.base_url && !config?.openai_base_url ? { subscription: 'ChatGPT' } : {}),
           ...(includePreferences && current.view.status === 'ready' && await preferences(rpc, thread, catalog).catch(() => ({}))),
           ...modelDefaults(config, provider, catalog),
-          models: [...catalog.values()].map(({ id, label, efforts, defaultEffort }) => ({ id, label, efforts: efforts ?? [], defaultEffort })),
+          models: [...catalog.values()].map(({ id, label, efforts, defaultEffort, fastTier }) => ({
+            id, label, efforts: efforts ?? [], defaultEffort, ...(fastTier && { supportsFast: true }),
+          })),
         };
       });
     },

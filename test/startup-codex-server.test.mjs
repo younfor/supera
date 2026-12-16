@@ -249,8 +249,10 @@ test('a stalled readiness check returns a draft and never replays a cached dispa
 test('an explicit cold launch finishes the original route exactly once with its text and images', async t => {
   const { plan, request, connect, turns, thread, terminals, calls, home } = await fixture(t);
   process.env.CODEX_HOME = home;
-  await writeFile(join(home, 'models_cache.json'), JSON.stringify({ models: [{ slug: 'demo', visibility: 'list' }] }));
-  const { routeId } = await plan({ createOnly: true, defaultHarness: 'codex', initialModel: 'demo', imageCount: 1 });
+  await writeFile(join(home, 'models_cache.json'), JSON.stringify({ models: [{
+    slug: 'demo', visibility: 'list', supported_reasoning_levels: [{ effort: 'xhigh' }], service_tiers: [{ id: 'priority' }],
+  }] }));
+  const { routeId } = await plan({ createOnly: true, defaultHarness: 'codex', initialModel: 'demo', initialEffort: 'xhigh', initialFast: true, imageCount: 1 });
   const image = { type: 'image/png', data: 'iVBORw0KGgo=' };
   const send = body => request('route/dispatch', { routeId, images: [image], ...body });
   const resume = { startupThreadId: thread.id };
@@ -258,7 +260,7 @@ test('an explicit cold launch finishes the original route exactly once with its 
   assert.equal(terminals.length, 0);
   const pending = await send();
   assert.equal(pending.waitingFor, 'codex-startup');
-  assert.deepEqual(terminals[0].argv.slice(-2), ['--model', 'demo']);
+  assert.deepEqual(terminals[0].argv.slice(-6), ['-c', 'model_reasoning_effort="xhigh"', '-c', 'service_tier="priority"', '--model', 'demo']);
   await connect();
   assert.equal((await send({ ...resume, images: [{ ...image, data: 'iVBORw0KGgoA' }] })).status, 409);
   assert.equal((await send()).delivery, 'draft');

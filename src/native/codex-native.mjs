@@ -61,6 +61,17 @@ async function main(executable, socketPath) {
     const http = process.argv[4] === '--openai-http' ? await import('./codex-http.mjs') : null;
     const autoReview = process.argv[http ? 5 : 4] === '--auto-review';
     const args = ['app-server', '--listen', endpoint];
+    // The remote TUI selects the model. Its app-server owns the thread defaults.
+    const settings = {};
+    let index = 4 + Number(Boolean(http)) + Number(autoReview);
+    while (process.argv[index] === '-c') {
+      const arg = process.argv[index + 1];
+      const match = /^(model_reasoning_effort|service_tier)="([a-z][a-z0-9_-]{0,31})"$/.exec(arg);
+      if (!match) throw new StartupError('Invalid Codex launch preference');
+      settings[match[1]] = match[2];
+      args.push('-c', arg);
+      index += 2;
+    }
     // Only choose the reviewer. --approve-for-me would also replace the sandbox.
     if (autoReview) args.push('-c', 'approvals_reviewer="auto_review"');
     // The terminal daemon can have inherited a different environment.
@@ -83,7 +94,7 @@ async function main(executable, socketPath) {
       const client = await openCodex(socketPath);
       try {
         const snapshot = await client.request('config/read', { includeLayers: true, cwd: process.cwd() });
-        await http.verifyHttpConfig(snapshot, await client.request('configRequirements/read', {}), true, autoReview);
+        await http.verifyHttpConfig(snapshot, await client.request('configRequirements/read', {}), true, autoReview, settings);
       } finally { client.close(); }
       if (signal) return signalExitCode(signal);
     }

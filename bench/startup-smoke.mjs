@@ -138,7 +138,7 @@ async function start(scenario) {
       if (['create', 'terminal', 'reopen'].includes(scenario)) await page.locator('#new-session').click();
       await editor.fill(question);
       if (scenario === 'create') {
-        await page.locator('#new-model').click();
+        await page.locator('#active-model-toggle').click();
         await page.locator('#quick-options').getByText('Test model').click();
         assert.equal(await editor.inputValue(), question);
       }

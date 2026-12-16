@@ -700,38 +700,29 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
 #new-heading svg { width: 13px; height: 13px; }
 #new-heading:focus-within svg { color: var(--hub-accent); }
 [data-new] .route-panel {
-  grid-row: 2; align-self: center; margin-bottom: min(12cqh, 100px); max-width: 690px;
-  grid-template-rows: auto 10px minmax(0, 1fr) auto;
+  grid-row: 2; align-self: center; margin-bottom: min(12cqh, 100px);
+  grid-template-rows: auto 20px minmax(0, 1fr) auto;
 }
-[data-new] .route-resize { grid-row: 2; }
-[data-new] .route-composer { grid-row: 3; box-shadow: 0 0 0 1px var(--line), 0 8px 30px #0000000a; }
+[data-new] .route-resize, [data-new] #route-fold { grid-row: 2; }
+[data-new] .route-composer { grid-row: 3; }
 [data-new] .route-status { grid-row: 4; }
 [data-new] .route-status > :not(#follow-status), [data-new] #route-handoff:not([data-new-draft]) { display: none; }
 [data-new] .route-assist:not(:has(.route-result > :not([hidden]), #route-handoff[data-new-draft]:not([hidden]), #route-kept:not([hidden]))) { display: none; }
 #new-intro { text-align: center; margin-bottom: 16px; }
 #new-intro h2 { margin: 0; font-size: clamp(23px, 4.25cqw, 29px); letter-spacing: -.02em; font-weight: 560; }
-#new-model { max-width: 32%; }
-#new-model[data-selected] { color: var(--ink); font-weight: 500; }
-#new-tool { display: flex; min-width: 0; flex: 0 1 auto; }
-#new-tool .choice-trigger svg:first-child { color: var(--hub-accent); }
-#choose-directory { margin-right: auto; max-width: 49%; }
+#choose-directory { max-width: 32%; -webkit-app-region: no-drag; }
 #choose-directory svg:first-child { color: var(--secondary); }
-#launch { font-size: 13px; color: var(--secondary); background: var(--muted-surface); flex: none; padding: 5px 10px; border-radius: 10px; }
+#launch { margin-left: auto; -webkit-app-region: no-drag; font-size: 13px; color: var(--secondary); background: var(--muted-surface); flex: none; padding: 5px 10px; border-radius: 10px; }
 #launch:not(.standalone) { width: 32px; height: 32px; background: none; padding: 0; }
 #launch:not(.standalone) span, #launch.standalone svg { display: none; }
 #launch:enabled:hover { color: var(--ink); background: var(--hover); }
 
 .route-settings .settings-option > span { flex: none; }
 @container main-area (max-width: 480px) {
-  [data-new] .route-toolbar { gap: 2px; }
-  [data-new] #launch { font-size: 12px; padding-inline: 7px; }
-  #new-tool { max-width: 35%; }
-  #launch:not(.standalone) { width: 27px; }
-  #choose-directory, #new-tool .choice-trigger, #new-model { gap: 4px; padding-inline: 4px; }
-  #new-tool .choice-trigger svg:first-child { display: none; }
-  [data-new] #choose-directory:has(~ #new-model:not([hidden])) { flex: none; }
-  [data-new] #choose-directory:has(~ #new-model:not([hidden])) span { display: none; }
-  #new-model { max-width: 38%; }
+  #choose-directory { max-width: 28%; padding-inline: 4px; gap: 3px; }
+  #new-heading svg, #new-category:has(~ #session-title:focus) { display: none; }
+  #session-title { max-width: 34cqw; }
+  #launch.standalone { font-size: 12px; padding-inline: 7px; }
 }
 @container main-area (max-height: 460px) {
   [data-new] .route-panel { margin-bottom: 0; }

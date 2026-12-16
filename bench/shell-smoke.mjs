@@ -148,8 +148,8 @@ async function check(browser, url, mobile, assistant) {
     assert.equal(created.length, 0, 'Browsing available tools started a process');
     await editor.fill(draft);
     await sidebar('#new-session');
-    await click('#harness-button');
-    await click('#harness-menu [data-value="shell"]');
+    await click('#active-tool');
+    await click('#picker-tool-list [data-harness="shell"]');
   } else {
     await page.locator('#start-shell').waitFor();
     assert.equal(await editor.isVisible(), false);
@@ -159,7 +159,7 @@ async function check(browser, url, mobile, assistant) {
   await page.locator('#launch').waitFor();
   assert.equal(await editor.isVisible(), false);
   if (mobile) assert.equal(await page.locator('textarea:focus, input:focus').count(), 0);
-  assert.equal(await page.inputValue('#harness'), 'shell');
+  assert.equal(await page.locator('#active-tool').getAttribute('data-harness'), 'shell');
   await click('#choose-directory');
   await click('.directory-row[data-path="' + folder + '"]');
   await click('#directory-confirm');

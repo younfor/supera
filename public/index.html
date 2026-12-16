@@ -114,6 +114,11 @@
             <input id="session-title" placeholder="新建会话" aria-label="会话名称（可选）" autocomplete="off" maxlength="80">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15z"/></svg>
           </label>
+          <button type="button" id="choose-directory" class="choice-trigger" aria-haspopup="dialog" aria-label="选择工作区" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18.5V5a1 1 0 0 1 1-1h6l3 3h7a1 1 0 0 1 1 1v2M3 19l2-8h17l-2 8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/></svg>
+            <span id="cwd-display"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <button type="button" id="launch" class="button subtle" hidden title="直接打开终端" aria-label="直接打开终端"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg><span>打开终端</span></button>
           <div id="hub-heading">
             <h1>智能对话</h1><span id="hub-live" hidden></span>
             <button id="hub-jump" class="button subtle chat-jump" type="button" aria-label="回到最新" title="回到最新" aria-controls="hub-scroll" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg><span>最新</span></button>
@@ -290,15 +295,6 @@
             <div id="route-toolbar" class="route-toolbar">
               <button id="route-image-pick" class="button subtle icon-button" type="button" aria-label="添加图片" title="添加图片"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3.5" width="18" height="17" rx="3"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 18 4-4 3 3 5-6 5 5"/></svg></button>
               <input id="route-image-file" type="file" accept="image/*" multiple hidden>
-              <button type="button" id="choose-directory" class="choice-trigger" aria-haspopup="dialog" aria-label="选择工作区" hidden>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18.5V5a1 1 0 0 1 1-1h6l3 3h7a1 1 0 0 1 1 1v2M3 19l2-8h17l-2 8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/></svg>
-                <span id="cwd-display"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-              </button>
-              <div id="new-tool" hidden><select id="harness" aria-label="执行工具"></select></div>
-              <button type="button" id="new-model" class="choice-trigger" aria-haspopup="dialog" aria-controls="model-picker" aria-expanded="false" hidden>
-                <span>默认模型</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-              </button>
-              <button type="button" id="launch" class="button subtle" hidden title="直接打开终端" aria-label="直接打开终端"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg><span>打开终端</span></button>
               <button type="button" id="active-tool" hidden popovertarget="picker-tools" aria-controls="picker-tools" aria-haspopup="menu" aria-expanded="false" aria-label="选择执行工具">
                 <span id="active-symbol" aria-hidden="true"></span><span id="active-harness"></span>
                 <span id="new-task-preference" hidden>
