@@ -34,6 +34,11 @@ async function check(browser, url, mode, language) {
     if (!path.startsWith('/api/')) return route.continue();
     const ok = json => route.fulfill({ json });
     const key = req.method() + ' ' + path;
+    if (key === 'GET /api/codex/models') {
+      assert.equal(req.headers()['x-supera-local'], '1');
+      assert.ok(new URL(req.url()).searchParams.get('cwd'));
+      return ok({ models: [] });
+    }
     if (key === 'GET /api/subscription') return ok({ expiresAt: Date.now() + 60000, groups: [] });
     if (key === 'GET /api/sessions') return ok({
       sessions, defaultCwd: normal.cwd, harnesses: [{ id: 'codex', label: 'Codex', available: true },

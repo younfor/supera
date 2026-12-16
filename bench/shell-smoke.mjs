@@ -94,6 +94,8 @@ async function check(browser, url, mobile, assistant) {
     const ok = json => route.fulfill({ json });
     const request = req.method() + ' ' + path;
     switch (request) {
+      case 'GET /api/subscription': return ok({});
+      case 'GET /api/codex/models': return ok({ models: [] });
       case 'GET /api/sessions': return ok({ sessions, harnesses, router, defaultCwd: home });
       case 'POST /api/directories': {
         const { path } = req.postDataJSON();

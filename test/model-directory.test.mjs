@@ -90,6 +90,16 @@ test('Codex distinguishes the native CLI, explicit profiles and providers sharin
   assert.equal(catalogRows('claude', [gateway], 'codex', [native])[0].source.magpie, true);
 });
 
+test('Claude launch only labels a default resolved inside the launch catalog', async t => {
+  const { cwd, env, write } = await fixture(t);
+  await write('.claude/settings.json', { model: 'opus', env: { ANTHROPIC_DEFAULT_OPUS_MODEL: 'studio/opus' },
+    modelPicker: { options: [{ model: 'studio/opus', label: 'Opus' }] } });
+  const launch = () => claudeDirectory(cwd, env, { launch: true });
+  assert.equal((await launch()).defaultModel, 'studio/opus');
+  await write('project/.claude/settings.json', { deniedModels: ['studio/opus'] });
+  assert.equal((await launch()).defaultModel, undefined);
+});
+
 test('Codex launch defaults use only visible workspace options and advertised settings', () => {
   const entry = { model: 'demo', isDefault: true, supportedReasoningEfforts: [
     { reasoningEffort: 'high' }, { reasoningEffort: 'xhigh' }, { reasoningEffort: 'bad flag' },

@@ -90,7 +90,11 @@ export async function claudeDirectory(cwd, env = process.env, { launch = false }
         }
       }
     }
-    return { models: models.filter(model => !blocked.has(model.id) && !blocked.has(base(model.id))) };
+    const visible = models.filter(model => !blocked.has(model.id) && !blocked.has(base(model.id)));
+    const name = get('ANTHROPIC_MODEL') ?? project.model ?? settings.model;
+    const id = safeId(name) && !blocked.has(name) && (defaults.get(base(name)) || name);
+    const match = id && claudeModelDisplay(id, visible);
+    return { models: visible, ...(match && { defaultModel: match.id }) };
   }
   function configured(id, origin) {
     if (!safeId(id)) return;

@@ -137,6 +137,7 @@ try {
   await page.click('#route-fold');
   assert.equal(await input.inputValue(), '保留这条草稿');
   assert.equal(await page.locator('#model-effort').innerText(), '极高');
+  assert.ok(await page.locator('#route-feedback').isHidden());
   const bounds = await page.locator('#route-toolbar').boundingBox();
   const left = await page.locator('#active-tool').boundingBox();
   const right = await page.locator('#active-model-control').boundingBox();
@@ -144,15 +145,19 @@ try {
   assert.ok(left.x - bounds.x < 50 && right.x > bounds.x + bounds.width / 2);
   assert.ok(right.x + right.width <= send.x && send.x - right.x - right.width < 24);
   assert.equal(await page.locator('#route-toolbar #launch, #route-toolbar #choose-directory').count(), 0);
-  if (process.env.SUPERA_CAPTURE) await page.screenshot({ path: 'new-toolbar.png' });
+  if (process.env.SUPERA_CAPTURE) {
+    await page.mouse.move(10, 10);
+    await page.screenshot({ path: 'new-toolbar.png' });
+    await page.locator('#route-panel').screenshot({ path: 'composer.png' });
+  }
   await submit('#route-send');
   const prefs = { initialModel: 'codex-demo', initialEffort: 'xhigh', initialFast: true };
   assert.equal(writes[5][0], '/api/route/plan');
   for (const [key, value] of Object.entries(prefs)) assert.equal(writes[5][1][key], value);
   await model.click();
   await page.locator('#quick-models [data-key="fast"][aria-checked="true"]:enabled').waitFor();
-  if (process.env.SUPERA_CAPTURE) await page.screenshot({ path: 'new-quick.png' });
   await page.click('#quick-models [data-key="fast"]');
+  if (process.env.SUPERA_CAPTURE) await page.screenshot({ path: 'new-quick.png' });
   await page.keyboard.press('Escape');
   await submit('#launch');
   assert.deepEqual(writes[6], ['/api/sessions', { harness: 'codex', cwd: '/demo/project', ...prefs, initialFast: false }]);
