@@ -26,16 +26,21 @@ function compactHint(value, maxLength = MAX_CONTEXT) {
   return Array.from(text).slice(0, maxLength).join('');
 }
 
-// The only context shared with explicit reclassification. Keep terminal
-// scrollback, project metadata and the working directory out of it.
-export function categoryHint(terminal, defaultTitle) {
+// Only saved titles and bounded excerpts may be used by explicit suggestions.
+// Never include terminal output, native reasoning, paths or project metadata.
+export function titleHint(terminal, defaultTitle, titleOnly = false) {
   const labels = terminal.labels;
-  if (!AGENT_HARNESSES.has(labels?.['supera.harness']) || labels[MANUAL_CATEGORY]) return '';
+  if (!AGENT_HARNESSES.has(labels?.['supera.harness'])) return '';
   const title = compactHint(labels[MANUAL_TITLE] || labels['supera.title'], 80);
+  const hasTitle = title && (labels[MANUAL_TITLE] || (title !== defaultTitle(terminal) && labels['supera.titleSource'] !== 'default'));
+  if (titleOnly) return hasTitle ? title : '';
   const task = compactHint(labels['supera.lastDelivered'], 220).split(' · ')
     .filter(part => !ACKNOWLEDGEMENT.test(part)).join(' · ');
-  const hasTitle = title && (labels[MANUAL_TITLE] || (title !== defaultTitle(terminal) && labels['supera.titleSource'] !== 'default'));
   return [hasTitle ? title : '', task].filter(Boolean).join('\n');
+}
+
+export function categoryHint(terminal, defaultTitle) {
+  return terminal.labels?.[MANUAL_CATEGORY] ? '' : titleHint(terminal, defaultTitle);
 }
 
 export function claudeRecap(screen) {

@@ -98,6 +98,8 @@ const modelPickerNativeNote = byId('model-picker-native-note');
 const modelTabs = [...modelPicker.querySelectorAll('[data-model-tab]')];
 const renameDialog = byId('rename-dialog');
 const renameTitle = byId('rename-title');
+const renameGenerate = byId('rename-generate');
+const renameUndo = byId('rename-undo');
 const renameError = byId('rename-error');
 const renameCancel = byId('rename-cancel');
 const renameSave = byId('rename-save');
@@ -4469,16 +4471,19 @@ directoryDialog.addEventListener('close', () => {
 
 function showRename(session, fromHeader, category, saveChild) {
   if (renameTarget) return;
-  renameTarget = { id: session.id, fromHeader, category, saveChild };
+  const { id, title, createdAt, revision } = session;
+  renameTarget = { id, fromHeader, category, saveChild, model: inbox.categoryModel(),
+    source: category ? { category } : { id, title, createdAt, revision } };
+  renameGenerate.hidden = Boolean(saveChild || session.temporary || session.archived || session.harness === 'shell');
+  renameUndo.hidden = true;
+  renderRenameAction();
   ui(byId('rename-heading'), category ? '重命名分类' : '重命名会话');
   ui(renameDialog.querySelector('label'), category ? '分类名称' : '会话标题');
   const note = byId('rename-note');
   note.hidden = !category;
   if (category) ui(note, '将更新此分类下的 ' + sessions.filter(s => s.category === category).length + ' 个会话，保留原有会话标题。');
   renameTitle.value = session.title;
-  renameTitle.removeAttribute('aria-invalid');
-  renameError.hidden = true;
-  ui(renameError, '');
+  clearRenameError();
   renameDialog.showModal();
   ++viewRevision;
   renameTitle.select();
@@ -4501,10 +4506,72 @@ sessionMenu.addEventListener('keydown', event => {
     sessionMenu.querySelector('summary').focus();
   }
 });
-renameTitle.addEventListener('input', () => {
+function renderRenameAction() {
+  const { category, generating, model } = renameTarget;
+  renameGenerate.disabled = Boolean(generating || savingTitle);
+  renameGenerate.setAttribute('aria-busy', String(Boolean(generating)));
+  ui(renameGenerate.querySelector('span'), generating ? '生成中…' : category ? '智能生成分类名' : '智能生成标题');
+  if (!model) ui(renameGenerate, '请在智能路由设置中选择分类模型。', 'title');
+  else {
+    const hint = category ? '仅使用组内会话标题' : '仅使用已保存的标题和近期任务摘要';
+    ui(renameGenerate, model.name + ' · ' + hint, 'title', model.name + ' · ' + translateLabel(hint));
+  }
+}
+
+function clearRenameError() {
   renameTitle.removeAttribute('aria-invalid');
   renameError.hidden = true;
   ui(renameError, '');
+}
+
+renameGenerate.addEventListener('click', async () => {
+  const target = renameTarget;
+  if (!target || target.generating || savingTitle || renameGenerate.hidden) return;
+  clearRenameError();
+  const controller = new AbortController();
+  const before = renameTitle.value;
+  target.generating = controller;
+  renderRenameAction();
+  try {
+    if (!target.model) throw new Error('请在智能路由设置中选择分类模型。');
+    const { provider, model } = target.model;
+    const { title } = await request('/api/title-suggestion', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
+      body: JSON.stringify({ ...target.source, provider, model }),
+    }, 23000);
+    if (controller.signal.aborted || !renameDialog.open || target !== renameTarget || before !== renameTitle.value) return;
+    if (!title || typeof title !== 'string') throw new Error('生成失败，请重试或手动命名。');
+    if (title === before) throw new Error('建议与当前名称相同。');
+    target.beforeSuggestion = before;
+    renameUndo.hidden = false;
+    renameTitle.value = title;
+    renameTitle.focus();
+    renameTitle.select();
+  } catch (error) {
+    if (controller.signal.aborted || target !== renameTarget || !renameDialog.open) return;
+    ui(renameError, error.name === 'Error' ? error.message : '生成失败，请重试或手动命名。');
+    renameError.hidden = false;
+  } finally {
+    if (target.generating === controller && target === renameTarget) {
+      target.generating = null;
+      renderRenameAction();
+    }
+  }
+});
+
+renameUndo.addEventListener('click', () => {
+  renameTitle.value = renameTarget.beforeSuggestion;
+  renameTitle.dispatchEvent(new Event('input'));
+  renameTitle.focus();
+  renameTitle.select();
+});
+
+renameTitle.addEventListener('input', () => {
+  renameTarget.generating?.abort();
+  renameTarget.generating = null;
+  renameUndo.hidden = true;
+  renderRenameAction();
+  clearRenameError();
 });
 renameCancel.addEventListener('click', () => renameDialog.close());
 renameDialog.addEventListener('cancel', event => {
@@ -4512,6 +4579,7 @@ renameDialog.addEventListener('cancel', event => {
 });
 renameDialog.addEventListener('close', () => {
   const target = renameTarget;
+  target?.generating?.abort();
   renameTarget = null;
   if (!target || target.saveChild) return;
   // The dialog closes synchronously, but its close event is queued. Respect
@@ -4545,7 +4613,11 @@ byId('rename-form').addEventListener('submit', async event => {
     renameTitle.focus();
     return;
   }
+  renameTarget.generating?.abort();
+  renameTarget.generating = null;
   savingTitle = true;
+  renderRenameAction();
+  renameUndo.disabled = true;
   renameTitle.readOnly = true;
   renameCancel.disabled = true;
   renameSave.disabled = true;
@@ -4597,6 +4669,8 @@ byId('rename-form').addEventListener('submit', async event => {
     renameTitle.focus();
   } finally {
     savingTitle = false;
+    renameUndo.disabled = false;
+    if (renameTarget) renderRenameAction();
     renameTitle.readOnly = false;
     renameCancel.disabled = false;
     renameSave.disabled = false;
