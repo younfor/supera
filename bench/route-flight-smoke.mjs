@@ -69,11 +69,13 @@ async function check(page, width) {
   });
   await page.goto(server.url);
   const editor = page.locator('#route-draft'), log = page.locator('#chat-history');
-  const preview = page.locator('.flight-message'), layer = page.locator('.route-flight');
+  const preview = page.locator('#chat-scroll > .pending-prompt');
+  const bubble = preview.locator('.chat-message-body');
+  const layer = page.locator('.route-flight');
   const idle = async () => {
     await page.locator('#new-session:enabled').waitFor({ state: 'attached' });
     await layer.waitFor({ state: 'detached' });
-    assert.equal(await page.locator('.flight-slot').count(), 0);
+    await preview.waitFor({ state: 'detached' });
   };
   const ask = async text => {
     await editor.fill(text);
@@ -84,31 +86,52 @@ async function check(page, width) {
   };
   await log.getByText(/CI/).waitFor();
   gate = Promise.withResolvers();
-  await ask('那条 MR 呢？');
-  await preview.waitFor();
-  await page.locator('.flight-slot .flight-message').waitFor();
-  assert.equal(await log.getByText('那条 MR 呢？').count(), 0);
+  const planning = page.waitForRequest(req => new URL(req.url()).pathname === '/api/route/plan');
+  const question = '那条 MR 呢？';
+  await ask(question);
+  await bubble.waitFor();
+  const original = await bubble.elementHandle();
+  assert.equal(await bubble.innerText(), question);
+  assert.equal(await preview.locator('.pending-status').innerText(), '正在匹配');
+  assert.equal(await preview.locator('time').isVisible(), true);
+  assert.equal(await layer.count(), 0);
+  assert.equal(await log.getByText(question).count(), 0);
+  assert.equal((await planning).postDataJSON().text, question);
   assert.equal(await editor.inputValue(), '');
+  const anchor = await bubble.boundingBox();
+  if (width === 1280) {
+    await page.waitForTimeout(1200);
+    assert.equal(await page.locator('#route-wait').isVisible(), false);
+    assert.deepEqual(await bubble.boundingBox(), anchor);
+  }
   await capture('matching');
   await editor.fill('下一条草稿');
   assert.equal(writes.length, 0);
   hold = Promise.withResolvers();
   gate.resolve();
-  await page.locator('.flight-message.landing').waitFor();
-  assert.equal(await page.locator('.flight-session').count(), 0);
+  await preview.getByText('正在投递').waitFor();
+  assert.deepEqual(await bubble.boundingBox(), anchor);
+  assert.equal(await layer.count(), 0);
   hold.resolve();
-  await log.getByText('那条 MR 呢？').waitFor();
+  await log.getByText(question).waitFor();
   await idle();
+  assert.ok(await original.evaluate(el => el.isConnected && !!el.closest('#chat-history')));
+  assert.equal(await log.getByText(question).count(), 1);
   assert.equal(await editor.inputValue(), '下一条草稿');
   assert.deepEqual(writes, ['fixture-0']);
   target = 1;
   gate = Promise.withResolvers();
   hold = null;
   await ask('西湖日落画好了吗？');
-  await page.locator('.flight-slot .flight-message').waitFor();
+  await bubble.waitFor();
+  const outgoing = await bubble.elementHandle();
+  assert.equal(await layer.count(), 0);
+  assert.deepEqual(writes, ['fixture-0']);
   await editor.fill('保留草稿');
   gate.resolve();
   await page.locator('.flight-session').waitFor({ state: 'attached' });
+  assert.ok(await outgoing.evaluate(el => !!el.closest('.route-flight')));
+  assert.equal(await preview.count(), 0);
   assert.equal(await page.locator('.flight-session').textContent(), sessions[1].title);
   // Inspect the transition without making the dispatch wait for its animation.
   await page.evaluate(() => {
@@ -151,13 +174,48 @@ async function check(page, width) {
     reject = false;
     await page.emulateMedia({ reducedMotion: 'reduce' });
     gate = Promise.withResolvers();
-    await ask('好吧');
+    const long = '好吧\n' + '还需要补充几处细节。'.repeat(32);
+    await ask(long);
     await page.locator('#route-cancel').waitFor();
+    assert.equal(await bubble.textContent(), long);
+    assert.equal(await preview.locator('.pending-status').isVisible(), true);
     assert.equal(await layer.count(), 0);
     gate.resolve();
-    await log.getByText('好吧').waitFor();
+    await log.getByText(/好吧/).waitFor();
     await idle();
     assert.equal(writes.length, 4);
+    // Native echo before the HTTP acknowledgment, including repeated text.
+    gate = null;
+    hold = Promise.withResolvers();
+    await ask(question);
+    await preview.getByText('正在投递').waitFor();
+    chats[0].push({ id: 'user-5', role: 'user', text: question });
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await log.getByText(question).nth(1).waitFor();
+    assert.equal(await preview.count(), 0);
+    chats[0].pop();
+    hold.resolve();
+    await idle();
+    assert.equal(await log.getByText(question).count(), 2);
+    assert.equal(writes.length, 5);
+    // A manual switch must clear the local echo and a late verdict must not
+    // move the reader back. New typing remains independent of this delivery.
+    hold = null;
+    gate = Promise.withResolvers();
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await ask('只发给原会话');
+    await preview.waitFor();
+    await editor.fill('另外的问题');
+    await page.locator('.session-row[data-session-id=t2]').click();
+    await log.getByText(/小船/).waitFor();
+    assert.equal(await preview.count(), 0);
+    gate.resolve();
+    await idle();
+    assert.equal(writes.at(-1), 'fixture-0');
+    assert.equal(writes.length, 6);
+    assert.equal(await editor.inputValue(), '另外的问题');
+    assert.equal(await log.getByText('只发给原会话').count(), 0);
+    assert.equal(await log.getByText(/小船/).count(), 1);
   }
   assert.deepEqual(errors, []);
   console.log(width + 'px: preview, same and cross delivery, draft retention passed');

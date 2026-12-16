@@ -2108,7 +2108,7 @@ function openSession(session, source, { animate = true, flight, created = false,
   if (!routeBusy) endWait();
   handoffUI.reset();
   if (composingNew) setNewView(false);
-  const departure = flight && conversation.flight?.departure();
+  const departure = flight && conversation.flight?.departure(activeChat?.pendingPrompt?.body);
   ++viewRevision;
   closeModelPicker(false);
   stopChat();
@@ -3140,6 +3140,50 @@ function showProgress(text) {
   ui(label, text);
 }
 
+// A local echo belongs to this view only. Keep it outside the verified log,
+// history, unread counts and routing context until the harness echoes it back.
+function previewPrompt(view, text, direct) {
+  view.pendingPrompt?.remove();
+  const row = element('article', 'chat-message user pending-prompt');
+  ui(row, '你', 'aria-label');
+  const body = chatMessageBody(text, true);
+  body.dataset.source = text;
+  const actions = messageActions(body, Date.now());
+  const state = element('span', 'pending-status');
+  state.setAttribute('role', 'status');
+  const label = ui(element('span'), direct ? '正在投递' : '正在匹配');
+  state.append(byId('chat-live').querySelector('.live-wave').cloneNode(true), label);
+  actions.prepend(state);
+  row.append(body, actions);
+  cancelLatestJump(chatScroll);
+  view.follow = true;
+  chatScroll.append(row);
+  chatScroll.scrollTop = chatScroll.scrollHeight;
+  let timer;
+  const prompt = {
+    row, body, text: text.trim(),
+    sending(here) {
+      prompt.dispatched = here;
+      ui(label, here ? '正在投递' : '正在新建任务…');
+    },
+    finish(sent) {
+      if (view.pendingPrompt !== prompt) return;
+      if (!sent || !prompt.dispatched) return prompt.remove();
+      // A receipt can precede the native transcript. Allow a short overlap
+      // without claiming the model is running, including for queued prompts.
+      state.remove();
+      timer = setTimeout(prompt.remove, 2400);
+    },
+    remove() {
+      clearTimeout(timer);
+      row.remove();
+      if (view.pendingPrompt === prompt) view.pendingPrompt = null;
+    },
+  };
+  view.pendingPrompt = prompt;
+  return prompt;
+}
+
 function restorePendingText(text, editorRevision, recipient) {
   if (editorRevision !== routeEditorRevision || routeComposing ||
       (editorRecipient() && !sameRecipient(editorRecipient(), recipient))) return;
@@ -3155,12 +3199,16 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     : null;
   let awaitingReceipt = false, sent = false;
   try {
-    if (flight && revision === viewRevision && plannedSession?.id === selected.id) conversation.flight?.settle();
+    const here = revision === viewRevision && plannedSession && plannedSession.id === selected?.id;
+    const preview = revision === viewRevision && (here || plan.action === 'create') && activeChat?.pendingPrompt;
+    if (preview) preview.sending(Boolean(here));
+    if (here && flight) conversation.flight?.settle();
     if (!unified && plannedSession && plannedSession.id !== selected?.id && revision === viewRevision && !settingsDialog.open) {
       openRouteTarget(plannedSession, { animate: true, flight });
       revision = viewRevision;
     }
     if (unified) inbox.planned(plan);
+    else if (preview) showProgress('');
     else if (plan.action === 'create' && plan.harness === 'codex') showProgress('正在启动 Codex…');
     else showProgress(plan.action === 'create' ? '新建 · ' + plan.title : '正在投递 · ' + (plannedSession?.title || '当前任务'));
     const body = { routeId: plan.routeId };
@@ -3347,7 +3395,9 @@ function routeChoices(targets, choose, pending, text = '', reason = '', options 
   }
   waitTimer = setInterval(() => {
     const ms = performance.now() - started;
-    if (ms < 1000) return;
+    // Don't push a visible bubble up and down on an ordinary match. Keep
+    // manual shortcuts for slow routes and the immediate cancel button.
+    if (ms < (activeChat?.pendingPrompt ? 5000 : 1000)) return;
     const label = ms >= 5000 ? '还在核对，可以继续写下一条' : '正在核对话题，匹配后自动发送';
     if (original(title) !== label) ui(title, label);
     updateElapsed(elapsed, ms);
@@ -3523,14 +3573,11 @@ async function planRoute(resume = false, chosen, choiceTicket) {
     if (newSessionHarness) body.defaultHarness = newSessionHarness;
   }
   if (unified) inbox.begin(body.text, images.length, body);
-  // The flight is presentation only. Planning and dispatch never await it.
-  const motion = !direct && !unified && followsTask() && selected && conversation.flight;
-  const preview = motion && motion.begin({
-    text, input: routeInput, panel: mode === 'chat' ? chatPanel : surface,
-    scroll: mode === 'chat' && activeChat?.follow ? chatScroll : null,
-  });
+  const follow = !fresh && !unified && followsTask() && selected;
+  const chat = follow && mode === 'chat' && (!target || target.id === selected.id) && activeChat;
+  const motion = follow && !direct && mode === 'terminal' && conversation.flight;
+  let prompt, terminalPreview;
   let confirmed = false;
-  if (preview) showProgress('正在匹配');
   // Free the text editor immediately, even for direct sends. The submitted
   // revision is restored separately on failure without overwriting new typing.
   let recipient = replyTarget || draftRecipient(target);
@@ -3553,12 +3600,22 @@ async function planRoute(resume = false, chosen, choiceTicket) {
       if (planning !== classifier || classifier.signal.aborted) return;
       override = choice;
       classifier.abort();
-    }, true, unified || preview ? '' : body.text);
+    }, true, unified || chat || motion ? '' : body.text);
   }
   try {
     let plan;
     try {
-      plan = await routeRequest('plan', body, classifier.signal);
+      // Start the request in the submit event. Neither path awaits a paint.
+      const request = routeRequest('plan', body, classifier.signal);
+      if (chat) {
+        const display = body.text || `[图片 ×${images.length}]`;
+        prompt = previewPrompt(chat, display, direct);
+        showProgress('');
+      } else if (motion) {
+        terminalPreview = motion.begin({ text, panel: surface });
+        if (terminalPreview) showProgress('正在匹配');
+      }
+      plan = await request;
       classifier.signal.throwIfAborted();
     } catch (error) {
       if (!override) throw error;
@@ -3568,7 +3625,8 @@ async function planRoute(resume = false, chosen, choiceTicket) {
       renderRouteControls();
     }
     if (override) {
-      if (preview) motion.cancel();
+      prompt?.remove();
+      if (terminalPreview) motion.cancel();
       target = override;
       recipient = draftRecipient(target);
       if (!availableTarget(target)) throw new Error('目标会话已变化，请重新选择。');
@@ -3616,7 +3674,8 @@ async function planRoute(resume = false, chosen, choiceTicket) {
       ? classifier.signal.reason : '已取消归线，消息未发送。', 'notice');
     else showRouteFeedback(fresh ? (error.message || '创建失败，原文已保留。') : direct ? '当前会话无法接收消息，原文已保留。' : '自动归线暂不可用，原文已保留。', 'error', null, fresh ? '' : error.message);
   } finally {
-    if (preview) motion.finish(confirmed);
+    prompt?.finish(confirmed);
+    if (terminalPreview) motion.finish(confirmed);
     planning = null;
     showProgress('');
     routeBusy = false;
@@ -3688,6 +3747,7 @@ function stopChat() {
   chatCount.hidden = true;
   chatUsage.hidden = true;
   if (!view) return;
+  view.pendingPrompt?.remove();
   clearInterval(view.clock);
   clearTimeout(view.timer);
   view.read?.abort();
@@ -3930,7 +3990,6 @@ function renderChat(view) {
   view.painted = view.verified || records.length > 0;
   const current = new Map();
   const prompts = new Map();
-  let newPrompt;
   for (const [index, message] of records.entries()) {
     if (message.role === 'handoff') {
       const divider = view.messages.get(message.id) || handoffDivider(message.info);
@@ -3945,11 +4004,18 @@ function renderChat(view) {
     const running = trace && trace === turns.at(-1) && trace.status === 'inProgress' && view.snapshot?.status === 'busy';
     const turn = running ? null : trace;
     let row = view.messages.get(message.id);
+    // Reuse the actual bubble in the same render, even if the transcript
+    // arrived before dispatch returned. Never match a previously painted row.
+    const pending = view.pendingPrompt;
+    if (!row && user && pending?.dispatched && message.text.trim() === pending.text) {
+      row = pending.row;
+      pending.remove();
+      row.classList.remove('pending-prompt');
+    }
     if (!row) {
       row = element('article', 'chat-message ' + message.role);
       ui(row, user ? '你' : view.author, 'aria-label');
       row.append(element('div', 'chat-message-body'));
-      if (user && mode === 'chat') newPrompt = { row, text: message.text };
       if (append && pinned && !reducedMotion.matches) row.classList.add('turn-enter');
     }
     const body = row.querySelector(':scope > .chat-message-body');
@@ -3993,7 +4059,6 @@ function renderChat(view) {
     if (chatHistory.children[index] !== row) chatHistory.insertBefore(row, chatHistory.children[index] || null);
     current.set(message.id, row);
   }
-  if (newPrompt) conversation.flight?.echo(newPrompt.text, newPrompt.row.firstElementChild);
   view.messages = current;
   conversation.sessionMessage?.(view);
   if (view.partial) paintPartial(view);
