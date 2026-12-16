@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -244,6 +247,27 @@ test('a stalled readiness check returns a draft and never replays a cached dispa
   state.stalled = false;
   assert.deepEqual(await send(first), result);
   assert.equal(turns.length, 0);
+});
+
+test('Codex launch settings reach the private app server and the remote TUI gets the model', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'sa-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const executable = join(home, 'codex');
+  const socket = join(home, 'sock');
+  const endpoint = 'unix://' + socket;
+  await writeFile(executable, [
+    '#!' + process.execPath,
+    'const args = process.argv.slice(2);',
+    'require("node:fs").writeFileSync(args[0], JSON.stringify(args));',
+    'if (args[0] === "app-server") require("node:net").createServer().listen(args[2].slice(7));',
+  ].join('\n'), { mode: 0o700 });
+  const wrapper = fileURLToPath(new URL('../src/native/codex-native.mjs', import.meta.url));
+  const settings = ['-c', 'model_reasoning_effort="xhigh"', '-c', 'service_tier="priority"'];
+  await promisify(execFile)(process.execPath, [wrapper, executable, socket, '--auto-review', ...settings, '--model', 'demo'],
+    { cwd: home, env: { HOME: home }, timeout: 10000 });
+  const args = async name => JSON.parse(await readFile(join(home, name), 'utf8'));
+  assert.deepEqual(await args('app-server'), ['app-server', '--listen', endpoint, ...settings, '-c', 'approvals_reviewer="auto_review"']);
+  assert.deepEqual(await args('--remote'), ['--remote', endpoint, '--model', 'demo']);
 });
 
 test('an explicit cold launch finishes the original route exactly once with its text and images', async t => {

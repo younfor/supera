@@ -56,6 +56,8 @@ async function check(language, viewport) {
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: html });
     if (!path.startsWith('/api/')) return route.continue();
     const ok = json => route.fulfill({ json });
+    if (req.method() === 'GET' && path === '/api/subscription') return ok({ expiresAt: Date.now() + 60000, groups: [] });
+    if (req.method() === 'GET' && path === '/api/codex/models') return ok({ models: [] });
     if (path === '/api/sessions') return ok({
       sessions, defaultCwd: base.cwd, harnesses: [{ id: 'codex', available: true, label: 'Codex' }],
       router: { configured: true, provider: 'http', model: 'fixture' },

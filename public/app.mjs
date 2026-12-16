@@ -1298,6 +1298,7 @@ function catalogOption(view, choice, index, favorites, recent) {
     if (view.kind === 'launch') {
       if (choice.follow) initialModel = null;
       else if (!current) initialModel = options[0];
+      clearLaunchModelError();
       return closeModelPicker();
     }
     if (view.route) {
@@ -1936,7 +1937,7 @@ function renderSessionTool() {
   const harness = composingNew ? createHarness : setup ? handoffUI.pending.to : selected?.harness || newSessionHarness;
   const label = composingNew ? toolLabel(harness) : selected ? toolLabel(harness) + (setup ? ' · 待接续' : '') : next;
   activeTool.hidden = !composingNew && !selected && ![...tools.values()].some(t => t.available && t.id !== 'shell');
-  activeTool.disabled = Boolean(modelAction || routeBusy || creating || (!composingNew && isTemporary()) || handoffUI.pending);
+  activeTool.disabled = Boolean(modelAction || routeBusy || (composingNew ? creating : isTemporary()) || handoffUI.pending);
   if (activeTool.dataset.harness !== harness) {
     activeTool.dataset.harness = harness;
     byId('active-symbol').replaceChildren(icon(harness));
@@ -4249,7 +4250,10 @@ const folderName = path => path?.split('/').filter(Boolean).at(-1) || '/';
 function setWorkingDirectory(path) {
   const changed = workingDirectory !== path;
   workingDirectory = path;
-  if (composingNew && changed) resetNewModel();
+  if (composingNew && changed) {
+    resetNewModel();
+    renderModelTrigger();
+  }
   byId('cwd-display').textContent = folderName(path);
   chooseDirectory.title = path;
   ui(chooseDirectory, '工作区 ' + path + '，点击更换', 'aria-label');
@@ -4699,10 +4703,17 @@ function launchModelState() {
     fast: choice.fast ?? choice.defaultFast };
 }
 
+function clearLaunchModelError() {
+  // A new choice can resolve a stale catalog, never an uncertain delivery.
+  if (!routeFeedback.dataset.delivery && ['这个工具的模型列表已变化，请重新选择。', 'Antigravity 模型不可用，请重新选择。']
+    .includes(original(routeFeedbackText))) showRouteFeedback('');
+}
+
 function setLaunchPreference(view, setting) {
   const choice = initialModel || launchDefaults;
   if (!choice || !modelPickerOwns(view) || view.read) return;
   initialModel = { ...choice, ...setting };
+  clearLaunchModelError();
   Object.assign(view, setting, { model: choice.id });
   if (view.page !== 'home') return closeModelPicker();
   renderModelTrigger();
@@ -4710,7 +4721,7 @@ function setLaunchPreference(view, setting) {
 }
 
 function syncLaunchCatalog(view, catalog, data) {
-  if (view.harness !== 'codex' || data.refreshing) return;
+  if (data.refreshing) return;
   launchDefaults = catalog.get(data.defaultModel) || null;
   const refreshed = catalog.get(initialModel?.id);
   if (refreshed) initialModel = { ...initialModel, ...refreshed };
@@ -4724,14 +4735,17 @@ function resetNewModel() {
   if (modelPickerView?.kind === 'launch') closeModelPicker(false);
   launchRead?.abort();
   launchDefaults = initialModel = null;
-  if (!composingNew || createHarness !== 'codex') return;
+  if (!composingNew) return;
+  clearLaunchModelError();
+  const harness = createHarness;
+  if (!workingDirectory || !['claude', 'codex'].includes(harness)) return;
   // Show the workspace default without pinning it or borrowing a live thread's settings.
   const controller = launchRead = new AbortController();
-  request('/api/codex/models?cwd=' + encodeURIComponent(workingDirectory), {
+  request('/api/' + harness + '/models?cwd=' + encodeURIComponent(workingDirectory), {
     signal: controller.signal, headers: { 'X-SuperA-Local': '1' },
   }, 10000).then(data => {
     if (controller.signal.aborted || initialModel) return;
-    launchDefaults = normalizeCatalog('codex', data).get(data.defaultModel) || null;
+    launchDefaults = normalizeCatalog(harness, data).get(data.defaultModel) || null;
     renderModelTrigger();
   }).catch(() => {}); // The default launch and a manual retry remain available.
 }
