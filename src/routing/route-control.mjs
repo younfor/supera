@@ -29,6 +29,17 @@ export function validInitialModel(harness, value, effort, fast) {
     /^[a-z0-9][a-z0-9._/:+-]{0,199}(?:\[1m\])?$/i.test(value);
 }
 
+// A model selected alongside a new-task tool is a conditional launch
+// preference. It cannot change the route, the workspace or a running session.
+function newTaskOptions(harness, choice) {
+  const { id, effort, fast } = choice || {};
+  if (harness === 'antigravity' && typeof id === 'string' && id && id.length <= 120 &&
+      effort === undefined && fast === undefined) return { antigravityModel: id };
+  if (!validInitialModel(harness, id, effort, fast)) throw routeError(400, '这个工具的模型列表已变化，请重新选择。');
+  return { initialModel: id, ...(effort !== undefined && { initialEffort: effort }),
+    ...(fast !== undefined && { initialFast: fast }) };
+}
+
 function routeError(status, message) {
   return Object.assign(new Error(message), { status });
 }
@@ -115,7 +126,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
 
   const liveAgent = s => !s.archived && s.state !== 'finished' && allowedHarnesses.some(h => h.id === s.harness);
 
-  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, initialModel, initialEffort, initialFast, antigravityModel, createOnly = false, temporary = false, reference, title, category, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, localOnly = false }, signal) {
+  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, newTaskModel, initialModel, initialEffort, initialFast, antigravityModel, createOnly = false, temporary = false, reference, title, category, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, localOnly = false }, signal) {
     const start = Date.now();
     signal?.throwIfAborted();
     const classifier = resolveRouter(provider);
@@ -139,6 +150,14 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
     if (antigravityModel !== undefined && (!createOnly || defaultHarness !== 'antigravity' ||
         typeof antigravityModel !== 'string' || !antigravityModel || antigravityModel.length > 120)) {
       throw routeError(400, 'Antigravity 模型不可用，请重新选择。');
+    }
+    let preference;
+    if (newTaskModel !== undefined) {
+      if (!inbox || currentOnly || createOnly || !currentSessionId || cwd !== undefined ||
+          !allowedHarnesses.some(tool => tool.id === defaultHarness)) {
+        throw routeError(400, '请选择新会话或已有会话。');
+      }
+      preference = newTaskOptions(defaultHarness, newTaskModel);
     }
     if (title !== undefined && (typeof title !== 'string' || Array.from(title).length > 80)) throw routeError(400, '会话名称过长。');
     if (typeof inbox !== 'boolean' || typeof currentOnly !== 'boolean') throw routeError(400, '无效的会话选择。');
@@ -165,6 +184,9 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
         (!cwd || session.cwd === cwd) && liveAgent(session));
       let foreground = eligible.find(session => session.id === currentSessionId);
       const temporaryTarget = temporary || Boolean(foreground?.temporary);
+      if (preference && (temporaryTarget || !foreground?.cwd || foreground.cwd !== newTaskModel.cwd)) {
+        throw routeError(409, '工作区已变化，请重新选择。');
+      }
       checkTemporaryReference(temporaryTarget, reference);
       // A stale tab may be talking to a different workspace at the same
       // origin. Check the browser's binding before making a new snapshot or
@@ -373,7 +395,13 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
       }]));
       const useStartup = inbox && !createOnly && !currentOnly && !temporaryTarget && !workspace && !currentSessionId &&
         decision.action === 'create' && decision.mode === 'model' && decision.harness === 'codex';
-      jobs.set(id, { text, imageCount, inbox, currentOnly, useStartup, decision, preferred, initialModel, initialEffort, initialFast, antigravityModel, targets, workspace, scope: cwd, cwd: cwd || foreground?.cwd,
+      const directory = cwd || foreground?.cwd;
+      const launchOptions = preference ? (directory === newTaskModel.cwd ? preference : {}) : {
+        ...(initialModel && { initialModel }), ...(initialEffort !== undefined && { initialEffort }),
+        ...(initialFast !== undefined && { initialFast }), ...(antigravityModel && { antigravityModel }),
+      };
+      jobs.set(id, { text, imageCount, inbox, currentOnly, useStartup, decision, preferred, launchOptions,
+        targets, workspace, scope: cwd, cwd: directory,
         temporary: temporaryTarget,
         categorize, skipCategory, named: createOnly && Boolean(title?.trim()), expiresAt: Date.now() + PLAN_LIFETIME_MS });
       return { routeId: id, ...decision, ...(workspace && { workspace: true }), ...(inbox && { durationMs: Date.now() - start }),
@@ -452,10 +480,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
       const session = target.create
         ? resume ?? await launch(
           { harness: target.harness, title: target.title, cwd: job.cwd, category: target.category,
-            ...(job.initialModel && { initialModel: job.initialModel }),
-            ...(job.initialEffort !== undefined && { initialEffort: job.initialEffort }),
-            ...(job.initialFast !== undefined && { initialFast: job.initialFast }),
-            ...(job.antigravityModel && { antigravityModel: job.antigravityModel }), ...(job.temporary && { temporary: true }) },
+            ...(target.harness === job.preferred && job.launchOptions), ...(job.temporary && { temporary: true }) },
           { automaticTitle: !job.named && !job.temporary, ...(job.useStartup && { useStartup: true }),
             ...(job.workspace && { verifyDirectory: true }), ...((job.categorize || job.skipCategory) && { separateCategory: true }) },
         )
