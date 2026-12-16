@@ -3092,8 +3092,7 @@ function showRouteResult(result, text, plan, target = null, imageCount = 0) {
   const original = Array.from(routeMessageText(text, imageCount).replace(/\s+/gu, ' ').trim());
   let excerpt = original.slice(0, 72).join('') + (original.length > 72 ? '…' : '');
   if (imageCount) excerpt += (excerpt ? ' · ' : '') + imageCount + ' 张图片';
-  const status = result.queued === true ? '已排队 · ' + name
-    : result.terminalSubmitted ? '已提交到终端 · ' + name : '已发送到 ' + name;
+  const status = result.terminalSubmitted || result.queued ? '已提交到终端 · ' + name : '已发送到 ' + name;
   showRouteFeedback(status, 'ok', target, plan.reason, excerpt);
 }
 
@@ -3335,7 +3334,9 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     if (unified) inbox.complete({ ...result, session }, sessions);
     const canNavigate = !unified && !session.archived && revision === viewRevision && !settingsDialog.open;
     const target = !session.archived && !alreadyActive && !canNavigate ? { plan, result, text, imageCount: images.length } : null;
-    if (delivery === 'sent' && ((target && !unified) || (unified && selected) || result.queued)) {
+    // A native queue receipt confirms delivery. Only surface the destination
+    // when the user has moved away from the receiving conversation.
+    if (delivery === 'sent' && (unified ? selected : target)) {
       showRouteResult(result, text, plan, target, images.length);
     } else if (!unified || delivery === 'draft') showRouteFeedback('');
     if (delivery === 'draft') {

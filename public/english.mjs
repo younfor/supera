@@ -637,7 +637,6 @@ export const english = {
   "正在发送…": "Sending…",
   "会话已变化，原文未发送。": "Session changed. Message not sent.",
   "未发送，请切到终端查看。": "Not sent. Check the terminal.",
-  "已排队，等待处理。": "Queued for processing.",
   "消息未发送。暂时无法确认目标会话，原文已保留。": "Message not sent. Couldn’t verify the target session. Your draft is safe.",
   "等待确认": "Waiting for approval",
   "正在处理": "Working",

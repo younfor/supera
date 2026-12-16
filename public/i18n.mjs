@@ -48,7 +48,6 @@ const templates = [
   [/^(回复|返回|发送到|将刚才的消息发给|只将下一条消息发到)「([\s\S]+)」(.*)$/, (_, k, raw, tail) => word(k + '「') + raw + '”' + tail],
   [/^「(.+)」可在工作目录外读写文件、运行命令和访问网络，无需再次询问你。$/, '“$1” can read and write outside the working folder, run commands and use the network without further approval.'],
   [/^切回请求批准或自动审核，将恢复(.+)$/, (_, scope) => 'Switch back to restore ' + word(scope).toLowerCase()],
-  [/^已排队 · (.+)$/, 'Queued · $1'],
   [/^已提交到终端 · (.+)$/, 'Submitted to terminal · $1'],
   [/^简短确认在本机接回。其余由(.+) 先判断是否续聊，换题再检索。开启近期检索时会附上当前会话最近 3 条提问的短摘。$/, (_, name) => word('简短确认在本机接回。其余由') + ' ' + word(name) + ' ' + word('先判断是否续聊，换题再检索。开启近期检索时会附上当前会话最近 3 条提问的短摘。')],
   [/^未分类的会话会将消息节选和已有分类名发给 (.+)，在后台归类。$/, (_, name) => 'For unfiled sessions, message excerpts and category names go to ' + word(name) + ' for background categorization.'],

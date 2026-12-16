@@ -146,10 +146,9 @@ async function check(browser, url, language, queue = false) {
     await pin();
     await mode('follow');
     await editor.press('Enter');
-    await page.locator('#route-feedback').waitFor();
     await page.locator('#new-session:enabled').waitFor();
-    assert.equal(await page.textContent('#route-feedback-text'),
-      (language === 'en' ? 'Queued' : '已排队') + ' · Claude Code · ' + target.title);
+    assert.ok(await page.locator('#route-feedback').isHidden());
+    assert.equal(await page.textContent('#route-preview'), '');
     assert.equal(await page.locator('#route-handoff').isVisible(), false);
     assert.equal(await editor.inputValue(), '');
     assert.equal(await chip.isVisible(), false);
@@ -159,6 +158,22 @@ async function check(browser, url, language, queue = false) {
     assert.equal(plans[0].currentSessionId, target.id);
     assert.equal(plans[0].currentOnly, true);
     assert.deepEqual(dispatches, ['mock-1']);
+
+    // The side composer should stop showing its sending notice as soon as
+    // the terminal accepts the follow-up, even while the old turn is busy.
+    await mode('inbox');
+    await click('.session-row[data-session-id="t3"]');
+    const detail = page.locator('#hub-draft');
+    const notice = page.locator('#hub-compose-status');
+    delayed = { arrived: Promise.withResolvers(), release: Promise.withResolvers() };
+    await detail.fill('继续核对');
+    await detail.press('Enter');
+    await notice.waitFor();
+    delayed.release.resolve();
+    await notice.waitFor({ state: 'hidden' });
+    assert.equal(await detail.inputValue(), '');
+    assert.equal(await editor.inputValue(), '下一条');
+    assert.deepEqual(dispatches, ['mock-1', 'mock-2']);
     assert.deepEqual(errors, []);
     await page.close();
     return;

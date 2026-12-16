@@ -861,7 +861,7 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
       delivered = true;
       if (!sameRecipient(session, allowed.get(id))) return;
       if (!result.queued) submitted(result.session);
-      state.notice = result.queued ? '已排队，等待处理。' : '';
+      state.notice = '';
       const receipt = { startedAt, order, messages: [{ role: 'user', text }] };
       if (previous && !allowed.has(last?.id) && sameRecipient(previous, allowed.get(previous.id))) {
         last = latestDelivery(null, previous, 0);

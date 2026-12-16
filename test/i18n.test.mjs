@@ -23,7 +23,7 @@ test('progress, approval and delivery labels retain the original meaning and cou
   assert.equal(translateLabel('1 小时 00 分'), '1h 00m');
   assert.equal(translateLabel('1 小时 5 秒'), '1h 5s');
   assert.equal(translateLabel('已完成，用时 1 小时 2 分 3 秒 · 12 步'), 'Completed in 1h 2m 3s · 12 steps');
-  assert.equal(translateLabel('已排队 · Claude Code · 项目'), 'Queued · Claude Code · 项目');
+  assert.equal(translateLabel('已提交到终端 · Claude Code · 项目'), 'Submitted to terminal · Claude Code · 项目');
   assert.equal(translateLabel('正在启动 Codex…'), 'Starting Codex…');
   assert.match(translateLabel('Claude Code 正在等待你确认工作目录。请在终端中核对，原文未发送。'), /confirm.*terminal.*not sent/);
   assert.match(translateLabel('请在终端核对工作目录和启动提示。就绪后，点「发送到此会话」继续。'), /Send to this session/);
