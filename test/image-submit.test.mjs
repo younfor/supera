@@ -312,6 +312,50 @@ test('the attached Claude stream pastes and presses Enter once, even with anothe
   }
 });
 
+function taskPanel(queue, input = '', count = 9) {
+  const screen = workingScreen(queue, input);
+  // Claude hides its keyboard hints while the pasted text is in the composer.
+  const hint = claudeHint + (input ? '' : ' · /tasks to see subagents · esc to interrupt · ← 1 agent · ↓ to manage');
+  screen.text = [...screen.text.split('\n').slice(0, -1), hint, '', '  ⏺ main',
+    ...Array.from({ length: 5 }, (_, i) => '  ◯ task ' + i), '  ↓ ' + count + ' more'].join('\n');
+  return screen;
+}
+
+test('busy Claude verifies the paste and the new queue entry with collapsed tasks across redraws', async () => {
+  for (const count of [0, 1]) {
+    const before = count ? ['earlier follow-up'] : [];
+    const text = '把链接也给我';
+    const echo = text + (count ? ' @' + files[0] : '');
+    const f = fixture('claude', [], {
+      current: t => t,
+      read: (n, writes) => {
+        if (n === 1 || n === 3) return { ...taskPanel(before), complete: false };
+        if (!writes.length) return taskPanel(before);
+        if (writes.length === 1) return taskPanel(before, echo, 8);
+        return taskPanel([...before, echo], '', 7);
+      },
+    });
+    f.t.status.state = 'working';
+    assert.deepEqual(await f.send(text, count), { delivery: 'sent', queued: true, message: '等待 Claude 处理。' });
+    assert.deepEqual(f.writes, [paste(echo + (count ? ' ' : '')), '\r']);
+    assert.equal(f.lock.size, 0);
+  }
+});
+
+test('a draft or a permission request during a Claude redraw stops submission before the first byte', async () => {
+  for (const blocked of [false, true]) {
+    let calls = 0;
+    const f = fixture('claude', [], {
+      current: t => ++calls === 2 && blocked ? { ...t, status: { ...t.status, state: 'blocked' } } : t,
+      read: n => n === 1 ? { ...taskPanel([]), complete: false } : taskPanel([], n === 2 && !blocked ? 'typing' : ''),
+    });
+    f.t.status.state = 'working';
+    assert.equal((await f.send('继续', 0)).delivery, 'draft');
+    assert.equal(calls, 2);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
 test('busy Claude retains the draft and never presses Enter on an intervening edit, approval or turn change', async () => {
   for (const scenario of ['draft', 'edited', 'approval', 'changed', 'wrong receipt', 'lost']) {
     const f = fixture('claude', [], {

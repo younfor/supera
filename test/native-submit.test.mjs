@@ -126,6 +126,27 @@ test('an empty working prompt can have busy hints and a complete Claude task pan
   assert.equal(hasEmptyClaudePrompt(terminal, screen([ruler, '❯', ruler, busyFooter])), false);
 });
 
+test('busy Claude accepts a collapsed subagent panel only under a verified composer', () => {
+  const tasks = ['', '  ⏺ main', ...Array.from({ length: 5 }, (_, i) => '  ◯ task ' + i)];
+  const active = footer + ' · /tasks to see subagents · esc to interrupt · ← 1 agent · ↓ to manage';
+  const frame = (tail, hint = active, line = '❯') => screen([ruler, line, ruler, hint, ...tail]);
+  const panel = [...tasks, '  ↓ 9 more'];
+  for (const ending of ['  ↓ 1 more', '  ↓ 9 more', '  ↓ 10 more  ']) {
+    for (const hint of [active, agentFooter + ' · ↓ to manage']) {
+      assert.equal(hasEmptyClaudePrompt(workingTerminal, frame([...tasks, ending], hint)), true);
+    }
+  }
+  for (const invalid of [
+    frame(panel, active, '❯ untouched draft'), frame(panel, active, '❯ Press up to edit queued messages'),
+    frame(panel, footer), frame(panel, agentFooter), frame(['', '  ⏺ main', '  ↓ 9 more']),
+    frame([...tasks, '  ↓ 0 more']), frame([...tasks, '  ↓ 9 more · confirm?']),
+    frame([...panel, 'Approve?']), frame(['', '  ⏺ other', ...panel.slice(2)]),
+    frame(['  ↓ 9 more']), frame([...tasks, '  ↓ 10 more', '  ↓ 2 more']),
+    { ...frame(panel), complete: false },
+  ]) assert.equal(hasEmptyClaudePrompt(workingTerminal, invalid), false);
+  assert.equal(hasEmptyClaudePrompt(terminal, frame(panel)), false);
+});
+
 test('a completed Claude turn offers prefill while a blocked turn keeps the draft', async () => {
   const query = () => assert.fail('unexpected native request');
   const done = { ...terminal, status: { ...terminal.status, state: 'done' } };
