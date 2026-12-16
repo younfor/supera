@@ -1,10 +1,11 @@
 const CLAUDE_EXECUTABLES = new Set(['claude', 'claude.exe']);
 const CLAUDE_IDLE_HINT = /^(?: · ← for agents)?(?: {2,}[◐◑◒◓●○◔◕] [\w-]+ · \/effort)?$/u;
 const CLAUDE_AGENT_COUNT = String.raw` · ← (?:1 agent|(?:[2-9]|[1-9]\d+) agents)`;
+const CLAUDE_PANEL_AGENT_HINT = new RegExp(`^${CLAUDE_AGENT_COUNT} · ↓ to manage$`, 'u');
 const CLAUDE_COUNTED_HINT = new RegExp(String.raw`^${CLAUDE_AGENT_COUNT}( {2,}\S.*)?$`, 'u');
 const CLAUDE_CLIPBOARD_HINT = /^(?: {2,}Image in clipboard · ctrl\+v to paste)?$/u;
-// While Claude is busy, the agent count follows the interrupt hint. A
-// standalone count belongs to the idle footer and cannot confirm a queue.
+// An agent count alone can also occur when idle. Require an interrupt
+// hint and an actual queue marker to recognise the queue placeholder.
 const CLAUDE_QUEUE_PLACEHOLDER = /^❯[ \u00a0]Press up to edit queued messages$/u;
 const CLAUDE_QUEUE_MARKER = /^(?:⎿\s+)?Queued · ctrl\+enter to send now$/iu;
 const CLAUDE_WORKING_HINT = new RegExp(
@@ -59,13 +60,17 @@ export function claudeEditor(terminal, screen) {
   const working = terminal?.status?.state === 'working';
   const lines = screen.text.trimEnd().split('\n');
   let end = lines.length;
+  let taskPanel = false;
   if (working) {
-    // Claude can draw a task panel below its composer. Only strip a complete, known panel at the bottom.
-    const limit = Math.max(0, end - 12);
+    // A collapsed task list ends in "↓ N more". Never skip a loose count,
+    // an unrecognised row or a panel belonging to a different agent.
+    const tasksEnd = /^ {2}↓ [1-9]\d* more$/u.test(lines[end - 1]) ? end - 1 : end;
+    const limit = Math.max(0, tasksEnd - 12);
+    end = tasksEnd;
     while (end > limit && /^ {2}◯ \S/u.test(lines[end - 1])) end--;
     if (end !== lines.length) {
-      if (end < 6 || lines[end - 1].trimEnd() !== '  ⏺ main' || lines[end - 2].trim() !== '' ||
-          !lines[end - 3].trimEnd().endsWith(' · ↓ to manage')) return null;
+      if (end === tasksEnd || end < 6 || lines[end - 1].trimEnd() !== '  ⏺ main' || lines[end - 2].trim() !== '') return null;
+      taskPanel = true;
       end -= 2;
     }
   }
@@ -79,8 +84,14 @@ export function claudeEditor(terminal, screen) {
   const suffix = CLAUDE_FOOTER.exec(footer)?.[1];
   if (top < 0 || suffix === undefined || !(CLAUDE_CLIPBOARD_HINT.test(suffix) ||
       (terminal.status?.state === 'idle' && hasCountedAgentHint(suffix)) ||
-      (!working && CLAUDE_IDLE_HINT.test(suffix)) || (working && CLAUDE_WORKING_HINT.test(suffix)))) return null;
+      (!working && CLAUDE_IDLE_HINT.test(suffix)) || (working && CLAUDE_WORKING_HINT.test(suffix)) ||
+      (taskPanel && CLAUDE_PANEL_AGENT_HINT.test(suffix)))) return null;
   const body = lines.slice(top + 1, end - 2);
+  // Typing hides the manage shortcut. Only use that frame to match the
+  // exact paste echo, never to establish an empty editor or queue receipt.
+  if (taskPanel && !suffix.endsWith(' · ↓ to manage')) {
+    return suffix === '' ? { body, empty: false } : null;
+  }
   const empty = body.length === 1 && body[0].trim() === '❯';
   if (!working || body.length !== 1 || !CLAUDE_QUEUE_PLACEHOLDER.test(body[0].trim()) ||
       !suffix.includes(' · esc to interrupt')) return { body, empty };

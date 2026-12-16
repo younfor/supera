@@ -3082,7 +3082,7 @@ function showRouteResult(result, text, plan, target = null, imageCount = 0) {
   const original = Array.from(routeMessageText(text, imageCount).replace(/\s+/gu, ' ').trim());
   let excerpt = original.slice(0, 72).join('') + (original.length > 72 ? '…' : '');
   if (imageCount) excerpt += (excerpt ? ' · ' : '') + imageCount + ' 张图片';
-  const status = result.queued === true ? '已提交到 ' + name + ' · 等待 Claude 处理。'
+  const status = result.queued === true ? '已排队 · ' + name
     : result.terminalSubmitted ? '已提交到终端 · ' + name : '已发送到 ' + name;
   showRouteFeedback(status, 'ok', target, plan.reason, excerpt);
 }

@@ -16,7 +16,7 @@ try {
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 const draft = '只问偏好设置';
 
-async function check(browser, url, language) {
+async function check(browser, url, language, queue = false) {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce',
   });
@@ -32,6 +32,7 @@ async function check(browser, url, language) {
   }));
   const target = sessions[2];
   target.revision = 'native-revision';
+  if (queue) Object.assign(target, { harness: 'claude', state: 'working' });
   const errors = [], plans = [], dispatches = [];
   let outcome = 'failed', delayed;
   page.on('pageerror', error => errors.push(error.message));
@@ -54,14 +55,15 @@ async function check(browser, url, language) {
     if (!path.startsWith('/api/')) return route.continue();
     const ok = json => route.fulfill({ json });
     const key = req.method() + ' ' + path;
-    if (key === 'GET /api/codex/models') {
+    if (key === 'GET /api/codex/models' || key === 'GET /api/claude/models') {
       assert.equal(req.headers()['x-supera-local'], '1');
       assert.ok(new URL(req.url()).searchParams.get('cwd'));
       return ok({ models: [] });
     }
     if (key === 'GET /api/subscription') return ok({ expiresAt: Date.now() + 60000, groups: [] });
     if (key === 'GET /api/sessions') return ok({
-      sessions, harnesses: [{ id: 'codex', label: 'Codex', available: true }],
+      sessions, harnesses: [{ id: 'codex', label: 'Codex', available: true },
+        { id: 'claude', label: 'Claude Code', available: true }],
       router: { configured: true, provider: 'http', model: 'fixture' },
       extensions: { subtasks: false, approvals: false, permissions: false, changes: false, 'category-review': false },
     });
@@ -82,6 +84,7 @@ async function check(browser, url, language) {
         delayed.arrived.resolve();
         await delayed.release.promise;
       }
+      if (queue) return ok({ delivery: 'sent', session, queued: true });
       if (outcome === 'failed') return route.fulfill({ status: 503, json: { delivery: 'not_sent', error: 'Fixture unavailable' } });
       if (outcome === 'unknown') return route.fulfill({ status: 502, json: { delivery: 'unknown', error: 'Check delivery' } });
       if (outcome === 'waiting') {
@@ -139,6 +142,27 @@ async function check(browser, url, language) {
   };
 
   await page.goto(url);
+  if (queue) {
+    await pin();
+    await mode('follow');
+    await editor.press('Enter');
+    await page.locator('#route-feedback').waitFor();
+    await page.locator('#new-session:enabled').waitFor();
+    assert.equal(await page.textContent('#route-feedback-text'),
+      (language === 'en' ? 'Queued' : '已排队') + ' · Claude Code · ' + target.title);
+    assert.equal(await page.locator('#route-handoff').isVisible(), false);
+    assert.equal(await editor.inputValue(), '');
+    assert.equal(await chip.isVisible(), false);
+    await editor.fill('下一条');
+    assert.ok(await page.locator('#route-send').isEnabled());
+    assert.equal(plans.length, 1);
+    assert.equal(plans[0].currentSessionId, target.id);
+    assert.equal(plans[0].currentOnly, true);
+    assert.deepEqual(dispatches, ['mock-1']);
+    assert.deepEqual(errors, []);
+    await page.close();
+    return;
+  }
   await pin();
   await click('.session-row[data-session-id="t2"]');
   for (const pane of ['#hub-log', '#hub-thread', '#chat-history']) {
@@ -293,7 +317,10 @@ const server = await serve();
 let browser;
 try {
   browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-background-networking'] });
-  for (const language of ['zh-CN', 'en']) await check(browser, server.url, language);
+  for (const language of ['zh-CN', 'en']) {
+    await check(browser, server.url, language);
+    await check(browser, server.url, language, true);
+  }
   console.log('Targeted follow-up and reference smoke passed in Chrome ' + browser.version());
 } finally {
   await browser?.close();
