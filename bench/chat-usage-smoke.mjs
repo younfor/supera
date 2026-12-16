@@ -25,9 +25,9 @@ async function check(page, width, language) {
   page.setDefaultTimeout(5000);
   await page.addInitScript(lang => localStorage.setItem('supera.language', lang), language);
   const now = Date.now();
-  const sessions = ['codex', 'claude'].map((harness, i) => ({
+  const sessions = ['codex', 'claude', 'codex'].map((harness, i) => ({
     id: 't' + (i + 1), harness, state: 'done', chat: true, updatedAt: now - i * 1000,
-    createdAt: now - 120000 - i, title: i ? 'Studio' : 'SuperA', cwd: '/demo/app',
+    createdAt: now - 120000 - i, title: ['SuperA', 'Studio', 'Legacy'][i], cwd: '/demo/app',
   }));
   const messages = [{ id: 'q', role: 'user', text: 'What changed?' }, { id: 'a', role: 'assistant', text: 'Updated the workspace.' }];
   const trace = [{ promptId: 'q', answerId: 'a', status: 'completed', steps: [],
@@ -51,7 +51,10 @@ async function check(page, width, language) {
     if (path.endsWith('/model')) return ok({ model: 'fixture' });
     if (path.endsWith('/chat') && req.method() === 'GET') return ok({
       status: 'ready', threadId: path, messages, trace,
-      usage: path.includes('/t1/') ? { used: 234331, limit: 258400, rate: 28.14, output: 1829 } : { used: 8800 },
+      usage: path.includes('/t1/') ? { used: 234331, limit: 258400, rate: 28.14, output: 1829,
+        timing: { kind: 'message', tokens: 750, ms: 5000 } } :
+        path.includes('/t2/') ? { used: 8800, output: 450, timing: { kind: 'request', tokens: 450, ms: 6000 } } :
+          { used: 12000, output: 650, rate: 10 },
     });
     errors.push(path);
     return route.abort();
@@ -62,7 +65,11 @@ async function check(page, width, language) {
   const stamp = page.locator('#chat-history .assistant .reply-stamp');
   assert.equal(await stamp.getAttribute('datetime'), new Date(now).toISOString());
   assert.match(await stamp.textContent(), language === 'en' ? / · 1m 5s/ : / · 1 分 5 秒/);
-  assert.match(await stats.innerText(), /≈28.1 token\/s/);
+  const speed = stats.locator('.chat-speed');
+  assert.equal(await speed.innerText(), '≈150 token/s');
+  const detail = await speed.getAttribute('title');
+  assert.ok(detail.includes('750 tokens / 5 s'));
+  assert.ok(detail.includes((language === 'en' ? 'Turn average ' : '整轮均速 ') + '≈28.1 token/s'));
   assert.match(await stats.innerText(), /234K \/ 258K · 91%/);
   assert.match(await stats.innerText(), language === 'en' ? /Context/ : /上下文/);
   const box = await stats.boundingBox();
@@ -71,9 +78,18 @@ async function check(page, width, language) {
   assert.ok(await page.locator('.route-status').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   if (process.env.SUPERA_CAPTURE) await page.screenshot({ path: 'chat-' + width + '-' + language + '.png' });
   const drawer = page.locator('#drawer-open');
-  if (await drawer.isVisible() && await drawer.getAttribute('aria-expanded') === 'false') await drawer.click();
-  await page.locator('.session-row[data-session-id=t2]').click();
+  const select = async id => {
+    if (await drawer.isVisible() && await drawer.getAttribute('aria-expanded') === 'false') await drawer.click();
+    await page.locator('.session-row[data-session-id=' + id + ']').click();
+  };
+  await select('t2');
   await stats.filter({ hasText: '8.8K tokens' }).waitFor();
   assert.doesNotMatch(await stats.innerText(), /28.1|91%/);
+  assert.equal(await speed.innerText(), (language === 'en' ? 'Request ' : '调用 ') + '≈75 token/s');
+  assert.match(await speed.getAttribute('title'), language === 'en' ? /first-token/ : /首字/);
+  await select('t3');
+  await stats.filter({ hasText: '12K tokens' }).waitFor();
+  assert.equal(await speed.innerText(), (language === 'en' ? 'Turn ' : '整轮 ') + '≈10 token/s');
+  assert.match(await speed.getAttribute('title'), language === 'en' ? /tools and waiting/ : /工具和等待/);
   assert.deepEqual(errors, []);
 }

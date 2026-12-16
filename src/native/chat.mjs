@@ -752,9 +752,11 @@ export function createChat({ open = openCodex } = {}) {
           const current = live?.turnId === latestTurn.id ? live : null;
           // In the inbox we poll many sessions. Only open native logs for
           // the selected chat, and never let missing stats break its history.
-          const saved = !inbox && (!current || latestTurn.status === 'completed')
-            ? await readCodexSample(thread, latestTurn.id).catch(() => null) : null;
-          const usage = turnUsage(saved || current, latestTurn);
+          const saved = inbox ? null : await readCodexSample(thread, latestTurn.id).catch(() => null);
+          // The rollout carries message timings but can lag live counters.
+          const sample = current && (!saved || saved.total == null || current.total > saved.total)
+            ? { ...current, timing: saved?.timing } : saved;
+          const usage = turnUsage(sample, latestTurn);
           return usage ? { ...result, usage } : result;
         };
         if (limitedHistories.get(socket) !== thread.id) {

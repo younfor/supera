@@ -95,6 +95,7 @@ function appendEntry(state, entry) {
   seen.add(id);
   const parts = message.content;
   if (Array.isArray(parts) && type === 'user' && parts.some(p => p?.type === 'tool_result')) {
+    state.requestStart = Date.parse(entry.timestamp);
     if (pending?.size) for (const part of parts) {
       if (part?.type !== 'tool_result') continue;
       const file = pending.get(part.tool_use_id);
@@ -110,7 +111,8 @@ function appendEntry(state, entry) {
     pending?.clear();
     state.outputs.clear();
     state.usage = undefined;
-    turns.push({ id, messages: [], files: [], steps: [], status: 'completed', startedAt: Date.parse(entry.timestamp) || null });
+    state.requestStart = Date.parse(entry.timestamp) || null;
+    turns.push({ id, messages: [], files: [], steps: [], status: 'completed', startedAt: state.requestStart });
   }
   const turn = turns.at(-1);
   if (!turn) return;
