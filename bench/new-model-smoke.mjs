@@ -23,7 +23,9 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 820 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
   page.setDefaultTimeout(4500);
-  await page.addInitScript(() => localStorage.setItem('supera.language', 'zh-CN'));
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('supera.language')) localStorage.setItem('supera.language', 'zh-CN');
+  });
   const writes = [], errors = [], reads = [];
   let offline = false;
   page.on('pageerror', error => errors.push(error.message));
