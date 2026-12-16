@@ -226,6 +226,7 @@ let attachment = null;
 let detailTerminal = null;
 let mode = 'terminal';
 let viewRevision = 0;
+let sessionOpenRevision = 0;
 let routeBusy = false;
 let planning = null;
 const routeCancel = byId('route-cancel');
@@ -625,6 +626,7 @@ async function refreshSessions() {
         renderSessionHeader();
         const changed = selected.state !== before.state || selected.updatedAt !== before.updatedAt;
         if (changed) {
+          if (activeChat && routeDraftSession && selected.state !== before.state) renderChatStatus(activeChat);
           conversation.sessionMessage?.(activeChat);
           refreshChat();
         }
@@ -2109,7 +2111,7 @@ function openSession(session, source, { animate = true, flight, created = false,
   handoffUI.reset();
   if (composingNew) setNewView(false);
   const departure = flight && conversation.flight?.departure(activeChat?.pendingPrompt?.body);
-  ++viewRevision;
+  sessionOpenRevision = ++viewRevision;
   closeModelPicker(false);
   stopChat();
   stopTerminal();
@@ -3270,7 +3272,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     } else if (!unified || delivery === 'draft') showRouteFeedback('');
     if (delivery === 'draft') {
       restorePendingText(text, editorRevision, recipient);
-      const reason = result.starting ? '请先在终端完成 Codex 启动设置，草稿已保留。'
+      const reason = result.starting ? '目标 Codex 尚未启动完成，原文已保留。'
         : !images.length && !['codex', 'antigravity', 'claude'].includes(session.harness) && plan.action === 'create' ? '' : result.message;
       saveRouteOriginal(text, session, images, result.nativeInput, reason, recipient, result.fillUnknown, result.waitingFor);
     }
@@ -3280,7 +3282,10 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
       !settingsDialog.open && editorRevision === routeEditorRevision && !routeComposing;
     const autoStart = needsSetup && plan.action === 'create' && result.waitingFor === 'codex-startup' &&
       !result.fillUnknown && sameEditorDraft(text, images) && sameRecipient(recipient, editorRecipient());
-    const setup = needsSetup && { terminal, ...(autoStart && { routeId: plan.routeId, editorRevision }) };
+    const setup = needsSetup && {
+      terminal: terminal || (alreadyActive && mode === 'terminal'), flight,
+      ...(autoStart && { routeId: plan.routeId, editorRevision }),
+    };
     const openedSetup = startup.committed(session, setup);
     if (!alreadyActive && canNavigate && !openedSetup) {
       openRouteTarget(session, { animate: true, flight, terminal, created: plan.action === 'create' });
@@ -4143,7 +4148,11 @@ function renderChatStatus(view) {
     }
   }
   const card = phase === 'approval' && view.session.harness === 'codex' && conversation.approval;
-  showApproval(phase === 'approval' && !card);
+  // A folder/login gate can precede the first readable thread. Show that
+  // prompt inline, but never attach a terminal just because startup is slow.
+  const setupGate = ['blocked', 'waiting'].includes(selected?.state) &&
+    startup.awaiting(routeDraftSession, routeEditorRevision);
+  showApproval(!card && (phase === 'approval' || setupGate));
   if (card && !byId('chat-approval')) {
     const slot = element('div', 'approval-slot');
     slot.id = 'chat-approval';
@@ -4723,10 +4732,7 @@ async function launchSession(body) {
     }, body.antigravityModel ? 42000 : undefined);
     ++listRequest;
     sessions = [session, ...sessions.filter(item => item.id !== session.id)];
-    if (revision === viewRevision) {
-      openSession(session, null, { created: true });
-      if (mode !== 'terminal') switchMode('terminal', false);
-    }
+    if (revision === viewRevision) openSession(session, null, { created: true, terminal: true });
     void refreshSessions();
   } catch (error) {
     if (revision === viewRevision) showRouteFeedback(error.message, 'error');
@@ -5016,6 +5022,7 @@ archiveToggle.addEventListener('change', () => {
 });
 newSession.addEventListener('click', () => showCreate());
 window.addEventListener('pagehide', () => {
+  startup.stop();
   stopChat();
   stopTerminal();
 });
@@ -5540,6 +5547,7 @@ const startup = monitorCodex({
     const slot = byId('startupCheck');
     slot.replaceChildren();
     if (!phase) {
+      if (routeDraftSession && activeChat) renderChatStatus(activeChat);
       if (routeDraftSession) renderDraftActions();
       return;
     }
@@ -5557,10 +5565,13 @@ const startup = monitorCodex({
     return true;
   },
   active({ session, opened, pending, view }) {
-    // Focusing xterm increments viewRevision, including the first focus after
-    // attachment. Keep watching this exact terminal until it is replaced.
-    if (opened) return attachment === view && (mode === 'terminal' || Boolean(pending?.routeId)) && sameRecipient(selected, session) &&
-      availableTarget(session) && (!pending || sameRecipient(routeDraftSession, session));
+    if (opened) {
+      if (!sameRecipient(selected, session) || !availableTarget(session)) return false;
+      // The first send belongs to this opening of the session, across tab
+      // changes. Leaving and reopening the same session invalidates it.
+      if (pending) return view === sessionOpenRevision && sameRecipient(routeDraftSession, session);
+      return mode === 'terminal' && view === attachment;
+    }
     return !selected && !routeBusy && !composingNew && !routeDraftSession &&
       (!newSessionHarness || newSessionHarness === 'codex') && defaultCwd === session.cwd;
   },
@@ -5568,13 +5579,14 @@ const startup = monitorCodex({
     if (settingsDialog.open || creating || (composingNew && !pending) || document.hidden) return;
     if (pending) {
       if (!sameRecipient(routeDraftSession, session) || !availableTarget(session)) return;
-    } else {
-      if (selected || routeBusy || routeDraftSession || routeComposing ||
-          (!manual && (routeInput.value || routeImages.length || document.querySelector('dialog[open], .hub-manual[open]'))) ||
-          (newSessionHarness && newSessionHarness !== 'codex') || defaultCwd !== session.cwd || sessions.length) return;
-      sessions = [session];
+      openSession(session, null, { terminal: pending.terminal, flight: pending.flight, created: true });
+      return sameRecipient(selected, session) ? sessionOpenRevision : undefined;
     }
-    openSession(session, null, { terminal: true, created: Boolean(pending) });
+    if (selected || routeBusy || routeDraftSession || routeComposing ||
+        (!manual && (routeInput.value || routeImages.length || document.querySelector('dialog[open], .hub-manual[open]'))) ||
+        (newSessionHarness && newSessionHarness !== 'codex') || defaultCwd !== session.cwd || sessions.length) return;
+    sessions = [session];
+    openSession(session, null, { terminal: true });
     if (sameRecipient(selected, session) && mode === 'terminal') {
       if (manual) focusSessionInput(true);
       return attachment;
@@ -5584,7 +5596,6 @@ const startup = monitorCodex({
     if (routeBusy || routeComposing || document.querySelector('dialog[open]') ||
         result.messages?.length || result.timeline?.length || result.trace?.length) return;
     if (pending) {
-      if (!pending.terminal) switchMode('chat', false);
       if (pending.routeId) void sendStartupDraft(session, pending, result.threadId);
     } else if (!routeDraftSession && sessions.length === 1 && sameRecipient(sessions[0], session)) {
       sessions = [];

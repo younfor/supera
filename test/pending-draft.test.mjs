@@ -9,8 +9,14 @@ test('a pending first send shows the automatic action until cancelled, changed o
   const draft = { ...eligible, starting: true };
   const state = pendingDraftState(draft);
   assert.equal(state.phase, 'waiting');
+  assert.equal(state.title, '正在启动 Codex…');
+  assert.doesNotMatch(state.hint, /终端|确认|登录/);
   assert.match(state.hint, /自动发送/);
   assert.doesNotMatch(translateLabel(state.title + ' · ' + state.hint), /\p{Script=Han}/u);
+  const gate = pendingDraftState({ ...draft, blocked: true });
+  assert.equal(gate.title, '等待终端确认');
+  assert.match(gate.hint, /确认.*自动发送/);
+  assert.doesNotMatch(translateLabel(gate.title + ' · ' + gate.hint), /\p{Script=Han}/u);
   assert.equal(pendingDraftState({ ...draft, unchanged: false }).phase, 'edited');
   assert.equal(pendingDraftState({ ...draft, unknown: true }).phase, 'unknown');
   assert.equal(pendingDraftState({ ...draft, available: false }).phase, 'unavailable');

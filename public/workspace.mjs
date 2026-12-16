@@ -121,7 +121,10 @@ export function pendingDraftState({ writing, unknown, sending, available, unchan
   if (sending) return { phase: 'sending', title: '正在发送…', hint: '' };
   if (!available) return { phase: 'unavailable', title: '消息未发送', hint: '原会话已变化，草稿已保留。' };
   if (!unchanged) return { phase: 'edited', title: '原文未发送', hint: '取消等待后可继续编辑，两份草稿都会保留。' };
-  if (starting) return { phase: 'waiting', title: '等待 Codex 就绪', hint: '如有登录或授权提示，请在终端处理。就绪后自动发送。' };
+  if (starting) return {
+    phase: 'waiting', title: blocked ? '等待终端确认' : '正在启动 Codex…',
+    hint: blocked ? '请在终端完成确认，就绪后自动发送。' : '就绪后自动发送。',
+  };
   if (trust) return { phase: 'trust', title: '等待目录确认', hint: '请在终端选择是否信任此目录。按回车确认信任后自动发送。' };
   if (blocked) return { phase: 'waiting', title: '消息未发送', hint: '请在终端处理确认请求。' };
   if (retryNative) return { phase: 'review', title: '消息未发送', hint: reason || '请检查终端输入框，再重试。' };
