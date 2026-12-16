@@ -499,11 +499,34 @@ async function check(browser, url, lang, labelsOnly = false) {
     assert.equal(await rows.count(), 1);
     await page.keyboard.press('Escape');
     await click('.session-row[data-session-id="t1"]');
+    // A slow preview must never repaint the current session after switching back.
+    const workspaceCatalog = url => url.pathname === '/api/codex/models' && url.searchParams.has('cwd');
+    const read = page.waitForRequest(req => workspaceCatalog(new URL(req.url())));
+    const release = Promise.withResolvers();
+    const done = Promise.withResolvers();
+    await page.route(workspaceCatalog, async route => {
+      await release.promise;
+      await route.fulfill({ json: { defaultModel: 'stale', models: [{ id: 'stale', label: 'Stale' }] } });
+      done.resolve();
+    }, { times: 1 });
+    await click('#active-tool');
+    await click('#picker-tool-list [data-harness="codex"]');
+    await read;
+    await click('#route-harness-button');
+    await click('#route-harness-menu [data-value="current"]');
+    release.resolve();
+    await done.promise;
+    await modelName.filter({ hasText: 'Claude Sonnet 5.5' }).waitFor();
+    await click('#route-harness-button');
+    await click('#route-harness-menu [data-value=""]');
+    await modelName.filter({ hasText: 'GPT Workspace' }).waitFor();
     await page.setViewportSize({ width: 375, height: 690 });
     await checkToolbar();
     await capture('toolbar-phone');
     assert.ok(await preference.locator('svg').isVisible());
     assert.ok(await page.locator('#route-toolbar').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await click('#active-tool');
+    await click('#picker-tool-list [data-harness=""]');
     await click('#active-model-toggle');
     await rows.first().waitFor();
     await capture('phone');
