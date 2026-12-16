@@ -342,6 +342,21 @@ test('busy Claude verifies the paste and the new queue entry with collapsed task
   }
 });
 
+test('a second follow-up waits for Claude to repaint the previous queue at the new terminal width', async () => {
+  const before = ['first queued message'];
+  const text = '继续';
+  const old = taskPanel(before);
+  old.text = old.text.replaceAll(rule, '─'.repeat(100));
+  const f = fixture('claude', [], {
+    current: t => t,
+    read: (n, writes) => n === 1 ? old : writes.length === 2
+      ? taskPanel([...before, text]) : taskPanel(before, writes.length ? text : ''),
+  });
+  f.t.status.state = 'working';
+  assert.equal((await f.send(text, 0)).queued, true);
+  assert.deepEqual(f.writes, [paste(text), '\r']);
+});
+
 test('a draft or a permission request during a Claude redraw stops submission before the first byte', async () => {
   for (const blocked of [false, true]) {
     let calls = 0;
