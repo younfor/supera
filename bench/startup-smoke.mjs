@@ -66,6 +66,7 @@ async function start(scenario) {
     switch (path) {
       case '/api/sessions': return ok({ harnesses, router, defaultCwd:'/demo', canPrepareCodex:!claimed,
         sessions:prepared ? [session] : [], startupCodex:prepared && !claimed ? session : null });
+      case '/api/codex/models': return ok({ models: [{ id: 'demo', label: 'Test model' }] });
       case '/api/startup/codex':
         if (prepared || req.headers()['x-supera-local'] !== '1' || req.postData() !== '{}') errors.push('bad warmup');
         prepared = true;
@@ -136,6 +137,11 @@ async function start(scenario) {
     } else {
       if (['create', 'terminal', 'reopen'].includes(scenario)) await page.locator('#new-session').click();
       await editor.fill(question);
+      if (scenario === 'create') {
+        await page.locator('#new-model').click();
+        await page.locator('#quick-options').getByText('Test model').click();
+        assert.equal(await editor.inputValue(), question);
+      }
     }
     await page.locator('#route-send').click();
     if (!ready) {
@@ -195,6 +201,7 @@ async function start(scenario) {
     assert.deepEqual(attempts, expected);
     assert.equal(plans.length, 1);
     assert.equal(Boolean(plans[0].createOnly), ['create', 'terminal', 'reopen'].includes(scenario));
+    assert.equal(plans[0].initialModel, scenario === 'create' ? 'demo' : undefined);
     assert.equal(plans[0].text, question);
     assert.deepEqual(terminalInput,[]);
     assert.deepEqual(errors,[]);

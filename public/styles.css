@@ -1286,7 +1286,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   border-bottom: 1px solid var(--line);
   margin-bottom: 5px;
 }
-#model-picker[data-routing="true"] #quick-catalog {
+#model-picker:is([data-routing="true"], [data-launch="true"]) #quick-catalog {
   padding-bottom: 0;
   border-bottom: 0;
   margin-bottom: 0;
@@ -1294,7 +1294,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 /* Center immediately on narrow screens, even before the resize handler
    updates the desktop trigger's inline coordinates. */
 @media (max-width: 540px) {
-  #model-picker[data-routing="true"][open] {
+  #model-picker:is([data-routing="true"], [data-launch="true"])[open] {
     left: 0 !important;
     right: 0;
     margin-inline: auto;

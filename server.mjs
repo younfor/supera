@@ -26,8 +26,8 @@ import { imageCaptionAllowed, imagePlan, submitNativeInput } from './src/native/
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
 import { createRecentIndex, retrieveRecent } from './src/routing/recent-routes.mjs';
-import { createRouteControl } from './src/routing/route-control.mjs';
-import { hasNativeModelPrompt, readClaudeModel, readCodexChoices, readPiModel, usesNativeModelShortcut } from './src/native/native-model.mjs';
+import { createRouteControl, validInitialModel } from './src/routing/route-control.mjs';
+import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from './src/native/native-model.mjs';
 import { chooseClaudeModel, claudeModelDisplay, claudePickerReceipt, readClaudeChoices } from './src/native/claude-picker.mjs';
 import { filterPiPicker, readPiChoices } from './src/native/pi-picker.mjs';
 import { isClaudeProcess, claudeMessage, canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './src/native/native-submit.mjs';
@@ -934,7 +934,7 @@ export async function createSuperA({
   // Preview only configuration that can be used to start a separate terminal.
   // A live Codex catalog is scoped to its workspace. Never return its thread settings.
   async function launchCatalog(harness, directory, browse = false, preview = false) {
-    if (harness === 'claude') return browse ? claudeDirectory(directory) : { models: await readClaudeChoices() };
+    if (harness === 'claude') return claudeDirectory(directory, process.env, { launch: !browse });
     if (harness === 'pi') return { models: await readPiChoices() };
     if (harness !== 'codex') return { models: [] };
     const terminals = browse ? await ownedTerminals().catch(() => []) : await ownedTerminals();
@@ -949,7 +949,7 @@ export async function createSuperA({
         return browse ? discoverCodex(directory, live, preview) : live;
       }
     }
-    return browse ? discoverCodex(directory, null, preview) : { models: await readCodexChoices(), cached: true };
+    return discoverCodex(directory, null, preview);
   }
 
   async function launch({ harness, title, cwd, category, temporary = false, reference, antigravityModel, initialModel },
@@ -965,7 +965,7 @@ export async function createSuperA({
     }
     const directory = await resolveWorkingDirectory(cwd ?? localCwd);
     if (initialModel !== undefined) {
-      if (typeof initialModel !== 'string' || !/^[a-z0-9][a-z0-9._/:+-]{0,199}(?:\[1m\])?$/i.test(initialModel) ||
+      if (!validInitialModel(harness, initialModel) ||
           !(await launchCatalog(harness, directory)).models.some(model => model.id === initialModel)) {
         throw new RequestError(400, '这个工具的模型列表已变化，请重新选择。');
       }
@@ -1783,6 +1783,11 @@ export async function createSuperA({
       const from = searchParams.get('from');
       if (!harnesses.some(item => item.id === harness && item.executable)) {
         throw new RequestError(400, '找不到所选工具，请检查安装或选择其他工具。');
+      }
+      if (searchParams.has('cwd')) {
+        const directory = await resolveWorkingDirectory(searchParams.get('cwd'));
+        const { discovered, ...catalog } = await launchCatalog(harness, directory, false, searchParams.has('preview'));
+        return sendJson(response, 200, catalog);
       }
       const cwd = harness !== 'pi' && /^t[0-9a-z]+$/i.test(from) ? (await ownedSession(from)).cwd : localCwd;
       return sendJson(response, 200, await launchCatalog(harness, cwd, true, searchParams.has('preview')));

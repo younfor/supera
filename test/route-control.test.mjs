@@ -387,6 +387,33 @@ test('plus starts exactly one new native thread in the chosen workspace without 
   await assert.rejects(state.api.plan({ ...body, currentOnly: true, currentSessionId: pi.id }), { status: 400 });
 });
 
+test('only explicit new sessions can pin a model and dispatch keeps the original choice', async () => {
+  const body = { text: '继续', inbox: true, createOnly: true, skipCategory: true };
+  for (const [defaultHarness, initialModel] of Object.entries({ claude: 'lab/opus[1m]', pi: 'studio/demo', codex: 'gpt-demo' })) {
+    const state = fixture(null, 'sent', null, {}, { chat: defaultHarness === 'codex' });
+    const { routeId } = await state.api.plan({ ...body, defaultHarness, initialModel });
+    assert.equal(state.launches.length, 0);
+    const result = await state.api.dispatch({ routeId, initialModel: 'other' });
+    await state.api.dispatch({ routeId });
+    assert.equal(state.launches.length, 1);
+    assert.equal(state.launches[0].input.harness, defaultHarness);
+    assert.equal(state.launches[0].input.initialModel, initialModel);
+    if (defaultHarness === 'pi') {
+      assert.equal(result.delivery, 'draft');
+      assert.equal(state.deliveries.length, 0);
+    } else {
+      assert.equal(state.deliveries.length, 1);
+      assert.equal(state.deliveries[0].text, body.text);
+    }
+    assert.equal(state.seen, undefined);
+  }
+  const { api } = fixture();
+  for (const override of [{ createOnly: false }, { defaultHarness: 'antigravity' }, { defaultHarness: 'gemini' },
+    { initialModel: '--flag' }, { initialModel: ['invalid'] }, { initialModel: '' }]) {
+    await assert.rejects(api.plan({ ...body, initialModel: 'demo', defaultHarness: 'codex', ...override }), { status: 400 });
+  }
+});
+
 test('category plus binds the new session to the chosen folder without automatic classification', async () => {
   let classifications = 0;
   const state = fixture(null, 'sent', null, {}, {

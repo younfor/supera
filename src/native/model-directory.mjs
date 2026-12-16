@@ -47,7 +47,7 @@ export async function claudeDefaultLabel(cwd, env = process.env) {
   return match?.label ?? id;
 }
 
-export async function claudeDirectory(cwd, env = process.env) {
+export async function claudeDirectory(cwd, env = process.env, { launch = false } = {}) {
   const home = env.HOME || homedir();
   const dir = env.CLAUDE_CONFIG_DIR || join(home, '.claude');
   if (!isAbsolute(dir)) return { models: [], discovered: [] };
@@ -79,6 +79,19 @@ export async function claudeDirectory(cwd, env = process.env) {
     const id = get('ANTHROPIC_DEFAULT_' + family.toUpperCase() + '_MODEL');
     if (safeId(id)) defaults.set(family, id);
   }
+  const aliases = ['sonnet', 'opus', 'haiku'];
+  if (launch) {
+    // --model accepts the built-in selectors without opening a session.
+    // Never convert a discovered project setting or provider hint into argv.
+    if (!replace && !custom && !Array.isArray(allowed)) {
+      for (const id of aliases) {
+        if (!known.has(id) && !blocked.has(id) && !defaults.has(id)) {
+          models.push({ id, label: id[0].toUpperCase() + id.slice(1), origin: 'alias', ...(plan && { subscription: 'Claude Code' }) });
+        }
+      }
+    }
+    return { models: models.filter(model => !blocked.has(model.id) && !blocked.has(base(model.id))) };
+  }
   function configured(id, origin) {
     if (!safeId(id)) return;
     const alias = base(id).toLowerCase();
@@ -103,7 +116,7 @@ export async function claudeDirectory(cwd, env = process.env) {
     for (const id of allowed) configured(id, 'allowed');
   } else if (!replace && !custom) {
     // These are native selectors, not a claim about versions or entitlements.
-    for (const alias of ['sonnet', 'opus', 'haiku']) configured(alias, 'alias');
+    for (const alias of aliases) configured(alias, 'alias');
   }
   if (!replace && Array.isArray(state.additionalModelOptionsCache)) {
     for (const item of state.additionalModelOptionsCache) {

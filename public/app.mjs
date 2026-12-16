@@ -107,8 +107,8 @@ const appearanceThemeChoices = settingsDialog.querySelectorAll('input[type="radi
 const archiveToggle = byId('toggle-archives');
 const harnessPicker = byId('harness');
 const syncCreateTool = choiceControl(harnessPicker, 'harness');
-const agyModel = byId('agy-model');
-const syncAgyModel = choiceControl(agyModel, 'antigravity');
+const newModel = byId('new-model');
+let initialModel = null;
 const chooseDirectory = byId('choose-directory');
 const directoryDialog = byId('directory-dialog');
 const directoryList = byId('directory-list');
@@ -348,7 +348,7 @@ function renderToolOptions(harnesses) {
   const routeTools = harnesses.filter(item => item.available && item.id !== 'shell');
   routeHarness.replaceChildren(new Option('自动路由', ''), new Option('仅当前会话', 'current'));
   syncCreateTool();
-  if (previous !== harnessPicker.value) void updateAgyModels();
+  if (previous !== harnessPicker.value) resetNewModel();
   renderRouteControls();
   ui(byId('empty-message'), routeTools.length ? '直接输入任务，或选择工具新建会话。'
     : first ? '新建终端，选择工作目录后即可开始。' : '当前没有可用工具。');
@@ -833,7 +833,8 @@ function renderModelTrigger() {
 
 function placeModelPicker() {
   if (!modelPicker.open) return;
-  const anchor = (modelPickerView?.route?.trigger || activeModelToggle).getBoundingClientRect();
+  const trigger = modelPickerView?.kind === 'launch' ? newModel : modelPickerView?.route?.trigger || activeModelToggle;
+  const anchor = trigger.getBoundingClientRect();
   const popup = { width: modelPicker.offsetWidth, height: modelPicker.offsetHeight };
   const viewport = window.visualViewport;
   const bottom = viewport ? viewport.offsetTop + viewport.height : innerHeight;
@@ -852,6 +853,7 @@ function setModelPickerStatus(message, error = false) {
 }
 
 function isCurrentModelView(view) {
+  if (view.kind === 'launch') return composingNew && harnessPicker.value === view.harness && workingDirectory === view.cwd;
   if (view.route) return view.trigger.isConnected;
   return view.id === selected?.id && view.revision === viewRevision;
 }
@@ -867,7 +869,7 @@ function closeModelPicker(restoreFocus = true) {
   modelPickerView = null;
   view.read?.abort();
   modelPicker.close();
-  if (view.route) {
+  if (view.route || view.kind === 'launch') {
     view.trigger.setAttribute('aria-expanded', 'false');
     if (restoreFocus) view.trigger.focus({ preventScroll: true });
     return;
@@ -1142,7 +1144,7 @@ function renderModelOrigins(view) {
     if (view.route || name === '自动路由组' || name === '自定义模型') ui(option, label);
     modelOrigin.append(option);
   }
-  if (!view.route) appendDirectories(view);
+  if (!view.route && view.kind !== 'launch') appendDirectories(view);
   byId('model-origins').hidden = !mixed && counts.size < 2 && !modelOrigin.querySelector('optgroup');
   view.origin = '';
 }
@@ -1272,6 +1274,10 @@ function catalogOption(view, choice, index, favorites, recent) {
   option.addEventListener('click', () => {
     if (!modelPickerOwns(view) || view.page !== 'home' || modelAction || view.read || !option.isConnected) return;
     if (multiple) return showSources(view, choice.key);
+    if (view.kind === 'launch') {
+      setNewModel(choice.follow ? null : options[0]);
+      return closeModelPicker();
+    }
     if (view.route) {
       view.route.choose(targetId);
       return closeModelPicker();
@@ -1317,6 +1323,7 @@ function renderQuickCatalog(view) {
   else ui(scope, view.directory === view.harness ? '选择模型' : toolLabel(view.directory));
   if (drill) ui(byId('model-scope-note'), '选择来源');
   else if (view.route) ui(byId('model-scope-note'), view.route.label);
+  else if (view.kind === 'launch') ui(byId('model-scope-note'), '新建会话');
   else if (view.directory === view.harness) ui(byId('model-scope-note'), view.kind === 'browse' ? '仅查看' : '仅当前会话');
   else {
     const name = toolLabel(view.harness);
@@ -1326,11 +1333,13 @@ function renderQuickCatalog(view) {
   const sections = visible.map((choice, i) => catalogOption(view, choice, i, favorites, recent));
   // Following is a preference, not a provider. Keep it out of model counts,
   // source drill-down and exact-ID matches, even if the router is unavailable.
-  if (view.route?.follow != null && !drill && view.filter === 'all' && !view.origin &&
-      t('跟随路由').toLowerCase().includes(quickSearch.value.trim().toLowerCase())) {
-    const source = { symbol: 'follow', name: view.route.follow };
+  const follow = view.kind === 'launch' ? toolLabel(view.harness) : view.route?.follow;
+  const followTitle = view.kind === 'launch' ? '默认模型' : '跟随路由';
+  if (follow != null && (view.route || view.model || entries.length) && !drill && view.filter === 'all' && !view.origin &&
+      t(followTitle).toLowerCase().includes(quickSearch.value.trim().toLowerCase())) {
+    const source = { symbol: 'follow', name: follow };
     sections.unshift(catalogOption(view, {
-      follow: true, title: '跟随路由', options: [{ source, targetId: '' }],
+      follow: true, title: followTitle, options: [{ source, targetId: '' }],
     }, 'follow', favorites, recent));
   }
   quickManage.disabled = Boolean(modelAction);
@@ -1342,16 +1351,16 @@ function renderQuickCatalog(view) {
   quickOptions.setAttribute('aria-busy', String(Boolean(view.read || modelAction)));
   quickOptions.replaceChildren(...sections);
   quickOptions.scrollTop = 0;
-  quickEmpty.hidden = Boolean(sections.length);
+  quickEmpty.hidden = Boolean(sections.length) && !(view.kind === 'launch' && !view.entries.length);
   quickRetry.hidden = !view.catalogError || Boolean(view.read || modelAction);
-  if (!sections.length) {
+  if (!quickEmpty.hidden) {
     const loading = view.directory === 'antigravity'
       ? '正在读取 Antigravity 模型，首次加载可能需要约 30 秒…' : '正在读取可用模型…';
     ui(byId('quick-empty-message'), view.read ? loading : view.catalogError ||
       (entries.length ? '没有匹配的模型'
         : view.kind === 'managed' && view.directory === view.harness ? '暂无可用模型，可在管理中刷新' : '未找到可读取的模型配置'));
   }
-  const first = (view.route && !quickSearch.value && quickOptions.querySelector('[aria-selected="true"]')) ||
+  const first = ((view.route || view.kind === 'launch') && !quickSearch.value && quickOptions.querySelector('[aria-selected="true"]')) ||
     quickOptions.querySelector('[role="option"]:not([aria-disabled="true"])');
   if (view.harness === 'claude') {
     ui(modelPickerNativeNote, first ? '↑↓ 选择　↵ 切换' : view.directory === 'claude' ? '在终端选择' : '仅查看');
@@ -1593,7 +1602,8 @@ function normalizeCatalog(harness, data) {
     const efforts = modelValues(option.efforts, 20);
     const label = validModelValue(option.label) ? option.label : id;
     const provider = validModelValue(option.provider) ? option.provider : null;
-    const source = modelSource(scope, { label, magpie: option.magpie === true, provider });
+    const source = modelSource(scope, { ...option, label, provider });
+    if (harness === 'antigravity') source.symbol = harness;
     catalog.set(id, {
       id, label, source, provider: provider || scope.provider, efforts, cached: data.cached === true,
       defaultEffort: efforts.includes(option.defaultEffort) ? option.defaultEffort : null,
@@ -1623,6 +1633,7 @@ function showDirectory(view, data) {
 }
 
 async function readModelCatalog(view) {
+  const launching = view.kind === 'launch';
   const native = view.kind === 'native';
   if (!modelPickerOwns(view) || view.read || modelAction) return;
   const pending = new AbortController();
@@ -1636,13 +1647,14 @@ async function readModelCatalog(view) {
     // dialog or switching sessions discards the cache and its native revision.
     const read = async (harness, refresh = false) => {
       if (!refresh && view.catalogs.has(harness)) return view.catalogs.get(harness);
-      const owner = harness === view.harness && view.kind !== 'browse';
+      const owner = !launching && harness === view.harness && view.kind !== 'browse';
       if (!owner && !readableCatalogs.has(harness)) return { models: [] };
       const session = encodeURIComponent(view.id);
-      const path = owner ? '/api/sessions/' + session + (native ? '/' + harness + '-models' : '/models')
+      const path = launching ? '/api/' + harness + '/models?cwd=' + encodeURIComponent(view.cwd)
+        : owner ? '/api/sessions/' + session + (native ? '/' + harness + '-models' : '/models')
         : '/api/' + harness + '/models?from=' + session;
       const agy = harness === 'antigravity';
-      const preview = harness === 'codex' && !refresh ? (owner ? '?preview=1' : '&preview=1') : '';
+      const preview = (harness === 'codex' || (agy && launching)) && !refresh ? (owner ? '?preview=1' : '&preview=1') : '';
       const data = await request(path + preview, { signal: pending.signal, headers: { 'X-SuperA-Local': '1' } },
         agy ? agyCatalogTimeout : 10000);
       // Let the server recheck Antigravity snapshots. A failed lookup must be retryable.
@@ -1675,6 +1687,10 @@ async function readModelCatalog(view) {
             quickSearch.value || view.origin || view.drill || view.filter !== 'all' || quickOptions.scrollTop) return;
         const highlighted = quickOptions.querySelector('.highlight');
         if (highlighted && highlighted !== quickOptions.querySelector('[role="option"]')) return;
+        if (launching) {
+          view.models = [...normalizeCatalog(view.harness, latest).values()];
+          view.provider = latest.provider;
+        }
         showDirectory(view, latest);
         renderModelPicker(view);
       }).catch(() => {}); // The primary list remains usable offline.
@@ -1682,7 +1698,7 @@ async function readModelCatalog(view) {
     if (view.directory === 'antigravity' && !view.entries.length) {
       view.catalogError = agyModelIssue(directory.issue || 'empty');
     }
-    if (readOnly || !data) return;
+    if (launching || readOnly || !data) return;
     if (native) {
       view.catalogRevision = data.revision;
       view.catalogReady = true;
@@ -1724,7 +1740,8 @@ async function readModelCatalog(view) {
   } catch (error) {
     if (view.directory === 'antigravity') {
       view.catalogError = agyModelIssue(error.name === 'TimeoutError' ? 'timeout' : 'unavailable');
-    } else errorMessage = error.message || '无法读取可用模型。';
+    } else if (launching) view.catalogError = error.message || '无法读取可用模型。';
+    else errorMessage = error.message || '无法读取可用模型。';
   } finally {
     if (view.read === pending) view.read = null;
     if (modelPickerOwns(view)) {
@@ -1767,8 +1784,9 @@ function showModelPicker(view) {
   const { kind, page, route } = view;
   modelPickerView = view;
   modelPicker.dataset.routing = String(Boolean(route));
-  ui(byId('model-picker-title'), route?.label || '会话模型');
-  ui(quickOptions, route?.label || '切换当前会话模型', 'aria-label');
+  modelPicker.dataset.launch = String(kind === 'launch');
+  ui(byId('model-picker-title'), route?.label || (kind === 'launch' ? '新建会话' : '会话模型'));
+  ui(quickOptions, route?.label || (kind === 'launch' ? '选择模型' : '切换当前会话模型'), 'aria-label');
   ui(byId('directory-cache'), '');
   renderSourceTabs(view);
   quickSearch.value = '';
@@ -1787,13 +1805,13 @@ function showModelPicker(view) {
     modelPicker.showModal();
   }
   placeModelPicker();
-  if (route) view.trigger.setAttribute('aria-expanded', 'true');
+  if (route || kind === 'launch') view.trigger.setAttribute('aria-expanded', 'true');
   else renderModelTrigger();
   if (page === 'home' && !matchMedia('(pointer: coarse)').matches) quickSearch.focus({ preventScroll: true });
 }
 
 async function applySessionModel(view, body, trigger) {
-  if (view.route || view.kind === 'browse' || view.harness !== selected?.harness) return;
+  if (view.route || view.kind === 'launch' || view.kind === 'browse' || view.harness !== selected?.harness) return;
   const claude = view.harness === 'claude';
   if (modelAction || !modelPickerOwns(view) || (!claude && view.kind !== 'managed') || view.read) return;
   const state = activeModelState;
@@ -2579,7 +2597,7 @@ function renderRouteControls() {
   const shell = composingNew && harnessPicker.value === 'shell';
   const busy = routeBusy || creating;
   renderTemporary?.(composingTemporary, busy);
-  chooseDirectory.disabled = byId('harness-button').disabled = byId('session-title').disabled = busy;
+  chooseDirectory.disabled = newModel.disabled = byId('harness-button').disabled = byId('session-title').disabled = busy;
   const cannotCreate = busy || !harnessPicker.value;
   if (newSession.disabled !== cannotCreate) {
     newSession.disabled = cannotCreate;
@@ -4191,6 +4209,7 @@ let chosenPath = '';
 const folderName = path => path?.split('/').filter(Boolean).at(-1) || '/';
 
 function setWorkingDirectory(path) {
+  if (composingNew && workingDirectory !== path) resetNewModel();
   workingDirectory = path;
   byId('cwd-display').textContent = folderName(path);
   chooseDirectory.title = path;
@@ -4607,7 +4626,7 @@ function toggleTemporary() {
 function setNewView(open) {
   if (open) setComposerFolded(false);
   composingNew = open;
-  void updateAgyModels();
+  resetNewModel();
   composingTemporary = false;
   if (!open) setNewCategory('');
   otherTitle = '';
@@ -4633,41 +4652,40 @@ function setNewCategory(category) {
   label.title = label.textContent = category;
 }
 
-let agyRequest;
-async function updateAgyModels() {
-  agyRequest?.abort();
-  const group = byId('new-agy-model');
-  group.hidden = true;
-  agyModel.replaceChildren(new Option('跟随终端', ''));
-  if (!composingNew || harnessPicker.value !== 'antigravity') return;
-  const pending = agyRequest = new AbortController();
-  agyModel.disabled = true;
-  agyModel.options[0].textContent = '正在加载模型…';
-  syncAgyModel();
-  group.hidden = false;
-  try {
-    const { models, cached } = await request('/api/antigravity/models?preview=1', { signal: pending.signal }, agyCatalogTimeout);
-    if (pending.signal.aborted || !models?.length) return;
-    agyModel.append(...models.map(item => {
-      const option = new Option(item.label, item.id);
-      if (cached) option.dataset.source = '本机缓存';
-      return option;
-    }));
-  } catch {
-    // An offline or older CLI can still start with its own default model.
-  } finally {
-    if (!pending.signal.aborted) {
-      agyModel.options[0].textContent = '跟随终端';
-      agyModel.disabled = false;
-      syncAgyModel();
-      group.hidden = agyModel.options.length < 2;
-    }
-  }
+// Keep the launch choice on this draft. Nothing is written to a running
+// session or to the tool's preferences while browsing.
+function setNewModel(model) {
+  initialModel = model && { id: model.id, harness: harnessPicker.value };
+  const name = model?.source.title;
+  ui(newModel.querySelector('span'), name || '默认模型', '', name);
+  newModel.toggleAttribute('data-selected', Boolean(model));
+  const detail = model ? [name, sourceLabel(model.source), model.id].join(' · ') : '默认模型';
+  ui(newModel, detail, 'title', model ? detail : undefined);
+  ui(newModel, '选择模型 · ' + detail, 'aria-label', 'Choose model · ' + (model ? detail : 'Default model'));
 }
+
+function resetNewModel() {
+  if (modelPickerView?.kind === 'launch') closeModelPicker(false);
+  setNewModel(null);
+  newModel.hidden = !composingNew || !readableCatalogs.has(harnessPicker.value);
+}
+
+newModel.addEventListener('click', () => {
+  const harness = harnessPicker.value;
+  if (!composingNew || creating || routeBusy || modelPickerView || modelAction || !readableCatalogs.has(harness)) return;
+  const view = {
+    kind: 'launch', harness, directory: harness, cwd: workingDirectory, trigger: newModel,
+    model: initialModel?.id || '', page: 'home', filter: 'all', entries: [], origin: '', catalogs: new Map(), models: [],
+  };
+  showModelPicker(view);
+  void readModelCatalog(view);
+});
 
 function newSessionOptions() {
   const options = { cwd: workingDirectory };
-  if (harnessPicker.value === 'antigravity' && agyModel.value) options.antigravityModel = agyModel.value;
+  if (initialModel?.harness === harnessPicker.value) {
+    options[initialModel.harness === 'antigravity' ? 'antigravityModel' : 'initialModel'] = initialModel.id;
+  }
   const title = byId('session-title').value.trim();
   if (title) options.title = title;
   if (composingTemporary) options.temporary = true;
@@ -4708,7 +4726,7 @@ function showCreate(harness, category = '') {
 }
 
 harnessPicker.addEventListener('change', () => {
-  void updateAgyModels();
+  if (initialModel?.harness !== harnessPicker.value) resetNewModel();
   renderDirectRouteInput();
   renderRouteControls();
 });
