@@ -90,12 +90,15 @@ async function check(page, width) {
   await page.goto(server.url);
   const editor = page.locator('#route-draft'), log = page.locator('#chat-history');
   const preview = page.locator('#chat-scroll > .pending-prompt');
+  const status = page.locator('#chat-scroll .pending-status');
+  const live = page.locator('#chat-live');
   const bubble = preview.locator('.chat-message-body');
   const layer = page.locator('.route-flight');
   const idle = async () => {
     await page.locator('#new-session:enabled').waitFor({ state: 'attached' });
     await layer.waitFor({ state: 'detached' });
     await preview.waitFor({ state: 'detached' });
+    assert.equal(await status.count(), 0, 'No stale routing status after the local echo is removed');
   };
   const ask = async text => {
     await editor.fill(text);
@@ -112,7 +115,14 @@ async function check(page, width) {
   await bubble.waitFor();
   const original = await bubble.elementHandle();
   assert.equal(await bubble.innerText(), question);
-  assert.equal(await preview.locator('.pending-status').innerText(), '正在匹配');
+  assert.equal(await status.innerText(), '正在匹配');
+  assert.equal(await preview.locator('.pending-status').count(), 0);
+  const matching = await status.boundingBox();
+  const userRow = await preview.boundingBox();
+  assert.ok(matching.y >= userRow.y + userRow.height);
+  assert.equal(matching.x, userRow.x);
+  assert.equal(await live.isVisible(), false);
+  assert.equal(await status.locator('.live-wave').isVisible(), true);
   assert.equal(await preview.locator('time').isVisible(), true);
   assert.equal(await layer.count(), 0);
   assert.equal(await log.getByText(question).count(), 0);
@@ -129,14 +139,20 @@ async function check(page, width) {
   assert.equal(writes.length, 0);
   hold = Promise.withResolvers();
   gate.resolve();
-  await preview.getByText('正在投递').waitFor();
+  await status.getByText('正在投递').waitFor();
+  assert.deepEqual(await status.boundingBox(), matching);
   assert.deepEqual(await bubble.boundingBox(), anchor);
   assert.equal(await layer.count(), 0);
   // A busy snapshot can beat both the delivery receipt and the native echo.
-  running = { status: 'inProgress', startedAt: Date.now(), steps: [],
-    progress: [{ id: 'p1', text: '正在核对', after: 0 }] };
+  running = { status: 'inProgress', startedAt: Date.now(), steps: [] };
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await page.locator('#chat-live').getByText('正在处理').waitFor();
+  await live.getByText('正在处理').waitFor();
+  assert.deepEqual(await live.boundingBox(), matching, 'Native progress should replace matching in place');
+  assert.equal(await status.count(), 0);
+  await capture('processing');
+  running.progress = [{ id: 'p1', text: '正在核对', after: 0 }];
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.locator('#chat-scroll > .progress-preview').waitFor();
   const checkOrder = async message => {
     assert.ok(await message.evaluate(el => {
       const row = el.closest('.chat-message').getBoundingClientRect();
@@ -159,8 +175,14 @@ async function check(page, width) {
   hold = null;
   await ask('西湖日落画好了吗？');
   await bubble.waitFor();
+  assert.equal(await live.locator('summary .pending-status').innerText(), '正在匹配');
+  assert.equal(await page.locator('#chat-scroll .live-wave:visible').count(), 1);
   await checkOrder(bubble);
+  await capture('follow-up');
   running = null;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.locator('#chat-scroll > .pending-status').waitFor();
+  assert.equal(await status.innerText(), '正在匹配');
   const outgoing = await bubble.elementHandle();
   assert.equal(await layer.count(), 0);
   assert.deepEqual(writes, ['fixture-0']);
@@ -169,6 +191,7 @@ async function check(page, width) {
   await page.locator('.flight-session').waitFor({ state: 'attached' });
   assert.ok(await outgoing.evaluate(el => !!el.closest('.route-flight')));
   assert.equal(await preview.count(), 0);
+  assert.equal(await status.count(), 0);
   assert.equal(await page.locator('.flight-session').textContent(), sessions[1].title);
   // Inspect the transition without making the dispatch wait for its animation.
   await page.evaluate(() => {
@@ -215,7 +238,8 @@ async function check(page, width) {
     await ask(long);
     await page.locator('#route-cancel').waitFor();
     assert.equal(await bubble.textContent(), long);
-    assert.equal(await preview.locator('.pending-status').isVisible(), true);
+    assert.equal(await status.isVisible(), true);
+    assert.ok(await status.evaluate(el => el.getBoundingClientRect().bottom <= el.closest('#chat-scroll').getBoundingClientRect().bottom + 1));
     assert.equal(await layer.count(), 0);
     gate.resolve();
     await log.getByText(/好吧/).waitFor();
@@ -225,11 +249,12 @@ async function check(page, width) {
     gate = null;
     hold = Promise.withResolvers();
     await ask(question);
-    await preview.getByText('正在投递').waitFor();
+    await status.getByText('正在投递').waitFor();
     chats[0].push({ id: 'user-5', role: 'user', text: question });
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await log.getByText(question).nth(1).waitFor();
     assert.equal(await preview.count(), 0);
+    assert.equal(await status.count(), 0);
     chats[0].pop();
     hold.resolve();
     await idle();

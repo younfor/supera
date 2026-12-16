@@ -3217,41 +3217,56 @@ function previewPrompt(view, text, direct) {
   ui(row, '你', 'aria-label');
   const body = chatMessageBody(text, true);
   body.dataset.source = text;
-  const actions = messageActions(body, Date.now());
+  row.append(body, messageActions(body, Date.now()));
+  const live = byId('chat-live');
+  const summary = live.querySelector('summary');
   const state = element('span', 'pending-status');
   state.setAttribute('role', 'status');
   const label = ui(element('span'), direct ? '正在投递' : '正在匹配');
-  state.append(byId('chat-live').querySelector('.live-wave').cloneNode(true), label);
-  actions.prepend(state);
-  row.append(body, actions);
+  state.append(summary.querySelector('.live-wave').cloneNode(true), label);
+  // Use the same slot as native progress. During a follow-up keep the
+  // running turn's disclosure intact and share its wave until dispatch.
+  function placeStatus() {
+    if (live.hidden) {
+      if (state.parentNode !== chatScroll) live.after(state);
+    } else if (prompt.dispatched) {
+      state.remove();
+    } else if (state.parentNode !== summary) {
+      summary.append(state);
+    }
+  }
   cancelLatestJump(chatScroll);
   view.follow = true;
   // Keep the local echo ahead of streaming output and live progress, just
   // like the confirmed message, without adding it to the transcript yet.
   chatHistory.after(row);
-  chatScroll.scrollTop = chatScroll.scrollHeight;
   let timer;
   const prompt = {
-    row, body, text: text.trim(),
+    row, body, text: text.trim(), placeStatus,
     sending(here) {
       prompt.dispatched = here;
       ui(label, here ? '正在投递' : '正在新建任务…');
+      placeStatus();
     },
     finish(sent) {
       if (view.pendingPrompt !== prompt) return;
       if (!sent || !prompt.dispatched) return prompt.remove();
       // A receipt can precede the native transcript. Allow a short overlap
       // without claiming the model is running, including for queued prompts.
+      prompt.placeStatus = null;
       state.remove();
       timer = setTimeout(prompt.remove, 2400);
     },
     remove() {
       clearTimeout(timer);
+      state.remove();
       row.remove();
       if (view.pendingPrompt === prompt) view.pendingPrompt = null;
     },
   };
   view.pendingPrompt = prompt;
+  placeStatus();
+  chatScroll.scrollTop = chatScroll.scrollHeight;
   return prompt;
 }
 
@@ -4198,6 +4213,7 @@ function renderChatStatus(view) {
   const active = phase === 'busy';
   const live = byId('chat-live');
   live.hidden = !active;
+  view.pendingPrompt?.placeStatus?.();
   if (active) {
     updateProcess(view);
     const turn = snapshot.trace?.at(-1);
