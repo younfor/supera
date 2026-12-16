@@ -33,10 +33,16 @@ async function check(page, width) {
     { id: 'a', role: 'assistant', text: i ? '画面左下角停着一艘小船。' : 'MR !11 的 4 项 CI 都已通过，还在等审批。' },
   ]);
   const router = { configured: true, provider: 'http', model: 'fixture' };
-  const errors = [], writes = [];
-  let target = 0, reject = false, gate, pending, hold;
+  const errors = [], writes = [], terminals = [];
+  let target = 0, reject = false, gate, pending, hold, setup = false;
   page.on('pageerror', error => errors.push(error.message));
-  await page.routeWebSocket('**/*', socket => { errors.push('unexpected terminal'); socket.close(); });
+  await page.routeWebSocket('**/*', socket => {
+    const id = new URL(socket.url()).searchParams.get('sessionId');
+    terminals.push(id);
+    socket.onMessage(data => { if (typeof data !== 'string') errors.push('unexpected terminal input'); });
+    socket.send(JSON.stringify({ type: 'status', status: 'attached' }));
+    socket.send(Buffer.from('Terminal ' + id));
+  });
   await page.route('**/*', async route => {
     const req = route.request(), path = new URL(req.url()).pathname;
     if (!req.url().startsWith(server.url)) return route.abort();
@@ -50,17 +56,29 @@ async function check(page, width) {
     if (path === '/api/route/detect') return ok(router);
     if (path.endsWith('/model')) return ok({ model: 'fixture' });
     if (path.endsWith('/chat') && req.method() === 'GET') {
-      return ok({ status: 'ready', threadId: path, messages: chats[path.includes('/t1/') ? 0 : 1], trace: [] });
+      const index = sessions.findIndex(s => path === '/api/sessions/' + s.id + '/chat');
+      return ok({ status: 'ready', threadId: path, messages: chats[index], trace: [] });
     }
     if (path === '/api/route/plan') {
       pending = req.postDataJSON();
       if (gate) await gate.promise;
+      if (target === sessions.length) {
+        return ok({ mode: 'model', action: 'create', harness: 'codex', title: pending.text, routeId: 'fixture-' + target });
+      }
       return ok({ mode: 'model', action: 'continue', sessionId: sessions[target].id, routeId: 'fixture-' + target });
     }
     if (path === '/api/route/dispatch') {
       writes.push(req.postDataJSON().routeId);
       if (reject) return route.fulfill({ status: 409, json: { delivery: 'not_sent', error: 'Rejected' } });
       if (hold) await hold.promise;
+      if (target === sessions.length) {
+        sessions.push({ ...sessions[0], id: 't' + (target + 1), title: pending.text, createdAt: Date.now() });
+        chats.push([]);
+        if (setup) return ok({ delivery: 'draft', session: sessions[target], starting: true, waitingFor: 'codex-startup' });
+      }
+      if (setup && req.postDataJSON().startupThreadId !== '/api/sessions/' + sessions[target].id + '/chat') {
+        errors.push('unexpected startup thread');
+      }
       chats[target].push({ id: 'user-' + writes.length, role: 'user', text: pending.text });
       return ok({ delivery: 'sent', session: sessions[target] });
     }
@@ -217,6 +235,57 @@ async function check(page, width) {
     assert.equal(await log.getByText('只发给原会话').count(), 0);
     assert.equal(await log.getByText(/小船/).count(), 1);
   }
+  assert.deepEqual(terminals, []);
+  const attached = async id => {
+    await page.locator('#terminal-panel:not([hidden]) .xterm-helper-textarea:enabled').waitFor({ state: 'attached' });
+    assert.equal(await page.locator('#terminal-tab').getAttribute('aria-selected'), 'true');
+    assert.equal(terminals.at(-1), id);
+  };
+  await page.locator('#terminal-tab').click();
+  await attached('t2');
+  const before = writes.length;
+  target = sessions.length;
+  gate = Promise.withResolvers();
+  await ask('另起任务做个菜单');
+  await page.locator('.route-flight[data-phase=matching]').waitFor({ state: 'attached' });
+  await editor.fill('下一条终端草稿');
+  gate.resolve();
+  await idle();
+  await attached('t3');
+  assert.equal(await editor.inputValue(), '下一条终端草稿');
+  await capture('terminal');
+
+  // Existing targets open before dispatch. New ones open after the receipt.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  gate = null;
+  target = 0;
+  await ask('回到 MR');
+  await idle();
+  await attached('t1');
+  target = sessions.length;
+  setup = true;
+  await ask('新建需要启动的 Codex');
+  await page.locator('#active-title').filter({ hasText: '新建需要启动的 Codex' }).waitFor();
+  await attached('t4');
+  await page.locator('#route-handoff').waitFor({ state: 'hidden' });
+  await idle();
+  await attached('t4');
+  assert.deepEqual(writes.slice(before), ['fixture-2', 'fixture-0', 'fixture-3', 'fixture-3']);
+  assert.equal(chats[3].length, 1);
+  // A deliberate tab change during a slow creation takes precedence.
+  setup = false;
+  target = sessions.length;
+  hold = Promise.withResolvers();
+  const dispatch = page.waitForRequest(req => new URL(req.url()).pathname === '/api/route/dispatch');
+  await ask('稍后启动的任务');
+  await dispatch;
+  await page.locator('#chat-tab').click();
+  await log.getByText('新建需要启动的 Codex').waitFor();
+  hold.resolve();
+  await idle();
+  assert.ok(await log.getByText('新建需要启动的 Codex').isVisible());
+  assert.equal(chats[4].length, 1);
+  assert.deepEqual(terminals, ['t2', 't3', 't1', 't4']);
   assert.deepEqual(errors, []);
-  console.log(width + 'px: preview, same and cross delivery, draft retention passed');
+  console.log(width + 'px: preview, same and cross delivery, draft retention, terminal routing and startup passed');
 }

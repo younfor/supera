@@ -3191,9 +3191,10 @@ function restorePendingText(text, editorRevision, recipient) {
   if (recipient && !editorRecipient()) restoreRecipient(recipient);
 }
 
-async function dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, automatic, recipient) {
+async function dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, autoView, recipient) {
   // Capture only the submitted line, never a draft typed while the plan was pending.
-  const flight = automatic && !unified && followsTask() && selected ? text : '';
+  const flight = autoView ? text : '';
+  const terminal = autoView === 'terminal';
   const plannedSession = plan.action === 'continue'
     ? sessions.find(session => session.id === plan.sessionId && !session.archived && session.state !== 'finished')
     : null;
@@ -3204,7 +3205,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     if (preview) preview.sending(Boolean(here));
     if (here && flight) conversation.flight?.settle();
     if (!unified && plannedSession && plannedSession.id !== selected?.id && revision === viewRevision && !settingsDialog.open) {
-      openRouteTarget(plannedSession, { animate: true, flight });
+      openRouteTarget(plannedSession, { animate: true, flight, terminal });
       revision = viewRevision;
     }
     if (unified) inbox.planned(plan);
@@ -3279,9 +3280,10 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
       !settingsDialog.open && editorRevision === routeEditorRevision && !routeComposing;
     const autoStart = needsSetup && plan.action === 'create' && result.waitingFor === 'codex-startup' &&
       !result.fillUnknown && sameEditorDraft(text, images) && sameRecipient(recipient, editorRecipient());
-    const openedSetup = startup.committed(session, autoStart ? { routeId: plan.routeId, editorRevision } : needsSetup);
+    const setup = needsSetup && { terminal, ...(autoStart && { routeId: plan.routeId, editorRevision }) };
+    const openedSetup = startup.committed(session, setup);
     if (!alreadyActive && canNavigate && !openedSetup) {
-      openRouteTarget(session, { animate: true, flight, created: plan.action === 'create' });
+      openRouteTarget(session, { animate: true, flight, terminal, created: plan.action === 'create' });
     } else {
       if (alreadyActive) {
         selected = session;
@@ -3575,7 +3577,9 @@ async function planRoute(resume = false, chosen, choiceTicket) {
   if (unified) inbox.begin(body.text, images.length, body);
   const follow = !fresh && !unified && followsTask() && selected;
   const chat = follow && mode === 'chat' && (!target || target.id === selected.id) && activeChat;
-  const motion = follow && !direct && mode === 'terminal' && conversation.flight;
+  // Follow the sending tab even when motion is disabled or Codex needs setup.
+  const autoView = follow && !direct ? mode : null;
+  const motion = autoView === 'terminal' && conversation.flight;
   let prompt, terminalPreview;
   let confirmed = false;
   // Free the text editor immediately, even for direct sends. The submitted
@@ -3660,7 +3664,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
       }
       plan.reference = shared.reference;
     }
-    const delivered = await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, !direct && !override, recipient);
+    const delivered = await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, override ? null : autoView, recipient);
     confirmed = Boolean(delivered);
     if (choiceTicket && delivered && sameRecipient(chosen, delivered)) {
       conversation.routeLearning?.remember(choiceTicket, delivered, sessions);
@@ -5522,7 +5526,7 @@ async function sendStartupDraft(session, pending, threadId) {
   try {
     const plan = { action: 'continue', sessionId: session.id, routeId: pending.routeId, startupThreadId: threadId };
     await dispatchRoute(plan, text, viewRevision, images, routePrefillActivity, routeEditorRevision,
-      false, false, routeDraftRecipient);
+      false, null, routeDraftRecipient);
   } finally {
     showProgress('');
     routeBusy = false;
@@ -5580,7 +5584,7 @@ const startup = monitorCodex({
     if (routeBusy || routeComposing || document.querySelector('dialog[open]') ||
         result.messages?.length || result.timeline?.length || result.trace?.length) return;
     if (pending) {
-      switchMode('chat', false);
+      if (!pending.terminal) switchMode('chat', false);
       if (pending.routeId) void sendStartupDraft(session, pending, result.threadId);
     } else if (!routeDraftSession && sessions.length === 1 && sameRecipient(sessions[0], session)) {
       sessions = [];
