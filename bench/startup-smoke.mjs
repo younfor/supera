@@ -41,7 +41,7 @@ async function checkWelcomeMotion(page) {
 async function start(scenario) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
   page.setDefaultTimeout(6500);
-  let ready = scenario === 'warm', prepared = false, claimed = false;
+  let ready = scenario === 'warm', prepared = false, claimed = false, attachments = 0;
   const session = { id: 't1', title: 'Codex', cwd: '/demo', harness: 'codex', chat: true,
     createdAt: Date.now(), updatedAt: Date.now(), state: 'live' };
   const router = { configured: false };
@@ -51,6 +51,7 @@ async function start(scenario) {
   const threadId = '01901234-1234-789a-8cde-123456789abc';
   page.on('pageerror', e => errors.push(e.message));
   await page.routeWebSocket('**/*', socket => {
+    ++attachments;
     if (new URL(socket.url()).searchParams.get('sessionId') !== 't1') errors.push('wrong session');
     socket.onMessage(m => { if (typeof m !== 'string') terminalInput.push(m); });
     socket.send(JSON.stringify({ type:'status', status:'attached' }));
@@ -97,6 +98,7 @@ async function start(scenario) {
     assert.ok(prepared);
     if (scenario === 'warm') await checkWelcomeMotion(page);
     const terminal = page.locator('#terminal-panel');
+    const chat = page.locator('#chat-tab[aria-selected=true]');
     const editor = page.locator('#route-draft');
     if (scenario === 'native') {
       await terminal.waitFor();
@@ -132,16 +134,34 @@ async function start(scenario) {
       await page.locator('#hub-welcome').waitFor();
       assert.equal(await editor.inputValue(), question);
     } else {
-      if (scenario === 'create') await page.locator('#new-session').click();
+      if (['create', 'terminal', 'reopen'].includes(scenario)) await page.locator('#new-session').click();
       await editor.fill(question);
     }
     await page.locator('#route-send').click();
     if (!ready) {
-      await terminal.waitFor();
-      assert.equal(await editor.inputValue(),question);
       await page.locator('#route-draft-hint').filter({ hasText: /自动发送/ }).waitFor();
+      assert.equal(await editor.inputValue(), question);
+      assert.ok(await chat.isVisible(), 'first send must open Chat without switching tabs');
+      if (scenario === 'approval') {
+        await page.locator('.awaiting-confirmation #terminal-panel').waitFor();
+        assert.equal(await page.locator('#route-draft-state').textContent(), '等待终端确认');
+      } else {
+        assert.ok(await terminal.isHidden());
+        assert.equal(attachments, 0);
+        assert.equal(await page.locator('#route-draft-state').textContent(), '正在启动 Codex…');
+      }
+      if (scenario === 'create' && process.env.SUPERA_CAPTURE) await page.screenshot({ path: 'codex-starting.png' });
       if (scenario === 'cancel') await page.locator('#route-dismiss').click();
+      if (scenario === 'terminal' || scenario === 'chat') {
+        await page.locator('#route-takeover').click();
+        await terminal.waitFor();
+      }
       if (scenario === 'chat') await page.locator('#chat-tab').click();
+      if (scenario === 'reopen') {
+        await page.locator('#new-session').click();
+        await page.locator('.session-row[data-session-id=t1]').click();
+        await chat.waitFor();
+      }
       if (scenario === 'edit') await editor.fill('另一条草稿');
       if (scenario === 'revert') {
         await editor.fill('已编辑');
@@ -154,21 +174,27 @@ async function start(scenario) {
         assert.equal(attempts.length, 1);
         session.state = 'idle';
       }
-      if (['cancel', 'edit', 'revert', 'external'].includes(scenario)) {
+      if (['cancel', 'edit', 'revert', 'external', 'reopen'].includes(scenario)) {
         await page.waitForTimeout(1100);
         assert.equal(await editor.inputValue(),scenario === 'edit' ? '另一条草稿' : question);
         if (scenario === 'cancel') assert.equal(await page.locator('#route-resume').isVisible(), false);
       } else {
         await page.locator('#route-handoff').waitFor({state:'hidden'});
         assert.equal(await editor.inputValue(), '');
+        if (scenario === 'terminal') assert.ok(await terminal.isVisible());
+        else {
+          assert.ok(await chat.isVisible());
+          assert.ok(await terminal.isHidden());
+        }
+        if (['create', 'prompt'].includes(scenario)) assert.equal(attachments, 0);
       }
     }
     await page.locator('#active-workspace').waitFor();
     const expected = [{ routeId: 'r1' }];
-    if (['prompt', 'create', 'approval', 'chat'].includes(scenario)) expected.push({ routeId: 'r1', startupThreadId: threadId });
+    if (['prompt', 'create', 'approval', 'chat', 'terminal'].includes(scenario)) expected.push({ routeId: 'r1', startupThreadId: threadId });
     assert.deepEqual(attempts, expected);
     assert.equal(plans.length, 1);
-    assert.equal(Boolean(plans[0].createOnly), scenario === 'create');
+    assert.equal(Boolean(plans[0].createOnly), ['create', 'terminal', 'reopen'].includes(scenario));
     assert.equal(plans[0].text, question);
     assert.deepEqual(terminalInput,[]);
     assert.deepEqual(errors,[]);
@@ -179,5 +205,5 @@ async function start(scenario) {
   } finally { await page.close(); }
 }
 try {
-  for (const scenario of ['warm','login','manual','native','prompt','create','approval','chat','cancel','edit','revert','external']) await start(scenario);
+  for (const scenario of ['create','warm','login','manual','native','prompt','approval','terminal','chat','cancel','edit','revert','external','reopen']) await start(scenario);
 } finally { await browser.close(); await server.close(); }

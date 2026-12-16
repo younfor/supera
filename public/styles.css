@@ -736,6 +736,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 #chat-check-terminal { color: var(--accent-ink); font-size: 12px; padding: 4px; }
 .chat-state[data-state="approval"] { color: var(--warn); }
 .chat-footer[data-draft]:has(#chat-state[data-state="starting"]) { display: none; }
+.chat-panel:has(+ .chat-footer[data-draft]) .chat-empty { display: none; }
 .chat-error { color: var(--danger); }
 /* Return controls live in the heading, outside the text selection area. */
 .button.chat-jump {

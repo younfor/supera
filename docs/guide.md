@@ -182,7 +182,9 @@ Open <http://127.0.0.1:4317>. Press **+** for a blank conversation with the curr
 
 ## Language and startup
 
-On the first visit to an empty workspace, SuperA can start a local Codex terminal before you type if Codex is the default tool and supports native chat. The first ordinary message can use that same terminal. Preparation sends no prompt and makes no trust or sign-in decisions. If setup takes longer, the native terminal opens. While you type, choose **Continue setup in Codex** to open it without losing the draft. When you send the first message to a new Codex session, SuperA waits up to two minutes for the original empty thread. Complete any sign-in or folder prompt in the terminal. Your unchanged message and images will send once when ready. Edit the draft or choose **Cancel wait** to stop automatic delivery.
+On the first visit to an empty workspace, SuperA can start a local Codex terminal before you type if Codex is the default tool and supports native chat. The first ordinary message can use that same terminal. Preparation sends no prompt and makes no trust or sign-in decisions. If setup takes longer, the native terminal opens. While you type, choose **Continue setup in Codex** to open it without losing the draft.
+
+When you use **+** to start a Codex session and send the first message, Chat shows startup progress and any native confirmation prompt. SuperA waits up to two minutes for the original empty thread. Your unchanged message and images will send once when ready. Edit the draft or choose **Cancel wait** to stop automatic delivery. If you switch to Terminal, it stays open when Codex is ready.
 
 Select **设置 → 外观与偏好 → 界面语言 → English** for English. UI text changes without altering messages or terminal output. On Mac the menus and phone panel follow the interface language.
 
