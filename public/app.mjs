@@ -4187,10 +4187,7 @@ function renderChatStatus(view) {
     if (!view.clock || since !== view.since) {
       view.since = since;
       const time = live.querySelector('time');
-      const tick = () => {
-        updateElapsed(time, Date.now() - view.since);
-        if (view === activeChat && view.verified && view.snapshot?.usage?.output) renderUsage(chatUsage, view.snapshot);
-      };
+      const tick = () => updateElapsed(time, Date.now() - view.since);
       tick();
       view.clock ??= setInterval(tick, 1000);
     }

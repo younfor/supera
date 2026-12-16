@@ -196,16 +196,40 @@ test('Claude times and usage follow the current turn and deduplicate streamed bl
   });
   await writeFile(log, line('user', 'u', 'go') + block('a', 'private-id', 10) + block('b', 'private-id', 20));
   const live = await read('working');
-  assert.deepEqual(live.usage, { used: 600, output: 20 });
+  assert.deepEqual(live.usage, { used: 600, output: 20, timing: { kind: 'request', tokens: 20, ms: 5000 } });
   assert.equal(live.trace[0].completedAt, undefined);
   await appendFile(log, block('c', 'other-id', 30) + block('d', 'agent', 800, { isSidechain: true }) +
     JSON.stringify({ sessionId: id, type: 'system', subtype: 'turn_duration', durationMs: 6250,
       timestamp: '2026-12-15T01:00:07Z' }) + '\n');
   const result = await read('done');
-  assert.deepEqual(result.usage, { used: 610, output: 50, rate: 8 });
+  assert.deepEqual(result.usage, { used: 610, output: 50, rate: 8, timing: { kind: 'request', tokens: 20, ms: 5000 } });
   assert.equal(result.trace[0].durationMs, 6250);
   assert.equal(result.trace[0].completedAt, Date.parse('2026-12-15T01:00:07Z'));
   assert.doesNotMatch(JSON.stringify(result), /private-id|other-id/);
   await appendFile(log, line('user', 'q', 'next'));
   assert.equal((await read()).usage, undefined);
+});
+
+test('Claude times each response once and excludes the wait for the final tool result', async t => {
+  const { log, read } = await liveTranscript(t);
+  const timestamp = s => new Date(Date.parse('2026-12-15T01:00:00Z') + s * 1000).toISOString();
+  const block = (uuid, id, seconds, tokens, content) => line('assistant', uuid, '', {
+    timestamp: timestamp(seconds), thinkingDurationMs: 5, toolInputStreamMs: 10,
+    message: { role: 'assistant', content, id, usage: { input_tokens: 100, output_tokens: tokens } },
+  });
+  const tool = seconds => line('user', 'tool-' + seconds, [{ type: 'tool_result' }], { timestamp: timestamp(seconds) });
+  await writeFile(log, line('user', 'start', 'work') +
+    block('a', 'one', 1, 120, [{ type: 'thinking' }]) +
+    block('b', 'one', 2, 120, [{ type: 'tool_use', name: 'Read' }]));
+  const first = await read('working');
+  assert.deepEqual(first.usage.timing, { kind: 'request', tokens: 120, ms: 2000 });
+  await appendFile(log, tool(20) + tool(30));
+  assert.deepEqual((await read('working')).usage, first.usage);
+  await appendFile(log, block('c', 'two', 31, 30, 'finished'));
+  assert.deepEqual((await read('done')).usage, {
+    output: 150, used: 130, rate: 150000 / 31000, timing: { kind: 'request', tokens: 150, ms: 3000 },
+  });
+  await appendFile(log, line('user', 'again', 'next', { timestamp: timestamp(50) }) +
+    block('d', 'three', 49, 90, 'backwards'));
+  assert.deepEqual((await read('working')).usage, { output: 90, used: 190 });
 });

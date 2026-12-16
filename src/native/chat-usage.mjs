@@ -8,10 +8,16 @@ const positive = n => count(n) && n > 0;
 
 // Keep absolute counters, request IDs, provider data and raw history off the wire.
 export function turnUsage(sample, turn) {
-  if (!sample || !turn || (!positive(sample.used) && !positive(sample.output))) return;
-  const { used, limit, output } = sample;
+  if (!sample || !turn) return;
+  const { used, limit, output, timing } = sample;
+  // Keep timed output separate. The whole turn can include reasoning and
+  // calls that lack timings, so its output is not the numerator for speed.
+  const timed = positive(timing?.tokens) && positive(timing.ms) &&
+    (timing.kind === 'message' || timing.kind === 'request');
+  if (!timed && !positive(used) && !positive(output)) return;
   const ms = turn.status === 'completed' && turn.durationMs;
   return {
+    ...(timed && { timing: { kind: timing.kind, tokens: timing.tokens, ms: timing.ms } }),
     ...(positive(used) && { used, ...(positive(limit) && { limit }) }),
     ...(positive(output) && { output, ...(positive(ms) && { rate: output * 1000 / ms }) }),
   };
@@ -19,18 +25,33 @@ export function turnUsage(sample, turn) {
 
 export function recordClaudeUsage(state, entry) {
   const { usage, id } = entry.message;
-  if (!usage || entry.isApiErrorMessage || entry.message.model === '<synthetic>') return;
-  const { input_tokens: input, cache_read_input_tokens: read = 0, cache_creation_input_tokens: write = 0,
-    output_tokens: output, context_window: limit } = usage;
-  if (!count(output)) return;
   const key = id || entry.requestId || entry.uuid;
-  // Claude can serialize several content blocks for a single API response.
-  // A later block carries the updated counters for the same message.
-  const previous = state.outputs.get(key) || 0;
-  if (output < previous) return;
-  state.outputs.set(key, output);
+  const previous = state.outputs.get(key);
+  // A user turn or the last tool result starts one request. Consume that
+  // boundary even on missing counters so the next call cannot inherit it.
+  const start = previous ? previous.start : state.requestStart;
+  if (!previous) state.requestStart = undefined;
+  if (entry.isApiErrorMessage || entry.message.model === '<synthetic>') return;
+  const end = Date.parse(entry.timestamp);
+  const { input_tokens: input, cache_read_input_tokens: read = 0, cache_creation_input_tokens: write = 0,
+    output_tokens: output, context_window: limit } = usage || {};
+  const prior = previous?.output || 0;
+  if (!count(output) || output < prior) {
+    if (!previous) state.outputs.set(key, { start });
+    return;
+  }
+  // Claude repeats a response's full usage on multiple blocks. Individual
+  // thinking/tool stream durations only cover one block. Use the request
+  // span (including first-token latency), replacing the prior contribution.
+  const ms = positive(start) && end > start && positive(output) && end - start >= (previous?.ms || 0)
+    ? end - start : 0;
+  const timing = state.usage?.timing || { tokens: 0, ms: 0 };
+  const elapsed = timing.ms - (previous?.ms || 0) + ms;
+  const tokens = timing.tokens - (previous?.ms ? prior : 0) + (ms ? output : 0);
+  state.outputs.set(key, { start, ms, output });
   const used = [input, read, write].every(count) ? input + read + write + output : null;
-  state.usage = { used, limit, output: (state.usage?.output || 0) - previous + output };
+  state.usage = { used, limit, output: (state.usage?.output || 0) - prior + output,
+    ...(elapsed > 0 && { timing: { kind: 'request', tokens, ms: elapsed } }) };
 }
 
 export function codexSample(old, turnId, { total, last, modelContextWindow } = {}) {
@@ -45,8 +66,10 @@ export function codexSample(old, turnId, { total, last, modelContextWindow } = {
 // Recover only statistics for the exact turn already returned by the local RPC.
 function fromEvents(tail, threadId, turnId) {
   let active = false, sample;
+  const seen = new Set();
+  let tokens = 0, ms = 0;
   for (const line of tail.split('\n')) {
-    if (!line.includes('"event_msg"') || !/"(?:task_started|task_complete|token_count|turn_aborted)"/.test(line)) continue;
+    if (!line.includes('"event_msg"') || !/"(?:task_started|task_complete|token_count|AgentMessage|turn_aborted)"/.test(line)) continue;
     let event;
     try { event = JSON.parse(line); } catch { continue; }
     const p = event?.payload;
@@ -54,9 +77,18 @@ function fromEvents(tail, threadId, turnId) {
     if (p.type === 'task_started') {
       active = p.turn_id === turnId;
       sample = undefined;
+      seen.clear();
+      tokens = ms = 0;
     } else if (p.type === 'task_complete' || p.type === 'turn_aborted') {
       if (active && p.turn_id !== turnId) return;
       active = false;
+    } else if (active && p.type === 'item_completed' && p.turn_id === turnId) {
+      const { item, started_at_ms: start, completed_at_ms: end, content_token_count: n } = p;
+      if (item?.type !== 'AgentMessage' || typeof item.id !== 'string' || !item.id || seen.has(item.id) ||
+          !positive(n) || !positive(start) || !positive(end) || end <= start) continue;
+      seen.add(item.id);
+      tokens += n;
+      ms += end - start;
     } else if (active && p.type === 'token_count' && (!p.turn_id || p.turn_id === turnId)) {
       const { last_token_usage: last, total_token_usage: total, model_context_window } = p.info || {};
       sample = codexSample(sample, turnId, {
@@ -65,6 +97,7 @@ function fromEvents(tail, threadId, turnId) {
       });
     }
   }
+  if (ms) return { ...sample, turnId, timing: { kind: 'message', tokens, ms } };
   return sample;
 }
 
