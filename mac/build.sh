@@ -95,12 +95,12 @@ for size in 16 32 128 256 512; do
     suffix=""
     if [[ $scale == 2 ]]; then suffix="@2x"; fi
     pixels=$((size * scale))
-    sourceIcon=public/icon-512.png
-    if (( pixels <= 32 )); then sourceIcon=public/supera-mark.png; fi
+    sourceIcon=mac/icon-1024.png
+    if (( pixels <= 32 )); then sourceIcon=mac/icon-small.png; fi
     sips -Z "$pixels" "$sourceIcon" --out "$work/SuperA.iconset/icon_${size}x${size}$suffix.png" >/dev/null
   done
 done
-iconutil -c icns "$work/SuperA.iconset" -o "$resources/SuperARoute.icns"
+iconutil -c icns "$work/SuperA.iconset" -o "$resources/SuperAAmber.icns"
 xcrun swiftc -O -target "$arch-apple-macosx14.0" mac/main.swift mac/WorkspaceWindow.swift mac/Pairing.swift mac/Updater.swift mac/UpdateFeed.swift mac/UpdateInstaller.swift mac/Language.swift mac/RunPreview.swift mac/SessionWindow.swift -o "$contents/MacOS/SuperA"
 codesign --force --sign - "$work/SuperA.app"
 codesign --verify --deep --strict "$work/SuperA.app"
