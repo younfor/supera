@@ -189,3 +189,65 @@ test('different Magpie providers with the same display name are routed by exact 
   assert.equal((await plan({ provider: alternate })).sessionId, 'a');
   assert.equal(JSON.parse(logs.at(-1).opts.body).model, second.id);
 });
+
+test('the default tracks only a unique dated release of the same Flash model', async t => {
+  const { profiles, service, logs, plan } = await setup(t, { SUPERA_ROUTE_ALTERNATES: 'magpie' });
+  const dated = { id: id + '-1214', display_name: 'DeepSeek Flash 1214' };
+  const other = { id: id + '-20261215' };
+  const unrelated = [
+    { id: 'other/deepseek-v4.1-flash-1214' }, { id: id + '-0231' }, { id: id + '-1214-preview' },
+    { id: id + '-1201', magpie_label: 'routing group' }, { id: id + '-1220', modalities: { input: ['audio'] } },
+  ];
+  service.models = [...unrelated, dated, dated];
+  const info = await profiles.refresh();
+  assert.equal(info.configured, true);
+  assert.equal(info.model, dated.id);
+  assert.equal(info.displayName, dated.display_name);
+  assert.equal((await plan()).timing.model, dated.id);
+  assert.deepEqual(JSON.parse(logs.at(-1).opts.body).output_config, { effort: 'low' });
+  service.models = [other, dated, model];
+  assert.equal((await profiles.refresh()).model, id);
+  service.models = [dated, other, ...unrelated];
+  assert.equal((await profiles.refresh()).configured, false);
+  assert.equal((await plan()).mode, 'manual');
+  assert.equal((await plan({ provider: 'magpie:' + dated.id })).timing.model, dated.id);
+  service.models = unrelated;
+  assert.equal((await profiles.refresh()).configured, false);
+});
+
+test('a stale default refreshes on 404 and retries only the same classification once', async t => {
+  for (const primary of ['http', 'magpie']) {
+    const { profiles, service, logs, plan } = await setup(t, { SUPERA_ROUTE_PROVIDER: primary, SUPERA_ROUTE_ALTERNATES: 'magpie' });
+    await profiles.refresh();
+    service.models = [{ id: id + '-1214' }];
+    let attempts = 0;
+    service.check = () => ++attempts === 1 ? new Response('', { status: 404 }) : stream({ followup: true });
+    const result = await plan(primary === 'http' ? { provider: 'magpie' } : {});
+    assert.equal(result.sessionId, 'b');
+    assert.equal(result.timing.model, id + '-1214');
+    assert.equal(result.source, 'continuity');
+    assert.deepEqual(logs.map(l => l.url.slice(endpoint.length)), ['models', 'messages', 'models', 'messages']);
+    const [before, after] = [logs[1], logs[3]].map(l => JSON.parse(l.opts.body));
+    assert.deepEqual(after, { ...before, model: id + '-1214' });
+    const current = profiles.current();
+    assert.equal((primary === 'http' ? current.alternatives.find(a => a.provider === 'magpie') : current).model, after.model);
+  }
+});
+
+test('404 cannot silently change a pinned model, repeat the old request or loop', async t => {
+  const { profiles, service, logs, plan } = await setup(t, { SUPERA_ROUTE_ALTERNATES: 'magpie' });
+  const dated = { id: id + '-1214' };
+  service.models = [dated];
+  await profiles.refresh();
+  service.check = () => new Response('', { status: 404 });
+  const pinned = await plan({ provider: 'magpie:' + dated.id });
+  assert.equal(pinned.mode, 'manual');
+  assert.match(pinned.reason, /Magpie/);
+  assert.equal(logs.length, 2);
+  assert.equal((await plan()).mode, 'manual');
+  assert.equal(logs.length, 4);
+  service.models = [{ id: id + '-1215' }];
+  assert.equal((await plan()).mode, 'manual');
+  assert.equal(logs.length, 7);
+  await assert.rejects(plan({ provider: 'magpie:' + dated.id }), { status: 400 });
+});

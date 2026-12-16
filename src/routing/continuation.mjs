@@ -97,6 +97,21 @@ export function acknowledges(text) {
   return acknowledgement.test(compact) || /^(?:嗯|好[的吧]?)?(?:接着弄|再试(?:一次)?)$/u.test(compact);
 }
 
+// After a transport failure, only complete, subject-less follow-ups with
+// recent evidence may stay in place. Never use this to pick another task.
+export function offlineFollowup(text, context) {
+  if (text.length > 100 || !context || /[\r\n]/.test(text)) return false;
+  const line = text.normalize('NFKC').trim().replace(/[。.!?…]+$/u, '').trimEnd();
+  if (followupQuestion.test(line)) return Boolean(context.turns?.length || context.lastOutcome || context.awaitingReply);
+  if (!['merged', 'updated', 'verified'].includes(context.lastOutcome)) return false;
+  // Allow an optional verification of the same change, not an arbitrary
+  // second instruction or a project switch with a test appended.
+  const action = line.replace(/\s*,?\s*(?:顺便|顺带|再)\s*(?:测(?:试)?|验证|跑(?:一下)?测试)(?:一下|下|一遍)?[吧啊]?$/u, '').trim();
+  if (bypassWorkspaceShortcut(action)) return false;
+  return /^(?:那就?|再|也|顺便)?\s*(?:跑(?:一下)?(?:测试|回归)|测(?:试)?|验证|回归)(?:一下|下|一遍)?[吧啊]?$/u.test(action || line) ||
+    /^(?:那就?|再|也)?\s*(?:跟|和|与)\s*[a-z][a-z0-9_.-]{0,47}\s*(?:对齐|同步)(?:一下|下)?[吧啊]?$/iu.test(action);
+}
+
 function repliesInPlace(text) {
   const message = text.normalize('NFKC').trim().replace(/[。.!?…]+$/u, '').trimEnd();
   if (acknowledgement.test(message) || followupQuestion.test(message)) return true;

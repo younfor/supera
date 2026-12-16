@@ -19,6 +19,10 @@ function fixture(t) {
   }));
   const index = createRecentIndex();
   t.after(index.clear);
+  const terminal = { address: 'a', cwd: sessions[0].cwd, turn: 1, labels: { 'supera.chat': 'local', 'supera.harness': 'codex' } };
+  const reply = (text, completedAt = Date.now()) => index.observe(terminal, {
+    status: 'ready', timeline: [{ status: 'completed', completedAt, messages: [{ role: 'assistant', text }] }],
+  }, text);
   const requests = [], events = [], writes = [];
   const next = { followup: true, delivery: 'sent', retrieval: true,
     destination: { action: 'continue', sessionId: 'b', match: 'topic', evidence: 'SuperA 登录' } };
@@ -27,6 +31,7 @@ function fixture(t) {
     gateway: { available: true, model: 'fixture', async complete(prompt, data) {
       requests.push(JSON.parse(JSON.stringify(data)));
       events.push(data.current ? 'check' : 'choose');
+      if (next.error) throw next.error;
       return data.current ? { followup: next.followup } : next.destination;
     } },
   });
@@ -36,7 +41,7 @@ function fixture(t) {
     inventory: async () => ({
       sessions, loadRecaps: assert.fail,
       ...(next.retrieval && {
-        currentContext: s => index.context(s),
+        currentContext: (s, query) => index.context(s, terminal, query),
         retrieve(query, candidates) {
           events.push('retrieve');
           assert.ok(!candidates.some(s => s.id === 'a'));
@@ -53,8 +58,72 @@ function fixture(t) {
     const job = await plan(line, { currentOnly: true, imageCount: +image });
     return api.dispatch({ routeId: job.routeId, ...(image && { images: [png] }) });
   };
-  return { api, sessions, plan, send, next, requests, events, writes };
+  return { api, sessions, plan, send, next, requests, events, writes, reply, terminal };
 }
+
+const align = '和 upstream 对齐吧，顺便测一下';
+
+test('a follow-up uses the previous answer locally without copying it into either model call', async t => {
+  const { reply, plan, send, next, requests, events } = fixture(t);
+  await send('请合入这批改动');
+  reply('4 个 MR 已全部合入 main。PRIVATEANSWER 和 upstream 的差异仍待验证。');
+  assert.equal((await plan(align)).sessionId, 'a');
+  assert.deepEqual(requests[0].current, {
+    title: '弹窗布局', turns: [{ text: '请合入这批改动' }], lastOutcome: 'merged', mentionsReply: true,
+  });
+  assert.deepEqual(events, ['check']);
+  next.followup = false;
+  assert.equal((await plan('回到 SuperA 登录排查')).sessionId, 'b');
+  assert.deepEqual(events, ['check', 'check', 'directory', 'retrieve', 'choose']);
+  assert.doesNotMatch(JSON.stringify(requests), /PRIVATEANSWER|待验证/);
+  assert.doesNotMatch(JSON.stringify(requests[2]), /merged|mentionsReply|请合入/);
+});
+
+test('a missing model keeps a supported next step in place without dispatching during planning', async t => {
+  const { api, reply, next, plan, events, writes, terminal } = fixture(t);
+  next.error = Object.assign(new Error('private gateway body'), { status: 404 });
+  assert.equal((await plan(align)).mode, 'manual');
+  reply('4 个 MR 已全部合入 main。');
+  const stay = await plan(align, { defaultHarness: 'claude' });
+  assert.equal(stay.sessionId, 'a');
+  assert.equal(stay.source, 'context');
+  assert.deepEqual(events, ['check', 'check']);
+  assert.deepEqual(writes, []);
+  await Promise.all([api.dispatch(stay), api.dispatch(stay)]);
+  assert.deepEqual(writes, [['a', align]]);
+  for (const line of ['换个话题，和 upstream 对齐吧', '查一下另一个项目，顺便测一下', '回到支付回调', '再部署一下', '给我发到群里', '和 upstream 对齐吧，顺便删掉分支']) {
+    const result = await plan(line);
+    assert.equal(result.mode, 'manual');
+    assert.match(result.reason, /Magpie/);
+    assert.doesNotMatch(JSON.stringify(result), /private gateway body/);
+  }
+  assert.equal((await plan(align, { imageCount: 1 })).mode, 'manual');
+  next.error = Object.assign(new Error(), { status: 503 });
+  assert.equal((await plan('再跑一下测试')).sessionId, 'a');
+  assert.equal((await plan(align, { localOnly: true })).sessionId, 'a');
+  terminal.turn++;
+  assert.equal((await plan(align)).mode, 'manual');
+});
+
+test('only fresh public reply evidence can support local continuity and a model veto still wins', async t => {
+  const { reply, next, plan, requests } = fixture(t);
+  next.error = Object.assign(new Error(), { status: 404 });
+  reply('已更新 PRIVATEANSWER', Date.now() - 31 * 60_000);
+  assert.equal((await plan(align)).mode, 'manual');
+  reply('建议先检查 `已更新`。\n```\n已全部合入\n```');
+  assert.equal((await plan(align)).mode, 'manual');
+  reply('代码已经修改。');
+  next.retrieval = false;
+  assert.equal((await plan(align)).mode, 'manual');
+  assert.deepEqual(requests.at(-1).current, { title: '弹窗布局' });
+  next.retrieval = true;
+  next.error = undefined;
+  next.followup = 'false';
+  assert.equal((await plan(align)).mode, 'manual');
+  next.followup = false;
+  next.destination = { action: 'create', title: '新任务' };
+  assert.equal((await plan(align)).action, 'create');
+});
 
 test('same words can answer a screenshot question or switch tasks, without leaking candidates into stage one', async t => {
   const { api, send, plan, requests, events, next, writes, sessions } = fixture(t);

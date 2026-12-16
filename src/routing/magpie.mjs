@@ -3,6 +3,23 @@ import { readBoundedJson } from './router.mjs';
 
 export const MAGPIE_MODEL = 'traex/deepseek-v4.1-flash';
 
+// Only the built-in Flash alias may follow a provider's dated release.
+// A name match, a different namespace, or two possible dates is insufficient.
+function datedFlash(id) {
+  if (!id.startsWith(MAGPIE_MODEL + '-')) return false;
+  const date = id.slice(MAGPIE_MODEL.length + 1);
+  if (!/^(?:20\d{2})?\d{4}$/.test(date)) return false;
+  const year = date.length === 4 ? 2000 : Number(date.slice(0, 4));
+  const month = Number(date.slice(-4, -2)), day = Number(date.slice(-2));
+  return month >= 1 && month <= 12 && day >= 1 && day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+function flashModel(models) {
+  if (models.has(MAGPIE_MODEL)) return MAGPIE_MODEL;
+  const dated = [...models.keys()].filter(datedFlash);
+  return dated.length === 1 ? dated[0] : MAGPIE_MODEL;
+}
+
 function decision(text) {
   const wrapped = /^\s*```(?:json)?\s*([\s\S]*?)\s*```\s*$/i.exec(text);
   return JSON.parse(wrapped ? wrapped[1] : text);
@@ -57,18 +74,17 @@ function catalog(data) {
     const name = entry.display_name;
     const displayName = typeof name === 'string' && /^[\p{L}\p{N} ._:+()\/-]{1,80}$/u.test(name) ? name.trim() : undefined;
     const levels = entry.reasoning_levels ?? entry.supported_reasoning_levels;
-    const low = entry.reasoning !== false && (Array.isArray(levels) ? levels.includes('low') : id === MAGPIE_MODEL);
+    const low = entry.reasoning !== false && (Array.isArray(levels) ? levels.includes('low') : id === MAGPIE_MODEL || datedFlash(id));
     models.set(id, { low, displayName });
     if (models.size === 256) break;
   }
   return models;
 }
 
-// Discovery is read-only. Bind a router to one exact model, including when
-// the catalog is refreshed or that model becomes unavailable mid-request.
-export function createMagpieGateway(env, fetchImpl) {
+export function createMagpieGateway(env, fetchImpl, refresh) {
   let port;
   let models = new Map();
+  let defaultModel = MAGPIE_MODEL;
   const address = value => 'http://127.0.0.1:' + value + '/v1/';
   async function discover() {
     try {
@@ -79,6 +95,7 @@ export function createMagpieGateway(env, fetchImpl) {
         if (response.ok) {
           const body = await readBoundedJson(response, signal);
           models = catalog(body.data);
+          defaultModel = flashModel(models);
           port = current;
           return [...models.keys()];
         }
@@ -87,12 +104,13 @@ export function createMagpieGateway(env, fetchImpl) {
     } catch { /* Optional gateway is absent or offline. */ }
     port = undefined;
     models.clear();
+    defaultModel = MAGPIE_MODEL;
     return [];
   }
-  async function complete(model, prompt, data, signal, maxTokens) {
+  async function complete(model, prompt, data, signal, maxTokens, followDefault) {
     const current = port;
     if (!current || current !== await magpiePort(env) || current !== port || !models.has(model)) {
-      throw new Error('Magpie model unavailable');
+      throw Object.assign(new Error('Magpie model unavailable'), { unavailable: true });
     }
     signal.throwIfAborted();
     const response = await fetchImpl(address(current) + 'messages', {
@@ -107,7 +125,16 @@ export function createMagpieGateway(env, fetchImpl) {
     });
     if (!response.ok) {
       await response.body?.cancel();
-      throw new Error('Magpie unavailable');
+      // A stale catalog can outlive a gateway update. Retry a rejected
+      // default request once, only after a fresh, unambiguous replacement.
+      if (response.status === 404 && followDefault && refresh) {
+        await refresh();
+        signal.throwIfAborted();
+        if (port === current && model !== defaultModel && models.has(defaultModel)) {
+          return complete(defaultModel, prompt, data, signal, maxTokens, false);
+        }
+      }
+      throw Object.assign(new Error('Magpie unavailable'), { status: response.status });
     }
     const result = await readDecision(response, signal);
     signal.throwIfAborted();
@@ -116,11 +143,12 @@ export function createMagpieGateway(env, fetchImpl) {
   return {
     discover,
     details: id => models.get(id),
-    select(model = MAGPIE_MODEL) {
+    select(pinned) {
       return {
-        model,
-        get available() { return models.has(model); },
-        complete: (...args) => complete(model, ...args),
+        get model() { return pinned ?? defaultModel; },
+        get available() { return models.has(pinned ?? defaultModel); },
+        complete: (prompt, data, signal, maxTokens) =>
+          complete(pinned ?? defaultModel, prompt, data, signal, maxTokens, pinned === undefined),
       };
     },
   };
