@@ -189,7 +189,10 @@ test('browsing is read-only and new terminals only accept a current catalog ID f
     modelPicker: { options: [{ model: 'lab/chat', label: 'Chat · Studio', description: 'via Magpie' }] },
   }));
   await writeFile(join(home, 'models.json'), JSON.stringify({ providers: { local: { models: [{ id: 'alpha' }] } } }));
-  await writeFile(join(home, 'models_cache.json'), JSON.stringify({ models: [{ slug: 'codex-demo', visibility: 'list' }] }));
+  await writeFile(join(home, 'models_cache.json'), JSON.stringify({ models: [{
+    slug: 'codex-demo', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'high' }],
+    service_tiers: [{ id: 'priority' }],
+  }] }));
   const runs = [];
   t.mock.method(HerdrClient.prototype, 'connect', async () => {});
   t.mock.method(HerdrClient.prototype, 'request', async (method, params) => {
@@ -200,9 +203,9 @@ test('browsing is read-only and new terminals only accept a current catalog ID f
   });
   app = await createSuperA({ port: 0, home, defaultCwd: home });
   const api = app.url + '/api/';
-  const launch = (harness, initialModel) => fetch(api + 'sessions', {
+  const launch = (harness, initialModel, options) => fetch(api + 'sessions', {
     method: 'POST', headers: { Origin: app.url, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ harness, initialModel }),
+    body: JSON.stringify({ harness, initialModel, ...options }),
   });
   assert.equal((await fetch(api + 'pi/models')).status, 403);
   const choices = { claude: 'lab/chat', pi: 'local/alpha', codex: 'codex-demo' };
@@ -222,15 +225,22 @@ test('browsing is read-only and new terminals only accept a current catalog ID f
   assert.equal((await launch('claude', 'local-only')).status, 400);
   assert.equal((await launch('pi', 'lab/chat')).status, 400);
   assert.equal((await launch('codex', '--help')).status, 400);
+  assert.equal((await launch('codex', undefined, { initialFast: false })).status, 400);
+  assert.equal((await launch('codex', 'codex-demo', { initialEffort: 'xhigh' })).status, 400);
+  assert.equal((await launch('claude', 'lab/chat', { initialEffort: 'low' })).status, 400);
   assert.equal((await launch('shell', 'codex-demo')).status, 400);
   assert.equal(runs.length, 0);
   for (const [harness, id] of Object.entries(choices)) {
     assert.equal((await launch(harness, id)).status, 201);
     assert.deepEqual(runs.at(-1), [join(home, harness), '--model', id]);
   }
+  assert.equal((await launch('codex', 'codex-demo', { initialEffort: 'high', initialFast: false })).status, 201);
+  assert.deepEqual(runs.at(-1), [join(home, 'codex'), '-c', 'model_reasoning_effort="high"', '-c', 'service_tier="default"', '--model', 'codex-demo']);
+  await writeFile(join(home, 'models_cache.json'), JSON.stringify({ models: [{ slug: 'codex-demo', visibility: 'list' }] }));
+  assert.equal((await launch('codex', 'codex-demo', { initialFast: true })).status, 400);
   await writeFile(join(home, 'settings.json'), '{}');
   assert.equal((await launch('claude', 'lab/chat')).status, 400);
-  assert.equal(runs.length, 3);
+  assert.equal(runs.length, 4);
   const native = await (await preview(home)).json();
   assert.ok(native.models.some(m => m.id === 'sonnet'));
   assert.equal((await launch('claude', 'sonnet')).status, 201);
@@ -242,5 +252,5 @@ test('browsing is read-only and new terminals only accept a current catalog ID f
   assert.ok((await (await preview(home)).json()).models.some(m => m.id === 'sonnet'));
   await writeFile(join(home, 'settings.json'), JSON.stringify({ deniedModels: ['sonnet'] }));
   assert.equal((await launch('claude', 'sonnet')).status, 400);
-  assert.equal(runs.length, 4);
+  assert.equal(runs.length, 5);
 });

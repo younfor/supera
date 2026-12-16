@@ -55,17 +55,35 @@ export async function readBounded(path, limit, tail = false) {
 
 // A cached slug is a launch candidate, never proof of a subscription.
 // Do not expose descriptions, instructions or any other cache metadata.
+// The CLI and its offline cache use different names for the same model fields.
+// Only expose selectable settings, never pass through arbitrary catalog metadata.
+export function codexCapabilities(entry) {
+  const levels = entry.supportedReasoningEfforts ?? entry.supported_reasoning_levels;
+  const tiers = entry.serviceTiers ?? entry.service_tiers;
+  const efforts = Array.isArray(levels)
+    ? [...new Set(levels.map(level => level?.reasoningEffort ?? level?.effort)
+      .filter(value => typeof value === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(value)))]
+    : [];
+  const preferred = entry.defaultReasoningEffort ?? entry.default_reasoning_level;
+  return {
+    ...(efforts.length && { efforts }),
+    ...(efforts.includes(preferred) && { defaultEffort: preferred }),
+    ...(Array.isArray(tiers) && tiers.some(tier => tier?.id === 'priority') && { supportsFast: true }),
+  };
+}
+
 export async function readCodexChoices(dir = process.env.CODEX_HOME || join(homedir(), '.codex')) {
   if (!isAbsolute(dir)) return [];
   try {
     const { models } = JSON.parse(await readBounded(join(dir, 'models_cache.json'), 8 * 1024 * 1024));
-    const ids = new Set();
+    const choices = new Map();
     for (const item of models) {
       const id = modelId(item?.slug);
-      if (item?.visibility === 'list' && id && !/(?:^|\/)sk-|:\/\//i.test(id)) ids.add(id);
-      if (ids.size >= 200) break;
+      if (item?.visibility !== 'list' || !id || /(?:^|\/)sk-|:\/\//i.test(id) || choices.has(id)) continue;
+      choices.set(id, { id, label: id, ...codexCapabilities(item) });
+      if (choices.size >= 200) break;
     }
-    return [...ids].map(id => ({ id, label: id }));
+    return [...choices.values()];
   } catch {
     return [];
   }

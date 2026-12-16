@@ -942,17 +942,25 @@ export async function createSuperA({
       t.labels['supera.harness'] === 'codex' && availableModelSession(t) && chatSocket(env.XDG_RUNTIME_DIR, t.labels));
     if (terminal) {
       const socket = chatSocket(env.XDG_RUNTIME_DIR, terminal.labels);
-      const data = await chat.listModels(socket, { signal: AbortSignal.timeout(5500), includePreferences: true }).catch(() => null);
+      const data = await chat.listModels(socket, { signal: AbortSignal.timeout(5500), includeAccount: true }).catch(() => null);
       if (data?.models?.length) {
         const { models, provider, magpie, subscription } = data;
         const live = { models, provider, magpie, subscription };
-        return browse ? discoverCodex(directory, live, preview) : live;
+        if (browse) return discoverCodex(directory, live, preview);
+        // A running app-server can have per-launch -c overrides. Obtain defaults
+        // independently and keep the live provider's model allowlist intact.
+        const defaults = await discoverCodex(directory, null, preview);
+        if (defaults.refreshing) return { ...live, refreshing: true };
+        if (defaults.provider !== provider) return live;
+        const choices = new Map(defaults.models.map(m => [m.id, m.defaultEffort]));
+        return { ...live, defaultModel: defaults.defaultModel, defaultFast: defaults.defaultFast,
+          models: models.map(m => m.efforts.includes(choices.get(m.id)) ? { ...m, defaultEffort: choices.get(m.id) } : m) };
       }
     }
     return discoverCodex(directory, null, preview);
   }
 
-  async function launch({ harness, title, cwd, category, temporary = false, reference, antigravityModel, initialModel },
+  async function launch({ harness, title, cwd, category, temporary = false, reference, antigravityModel, initialModel, initialEffort, initialFast },
     { automaticTitle = false, separateCategory = false, parent, verifyDirectory = false, startupToken, useStartup } = {}) {
     checkTemporaryCreation(temporary, canCreateTemporary, !parent);
     checkTemporaryReference(temporary, reference);
@@ -964,9 +972,11 @@ export async function createSuperA({
       if (!agyChoice) throw new RequestError(400, 'Antigravity 模型不可用，请重新选择。');
     }
     const directory = await resolveWorkingDirectory(cwd ?? localCwd);
-    if (initialModel !== undefined) {
-      if (!validInitialModel(harness, initialModel) ||
-          !(await launchCatalog(harness, directory)).models.some(model => model.id === initialModel)) {
+    if (initialModel !== undefined || initialEffort !== undefined || initialFast !== undefined) {
+      const choice = validInitialModel(harness, initialModel, initialEffort, initialFast) &&
+        (await launchCatalog(harness, directory)).models.find(model => model.id === initialModel);
+      if (!choice || (initialEffort !== undefined && !choice.efforts?.includes(initialEffort)) ||
+          (initialFast !== undefined && !choice.supportsFast)) {
         throw new RequestError(400, '这个工具的模型列表已变化，请重新选择。');
       }
     }
@@ -1007,6 +1017,8 @@ export async function createSuperA({
       if (extensions.preferences()['codex-http']) argv.push('--openai-http');
     }
     if (socket && extensions.preferences()['codex-auto-review']) argv.push('--auto-review');
+    if (initialEffort !== undefined) argv.push('-c', 'model_reasoning_effort=' + JSON.stringify(initialEffort));
+    if (initialFast !== undefined) argv.push('-c', initialFast ? 'service_tier="priority"' : 'service_tier="default"');
     if (initialModel) argv.push('--model', initialModel);
     const params = {
       argv,

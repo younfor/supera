@@ -530,8 +530,8 @@ async function check(browser, url, lang, labelsOnly = false) {
     await click('#active-tool');
     await click('#picker-tool-list [data-harness="codex"]');
     await click('#new-session');
-    await page.locator('#harness-button').waitFor();
-    assert.equal(await page.locator('#harness').inputValue(), 'codex');
+    await page.locator('#active-tool').waitFor();
+    assert.equal(await page.locator('#active-tool').getAttribute('data-harness'), 'codex');
     assert.equal(await page.locator('#route-draft').inputValue(), 'draft');
     assert.equal(writes.length, 5);
     assert.deepEqual(errors, []);

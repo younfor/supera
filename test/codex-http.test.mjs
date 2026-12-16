@@ -87,6 +87,12 @@ test('only the local OpenAI transport changes and the resulting provider is chec
   overrides.approvals_reviewer = 'auto_review';
   await assert.rejects(check(), { status: 409 });
   await verifyHttpConfig({ config, layers }, { requirements: managedHooks }, true, true);
+  const selection = { service_tier: 'priority', model_reasoning_effort: 'high' };
+  Object.assign(overrides, selection);
+  await assert.rejects(verifyHttpConfig({ config, layers }, unmanaged, true, true), { status: 409 });
+  await verifyHttpConfig({ config, layers }, unmanaged, true, true, selection);
+  delete overrides.service_tier;
+  delete overrides.model_reasoning_effort;
   overrides.approvals_reviewer = 'user';
   await assert.rejects(verifyHttpConfig({ config, layers }, unmanaged, true, true), { status: 409 });
   delete overrides.approvals_reviewer;

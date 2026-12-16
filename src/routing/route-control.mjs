@@ -22,7 +22,9 @@ function matchesImageType(type, bytes) {
   }
 }
 
-export function validInitialModel(harness, value) {
+export function validInitialModel(harness, value, effort, fast) {
+  if (effort !== undefined && (harness !== 'codex' || typeof effort !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(effort))) return false;
+  if (fast !== undefined && (harness !== 'codex' || typeof fast !== 'boolean')) return false;
   return ['claude', 'codex', 'pi'].includes(harness) && typeof value === 'string' &&
     /^[a-z0-9][a-z0-9._/:+-]{0,199}(?:\[1m\])?$/i.test(value);
 }
@@ -113,7 +115,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
 
   const liveAgent = s => !s.archived && s.state !== 'finished' && allowedHarnesses.some(h => h.id === s.harness);
 
-  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, initialModel, antigravityModel, createOnly = false, temporary = false, reference, title, category, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, localOnly = false }, signal) {
+  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, initialModel, initialEffort, initialFast, antigravityModel, createOnly = false, temporary = false, reference, title, category, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, localOnly = false }, signal) {
     const start = Date.now();
     signal?.throwIfAborted();
     const classifier = resolveRouter(provider);
@@ -130,7 +132,8 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
     }
     if (selectedCategory) skipCategory = true;
     if (createOnly && !allowedHarnesses.some(tool => tool.id === defaultHarness)) throw routeError(400, '所选工具不可用。');
-    if (initialModel !== undefined && (!createOnly || !validInitialModel(defaultHarness, initialModel))) {
+    if ((initialModel !== undefined || initialEffort !== undefined || initialFast !== undefined) &&
+        (!createOnly || !validInitialModel(defaultHarness, initialModel, initialEffort, initialFast))) {
       throw routeError(400, '这个工具的模型列表已变化，请重新选择。');
     }
     if (antigravityModel !== undefined && (!createOnly || defaultHarness !== 'antigravity' ||
@@ -370,7 +373,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
       }]));
       const useStartup = inbox && !createOnly && !currentOnly && !temporaryTarget && !workspace && !currentSessionId &&
         decision.action === 'create' && decision.mode === 'model' && decision.harness === 'codex';
-      jobs.set(id, { text, imageCount, inbox, currentOnly, useStartup, decision, preferred, initialModel, antigravityModel, targets, workspace, scope: cwd, cwd: cwd || foreground?.cwd,
+      jobs.set(id, { text, imageCount, inbox, currentOnly, useStartup, decision, preferred, initialModel, initialEffort, initialFast, antigravityModel, targets, workspace, scope: cwd, cwd: cwd || foreground?.cwd,
         temporary: temporaryTarget,
         categorize, skipCategory, named: createOnly && Boolean(title?.trim()), expiresAt: Date.now() + PLAN_LIFETIME_MS });
       return { routeId: id, ...decision, ...(workspace && { workspace: true }), ...(inbox && { durationMs: Date.now() - start }),
@@ -450,6 +453,8 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
         ? resume ?? await launch(
           { harness: target.harness, title: target.title, cwd: job.cwd, category: target.category,
             ...(job.initialModel && { initialModel: job.initialModel }),
+            ...(job.initialEffort !== undefined && { initialEffort: job.initialEffort }),
+            ...(job.initialFast !== undefined && { initialFast: job.initialFast }),
             ...(job.antigravityModel && { antigravityModel: job.antigravityModel }), ...(job.temporary && { temporary: true }) },
           { automaticTitle: !job.named && !job.temporary, ...(job.useStartup && { useStartup: true }),
             ...(job.workspace && { verifyDirectory: true }), ...((job.categorize || job.skipCategory) && { separateCategory: true }) },

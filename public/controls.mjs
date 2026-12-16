@@ -337,7 +337,7 @@ export function choiceControl(select, kind, openPicker) {
   trigger.setAttribute('aria-expanded', 'false');
   const name = document.createElement('span');
   const label = kind === 'target' ? '发送方式' : kind === 'view' ? '对话显示方式'
-    : kind === 'harness' ? '执行工具' : kind === 'category' ? '自动分类模型' : '自动路由模型';
+    : kind === 'category' ? '自动分类模型' : '自动路由模型';
   group.append(trigger);
   select.hidden = true;
 
@@ -361,8 +361,6 @@ export function choiceControl(select, kind, openPicker) {
       ui(name, prefix ? prefix + ' · ' + text : text, '', prefix ? translateLabel(prefix) + ' · ' + english : english);
     }
     trigger.replaceChildren(...(kind === 'settings' || kind === 'category' || kind === 'view' ? [] : [icon(select.value.split(':')[0])]), name, icon('down'));
-    if (kind === 'harness') trigger.dataset.harness = select.value;
-    else delete trigger.dataset.harness;
   }
   select.addEventListener('change', sync);
   sync();
@@ -408,7 +406,7 @@ export function choiceControl(select, kind, openPicker) {
       row.type = 'button';
       row.tabIndex = -1;
       row.dataset.value = option.value;
-      if (kind === 'harness' || kind === 'target') row.dataset.harness = option.value;
+      if (kind === 'target') row.dataset.harness = option.value;
       row.setAttribute('role', 'menuitemradio');
       row.setAttribute('aria-checked', String(option.selected));
       const text = document.createElement('span');

@@ -90,6 +90,19 @@ test('Codex distinguishes the native CLI, explicit profiles and providers sharin
   assert.equal(catalogRows('claude', [gateway], 'codex', [native])[0].source.magpie, true);
 });
 
+test('Codex launch defaults use only visible workspace options and advertised settings', () => {
+  const entry = { model: 'demo', isDefault: true, supportedReasoningEfforts: [
+    { reasoningEffort: 'high' }, { reasoningEffort: 'xhigh' }, { reasoningEffort: 'bad flag' },
+  ], defaultReasoningEffort: 'high', serviceTiers: [{ id: 'priority', description: 'private' }] };
+  const catalog = { data: [entry, { model: 'hidden', hidden: true }] };
+  const result = codexDirectory({ config: { model_reasoning_effort: 'xhigh', service_tier: 'priority' }, list: catalog });
+  assert.equal(result.defaultModel, 'demo');
+  assert.equal(result.defaultFast, true);
+  assert.deepEqual(result.models, [{ id: 'demo', label: 'demo', efforts: ['high', 'xhigh'], defaultEffort: 'xhigh', supportsFast: true }]);
+  assert.equal(codexDirectory({ config: { model: 'hidden' }, list: catalog }).defaultModel, undefined);
+  assert.equal(codexDirectory({ config: { model_provider: 'custom' }, list: catalog }).defaultModel, undefined);
+});
+
 test('Codex discovery shares reads, returns the cache first and never promotes a profile to the live picker', async t => {
   const { home, env, cwd, write } = await fixture(t);
   await write('models_cache.json', { models: [{ slug: 'old', visibility: 'list' }] });
