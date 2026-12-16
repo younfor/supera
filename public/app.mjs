@@ -106,6 +106,7 @@ const settingsDialog = byId('settings-dialog');
 const appearanceThemeChoices = settingsDialog.querySelectorAll('input[type="radio"][name="appearance-theme"]');
 const archiveToggle = byId('toggle-archives');
 let createHarness = '';
+let launchTarget = null;
 let launchDefaults = null;
 let launchRead = null;
 let initialModel = null;
@@ -334,14 +335,12 @@ async function request(path, init, timeoutMs = 12000) {
 }
 
 function renderToolOptions(harnesses) {
-  const previous = createHarness;
   tools.clear();
   for (const item of harnesses) tools.set(item.id, item);
   const first = harnesses.find(item => item.available);
-  createHarness = tools.get(previous)?.available ? previous : first?.id ?? '';
+  createHarness = tools.get(createHarness)?.available ? createHarness : first?.id ?? '';
   const routeTools = harnesses.filter(item => item.available && item.id !== 'shell');
   routeHarness.replaceChildren(new Option('自动路由', ''), new Option('仅当前会话', 'current'));
-  if (previous !== createHarness) resetNewModel();
   renderRouteControls();
   ui(byId('empty-message'), routeTools.length ? '直接输入任务，或选择工具新建会话。'
     : first ? '新建终端，选择工作目录后即可开始。' : '当前没有可用工具。');
@@ -669,7 +668,7 @@ function rememberModelLabel(state) {
   if (recentModelLabels.size > 32) recentModelLabels.delete(recentModelLabels.keys().next().value);
 }
 
-function renderActiveModel() {
+function paintSessionModel() {
   activeModel.hidden = activeModelState === null;
   if (!activeModelState) {
     ui(activeModelName, '');
@@ -677,7 +676,6 @@ function renderActiveModel() {
     activeModelSource.hidden = true;
     activeModel.removeAttribute('title');
     activeModel.removeAttribute('aria-label');
-    renderModelTrigger();
     return;
   }
   const state = activeModelState;
@@ -698,9 +696,14 @@ function renderActiveModel() {
   activeModelSource.hidden = !source || (!hint && modelPickerKind() === 'managed');
   ui(activeModel, tool ? tool + ' · ' + label : label, 'title');
   ui(activeModel, original(activeModel, 'title'), 'aria-label');
+}
+
+function renderActiveModel() {
   renderModelTrigger();
+  if (!activeModelState || launchTarget) return;
   const view = modelPickerView;
   if (view?.kind === 'native' && modelPickerOwns(view) && view.id === activeModelState.id) {
+    const { recent } = activeModelState;
     const pickerId = pickerModelId(activeModelState);
     if (view.page === 'home' && view.model === pickerId && view.recent === recent) return;
     view.model = pickerId;
@@ -789,12 +792,14 @@ function modelPickerKind() {
 
 function renderModelTrigger() {
   renderSessionTool();
-  const kind = composingNew ? (readableCatalogs.has(createHarness) ? 'launch' : '') : modelPickerKind();
-  modelField.hidden = !kind && !activeModelState;
+  syncLaunchTarget();
+  if (!launchTarget) paintSessionModel();
+  const kind = launchTarget ? (readableCatalogs.has(launchTarget.harness) ? 'launch' : '') : modelPickerKind();
+  modelField.hidden = !kind && Boolean(launchTarget || !activeModelState);
   activeModelControl.hidden = modelField.hidden;
-  const state = composingNew ? launchModelState()
+  const state = launchTarget ? launchModelState()
     : kind === 'managed' && activeModelState?.id === selected.id ? activeModelState : null;
-  const pending = Boolean(modelAction || (composingNew && (routeBusy || creating)));
+  const pending = Boolean(modelAction || (launchTarget && (routeBusy || creating)));
   modelFast.hidden = typeof state?.fast !== 'boolean';
   modelFast.dataset.fast = String(state?.fast === true);
   const speed = state?.fast ? 'Fast 模式' : '标准速度';
@@ -808,20 +813,21 @@ function renderModelTrigger() {
   ui(modelEffort, modelEffort.disabled ? 'Codex 暂未提供此模型的可选推理等级。' : '推理等级', 'title');
   ui(modelEffort, '推理等级 · ' + effort, 'aria-label', 'Reasoning effort · ' + translateLabel(effort));
   modelFast.disabled = pending;
-  if (composingNew) {
+  if (launchTarget) {
     activeModel.hidden = !kind;
     activeModelSource.hidden = true;
     activeModel.dataset.known = String(Boolean(state));
     const name = state?.source.title;
     ui(activeModelName, name || '默认模型', '', name);
-    const detail = state ? [name, sourceLabel(state.source), state.id].join(' · ') : '';
-    ui(activeModel, detail || '默认模型', 'title', detail || undefined);
-    ui(activeModel, detail || '默认模型', 'aria-label', detail || undefined);
+    const detail = state ? [name, sourceLabel(state.source), state.id].join(' · ') : '默认模型';
+    const scope = composingNew ? '' : '新任务 · ' + toolLabel(launchTarget.harness) + ' · ';
+    const en = composingNew ? '' : 'New tasks · ' + toolLabel(launchTarget.harness) + ' · ';
+    for (const attr of ['title', 'aria-label']) ui(activeModel, scope + detail, attr, en + (state ? detail : 'Default model'));
   } else if (!activeModelState) {
     activeModel.hidden = !kind;
     ui(activeModelName, kind ? '选择模型' : '');
   }
-  const label = kind === 'browse' || composingNew ? '选择模型' : '切换当前会话模型';
+  const label = kind === 'browse' || launchTarget ? '选择模型' : '切换当前会话模型';
   activeModelToggle.hidden = !kind;
   activeModelToggle.disabled = pending;
   const title = original(activeModel, 'title');
@@ -863,7 +869,7 @@ function setModelPickerStatus(message, error = false) {
 }
 
 function isCurrentModelView(view) {
-  if (view.kind === 'launch') return composingNew && createHarness === view.harness && workingDirectory === view.cwd;
+  if (view.kind === 'launch') return view.target === launchTarget;
   if (view.route) return view.trigger.isConnected;
   return view.id === selected?.id && view.revision === viewRevision;
 }
@@ -1095,7 +1101,6 @@ function renderPickerTools() {
       if (!launching) newSessionHarness = id;
       else if (createHarness !== id) {
         createHarness = id;
-        resetNewModel();
         renderRouteControls();
       }
       renderDirectRouteInput();
@@ -1346,7 +1351,10 @@ function renderQuickCatalog(view) {
   else ui(scope, view.directory === view.harness ? '选择模型' : toolLabel(view.directory));
   if (drill) ui(byId('model-scope-note'), '选择来源');
   else if (view.route) ui(byId('model-scope-note'), view.route.label);
-  else if (view.kind === 'launch') ui(byId('model-scope-note'), '新建会话');
+  else if (view.kind === 'launch' && view.target.owner) {
+    const tool = toolLabel(view.harness);
+    ui(byId('model-scope-note'), '新任务 · ' + tool, '', 'New tasks · ' + tool);
+  } else if (view.kind === 'launch') ui(byId('model-scope-note'), '新建会话');
   else if (view.directory === view.harness) ui(byId('model-scope-note'), view.kind === 'browse' ? '仅查看' : '仅当前会话');
   else {
     const name = toolLabel(view.harness);
@@ -2631,7 +2639,7 @@ function renderRouteControls() {
   const busy = routeBusy || creating;
   renderTemporary?.(composingTemporary, busy);
   chooseDirectory.disabled = byId('session-title').disabled = busy;
-  if (composingNew) renderModelTrigger();
+  if (composingNew || newSessionHarness || launchTarget) renderModelTrigger();
   const cannotCreate = busy || !createHarness;
   if (newSession.disabled !== cannotCreate) {
     newSession.disabled = cannotCreate;
@@ -3560,6 +3568,10 @@ async function planRoute(resume = false, chosen, choiceTicket) {
     return;
   }
   noteRoutePrefillActivity();
+  // Capture before the combined feed clears its inspection view. This is
+  // conditional on creating a new task in this workspace, never a live edit.
+  const nextModel = launchTarget?.owner && initialModel && launchTarget.owner === draftKeyFor(selected)
+    ? { cwd: launchTarget.cwd, id: initialModel.id, effort: initialModel.effort, fast: initialModel.fast } : null;
   // An expanded task is a temporary inspection view in the combined feed.
   endWait();
   if (selected && !selected.temporary && !followsTask() && !resume && routeHarness.value !== 'current') {
@@ -3636,6 +3648,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
   else {
     body.currentSessionId = unified ? inbox.context() : selected?.id;
     if (newSessionHarness) body.defaultHarness = newSessionHarness;
+    if (nextModel && body.currentSessionId) body.newTaskModel = nextModel;
   }
   if (unified) inbox.begin(body.text, images.length, body);
   const follow = !fresh && !unified && followsTask() && selected;
@@ -4247,10 +4260,7 @@ const folderName = path => path?.split('/').filter(Boolean).at(-1) || '/';
 function setWorkingDirectory(path) {
   const changed = workingDirectory !== path;
   workingDirectory = path;
-  if (composingNew && changed) {
-    resetNewModel();
-    renderModelTrigger();
-  }
+  if (composingNew && changed) renderModelTrigger();
   byId('cwd-display').textContent = folderName(path);
   chooseDirectory.title = path;
   ui(chooseDirectory, '工作区 ' + path + '，点击更换', 'aria-label');
@@ -4666,7 +4676,6 @@ function toggleTemporary() {
 function setNewView(open) {
   setComposerFolded(false);
   composingNew = open;
-  resetNewModel();
   composingTemporary = false;
   if (!open) setNewCategory('');
   otherTitle = '';
@@ -4728,17 +4737,27 @@ function syncLaunchCatalog(view, catalog, data) {
   renderModelTrigger();
 }
 
-function resetNewModel() {
-  if (modelPickerView?.kind === 'launch') closeModelPicker(false);
+// A different new-task tool owns a launch preview. Direct replies keep
+// their session controls, and a live model poll must never replace a preview.
+function syncLaunchTarget() {
+  const preview = !composingNew && selected?.cwd && !selected.archived && selected.state !== 'finished' &&
+    selected.harness !== 'shell' && newSessionHarness && selected.harness !== newSessionHarness &&
+    !isTemporary() && !handoffUI.pending && !currentOnly.has(selected.id) && !editorRecipient() && !routeDraftSession;
+  const harness = composingNew ? createHarness : preview ? newSessionHarness : '';
+  const cwd = composingNew ? workingDirectory : selected?.cwd;
+  const owner = preview ? draftKeyFor(selected) : null;
+  if (!harness && !launchTarget) return;
+  if (launchTarget?.harness === harness && launchTarget.cwd === cwd && launchTarget.owner === owner) return;
   launchRead?.abort();
   launchDefaults = initialModel = null;
-  if (!composingNew) return;
-  clearLaunchModelError();
-  const harness = createHarness;
-  if (!workingDirectory || !['claude', 'codex'].includes(harness)) return;
+  launchTarget = harness ? { harness, cwd, owner } : null;
+  if (modelPickerView?.kind === 'launch') closeModelPicker(false);
+  if (!launchTarget) return;
+  if (composingNew) clearLaunchModelError();
+  if (!cwd || !['claude', 'codex'].includes(harness)) return;
   // Show the workspace default without pinning it or borrowing a live thread's settings.
   const controller = launchRead = new AbortController();
-  request('/api/' + harness + '/models?cwd=' + encodeURIComponent(workingDirectory), {
+  request('/api/' + harness + '/models?cwd=' + encodeURIComponent(cwd), {
     signal: controller.signal, headers: { 'X-SuperA-Local': '1' },
   }, 10000).then(data => {
     if (controller.signal.aborted || initialModel) return;
@@ -4748,12 +4767,12 @@ function resetNewModel() {
 }
 
 function openLaunchPicker(trigger, page = 'home') {
-  const harness = createHarness;
+  const { harness, cwd } = launchTarget;
   if (creating || routeBusy || modelPickerView || modelAction || !readableCatalogs.has(harness)) return;
   launchRead?.abort();
   const state = launchModelState();
   const view = {
-    kind: 'launch', harness, directory: harness, cwd: workingDirectory, trigger,
+    kind: 'launch', harness, directory: harness, cwd, target: launchTarget, trigger,
     model: initialModel?.id || '', effort: state?.effort, fast: state?.fast,
     page, filter: 'all', entries: [], origin: '', catalogs: new Map(), models: [],
   };
@@ -4790,6 +4809,8 @@ function showCreate(harness, category = '') {
     const context = (selected?.temporary ? temporaryReturn : selected) || sessions.find(s => s.id === inbox.selectedId());
     const preferred = [harness, newSessionHarness, context?.harness, 'codex']
       .map(id => tools.get(id)).find(tool => tool?.available) || [...tools.values()].find(tool => tool.available);
+    const choice = launchTarget?.owner && launchTarget.harness === preferred?.id && launchTarget.cwd === context?.cwd
+      ? initialModel : null;
     setWorkingDirectory(context?.cwd || defaultCwd);
     createHarness = preferred?.id || '';
     byId('session-title').value = '';
@@ -4802,6 +4823,10 @@ function showCreate(harness, category = '') {
     byId('active-workspace').hidden = true;
     inbox.setActive(false, false);
     setNewView(true);
+    if (choice) {
+      initialModel = choice;
+      renderModelTrigger();
+    }
     renderSessions(true);
   }
   setDrawer(false);
@@ -5030,13 +5055,13 @@ activeModelToggle.addEventListener('keydown', event => {
 });
 for (const [button, page] of [[modelEffort, 'effort'], [modelFast, 'speed']]) {
   button.addEventListener('click', () => {
-    if (composingNew) return openLaunchPicker(button, page);
+    if (launchTarget) return openLaunchPicker(button, page);
     if (modelAction || modelPickerView || modelPickerKind() !== 'managed' || button.hidden) return;
     openModelPicker('managed', selected.harness, page);
   });
 }
 activeModelToggle.addEventListener('click', () => {
-  if (composingNew) return openLaunchPicker(activeModelToggle);
+  if (launchTarget) return openLaunchPicker(activeModelToggle);
   if (modelAction || modelPickerView) return;
   const kind = modelPickerKind();
   if (kind) openModelPicker(kind);

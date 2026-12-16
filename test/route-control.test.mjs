@@ -419,6 +419,51 @@ test('only explicit new sessions can pin a model and dispatch keeps the original
   }
 });
 
+test('a new-task model is bound to the planned tool, never to an existing conversation', async () => {
+  const body = { text: '规划徒步路线', inbox: true, currentSessionId: claude.id, defaultHarness: 'codex',
+    newTaskModel: { cwd: '/work', id: 'gpt-demo', effort: 'xhigh', fast: false } };
+  const create = { mode: 'model', action: 'create', title: '徒步路线', harness: 'codex', candidates: [] };
+  const state = fixture(create, 'sent', null, {}, { chat: true });
+  const { routeId } = await state.api.plan(body);
+  assert.equal(state.launches.length, 0);
+  assert.ok(!JSON.stringify(state.seen).includes('gpt-demo'));
+  await state.api.dispatch({ routeId, newTaskModel: { id: 'other' }, initialFast: true });
+  await state.api.dispatch({ routeId });
+  assert.equal(state.launches.length, 1);
+  assert.deepEqual(state.launches[0].input, { title: create.title, category: undefined, harness: 'codex',
+    cwd: '/work', initialModel: 'gpt-demo', initialEffort: 'xhigh', initialFast: false });
+
+  const other = fixture({ ...create, harness: 'pi' });
+  await other.api.dispatch(await other.api.plan(body));
+  assert.equal(other.launches[0].input.harness, 'pi');
+  assert.equal(other.launches[0].input.initialModel, undefined);
+  assert.equal(other.launches[0].input.initialFast, undefined);
+
+  const follow = fixture({ mode: 'model', action: 'continue', sessionId: claude.id, candidates: [] }, 'sent');
+  await follow.api.dispatch(await follow.api.plan(body));
+  assert.equal(follow.launches.length, 0);
+  assert.equal(follow.deliveries[0].session.id, claude.id);
+  assert.ok(!JSON.stringify(follow.deliveries).includes('gpt-demo'));
+});
+
+test('new-task model preferences require a live workspace and supported launch options', async () => {
+  const body = { text: '规划徒步路线', inbox: true, currentSessionId: claude.id, defaultHarness: 'antigravity',
+    newTaskModel: { cwd: '/work', id: 'neon-high' } };
+  const state = fixture({ mode: 'model', action: 'create', title: '徒步', harness: 'antigravity', candidates: [] });
+  for (const override of [{ createOnly: true }, { inbox: false }, { currentOnly: true }, { cwd: '/work' },
+    { currentSessionId: undefined }, { defaultHarness: 'shell' }, { defaultHarness: undefined },
+    { newTaskModel: null }, { newTaskModel: { ...body.newTaskModel, fast: true } },
+    { defaultHarness: 'codex', newTaskModel: { ...body.newTaskModel, id: '--flag' } },
+    { defaultHarness: 'codex', newTaskModel: { ...body.newTaskModel, fast: 'on' } },
+    { defaultHarness: 'pi', newTaskModel: { ...body.newTaskModel, effort: 'high' } }]) {
+    await assert.rejects(state.api.plan({ ...body, ...override }), { status: 400 });
+  }
+  await assert.rejects(state.api.plan({ ...body, newTaskModel: { ...body.newTaskModel, cwd: '/other' } }), { status: 409 });
+  await state.api.dispatch(await state.api.plan(body));
+  assert.equal(state.launches[0].input.antigravityModel, 'neon-high');
+  assert.equal(state.launches[0].input.initialModel, undefined);
+});
+
 test('category plus binds the new session to the chosen folder without automatic classification', async () => {
   let classifications = 0;
   const state = fixture(null, 'sent', null, {}, {

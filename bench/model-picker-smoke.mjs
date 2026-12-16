@@ -25,7 +25,7 @@ async function check(browser, url, lang, labelsOnly = false) {
     localStorage.setItem('supera.language', locale);
     if (locale === 'zh-CN') localStorage.setItem('supera.theme', 'gallery');
   }, lang);
-  const errors = [], writes = [];
+  const errors = [], writes = [], plans = [];
   const router = {
     configured: true, detectedAt: Date.now(), provider: 'magpie', model: 'traex/deepseek-v4.1-flash',
     alternatives: [
@@ -53,6 +53,10 @@ async function check(browser, url, lang, labelsOnly = false) {
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: html });
     if (!path.startsWith('/api/')) return route.continue();
     const ok = json => route.fulfill({ json });
+    if (path === '/api/route/plan') {
+      plans.push(req.postDataJSON());
+      return route.fulfill({ status: 400, json: { error: '这个工具的模型列表已变化，请重新选择。' } });
+    }
     if (req.method() === 'POST' && (path === '/api/sessions' || path.endsWith('/handoff'))) {
       writes.push([path, req.postDataJSON()]);
       return ok({});
@@ -86,6 +90,12 @@ async function check(browser, url, lang, labelsOnly = false) {
       return ok({ models: [], revision: 'native', discovered: [
         { id: 'sonnet', label: 'sonnet', origin: 'alias' },
         { id: 'studio/beta', label: 'Beta', origin: 'custom' },
+      ] });
+    }
+    if (path === '/api/codex/models' && new URL(req.url()).searchParams.get('cwd') === '/demo') {
+      return ok({ provider: 'openai', defaultModel: 'codex-new', defaultFast: false, models: [
+        { id: 'codex-new', label: 'GPT Workspace', efforts: ['medium', 'xhigh'], defaultEffort: 'medium', supportsFast: true },
+        { id: 'codex-second', label: 'Second model', efforts: ['medium', 'xhigh'], defaultEffort: 'medium', supportsFast: true },
       ] });
     }
     if (localOnly && path === '/api/codex/models') {
@@ -271,7 +281,32 @@ async function check(browser, url, lang, labelsOnly = false) {
     const preference = page.locator('#new-task-preference');
     assert.equal(await preference.isVisible(), false);
     await click('#picker-tool-list [data-harness="codex"]');
+    const modelName = page.locator('#active-model-name');
+    await page.locator('#model-fast[data-fast="false"]').waitFor();
+    assert.equal(await modelName.innerText(), 'GPT Workspace');
+    assert.equal(await page.locator('#active-model-source').isVisible(), false);
+    await checkToolbar();
     await capture('harness-choice');
+    await click('#active-model-toggle');
+    await page.locator('#quick-options .quick-row').filter({ hasText: 'Second model' }).waitFor();
+    assert.match(await page.locator('#model-scope-note').innerText(), /Codex/);
+    await page.locator('#quick-options .quick-row').filter({ hasText: 'Second model' }).click();
+    assert.equal(await modelName.innerText(), 'Second model');
+    await click('#model-effort');
+    await click('#quick-models [data-key="option-1"]');
+    await click('#model-fast');
+    await click('#quick-models [data-key="priority"]');
+    await page.locator('#model-fast[data-fast="true"]').waitFor();
+    const request = page.waitForResponse(response => response.url().endsWith('/api/route/plan'));
+    await click('#route-send');
+    await request;
+    await page.locator('#route-send:enabled').waitFor();
+    assert.equal(plans.length, 1);
+    assert.equal(plans[0].currentSessionId, 't1');
+    assert.equal(plans[0].defaultHarness, 'codex');
+    assert.equal(plans[0].cwd, undefined);
+    assert.deepEqual(plans[0].newTaskModel, { cwd: '/demo', id: 'codex-second', effort: 'xhigh', fast: true });
+    assert.equal(await modelName.innerText(), 'Second model');
     assert.equal(await preference.isVisible(), true);
     assert.equal(await page.locator('#active-harness').innerText(), 'Claude Code');
     assert.match(await preference.innerText(), lang === 'en' ? /New tasks\s*Codex/ : /新任务\s*Codex/);
@@ -281,6 +316,8 @@ async function check(browser, url, lang, labelsOnly = false) {
     await click('#active-tool');
     assert.equal(await page.locator('#picker-tool-list [aria-checked=true]').getAttribute('data-harness'), 'codex');
     await click('#picker-tool-list [data-harness="claude"]');
+    assert.equal(await modelName.innerText(), 'Claude Sonnet 5.5');
+    assert.equal(await page.locator('#model-fast').isVisible(), false);
     await capture('harness-same');
     assert.equal(await preference.isVisible(), false);
     const trigger = page.locator('#active-tool');
@@ -297,6 +334,9 @@ async function check(browser, url, lang, labelsOnly = false) {
     await click('#active-tool');
     await click('#picker-tool-list [data-harness="gemini"]');
     assert.match(await preference.innerText(), /Gemini CLI/);
+    assert.equal(await page.locator('#active-model-control').isVisible(), false);
+    await click('#active-tool');
+    await click('#picker-tool-list [data-harness=""]');
     assert.equal(await page.locator('#active-tool').getAttribute('data-harness'), 'claude');
     await click('#active-model-toggle');
     await page.locator('#quick-options .quick-row').first().waitFor();
@@ -526,11 +566,14 @@ async function check(browser, url, lang, labelsOnly = false) {
     await rows.getByText('sonnet', { exact: true }).waitFor();
     await capture('claude-native');
     await page.keyboard.press('Escape');
-    assert.match(await preference.innerText(), /Gemini CLI/);
+    assert.equal(await preference.isVisible(), false);
     await click('#active-tool');
     await click('#picker-tool-list [data-harness="codex"]');
+    await click('#active-model-toggle');
+    await page.locator('#quick-options .quick-row').filter({ hasText: 'Second model' }).click();
     await click('#new-session');
     await page.locator('#active-tool').waitFor();
+    assert.equal(await modelName.innerText(), 'Second model');
     assert.equal(await page.locator('#active-tool').getAttribute('data-harness'), 'codex');
     assert.equal(await page.locator('#route-draft').inputValue(), 'draft');
     assert.equal(writes.length, 5);
