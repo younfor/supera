@@ -95,6 +95,8 @@ try {
   await page.click('#choose-directory');
   await page.click('.directory-row[data-path="/demo/project"]');
   await page.click('#directory-confirm');
+  await page.locator('#directory-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#choose-directory[title="/demo/project"]').waitFor();
   assert.match(await model.innerText(), /默认模型/);
   await tool('pi');
   offline = true;
@@ -120,6 +122,18 @@ try {
   await page.keyboard.press('Escape');
   await tool('shell');
   assert.ok(await model.isHidden());
+  // A fresh draft must start on the default in either locale.
+  await page.evaluate(() => localStorage.setItem('supera.language', 'en'));
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.reload();
+  await page.click('#new-session');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await tool('claude');
+  assert.equal(await model.innerText(), 'Default model');
+  await model.click();
+  await rows.getByText('Default model', { exact: true }).waitFor();
+  const box = await page.locator('#model-picker').boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 844);
   assert.equal(writes.length, 4);
   assert.deepEqual(errors, []);
   console.log('New session model, provider, draft, workspace, retry, terminal and mobile checks passed');
