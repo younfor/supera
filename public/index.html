@@ -295,7 +295,9 @@
                 <span id="cwd-display"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
               </button>
               <div id="new-tool" hidden><select id="harness" aria-label="执行工具"></select></div>
-              <div id="new-agy-model" hidden><select id="agy-model" aria-label="Antigravity 模型"></select></div>
+              <button type="button" id="new-model" class="choice-trigger" aria-haspopup="dialog" aria-controls="model-picker" aria-expanded="false" hidden>
+                <span>默认模型</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
               <button type="button" id="launch" class="button subtle" hidden title="直接打开终端" aria-label="直接打开终端"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg><span>打开终端</span></button>
               <button type="button" id="active-tool" hidden popovertarget="picker-tools" aria-controls="picker-tools" aria-haspopup="menu" aria-expanded="false" aria-label="选择执行工具">
                 <span id="active-symbol" aria-hidden="true"></span><span id="active-harness"></span>

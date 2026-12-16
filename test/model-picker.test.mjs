@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { coreEnvironment, createSuperA } from '../server.mjs';
@@ -216,6 +216,9 @@ test('browsing is read-only and new terminals only accept a current catalog ID f
     }
     if (harness === 'codex') assert.equal(data.cached, true);
   }
+  const preview = cwd => fetch(api + 'claude/models?cwd=' + encodeURIComponent(cwd), { headers: { 'X-SuperA-Local': '1' } });
+  assert.equal((await preview('relative')).status, 400);
+  assert.deepEqual(await (await preview(home)).json(), { models: [{ id: 'lab/chat', label: 'Chat · Studio', magpie: true }] });
   assert.equal((await launch('claude', 'local-only')).status, 400);
   assert.equal((await launch('pi', 'lab/chat')).status, 400);
   assert.equal((await launch('codex', '--help')).status, 400);
@@ -228,4 +231,16 @@ test('browsing is read-only and new terminals only accept a current catalog ID f
   await writeFile(join(home, 'settings.json'), '{}');
   assert.equal((await launch('claude', 'lab/chat')).status, 400);
   assert.equal(runs.length, 3);
+  const native = await (await preview(home)).json();
+  assert.ok(native.models.some(m => m.id === 'sonnet'));
+  assert.equal((await launch('claude', 'sonnet')).status, 201);
+  assert.deepEqual(runs.at(-1), [join(home, 'claude'), '--model', 'sonnet']);
+  const project = join(home, 'new project');
+  await mkdir(join(project, '.claude'), { recursive: true });
+  await writeFile(join(project, '.claude', 'settings.json'), JSON.stringify({ deniedModels: ['sonnet'] }));
+  assert.equal((await (await preview(project)).json()).models.some(m => m.id === 'sonnet'), false);
+  assert.ok((await (await preview(home)).json()).models.some(m => m.id === 'sonnet'));
+  await writeFile(join(home, 'settings.json'), JSON.stringify({ deniedModels: ['sonnet'] }));
+  assert.equal((await launch('claude', 'sonnet')).status, 400);
+  assert.equal(runs.length, 4);
 });

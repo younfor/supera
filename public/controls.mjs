@@ -337,7 +337,7 @@ export function choiceControl(select, kind, openPicker) {
   trigger.setAttribute('aria-expanded', 'false');
   const name = document.createElement('span');
   const label = kind === 'target' ? '发送方式' : kind === 'view' ? '对话显示方式'
-    : kind === 'antigravity' ? 'Antigravity 模型' : kind === 'harness' ? '执行工具' : kind === 'category' ? '自动分类模型' : '自动路由模型';
+    : kind === 'harness' ? '执行工具' : kind === 'category' ? '自动分类模型' : '自动路由模型';
   group.append(trigger);
   select.hidden = true;
 
@@ -360,7 +360,7 @@ export function choiceControl(select, kind, openPicker) {
       const prefix = kind === 'router' ? '路由' : '';
       ui(name, prefix ? prefix + ' · ' + text : text, '', prefix ? translateLabel(prefix) + ' · ' + english : english);
     }
-    trigger.replaceChildren(...(kind === 'settings' || kind === 'category' || kind === 'view' || kind === 'antigravity' ? [] : [icon(select.value.split(':')[0])]), name, icon('down'));
+    trigger.replaceChildren(...(kind === 'settings' || kind === 'category' || kind === 'view' ? [] : [icon(select.value.split(':')[0])]), name, icon('down'));
     if (kind === 'harness') trigger.dataset.harness = select.value;
     else delete trigger.dataset.harness;
   }
@@ -418,17 +418,7 @@ export function choiceControl(select, kind, openPicker) {
         ui(detail, option.value === 'follow' ? '自动切到实际执行的会话' : '汇总消息，自动展开任务详情');
         text.append(detail);
       }
-      if (kind === 'antigravity') {
-        const parts = /^(.+) \((low|medium|high|xhigh|max|none)\)$/i.exec(option.textContent);
-        row.append(text);
-        if (parts) {
-          ui(text, parts[1], '', parts[1]);
-          const effort = document.createElement('small');
-          effort.textContent = parts[2];
-          row.append(effort);
-        }
-        row.title = option.textContent;
-      } else row.append(icon(option.value.split(':')[0]), text);
+      row.append(icon(option.value.split(':')[0]), text);
       if (option.selected) row.append(icon('check'));
       row.addEventListener('click', () => {
         // A background detection can replace the catalog while this menu is open.

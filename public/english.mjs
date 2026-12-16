@@ -177,6 +177,7 @@ export const english = {
   "最近使用": "Recent",
   "推理等级": "Reasoning effort",
   "应用到此会话": "Apply to this session",
+  "默认模型": "Default model",
   "恢复默认模型": "Restore default model",
   "打开原生选择器": "Open native picker",
   "终端选择器": "Terminal picker",
