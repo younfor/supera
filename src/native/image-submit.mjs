@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { basename, extname } from 'node:path';
 import { agyForeground, agyRedrawing, agyTrustChoice, agyTrustDraft, matchesAgyPrompt } from './antigravity.mjs';
 import { readPiModel } from './native-model.mjs';
-import { claudeEditor, isClaudeProcess, hasClaudeImageFooter } from './native-submit.mjs';
+import { claudeEditor, claudeRedrawing, isClaudeProcess, hasClaudeImageFooter } from './native-submit.mjs';
 
 const changed = '目标终端状态已变化。原文已保留。';
 const review = '未确认终端中的图片或文字，请先核对，避免重复发送。';
@@ -162,9 +162,6 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
   const same = t => t?.address === terminal.address && t.state === 'live' && t.pid === terminal.pid &&
     t.created_ms === terminal.created_ms && t.cwd === terminal.cwd && available(t);
   const queueing = !created && harness === 'claude' && terminal.status?.state === 'working';
-  // Only wait out a partial Claude screen before writing. A visible draft,
-  // approval or unknown complete frame must never turn into a delayed send.
-  const claudeRedrawing = screen => queueing && screen?.how === 'screen' && screen.complete === false;
   const writable = t => queueing ? t.status?.state === 'working' :
     !t.status?.state || ['idle', 'done'].includes(t.status.state);
   const unchanged = t => same(t) && t.turn === terminal.turn && foreground(t, harness) && writable(t);
@@ -187,7 +184,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
         ready = t;
         break;
       }
-      if (queueing && (!claudeRedrawing(screen) || Date.now() >= startup)) {
+      if (queueing && (!claudeRedrawing(t, screen) || Date.now() >= startup)) {
         return draft('未确认 Claude 输入框为空。原文已保留。');
       }
       if (Date.now() >= startup || (!created && !agyRedrawing(screen) && harness === 'antigravity') ||
@@ -212,7 +209,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
           if (queueing && !step) previousQueue = claudeEditor(ready, screen).queue;
           return true;
         }
-        if (!step && !claudeRedrawing(screen) && !agyRedrawing(screen)) return false;
+        if (!step && !(queueing ? claudeRedrawing(ready, screen) : agyRedrawing(screen))) return false;
         await delay(60);
       } while (Date.now() < deadline);
       return false;

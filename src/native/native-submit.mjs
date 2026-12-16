@@ -104,6 +104,16 @@ export function claudeEditor(terminal, screen) {
   return { body, empty: true, queue };
 }
 
+// Detaching a PTY can restore a wider grid before Claude redraws. A complete
+// frame at the old width is a reason to re-read, never permission to type.
+export function claudeRedrawing(terminal, screen) {
+  if (screen?.how !== 'screen') return false;
+  if (screen.complete === false) return true;
+  if (typeof screen.text !== 'string') return false;
+  const cols = screen.text.split('\n').findLast(line => /^─{20,1000} *$/.test(line))?.trimEnd().length;
+  return Boolean(cols && cols !== terminal.cols && claudeEditor({ ...terminal, cols }, screen)?.empty);
+}
+
 export function hasEmptyClaudePrompt(terminal, screen) {
   return claudeEditor(terminal, screen)?.empty === true;
 }
