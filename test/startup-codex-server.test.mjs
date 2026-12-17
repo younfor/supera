@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -130,7 +130,8 @@ test('a system restart retains the category and opens one verified Codex thread 
   const two = n => String(n).padStart(2, '0');
   const directory = join(home, '.codex', 'sessions', String(date.getFullYear()), two(date.getMonth() + 1), two(date.getDate()));
   await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, 'rollout-test-' + thread.id + '.jsonl'), JSON.stringify({
+  const rollout = join(directory, 'rollout-test-' + thread.id + '.jsonl');
+  await writeFile(rollout, JSON.stringify({
     type: 'session_meta', payload: { id: thread.id, cwd: home, source: 'cli', originator: 'supera', timestamp: date.toISOString() },
   }));
   const source = { address: 't1', created_ms: createdAt, state: 'finished', reason: 'stopped_by_restart',
@@ -147,6 +148,15 @@ test('a system restart retains the category and opens one verified Codex thread 
   assert.equal((await request(endpoint, { createdAt, nativeId: thread.id })).status, 400);
   assert.equal((await request(endpoint, { createdAt: createdAt + 1 })).status, 409);
   assert.equal(terminals.length, 1);
+  const archived = join(home, '.codex', 'archived_sessions');
+  await mkdir(archived);
+  const elsewhere = join(archived, 'rollout-test-' + thread.id + '.jsonl');
+  await rename(rollout, elsewhere);
+  const missing = await request(endpoint, { createdAt });
+  assert.equal(missing.status, 409);
+  assert.match(missing.error, /是否已归档/);
+  assert.equal(terminals.length, 1);
+  await rename(elsewhere, rollout);
   state.onRun = connect;
   const results = await Promise.all([request(endpoint, { createdAt }), request(endpoint, { createdAt })]);
   for (const r of results) {
