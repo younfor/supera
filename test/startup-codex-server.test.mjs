@@ -291,12 +291,10 @@ test('a stalled readiness check returns a draft and never replays a cached dispa
   assert.equal(turns.length, 0);
 });
 
-test('Codex launch settings reach the private app server and the remote TUI gets the model', async t => {
+test('Codex skips update prompts only in the remote TUI on new sessions and resume', async t => {
   const home = await mkdtemp(join(tmpdir(), 'sa-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const executable = join(home, 'codex');
-  const socket = join(home, 'sock');
-  const endpoint = 'unix://' + socket;
   await writeFile(executable, [
     '#!' + process.execPath,
     'const args = process.argv.slice(2);',
@@ -305,11 +303,20 @@ test('Codex launch settings reach the private app server and the remote TUI gets
   ].join('\n'), { mode: 0o700 });
   const wrapper = fileURLToPath(new URL('../src/native/codex-native.mjs', import.meta.url));
   const settings = ['-c', 'model_reasoning_effort="xhigh"', '-c', 'service_tier="priority"'];
-  await promisify(execFile)(process.execPath, [wrapper, executable, socket, '--auto-review', ...settings, '--model', 'demo'],
-    { cwd: home, env: { HOME: home }, timeout: 10000 });
   const args = async name => JSON.parse(await readFile(join(home, name), 'utf8'));
-  assert.deepEqual(await args('app-server'), ['app-server', '--listen', endpoint, ...settings, '-c', 'approvals_reviewer="auto_review"']);
-  assert.deepEqual(await args('--remote'), ['--remote', endpoint, '--model', 'demo']);
+  const id = '01901234-1234-789a-8cde-123456789abc';
+  for (const [name, options, server, tui] of [
+    ['default', [], [], []],
+    ['model', ['--auto-review', ...settings, '--model', 'demo'], [...settings, '-c', 'approvals_reviewer="auto_review"'], ['--model', 'demo']],
+    ['resume', ['--auto-review', '--resume', id], ['-c', 'approvals_reviewer="auto_review"'], ['resume', id]],
+  ]) {
+    const socket = join(home, name);
+    const endpoint = 'unix://' + socket;
+    await promisify(execFile)(process.execPath, [wrapper, executable, socket, ...options],
+      { cwd: home, env: { HOME: home }, timeout: 10000 });
+    assert.deepEqual(await args('app-server'), ['app-server', '--listen', endpoint, ...server]);
+    assert.deepEqual(await args('--remote'), ['--remote', endpoint, '-c', 'check_for_update_on_startup=false', ...tui]);
+  }
 });
 
 test('an explicit cold launch finishes the original route exactly once with its text and images', async t => {
