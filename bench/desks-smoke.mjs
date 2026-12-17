@@ -62,6 +62,7 @@ async function check(page, width) {
       }
       return ok({ sessions, router, harnesses: [{ id: 'codex', available: true, label: 'Codex' }], extensions: {} });
     }
+    if (key === 'GET /api/subscription') return ok({ expiresAt: Date.now() + 60000, groups: [] });
     if (key === 'GET /api/route/local') return ok({ state: 'off' });
     if (key === 'POST /api/route/detect') return ok(router);
     if (req.method() === 'GET' && path.endsWith('/model')) return ok({ model: 'Codex' });
@@ -139,6 +140,11 @@ async function check(page, width) {
     assert.notEqual(await dimension(), expected);
     await page.reload();
     await current('t1');
+    if (!narrow) {
+      await page.locator('#terminal-tab[aria-selected=true]').waitFor();
+      // Change the preference before restoring the explicit Terminal snapshot.
+      await click('#chat-tab');
+    }
     await rail();
     await click('.session-row[data-session-id=t3]');
     await current('t3');

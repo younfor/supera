@@ -1,9 +1,53 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  compactWorkspaceQuery, planImageInsert, visualFrame, drawerAction, atChatEnd, sessionTransitions,
+  compactWorkspaceQuery, planImageInsert, visualFrame, drawerAction, atChatEnd, sessionTransitions, sessionTabs,
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from '../public/workspace.mjs';
+
+test('each task remembers its own tab across reloads without saving titles, paths or temporary tasks', () => {
+  let saved;
+  const storage = () => ({ getItem: () => saved, setItem: (_, value) => { saved = value; } });
+  const a = { id: 't1', createdAt: 1, harness: 'claude', cwd: '/private', title: 'secret', chat: true };
+  const b = { ...a, id: 't2' };
+  const tabs = sessionTabs(storage);
+  assert.equal(tabs.open(a), 'chat');
+  tabs.remember(a, 'terminal');
+  assert.equal(tabs.open(b), 'chat');
+  tabs.remember(b, 'chat');
+  tabs.remember({ ...b, id: 't3', temporary: true }, 'terminal');
+  assert.doesNotMatch(saved, /secret|private|t3/);
+  const restored = sessionTabs(storage);
+  assert.equal(restored.last([a, b]), b);
+  assert.equal(restored.open({ ...a, title: 'renamed' }), 'terminal');
+  assert.equal(restored.open(b), 'chat');
+  assert.equal(restored.open(b, { terminal: true }), 'terminal');
+  assert.equal(restored.open(b), 'chat');
+  assert.equal(restored.open(a, { terminal: false }), 'chat');
+  assert.equal(restored.open(a), 'terminal');
+  assert.equal(restored.open({ ...b, chat: false }), 'terminal');
+  assert.equal(restored.open(b), 'chat');
+  assert.equal(restored.open({ ...a, id: 't4' }, { created: true, terminal: true }), 'terminal');
+  assert.equal(sessionTabs(storage).open({ ...a, id: 't4' }), 'terminal');
+});
+
+test('tab restore ignores replaced or retired sessions and tolerates broken storage', () => {
+  const a = { id: 't1', createdAt: 1, harness: 'codex', chat: true };
+  const tabs = sessionTabs(() => { throw new Error('blocked'); });
+  tabs.remember(a, 'terminal');
+  assert.equal(tabs.open(a), 'terminal');
+  for (const change of [{ createdAt: 2 }, { harness: 'pi' }, { revision: 'new' }, { archived: true },
+    { state: 'finished' }, { temporary: true }]) {
+    assert.equal(tabs.last([{ ...a, ...change }]), undefined);
+  }
+  assert.equal(tabs.open({ ...a, createdAt: 2 }), 'chat');
+  for (const data of ['{', '{}', '[null,[],["bad","wrong"]]']) {
+    const broken = sessionTabs(() => ({ getItem: () => data, setItem() { throw new Error('quota'); } }));
+    assert.equal(broken.open(a), 'chat');
+    broken.remember(a, 'terminal');
+    assert.equal(broken.open(a), 'terminal');
+  }
+});
 
 test('appearance defaults to DSH dark, with graphite for explicit Codex preferences', () => {
   for (const value of [null, undefined, '', 'unknown', '__proto__']) assert.equal(appearanceTheme(value), 'dsh');

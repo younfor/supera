@@ -1,5 +1,49 @@
 export const compactWorkspaceQuery = '(max-width: 768px), (max-width: 1024px) and (max-height: 500px) and (pointer: coarse)';
 
+// The newest entry is the last open task. Terminal addresses can be reused
+// after a restart, so never restore from an address or title alone.
+export function sessionTabs(storage = () => localStorage) {
+  const key = 'supera.session-tabs';
+  const limit = 100;
+  const tabs = new Map();
+  const identity = session => session?.id && Number.isSafeInteger(session.createdAt) &&
+    !session.temporary && !session.archived && session.state !== 'finished' && session.harness !== 'shell'
+    ? JSON.stringify([session.id, session.createdAt, session.harness, session.revision]) : null;
+  try {
+    const saved = JSON.parse(storage().getItem(key));
+    if (Array.isArray(saved)) for (const row of saved.slice(-limit)) {
+      if (Array.isArray(row) && typeof row[0] === 'string' && ['chat', 'terminal'].includes(row[1])) {
+        tabs.set(row[0], row[1]);
+      }
+    }
+  } catch { /* Start with this window's choices only. */ }
+
+  function remember(session, tab) {
+    const id = identity(session);
+    if (!id) return;
+    tabs.delete(id);
+    tabs.set(id, tab);
+    if (tabs.size > limit) tabs.delete(tabs.keys().next().value);
+    try { storage().setItem(key, JSON.stringify([...tabs])); } catch { /* Keep the in-memory choice. */ }
+  }
+
+  return {
+    remember,
+    last(sessions) {
+      const last = [...tabs.keys()].at(-1);
+      return last && sessions.find(session => identity(session) === last);
+    },
+    open(session, { terminal, created } = {}) {
+      // Explicit navigation (e.g. routing from Terminal or restoring a
+      // workspace snapshot) may override this visit, not the user's choice.
+      const preferred = tabs.get(identity(session)) ?? (created && terminal ? 'terminal' : 'chat');
+      remember(session, preferred);
+      if (!session.chat || terminal === true) return 'terminal';
+      return terminal === false ? 'chat' : preferred;
+    },
+  };
+}
+
 // Native status changes and new submissions wake the reader immediately.
 // A slower fallback catches changes made outside the workspace.
 export function chatReadDelay({ pending, status, unchanged, failed }) {
