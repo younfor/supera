@@ -115,6 +115,76 @@ function line(type, uuid, content, extra = {}) {
     message: { role: type, model: 'demo/opus', content }, ...extra }) + '\n';
 }
 
+function followUp(source, prompt, options = {}) {
+  return {
+    type: 'attachment', uuid: 'record-' + source, sessionId: id, timestamp: '2026-12-15T01:00:10Z',
+    renderedRole: 'system', rendered: 'private wrapper',
+    attachment: { type: 'queued_command', prompt, source_uuid: source, delivery_id: 'delivery-' + source,
+      commandMode: 'prompt', origin: { kind: 'human' }, humanTurn: true, ...options },
+  };
+}
+
+test('Claude adds an absorbed prompt to its running turn across polls without losing steps or receipts', async t => {
+  const { log, read } = await liveTranscript(t);
+  const edit = { type: 'tool_use', id: 'edit', name: 'Edit', input: { file_path: '/project/guide.md' } };
+  const queue = { type: 'queue-operation', sessionId: id, content: 'Compare the options' };
+  await writeFile(log, line('user', 'q1', 'Review the plan') +
+    JSON.stringify({ ...queue, operation: 'enqueue' }) + '\n' +
+    line('assistant', 'tool', [edit]) +
+    JSON.stringify({ ...queue, operation: 'remove', reason: 'absorbed_mid_turn', commandUuid: 'q2' }) + '\n');
+  const before = await read();
+  assert.deepEqual(before.messages.map(m => m.id), ['q1']);
+  const accepted = JSON.stringify(followUp('q2', queue.content)) + '\n';
+  await appendFile(log, accepted.slice(0, -3));
+  assert.deepEqual((await read()).messages, before.messages);
+  await appendFile(log, accepted.slice(-3));
+  const live = await read();
+  assert.equal(live.status, 'busy');
+  assert.deepEqual(live.messages, [...before.messages, {
+    id: 'q2', role: 'user', text: queue.content, startedAt: Date.parse('2026-12-15T01:00:10Z'),
+  }]);
+  assert.deepEqual(live.trace, before.trace);
+  assert.equal(before.messages.length, 1);
+  await appendFile(log, accepted + line('user', 'result', [{ type: 'tool_result', tool_use_id: 'edit',
+    content: 'private output', is_error: false }]) +
+    line('assistant', 'answer', 'Comparison', { timestamp: '2026-12-15T01:00:30Z' }));
+  const done = await read('done');
+  assert.deepEqual(done.messages.map(m => m.id), ['q1', 'q2', 'answer']);
+  assert.equal(done.trace.length, 1);
+  assert.equal(done.trace[0].promptId, 'q1');
+  assert.equal(done.trace[0].answerId, 'answer');
+  assert.equal(done.trace[0].durationMs, 30000);
+  assert.deepEqual(done.trace[0].files, [{ name: 'guide.md', kind: 'update' }]);
+  const inbox = await read('done', true);
+  assert.equal(inbox.timeline.length, 1);
+  assert.deepEqual(inbox.timeline[0].messages, done.messages);
+  assert.doesNotMatch(JSON.stringify([done, inbox]), /private/);
+});
+
+test('Claude keeps identical follow-ups distinct by source and filters task notifications and private blocks', () => {
+  const start = JSON.parse(line('user', 'first', 'Check'));
+  const again = followUp('second', 'Check');
+  const turns = claudeConversation([
+    start, again, { ...again, uuid: 'replayed' }, JSON.parse(line('user', 'second', 'Check')),
+    followUp('third', [{ type: 'text', text: 'Check' }, { type: 'image', source: { data: 'private' } }]),
+    followUp('photo', [{ type: 'image', source: { data: 'private' } }]),
+    followUp('task', 'private', { commandMode: 'task-notification' }),
+    followUp('agent', 'private', { origin: { kind: 'task-notification' } }),
+    followUp('auto', 'private', { humanTurn: false }),
+    followUp('other', 'private', { type: 'hook_success' }),
+    followUp('system', '<system-reminder>private'),
+    { ...followUp('nested', 'private'), isSidechain: true },
+    { ...followUp('meta', 'private'), isMeta: true },
+    { ...followUp('sub', 'private'), agentId: 'child' },
+    JSON.parse(line('assistant', 'answer', 'Done')),
+    JSON.parse(line('user', 'next', 'Next turn')),
+    followUp('next', 'Next turn'),
+  ]);
+  assert.deepEqual(turns.map(turn => turn.messages.map(m => m.id)), [['first', 'second', 'third', 'photo', 'answer'], ['next']]);
+  assert.deepEqual(turns[0].messages.map(m => m.text), ['Check', 'Check', 'Check', '[图片 ×1]', 'Done']);
+  assert.doesNotMatch(JSON.stringify(turns), /private/);
+});
+
 test('large tool output preserves the prompt, time, activity, recent model and local-only receipts', async t => {
   const { log, read, model } = await liveTranscript(t);
   const edit = { type: 'tool_use', id: 'change', name: 'Edit', input: { file_path: '/private/guide.md' } };

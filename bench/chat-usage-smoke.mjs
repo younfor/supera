@@ -30,6 +30,7 @@ async function check(page, width, language) {
     createdAt: now - 120000 - i, title: ['SuperA', 'Studio', 'Legacy'][i], cwd: '/demo/app',
   }));
   const messages = [{ id: 'q', role: 'user', text: 'What changed?' }, { id: 'a', role: 'assistant', text: 'Updated the workspace.' }];
+  const claudeMessages = [messages[0], { id: 'follow', role: 'user', text: 'And the tests?', startedAt: now - 4000 }, messages[1]];
   const trace = [{ promptId: 'q', answerId: 'a', status: 'completed', steps: [],
     startedAt: now - 65000, durationMs: 65000, completedAt: now }];
   const errors = [];
@@ -50,7 +51,7 @@ async function check(page, width, language) {
     if (path === '/api/route/detect') return ok(router);
     if (path.endsWith('/model')) return ok({ model: 'fixture' });
     if (path.endsWith('/chat') && req.method() === 'GET') return ok({
-      status: 'ready', threadId: path, messages, trace,
+      status: 'ready', threadId: path, messages: path.includes('/t2/') ? claudeMessages : messages, trace,
       usage: path.includes('/t1/') ? { used: 234331, limit: 258400, rate: 28.14, output: 1829,
         timing: { kind: 'message', tokens: 750, ms: 5000 } } :
         path.includes('/t2/') ? { used: 8800, output: 450, timing: { kind: 'request', tokens: 450, ms: 6000 } } :
@@ -84,6 +85,11 @@ async function check(page, width, language) {
   };
   await select('t2');
   await stats.filter({ hasText: '8.8K tokens' }).waitFor();
+  const prompts = page.locator('#chat-history .chat-message.user');
+  assert.deepEqual(await prompts.locator('.chat-message-body').allTextContents(), ['What changed?', 'And the tests?']);
+  const times = await prompts.locator('time').allTextContents();
+  assert.equal(times.length, 2);
+  assert.notEqual(times[0], times[1], 'A mid-turn follow-up has its own submission time');
   assert.doesNotMatch(await stats.innerText(), /28.1|91%/);
   assert.equal(await speed.innerText(), (language === 'en' ? 'Request ' : '调用 ') + '≈75 token/s');
   assert.match(await speed.getAttribute('title'), language === 'en' ? /first-token/ : /首字/);

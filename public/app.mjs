@@ -4162,7 +4162,7 @@ function renderChat(view) {
     // A prompt with an answer only owns its timestamp. Keep trace data
     // out of DOM attributes and render a turn's details once, on demand.
     const displayed = user && turn?.answerId ? null : turn;
-    const stamp = user && trace?.startedAt;
+    const stamp = user && (message.startedAt ?? trace?.startedAt);
     const before = rowTraces.get(row);
     if (!before || before.stamp !== stamp || !sameTrace(before.turn, displayed)) {
       const finishing = displayed?.promptId && displayed.promptId === view.processPrompt && byId('chat-live').open;
