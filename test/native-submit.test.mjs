@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
-import { canSubmitClaude, hasEmptyClaudePrompt } from '../src/native/native-submit.mjs';
+import { canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from '../src/native/native-submit.mjs';
 import { deliverNative, prefillNativeClaude, relayTerminal } from '../server.mjs';
 
 const terminal = {
@@ -139,6 +139,45 @@ test('an empty working prompt can have busy hints and a complete Claude task pan
     assert.equal(hasEmptyClaudePrompt(workingTerminal, screen(lines)), false);
   }
   assert.equal(hasEmptyClaudePrompt(terminal, screen([ruler, '❯', ruler, busyFooter])), false);
+});
+
+test('Claude shell and agent counts identify a compact working footer only with an intact editor', () => {
+  const compact = '  ⏵⏵ bypass permissions on · 1 shell · ← 1 agent · ↓ to manage';
+  const busy = compact.replace(' · ←', ' · esc to interrupt · ←');
+  const frame = (hint, row = '❯\u00a0') => screen([ruler, row, ruler, hint]);
+  for (const hint of [compact, busy, busy.replace('1 shell', '12 shells').replace('1 agent', '2 agents')]) {
+    assert.equal(hasEmptyClaudePrompt(workingTerminal, frame(hint)), true);
+    for (const status of hint === compact ? ['blocked'] : ['idle', 'done', 'blocked']) {
+      assert.equal(hasEmptyClaudePrompt({ ...terminal, status: { ...terminal.status, state: status } }, frame(hint)), false);
+    }
+    for (const row of ['❯ draft', '❯ [Image #1]', '❯ Press up to edit queued messages', '❯\n  second line']) {
+      assert.equal(hasEmptyClaudePrompt(workingTerminal, frame(hint, row)), false);
+    }
+  }
+  for (const count of ['0 shells', '01 shell', '1 shells', '2 shell', '1 shell · 2 shells']) {
+    assert.equal(hasEmptyClaudePrompt(workingTerminal, frame(compact.replace('1 shell', count))), false);
+  }
+  for (const invalid of [frame(busy + ' · Allow?'), frame(compact.replace(' · ↓ to manage', '')),
+    frame(busy.replace(' · 1 shell', '')), frame(busy.replace('← 1 agent', '← 0 agents')),
+    frame(compact + '\nApprove?'), { ...frame(busy), complete: false }, { ...frame(compact), how: 'history' }]) {
+    assert.equal(hasEmptyClaudePrompt(workingTerminal, invalid), false);
+  }
+});
+
+test('Claude keeps the shell footer after a turn and may show an auto-compact percentage', () => {
+  const done = { ...terminal, status: { ...terminal.status, state: 'done' } };
+  const shell = '⏵⏵ bypass permissions on · 1 shell · ← 1 agent · ↓ to manage';
+  const frame = (hint, input = '') => screen([ruler, '❯\u00a0' + input, ruler, hint]);
+  for (const right of ['', '    5% until auto-compact', '    10% until auto-compact']) {
+    assert.equal(hasEmptyClaudePrompt(terminal, frame(shell + right)), true);
+    assert.equal(readClaudePrefillPrompt(done, frame(shell + right)), '');
+    assert.equal(readClaudePrefillPrompt(done, frame(shell + right, 'draft')), 'draft');
+  }
+  for (const invalid of ['  101% until auto-compact', '  05% until auto-compact', '  5% until auto-compact  Proceed?',
+    '  5% until auto-compact ' + clipboardHint, '  unknown', ' · esc to interrupt']) {
+    assert.equal(readClaudePrefillPrompt(done, frame(shell + invalid)), null);
+    assert.equal(hasEmptyClaudePrompt(terminal, frame(shell + invalid)), false);
+  }
 });
 
 test('busy Claude accepts a collapsed subagent panel only under a verified composer', () => {

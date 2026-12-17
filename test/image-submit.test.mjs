@@ -343,6 +343,49 @@ test('the attached Claude stream pastes and presses Enter once, even with anothe
   }
 });
 
+test('Claude accepts one follow-up as the shell footer changes and requires a new queue receipt', async () => {
+  const text = '继续核对';
+  const compact = '  ⏵⏵ bypass permissions on · 1 shell · ← 1 agent · ↓ to manage';
+  const busy = compact.replace(' · ←', ' · esc to interrupt · ←');
+  for (const draft of [false, true]) {
+    const f = fixture('claude', [], {
+      current: t => t,
+      read(n, writes) {
+        const input = draft && n === 2 ? 'already typing' : writes.length === 1 ? text : '';
+        const frame = workingScreen(writes.length === 2 ? [text] : [], input);
+        const hint = input ? claudeHint : n === 1 ? compact : busy;
+        frame.text = frame.text.split('\n').slice(0, -1).concat(hint).join('\n');
+        return frame;
+      },
+    });
+    f.t.status.state = 'working';
+    const result = await f.send(text, 0);
+    assert.equal(result.delivery, draft ? 'draft' : 'sent');
+    assert.equal(result.queued, draft ? undefined : true);
+    assert.deepEqual(f.writes, draft ? [] : [paste(text), '\r']);
+    assert.equal(f.lock.size, 0);
+  }
+});
+
+test('a completed Claude shell accepts a follow-up without treating the context warning as input', async () => {
+  const left = '  ⏵⏵ bypass permissions on · 1 shell · ← 1 agent · ↓ to manage';
+  const right = '5% until auto-compact';
+  const border = '─'.repeat(200);
+  const frame = (input, footer = left.padEnd(200 - right.length) + right) => ({
+    how: 'screen', complete: true, text: [border, '❯\u00a0' + input, border, footer].join('\n'),
+  });
+  const text = '继续分析';
+  const f = fixture('claude', [], { read: (_, writes) => writes.length ? frame(text, claudeHint) : frame('') });
+  f.t.cols = 200;
+  f.t.status.state = 'done';
+  assert.equal((await f.send(text, 0)).delivery, 'sent');
+  assert.deepEqual(f.writes, [paste(text), '\r']);
+  assert.equal(matchesImagePrompt(f.t, frame('draft')), false);
+  assert.equal(matchesImagePrompt(f.t, frame('', left + '  Allow?')), false);
+  assert.equal(matchesImagePrompt(f.t, frame('', left + '  ' + right + '  Image in clipboard · ctrl+v to paste')), false);
+  assert.equal(matchesImagePrompt(f.t, frame('', left.replace(' · ←', ' · esc to interrupt · ←'))), false);
+});
+
 function taskPanel(queue, input = '', count = 9) {
   const screen = workingScreen(queue, input);
   // Claude hides its keyboard hints while the pasted text is in the composer.
