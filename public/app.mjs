@@ -3,6 +3,7 @@ import { monitorCodex } from './codex-startup.mjs';
 import { agyMessage, agyReadyState, agyVisiblePrompt } from './antigravity-prompt.mjs';
 import { installSubscription } from './subscription.mjs';
 import { attachTerminalLinks } from './terminal-links.mjs';
+import { attachTerminalIme } from './terminal-ime.mjs';
 import { installLanguage, ui, original, t, translateLabel } from './i18n.mjs';
 import {
   compactWorkspaceQuery, planImageInsert, pendingDraftState, chatReadDelay, visualFrame, drawerAction, atChatEnd,
@@ -2131,6 +2132,7 @@ function stopTerminal() {
   cancelAnimationFrame(old.resizeFrame);
   old.ws.close();
   old.detachLinks();
+  old.detachIme();
   old.terminal.dispose();
   surface.replaceChildren();
 }
@@ -2336,6 +2338,7 @@ function attachTerminal(session) {
   });
   terminal.open(surface);
   const detachLinks = attachTerminalLinks(terminal);
+  const detachIme = attachTerminalIme(terminal);
   const setup = mode === 'terminal' && selected?.id === session.id && handoffUI.pending?.setup;
   if ((setup ? handoffUI.pending.to : session.harness) === 'codex') codexWheel(terminal);
   fitGrid(terminal, fit);
@@ -2352,7 +2355,7 @@ function attachTerminal(session) {
     ...(createdAt && { createdAt }), ...(setup && { setup }) }).toString();
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
-  const view = { sessionId: session.id, createdAt, setup, terminal, fit, search, detachLinks, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
+  const view = { sessionId: session.id, createdAt, setup, terminal, fit, search, detachLinks, detachIme, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
   attachment = view;
   renderTerminalInput();
 
