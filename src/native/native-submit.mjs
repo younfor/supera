@@ -1,5 +1,8 @@
 const CLAUDE_EXECUTABLES = new Set(['claude', 'claude.exe']);
-const CLAUDE_IDLE_HINT = /^(?: · ← for agents)?(?: {2,}[◐◑◒◓●○◔◕] [\w-]+ · \/effort)?$/u;
+// Long sessions replace the right-hand effort hint with a token-saving
+// suggestion. Match the whole hint, never a /clear command in the editor.
+const CLAUDE_DETAIL_HINT = String.raw`(?:[◐◑◒◓●○◔◕] [\w-]+ · /effort|new task\? /clear to save \d+(?:\.\d+)?[kM]? tokens)`;
+const CLAUDE_IDLE_HINT = new RegExp(String.raw`^(?: · ← for agents)?(?: {2,}${CLAUDE_DETAIL_HINT})?$`, 'u');
 const CLAUDE_AGENT_COUNT = String.raw` · ← (?:1 agent|(?:[2-9]|[1-9]\d+) agents)`;
 const CLAUDE_PANEL_AGENT_HINT = new RegExp(`^${CLAUDE_AGENT_COUNT} · ↓ to manage$`, 'u');
 const CLAUDE_COUNTED_HINT = new RegExp(String.raw`^${CLAUDE_AGENT_COUNT}( {2,}\S.*)?$`, 'u');
@@ -10,7 +13,7 @@ const CLAUDE_QUEUE_PLACEHOLDER = /^❯[ \u00a0]Press up to edit queued messages$
 const CLAUDE_QUEUE_MARKER = /^(?:⎿\s+)?Queued · ctrl\+enter to send now$/iu;
 const CLAUDE_WORKING_HINT = new RegExp(
   String.raw`^(?: · /tasks to see subagents)?(?: · esc to interrupt(?:${CLAUDE_AGENT_COUNT}| · ← for agents)?)?` +
-  String.raw`(?: · ↓ to manage)?(?: {2,}(?:Image in clipboard · ctrl\+v to paste|[◐◑◒◓●○◔◕] [\w-]+ · /effort|Advisor Tool \(experimental\) is on and may use more tokens · /advisor))?$`, 'u');
+  String.raw`(?: · ↓ to manage)?(?: {2,}(?:Image in clipboard · ctrl\+v to paste|${CLAUDE_DETAIL_HINT}|Advisor Tool \(experimental\) is on and may use more tokens · /advisor))?$`, 'u');
 const TERMINAL_CONTROLS_OR_LINE_BREAKS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
 const CLAUDE_FOOTER = /^(?:(?:(?:⏵⏵?|⏸) (?:bypass permissions on|accept edits on|plan mode on|auto mode on) \(shift\+tab to cycle\)|⏸ manual mode on)(?: · \? for shortcuts)?|\? for shortcuts)(.*)$/u;
 const CLAUDE_PREFILL_HINT = /^(?: · ← for agents)?(?: {2,}\S.*)?$/u;

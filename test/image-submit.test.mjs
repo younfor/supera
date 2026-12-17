@@ -84,6 +84,37 @@ test('Claude first messages and completed turns get one paste and Enter after ex
   }
 });
 
+test('a completed Claude turn with a token-saving hint accepts one verified follow-up', async () => {
+  const hint = 'new task? /clear to save 180.5k tokens';
+  const left = claudeHint + ' · ← 1 agent';
+  const footer = left.padEnd(169 - hint.length) + hint;
+  const border = '─'.repeat(169);
+  const frame = (input, status = footer) => ({
+    how: 'screen', complete: true, text: [border, '❯\u00a0' + input, border, status].join('\n'),
+  });
+  const text = '继续刚才的分析';
+  const f = fixture('claude', [], { read: (_, writes) => writes.length
+    ? frame(text, claudeHint) : frame('') });
+  f.t.cols = 169;
+  f.t.status.state = 'done';
+  assert.deepEqual(await f.send(text, 0), { delivery: 'sent' });
+  assert.deepEqual(f.writes, [paste(text), '\r']);
+  assert.equal(matchesImagePrompt(f.t, frame('/clear')), false);
+  assert.equal(matchesImagePrompt(f.t, frame('已有草稿')), false);
+  assert.equal(matchesImagePrompt(f.t, frame('', footer + ' · Allow?')), false);
+  assert.equal(matchesImagePrompt(f.t, frame('', footer.replace('180.5k', 'unknown'))), false);
+  assert.equal(matchesImagePrompt(f.t, frame('', 'Allow this command?    ' + hint)), false);
+});
+
+test('an unrecognized Claude footer retains the draft without suggesting a login', async () => {
+  const f = fixture('claude', [], { read: () => ({
+    how: 'screen', complete: true, text: [rule, '❯', rule, claudeHint + '    unknown'].join('\n'),
+  }) });
+  f.t.status.state = 'done';
+  assert.deepEqual(await f.send('继续', 0), { delivery: 'draft', message: '未确认 Claude 输入框为空。原文已保留。' });
+  assert.deepEqual(f.writes, []);
+});
+
 test('Claude never types through setup, commands or existing text and never retries after a partial write', async () => {
   for (const input of [' /help', '!echo', 'first\nsecond', 'a\x1b', '   ', '[Image #1]']) {
     const f = fixture('claude', [], { created: true });
