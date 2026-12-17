@@ -254,6 +254,9 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
   } finally {
     client.close();
   }
+  if (harness === 'antigravity' && !plan.nativeInput) {
+    return draft('Antigravity 未确认投递结果。请先查看目标终端，原文已保留。', true);
+  }
   return draft(plan.nativeInput ? '终端未确认图片投递结果，请先查看目标终端，避免重复发送。'
     : 'Claude 未确认投递结果。请先查看目标终端，原文已保留。', true);
 }
