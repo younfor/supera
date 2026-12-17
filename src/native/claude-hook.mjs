@@ -85,6 +85,11 @@ function visiblePrompt(text) {
   return text.trim() && !/^<(?:system-reminder|local-command-|command-name|task-notification|teammate-message)/.test(text);
 }
 
+function humanFollowUp(item) {
+  return item?.type === 'queued_command' && item.commandMode === 'prompt' &&
+    item.origin?.kind === 'human' && item.humanTurn === true;
+}
+
 function appendEntry(state, entry) {
   const { turns, seen, pending } = state;
   if (entry.agentId || entry.isSidechain) return;
@@ -105,8 +110,7 @@ function appendEntry(state, entry) {
     // confirms delivery. Queue operations can be cancelled or describe tasks.
     const item = entry.attachment;
     const turn = turns.at(-1);
-    if (!turn || item?.type !== 'queued_command' || item.commandMode !== 'prompt' ||
-        item.origin?.kind !== 'human' || item.humanTurn !== true) return;
+    if (!turn || !humanFollowUp(item)) return;
     const source = typeof item.source_uuid === 'string' && item.source_uuid ? item.source_uuid : id;
     if (seen.has(source)) return;
     let text = messageText(item.prompt);
@@ -241,6 +245,52 @@ export async function readClaudeHistory(file, info, id, modelId) {
 export async function claudeMarker(file) {
   const marker = await readBounded(file, 512).then(JSON.parse).catch(() => null);
   return events.includes(marker?.event) && uuid.test(marker.id) ? marker : null;
+}
+
+// The queue hint can scroll away between two screen reads. Pin the transcript
+// before writing, then look only at complete records added after Enter. An
+// enqueue acknowledges native input, but never adds a turn to chat history.
+export async function claudeQueueReceipt(terminal, hook, text, { claudeHome } = {}) {
+  if (!hook || !text) return;
+  const { pid, cwd } = terminal;
+  const marker = await claudeMarker(hook);
+  if (!marker) return;
+  const snapshot = await readClaudeSession(pid, cwd, { claudeHome, history: async (file, info) => {
+    const tail = await readBytes(file, Math.max(0, info.size - guardSize), info.size);
+    return { dev: info.dev, ino: info.ino, offset: info.size, guard: fingerprint(tail),
+      partial: tail.length > 0 && tail.at(-1) !== 10 };
+  } });
+  if (snapshot?.id !== marker.id) return;
+  const { id, dev, ino } = snapshot;
+  let { offset, guard, partial } = snapshot;
+  return async submittedAt => {
+    if ((await claudeMarker(hook))?.id !== id) return false;
+    const current = await readClaudeSession(pid, cwd, { claudeHome, history: async (file, info, sessionId) => {
+      if (sessionId !== id || info.dev !== dev || info.ino !== ino || info.size <= offset ||
+          info.size - offset > 1024 * 1024) return;
+      const start = Math.max(0, offset - guardSize);
+      const bytes = await readBytes(file, start, info.size);
+      let cursor = offset - start;
+      if (fingerprint(bytes.subarray(0, cursor)) !== guard) return;
+      for (let end; (end = bytes.indexOf(10, cursor)) >= 0; cursor = end + 1) {
+        if (partial) { partial = false; continue; }
+        let entry;
+        try { entry = JSON.parse(bytes.toString('utf8', cursor, end)); } catch { continue; }
+        if (entry?.sessionId !== id || entry.isSidechain || entry.agentId || entry.isMeta ||
+            !(Date.parse(entry.timestamp) >= submittedAt)) continue;
+        if (entry.type === 'queue-operation' && entry.operation === 'enqueue' && entry.content === text) {
+          return { received: true };
+        }
+        const item = entry.attachment;
+        if (entry.type === 'attachment' && humanFollowUp(item) && item.prompt === text) {
+          return { received: true };
+        }
+      }
+      offset = start + cursor;
+      guard = fingerprint(bytes.subarray(0, cursor));
+    } });
+    return current?.received === true;
+  };
 }
 
 export async function readClaudeChat(terminal, file, { inbox, detail, claudeHome } = {}) {

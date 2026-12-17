@@ -702,7 +702,7 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
   } else {
     nativeSubmitting.add(id);
     try {
-      result = await submitNativeInput(terminal, plan, { newClient, available, created });
+      result = await submitNativeInput(terminal, plan, { newClient, available, created, claudeHook: options.claudeHook });
     } finally {
       nativeSubmitting.delete(id);
     }
@@ -1567,6 +1567,7 @@ export async function createSuperA({
       if (!socket) {
         const native = {
           newClient, created,
+          claudeHook: hookFile(env.XDG_RUNTIME_DIR, terminal.labels),
           // Raw core snapshots omit the projected handoff revision. Check
           // the pinned mapping and physical member before using that revision.
           available: current => !archiving.has(session.id) && !handoff.busy(session.id) &&
