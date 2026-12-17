@@ -1,6 +1,6 @@
 import { renderUsage, replyStamp } from './chat-usage.mjs';
 import { monitorCodex } from './codex-startup.mjs';
-import { agyVisiblePrompt } from './antigravity-prompt.mjs';
+import { agyMessage, agyReadyState, agyVisiblePrompt } from './antigravity-prompt.mjs';
 import { installSubscription } from './subscription.mjs';
 import { attachTerminalLinks } from './terminal-links.mjs';
 import { installLanguage, ui, original, t, translateLabel } from './i18n.mjs';
@@ -3072,26 +3072,26 @@ function renderDraftActions() {
     sameRecipient(routeDraftRecipient, editorRecipient());
   const inTerminal = here && mode === 'terminal';
   const original = routeMessageText(routeOriginal.textContent, routeDraftImages.length);
-  // Native agents handle multi-line input and slash commands in the terminal.
+  // Antigravity accepts verified multiline text, but image captions stay single-line.
   // Paths may start with "/" or contain separators. Only test the user's
   // caption for commands. The server rechecks the actual TUI on resume.
   const nativeImages = routeDraftImages.length > 0 && ['pi', 'trae', 'gemini', 'antigravity', 'claude'].includes(target.harness);
-  const terminalOnly = (nativeImages || ['claude', 'antigravity'].includes(target.harness)) &&
-    /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|^\s*[!/]/u.test(original);
+  const agy = target.harness === 'antigravity';
+  const terminalOnly = agy && !nativeImages ? !agyMessage(original)
+    : (nativeImages || target.harness === 'claude') && /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|^\s*[!/]/u.test(original);
   const canResume = !composingNew && (!selected || here);
   const claudeIdle = canResume && target.harness === 'claude' && session?.state === 'idle' && !terminalOnly;
-  const agy = target.harness === 'antigravity';
   const visible = agy && sameRecipient(target, detailTerminal || selected) && canUseTerminal(attachment) && !attachment.setup;
   const prompt = visible && agyVisiblePrompt(attachment.terminal);
   const trust = trustDraft && (!visible || prompt === 'yes' || prompt === 'no');
-  const agyIdle = canResume && agy && session?.state === 'idle' && !terminalOnly;
+  const agyReady = canResume && agy && agyReadyState(session?.state) && !terminalOnly;
   const retryImages = nativeImages && canResume && !terminalOnly && ['live', 'idle', 'done'].includes(session?.state);
-  const ready = (agyIdle && prompt === 'ready') || (canResume && target.chat && (claudeIdle || target.harness === 'codex') && (selected
+  const ready = (agyReady && prompt === 'ready') || (canResume && target.chat && (claudeIdle || target.harness === 'codex') && (selected
     ? sameSession(target, activeChat?.session) && activeChat.verified && activeChat.snapshot?.status === 'ready'
     : inbox.ready(target.id)));
   const sameState = target.state === session?.state && target.updatedAt === session?.updatedAt;
   const reason = (sameState && !trustDraft && !prefillOffers.has(target) && routeDraftReason) ||
-    (terminalOnly ? '请在终端中发送多行消息或命令。' : '');
+    (terminalOnly ? (agy && !nativeImages ? '请在终端中发送命令或特殊字符。' : '请在终端中发送多行消息或命令。') : '');
   const blocked = ['blocked', 'waiting'].includes(session?.state) ||
     (here && activeChat?.verified && activeChat.snapshot?.status === 'approval');
   const canFill = Boolean(pasteTarget());
@@ -3099,7 +3099,7 @@ function renderDraftActions() {
     starting: target.harness === 'codex' && startup.awaiting(target, routeEditorRevision),
     writing: routePrefill?.sent, unknown: routeDraftFillUnknown, sending: routeBusy, available, unchanged,
     ready, blocked, canFill, inTerminal, reason, claudeIdle, retryImages,
-    trust, retryNative: (agyIdle && !ready) || (canResume && target.harness === 'claude' && !terminalOnly &&
+    trust, retryNative: (agyReady && !ready) || (canResume && target.harness === 'claude' && !terminalOnly &&
       ['working', 'done'].includes(session?.state) && !canFill),
     connected: inTerminal && canUseTerminal(attachment) && !attachment.setup && attachment.sessionId === target.id,
   });
