@@ -1241,7 +1241,6 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 [data-harness="codex"] { --brand: #669eed; }
 [data-harness="pi"] { --brand: #a383df; }
 [data-harness="antigravity"] { --brand: #39b6cd; }
-[data-harness="gemini"] { --brand: #7686ed; }
 [data-harness="trae"] { --brand: #3cba8c; }
 :is(#quick-options .quick-row, .picker-tool, #route-harness-menu .choice-row,
   #route-harness-button)[data-harness] > svg:first-child {

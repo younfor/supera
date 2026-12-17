@@ -2,7 +2,7 @@ import { ui } from '../i18n.mjs';
 import { icon } from '../controls.mjs';
 
 export const apiVersion = 1;
-const names = { codex: 'Codex', claude: 'Claude Code', pi: 'Pi', gemini: 'Gemini', antigravity: 'Antigravity CLI', trae: 'TRAE' };
+const names = { codex: 'Codex', claude: 'Claude Code', pi: 'Pi', antigravity: 'Antigravity CLI', trae: 'TRAE' };
 
 export function canGroup(session) {
   return Boolean(session?.category && !session.temporary && !session.archived && !session.revision &&

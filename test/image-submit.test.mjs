@@ -29,8 +29,6 @@ function screen(id, input = '') {
   if (id === 'pi') return frame(rule, input, rule, '~/work', '0.0%/1.0M (auto)   local/qwen • high');
   if (id === 'claude') return frame(rule, '❯\u00a0' + input, rule, claudeHint + (input ? '  ' : ' · ← 1 agent') + advisor);
   const top = '▄'.repeat(cols), bottom = '▀'.repeat(cols);
-  if (id === 'gemini') return frame(top, ' > ' + (input || '  Type your message or @path/to/file'), bottom,
-    ' workspace (/directory)     sandbox     /model', ' ~/project     untrusted     gemini-2.5-flash');
   return frame(top, input ? '\n\n\n\n❯ ' + input : '❯ Run /review on my current changes', bottom,
     '  Model · ~/work · Context 100% left', '  ▧ Workspace Edit (shift+tab to cycle)' +
       (input ? '' : ' · ? for shortcuts') + ' · ← for agents');
@@ -71,7 +69,7 @@ function fixture(id, frames, options = {}) {
   return { t, writes, send, lock, closed: () => closed };
 }
 
-for (const harness of ['pi', 'gemini', 'trae']) {
+for (const harness of ['pi', 'trae']) {
   test(harness + ' chat verifies the native editor for first messages and follow-ups', async () => {
     const text = '看看结果';
     for (const created of [true, false]) {
@@ -87,6 +85,30 @@ for (const harness of ['pi', 'gemini', 'trae']) {
     assert.deepEqual(command.writes, []);
   });
 }
+
+test('TRAE accepts the pinned previous question and done-to-idle only on a verified paste', async () => {
+  const ask = 'What were those two options?';
+  const pin = ' Previous question ▄';
+  const border = '▄'.repeat(cols - pin.length) + pin;
+  for (const change of ['editing', 'other turn', 'before paste', 'different text']) {
+    const f = fixture('trae', [], {
+      read(_, writes) {
+        const input = writes.at(-1) === paste(ask) ? change === 'different text' ? 'Someone else' : ask : '';
+        const view = screen('trae', input);
+        view.text = view.text.replace('▄'.repeat(cols), border).replace('100% left', '93% unused');
+        return view;
+      },
+      current(t, writes, attached) {
+        if (!writes.length && !(attached && change === 'before paste')) return t;
+        return { ...t, status: { ...t.status, state: 'idle' }, status_ms: 10, turn: change === 'other turn' ? 1 : 0 };
+      },
+    });
+    f.t.status.state = 'done';
+    const result = await f.send(ask, 0);
+    assert.equal(result.delivery, change === 'editing' ? 'sent' : 'draft');
+    assert.deepEqual(f.writes, change === 'editing' ? [paste(ask), '\r'] : change === 'before paste' ? [] : [paste(ask)]);
+  }
+});
 
 test('Claude first messages and completed turns get one paste and Enter after exact echo', async () => {
   const text = '帮我看一下';
@@ -159,18 +181,16 @@ test('Claude never types through setup, commands or existing text and never retr
   }
 });
 
-for (const id of ['pi', 'gemini', 'trae', 'claude']) {
+for (const id of ['pi', 'trae', 'claude']) {
   test(id + ' sends pure images and mixed messages once, only after a matching echo', async () => {
     for (const text of ['', caption]) {
       const count = text ? 2 : 1;
       const paths = files.slice(0, count);
       const refs = paths.map(path => id === 'pi' ? path : '@' + path);
-      const chips = ['[Image ...1234567890.png]', '[Image ...9876543210.webp]'].slice(0, count);
       const expected = id === 'trae' ? [...paths, text].filter(Boolean) :
         [[text, ...refs].filter(Boolean).join(' ') + (id === 'pi' ? '' : ' ')];
       const frames = id === 'trae' ? ['[Image #1]', '[Image #1] [Image #2]', '[Image #1] [Image #2] ' + text] :
-        [id === 'gemini' ? [text, ...chips].filter(Boolean).join(' ') :
-          text ? text + ' ' + refs[0] + '\n' + (id === 'claude' ? '  ' : '') + refs[1] : refs[0]];
+        [text ? text + ' ' + refs[0] + '\n' + (id === 'claude' ? '  ' : '') + refs[1] : refs[0]];
       const f = fixture(id, frames);
       if (id === 'claude' && text) f.t.status.state = 'done';
       const result = await f.send(text, count);
@@ -183,7 +203,7 @@ for (const id of ['pi', 'gemini', 'trae', 'claude']) {
 }
 
 test('drafts, unrelated prompts, busy indicators and incomplete frames never count as empty', () => {
-  for (const id of ['pi', 'claude', 'gemini', 'trae']) {
+  for (const id of ['pi', 'claude', 'trae']) {
     const t = terminal(id);
     const view = screen(id);
     for (const invalid of [screen(id, 'unfinished'), screen(id, 'unfinished\n'), { ...view, complete: false },
@@ -197,7 +217,6 @@ test('drafts, unrelated prompts, busy indicators and incomplete frames never cou
   assert.equal(matchesImagePrompt(terminal('claude'), { ...claude, text: claude.text.replace(advisor, '   Image in clipboard · ctrl+v to paste') }), true);
   assert.equal(matchesImagePrompt(terminal('claude'), { ...claude, text: claude.text.replace(advisor, '   Accept?') }), false);
   assert.equal(matchesImagePrompt(terminal('trae'), screen('trae', '[Image #1]'), { echo: '[Image #1] [Image #2]' }), false);
-  assert.equal(matchesImagePrompt(terminal('gemini'), screen('gemini', '@' + files[0]), { echo: '[Image ...1234567890.png]' }), false);
 });
 
 test('TRAE rotating placeholders require the empty-editor hint and a known example', () => {

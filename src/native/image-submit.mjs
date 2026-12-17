@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { basename, extname } from 'node:path';
+import { basename } from 'node:path';
 import { agyForeground, agyRedrawing, agyTrustChoice, agyTrustDraft, matchesAgyPrompt } from './antigravity.mjs';
 import { readPiModel } from './native-model.mjs';
 import { claudeEditor, claudeRedrawing, isClaudeProcess, hasClaudeImageFooter } from './native-submit.mjs';
@@ -27,11 +27,6 @@ export function imageCaptionAllowed(text) {
   return typeof text === 'string' && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]|^\s*[!/]/u.test(text);
 }
 
-function geminiChip(path) {
-  const ext = extname(path);
-  return '[Image ...' + basename(path, ext).slice(-10) + ext + ']';
-}
-
 // Paths are private files produced by stageImages. Neither terminal bytes
 // nor the model-facing text come from the browser's recovery controls.
 export function imagePlan(harness, paths, text) {
@@ -54,14 +49,12 @@ export function imagePlan(harness, paths, text) {
     if (caption) steps.push({ paste: caption, echo: chips.join(' ') + ' ' + caption });
     return { nativeInput: paths.join('\n'), steps };
   }
-  if (!['pi', 'claude', 'gemini'].includes(harness)) return null;
-  // Pi's own clipboard handler inserts an absolute path. Claude and
-  // Gemini expand @file references. End the last completion token so that
+  if (harness !== 'pi' && harness !== 'claude') return null;
+  // Pi inserts absolute paths. End Claude's @file token with a space so
   // Enter submits the message instead of selecting a file suggestion.
   const nativeInput = combine(harness === 'pi' ? paths : paths.map(p => '@' + p));
   const paste = harness === 'pi' ? nativeInput : nativeInput + ' ';
-  const echo = harness === 'gemini' ? combine(paths.map(geminiChip)) : nativeInput;
-  return { nativeInput, steps: [{ paste, echo }] };
+  return { nativeInput, steps: [{ paste, echo: nativeInput }] };
 }
 
 function foreground(t, harness) {
@@ -75,9 +68,9 @@ function foreground(t, harness) {
   if (t.status?.app && t.status.app !== harness && !(harness === 'trae' && t.status.app === 'traecli')) return false;
   const name = fg.name?.replace(/\.exe$/i, '');
   if (harness === 'trae') return ['traecli', 'traex'].includes(name);
-  if (harness !== 'pi' && harness !== 'gemini') return false;
+  if (harness !== 'pi') return false;
   if (name === harness) return true;
-  // Both CLIs can appear as node. Do not write to an arbitrary node REPL.
+  // Pi can appear as node. Do not write to an arbitrary node REPL.
   return name === 'node' && Array.isArray(fg.argv) && fg.argv.slice(0, 2).some(arg =>
     typeof arg === 'string' && basename(arg).replace(/\.js$/, '') === harness);
 }
@@ -130,27 +123,21 @@ export function matchesImagePrompt(t, screen, step) {
     body[0] = body[0].replace(/^ {0,2}❯[ \u00a0]/u, '');
     return exactEcho(body, step.echo, '  ');
   }
-  if (rows.length < 5 || rows.at(-3) !== '▀'.repeat(cols)) return false;
-  const top = rows.lastIndexOf('▄'.repeat(cols), rows.length - 5);
+  if (harness !== 'trae' || rows.length < 5 || rows.at(-3) !== '▀'.repeat(cols)) return false;
+  // TRAE can pin the previous question inside the upper border. It is
+  // outside the editor. Keep checking every row below it, including wraps.
+  const border = '▄'.repeat(cols);
+  const top = rows.slice(0, -4).findLastIndex(row => row === border ||
+    (row.length >= cols / 2 && /^▄{3,} [^▀\p{Cc}]+ ▄$/u.test(row)));
   if (top < 0) return false;
   const body = rows.slice(top + 1, -3);
-  if (harness === 'gemini') {
-    if (!/workspace \(\/directory\).+sandbox.+\/model/.test(rows.at(-2)) ||
-        !/\bgemini-[\w.-]+/i.test(footer) || !/^ > /.test(body[0])) return false;
-    if (!step) return body.length === 1 && /^ >   Type your message or @path\/to\/file$/.test(body[0]);
-    body[0] = body[0].slice(3);
-    return exactEcho(body, step.echo, '   ');
-  }
-  if (harness === 'trae') {
-    if (!/ · Context \d+% left$/.test(rows.at(-2)) || !footer.includes('(shift+tab to cycle)')) return false;
-    if (!step) return footer.includes('? for shortcuts') && body.length === 1 && traeEmptyRows.has(body[0]);
-    while (body[0] === '') body.shift();
-    if (!/^❯ /u.test(body[0] || '') || footer.includes('? for shortcuts')) return false;
-    if (!step.textOnly && !body[0].startsWith('❯ [Image #1]')) return false;
-    body[0] = body[0].slice(2);
-    return exactEcho(body, step.echo, '  ');
-  }
-  return false;
+  if (!/ · Context \d+% (?:left|unused)$/.test(rows.at(-2)) || !footer.includes('(shift+tab to cycle)')) return false;
+  if (!step) return footer.includes('? for shortcuts') && body.length === 1 && traeEmptyRows.has(body[0]);
+  while (body[0] === '') body.shift();
+  if (!/^❯ /u.test(body[0] || '') || footer.includes('? for shortcuts')) return false;
+  if (!step.textOnly && !body[0].startsWith('❯ [Image #1]')) return false;
+  body[0] = body[0].slice(2);
+  return exactEcho(body, step.echo, '  ');
 }
 
 // Check the process, current session generation and prompt again at every
@@ -195,8 +182,11 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       }
       await delay(created ? 180 : 100);
     }
-    const verify = t => unchanged(t) && t.status_ms === ready.status_ms && t.status?.state === ready.status?.state &&
-      t.rows === ready.rows && t.cols === ready.cols;
+    // TRAE clears "done" as soon as the next edit appears. Only accept
+    // that transition after our paste, still requiring an exact echo.
+    const verify = (t, afterPaste = false) => unchanged(t) && t.rows === ready.rows && t.cols === ready.cols &&
+      ((t.status_ms === ready.status_ms && t.status?.state === ready.status?.state) ||
+       (afterPaste && harness === 'trae' && ready.status?.state === 'done' && t.status?.state === 'idle'));
     const stream = await client.attach(terminal.address, {
       cols: ready.cols, rows: ready.rows, verify, onData() {}, onClose() {},
     });
@@ -205,7 +195,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       const deadline = Date.now() + (step ? 2000 : 750);
       do {
         const screen = await read();
-        if (!verify(await current())) return false;
+        if (!verify(await current(), Boolean(step))) return false;
         if (!step && created && harness === 'claude' && setupPrompt.test(screen?.text || '')) return false;
         if (matchesImagePrompt(ready, screen, step)) {
           if (queueing && !step) previousQueue = claudeEditor(ready, screen).queue;
@@ -243,9 +233,9 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
         continue;
       }
       if (t.status?.state === 'working' || t.turn > terminal.turn) return { delivery: 'sent' };
-      // Pi, Gemini and TRAE can lack core turn tracking. An exact, verified
+      // Pi and TRAE can lack core turn tracking. An exact, verified
       // draft followed by a restored empty prompt is a terminal receipt only.
-      if (['pi', 'gemini', 'trae'].includes(harness) && (!t.status?.state || ['idle', 'done'].includes(t.status.state)) &&
+      if (['pi', 'trae'].includes(harness) && (!t.status?.state || ['idle', 'done'].includes(t.status.state)) &&
           matchesImagePrompt(t, await read())) {
         return { delivery: 'sent', terminalSubmitted: true };
       }

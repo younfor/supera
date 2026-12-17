@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createRouteControl } from '../src/routing/route-control.mjs';
 import { readClaudeRoutingRecaps } from '../server.mjs';
 
-const harnesses = ['codex', 'claude', 'pi', 'trae', 'gemini', 'antigravity', 'shell'].map(id => ({ id, executable: '/' + id }));
+const harnesses = ['codex', 'claude', 'pi', 'trae', 'antigravity', 'shell'].map(id => ({ id, executable: '/' + id }));
 const pi = { id: 't1', title: '登录回归', harness: 'pi', cwd: '/work', state: 'idle', summary: '登录超时' };
 const claude = { id: 't2', title: '晚饭', harness: 'claude', cwd: '/work', state: 'idle', summary: '我刚饿了' };
 const shell = { id: 't3', title: 'Shell', harness: 'shell', cwd: '/work', state: 'live' };
@@ -59,6 +59,19 @@ test('plan never delivers and continuation immediately binds the selected harnes
   assert.equal(first.session.summary, undefined);
   assert.deepEqual(state.deliveries, [{ session: claude, text }]);
   assert.deepEqual(state.remembered, []);
+});
+
+test('retired harness sessions are never routing candidates or new launch targets', async () => {
+  const state = fixture({ mode: 'model', action: 'continue', sessionId: claude.id, candidates: [] });
+  const old = { ...pi, id: 't8', harness: 'gemini', chat: true };
+  state.entries.push(old);
+  const text = '我晚饭吃什么？';
+  await state.api.plan({ text, currentSessionId: pi.id });
+  assert.ok(!state.seen.sessions.some(s => s.id === old.id));
+  assert.ok(!state.seen.harnesses.includes(old.harness));
+  await assert.rejects(state.api.plan({ text, currentOnly: true, currentSessionId: old.id }), { status: 409 });
+  await assert.rejects(state.api.plan({ text, inbox: true, createOnly: true, defaultHarness: old.harness }), { status: 400 });
+  assert.equal(state.launches.length + state.deliveries.length, 0);
 });
 
 test('only confirmed delivery becomes future routing context', async () => {
@@ -297,7 +310,7 @@ test('new chats and native terminals route attachments through guarded delivery 
   assert.equal(result.delivery, 'sent');
   assert.deepEqual(codex.deliveries, [{ session: result.session, text: '', images: [png], options: { created: true } }]);
 
-  for (const harness of ['claude', 'pi', 'trae', 'gemini', 'antigravity']) {
+  for (const harness of ['claude', 'pi', 'trae', 'antigravity']) {
     const native = fixture({ mode: 'model', action: 'create', harness, title: '识别图片', candidates: [] }, 'sent');
     const plan = await native.api.plan({ text: '读截图', imageCount: 1 });
     const body = { routeId: plan.routeId, images: [png] };

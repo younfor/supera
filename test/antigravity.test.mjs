@@ -371,7 +371,7 @@ test('Antigravity stops on a busy or changed prompt and never repeats a partial 
   }
 });
 
-test('SuperA launches agy separately from Gemini, pins chosen model and keeps the message out of argv', async t => {
+test('SuperA launches agy with a Gemini model even after retiring the Gemini CLI harness', async t => {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'supera-agy-')));
   const exe = join(home, 'local-agy');
   const saved = process.env;
@@ -413,7 +413,8 @@ test('SuperA launches agy separately from Gemini, pins chosen model and keeps th
     return { status: res.status, ...await res.json() };
   }
   const { harnesses } = await api('sessions');
-  for (const id of ['gemini', 'antigravity']) assert.ok(harnesses.some(h => h.id === id && h.available));
+  assert.ok(harnesses.some(h => h.id === 'antigravity' && h.available));
+  assert.ok(!harnesses.some(h => h.id === 'gemini'));
   assert.deepEqual((await api('antigravity/models')).models, [{ id: 'neon-medium', label: 'Gemini 4 Neon (Medium)' }]);
   await app.close();
   app = await createSuperA({ port: 0, home, defaultCwd: home });

@@ -6,7 +6,7 @@ import { serve } from './serve.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-const harnesses = Object.entries({ claude: 'Claude Code', codex: 'Codex', pi: 'Pi', gemini: 'Gemini CLI',
+const harnesses = Object.entries({ claude: 'Claude Code', codex: 'Codex', pi: 'Pi',
   antigravity: 'Antigravity CLI', trae: 'TRAE CLI' }).map(([id, label]) => ({ id, label, available: true }));
 const models = [
   { id: 'auto/alpha', label: 'Alpha · routing group', magpie: true },
@@ -332,8 +332,9 @@ async function check(browser, url, lang, labelsOnly = false) {
     await click('#picker-tool-list [data-harness=""]');
     assert.equal(await preference.isVisible(), false);
     await click('#active-tool');
-    await click('#picker-tool-list [data-harness="gemini"]');
-    assert.match(await preference.innerText(), /Gemini CLI/);
+    assert.equal(await page.locator('#picker-tool-list [data-harness="gemini"]').count(), 0);
+    await click('#picker-tool-list [data-harness="trae"]');
+    assert.match(await preference.innerText(), /TRAE CLI/);
     assert.equal(await page.locator('#active-model-control').isVisible(), false);
     await click('#active-tool');
     await click('#picker-tool-list [data-harness=""]');

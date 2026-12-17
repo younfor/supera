@@ -16,7 +16,7 @@ async function save(path, ...rows) {
 async function fixture(t, harness) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'supera-history-')));
   t.after(() => rm(cwd, { recursive: true, force: true }));
-  const env = { HOME: cwd, GEMINI_CLI_HOME: cwd, PI_CODING_AGENT_DIR: join(cwd, '.pi'), TRAE_HOME: join(cwd, '.trae') };
+  const env = { HOME: cwd, PI_CODING_AGENT_DIR: join(cwd, '.pi'), TRAE_HOME: join(cwd, '.trae') };
   const labels = { 'supera.harness': harness };
   const args = historyArgs(labels, cwd, env);
   const terminal = { labels, cwd, address: 't1', state: 'live', pid: 75, created_ms: 4, status: { state: 'done' } };
@@ -26,7 +26,7 @@ async function fixture(t, harness) {
     return open;
   } });
   assert.ok(hasTerminalHistory(labels));
-  return { terminal, cwd, open, args, history: (options, current = terminal) => read(terminal, async () => current, options) };
+  return { terminal, cwd, open, args, env, history: (options, current = terminal) => read(terminal, async () => current, options) };
 }
 
 test('Antigravity reads the exact live conversation, excluding tools, metadata and reasoning', async t => {
@@ -80,29 +80,6 @@ test('Pi follows its own named file, including consecutive questions and partial
   assert.equal((await f.history({}, null)).messages.length, 0);
 });
 
-test('Gemini verifies the full session ID, including on replacement and in the inbox', async t => {
-  const f = await fixture(t, 'gemini');
-  assert.equal(f.args[0], '--session-id');
-  const id = f.args[1];
-  const path = join(f.cwd, '.gemini', 'tmp', 'project', 'chats', 'session-2026-12-17-' + id.slice(0, 8) + '.jsonl');
-  const prompts = Array.from({ length: 25 }, (_, i) => ({ id: 'q' + i, timestamp: start,
-    type: 'user', content: [{ text: 'Question ' + i }] }));
-  await save(path, { sessionId: id, kind: 'main' }, ...prompts,
-    { id: 'a', type: 'gemini', content: [{ thought: true, text: 'private' }, { text: 'yes' }] },
-    { id: 'system', type: 'info', content: 'private' });
-  const compact = await f.history({ inbox: true });
-  assert.equal(compact.timeline.length, 12);
-  assert.equal(compact.timeline.at(-1).messages.at(-1).text, 'yes');
-  assert.equal((await f.history({ inbox: true, detail: true })).timeline.length, 24);
-  await save(path, { sessionId: id.slice(0, 8) + 'different' }, ...prompts);
-  assert.deepEqual((await f.history()).messages, []);
-  const other = join(f.cwd, 'foreign.jsonl');
-  await save(other, { sessionId: id }, ...prompts);
-  await rm(path);
-  await symlink(other, path);
-  assert.deepEqual((await f.history()).messages, []);
-});
-
 test('TRAE binds the TUI thread to its rollout and only shows completed public message items', async t => {
   const f = await fixture(t, 'trae');
   const root = join(f.cwd, '.trae', 'cli');
@@ -122,8 +99,77 @@ test('TRAE binds the TUI thread to its rollout and only shows completed public m
   assert.equal((await f.history()).threadId, id);
 });
 
-test('unbound legacy Pi and Gemini do not guess from cwd or time, and a shell has no chat', () => {
-  for (const harness of ['pi', 'gemini', 'shell']) {
-    assert.equal(hasTerminalHistory({ 'supera.harness': harness }), false);
+test('malformed launch ids never fall back to legacy discovery, and a shell has no chat', () => {
+  assert.equal(hasTerminalHistory({ 'supera.harness': 'shell' }), false);
+  assert.equal(hasTerminalHistory({ 'supera.harness': 'pi', 'supera.transcript': '' }), false);
+  const retired = { 'supera.harness': 'gemini', 'supera.transcript': randomUUID() };
+  assert.equal(hasTerminalHistory(retired), false);
+  assert.deepEqual(historyArgs(retired, '/'), []);
+});
+
+test('older Pi history needs unique turn evidence and stays bound to that file', async t => {
+  const f = await fixture(t, 'pi');
+  const { terminal, cwd } = f;
+  const stamp = start.slice(0, 16).replace(':', '-');
+  const question = 'Where are the release notes?';
+  const reply = 'They are in the handbook.';
+  delete terminal.labels['supera.transcript'];
+  terminal.created_ms = Date.parse(start);
+  terminal.foreground = { pid: terminal.pid };
+  assert.equal(hasTerminalHistory(terminal.labels), true);
+  async function candidate(id, dir = cwd) {
+    const path = join(dirname(f.args[1]), stamp + '-00-000Z_' + id + '.jsonl');
+    const header = { type: 'session', id, cwd: dir, timestamp: start };
+    const event = (role, text) => ({ id: role, type: 'message', message: { role, content: text } });
+    await save(path, header, event('user', question), event('assistant', reply));
+    return path;
   }
+  const first = randomUUID();
+  const path = await candidate(first);
+  await candidate(randomUUID(), '/foreign');
+  assert.deepEqual((await f.history()).messages, []);
+  const screen = { how: 'screen', complete: true, text: question + '\n' + reply };
+  const read = createTerminalHistory({ env: f.env, readScreen: async () => screen });
+  assert.equal((await read(terminal, async () => terminal)).threadId, first);
+  terminal.labels['supera.lastDelivered'] = question;
+  assert.equal((await f.history()).threadId, first);
+  await candidate(randomUUID());
+  const ambiguous = createTerminalHistory({ env: f.env });
+  assert.deepEqual((await ambiguous(terminal, async () => terminal)).messages, []);
+  assert.equal((await f.history()).threadId, first);
+  await rm(path);
+  assert.deepEqual((await f.history()).messages, []);
+});
+
+test('new Pi and TRAE editors are ready before the first turn, setup and drafts stay in Terminal', async t => {
+  for (const harness of ['pi', 'trae']) {
+    const f = await fixture(t, harness);
+    const terminal = { ...f.terminal, cols: 100 };
+    const rule = '─'.repeat(terminal.cols);
+    const frame = { how: 'screen', complete: true, text: harness === 'pi'
+      ? [rule, '', rule, '~/work', '0.0%/1.0M (auto)   local/qwen • high'].join('\n')
+      : ['▄'.repeat(100), '❯', '▀'.repeat(100), '  Model · ~/work · Context 100% unused',
+        ' (shift+tab to cycle) · ? for shortcuts'].join('\n') };
+    const read = createTerminalHistory({ env: f.env, descriptors: async () => [], readScreen: () => frame });
+    const history = () => read(terminal, async () => terminal);
+    assert.equal((await history()).status, 'ready');
+    frame.text = frame.text.replace('\n', '\ndraft');
+    assert.equal((await history()).status, 'unavailable');
+    frame.text = 'Review hooks (private)';
+    const setup = await history();
+    assert.match(setup.message, /登录或确认/);
+    assert.ok(!JSON.stringify(setup).includes('private'));
+  }
+});
+
+test('Pi model errors do not expose credentials and clear after recovery', async t => {
+  const f = await fixture(t, 'pi');
+  await save(f.args[1], { type: 'session', cwd: f.cwd, id: randomUUID() },
+    { id: 'q', type: 'message', message: { role: 'user', content: 'Hello' } },
+    { id: 'e', type: 'message', message: { role: 'assistant', stopReason: 'error', errorMessage: 'private', content: [] } });
+  const error = await f.history();
+  assert.match(error.message, /未能回复/);
+  assert.ok(!JSON.stringify(error).includes('private'));
+  await appendFile(f.args[1], lines({ id: 'a', type: 'message', message: { role: 'assistant', content: 'Hello!' } }));
+  assert.equal((await f.history()).status, 'ready');
 });

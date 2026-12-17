@@ -48,7 +48,7 @@ https://github.com/user-attachments/assets/86388e78-c8c9-433e-ab7f-e92a437667df
 
 - **自动路由**结合标题、摘要和近期问答寻找会话。匹配明确时在本机完成。需要模型判断时，路由模型可收到消息正文和部分候选信息。[路由与隐私](docs/guide.zh-CN.md#选择路由模型)
 - **自动分类**单独选模型。可以手动改分类名，也能先预览重新分类的建议，再勾选应用。
-- **原生终端**和对话共用同一会话。Codex 读取 App Server 事件，Claude Code 通过钩子识别本地记录。Antigravity CLI、Pi、Gemini CLI 和 TRAE CLI 从对应的原生会话读取消息，在「对话」页展示。Shell 仅提供终端。
+- **原生终端**和对话共用同一会话。Codex 读取 App Server 事件，Claude Code 通过钩子识别本地记录。Antigravity CLI、Pi 和 TRAE CLI 从对应的原生会话读取消息，在「对话」页展示。Shell 仅提供终端。
 - **跨工具接续**在切换助手前预览要带走的上下文，原会话仍可继续使用。
 - **跨会话引用**可把汇总里最近的一段问答带到同一目录的另一条 Codex 会话。确认内容和接收会话后再发送。[在设置中开启](docs/extensions.md#conversation-references)
 - **多设备**支持在浏览器通过 [SSH 别名](docs/ssh.md#使用步骤) 连接远端工作区，也可直接[局域网扫码配对](devices/README.md)。
