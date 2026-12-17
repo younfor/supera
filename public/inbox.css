@@ -512,6 +512,7 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
 #route-send:enabled { color: var(--accent-fg); background: var(--hub-accent); }
 html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-action); }
 #route-send:disabled { background: var(--muted-surface); color: var(--muted); opacity: .66; }
+#route-cancel { background: var(--muted-surface); color: var(--ink); }
 #route-send, #route-cancel { margin-left: 4px; }
 .session-model-control { margin-right: 2px; }
 .route-status { font-size: 11px; gap: 11px; }
@@ -587,7 +588,7 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
 
 /* The editor stays at the bottom while the short routing prompt grows upward. */
 #route-wait { border-bottom: 1px solid var(--line); padding: 12px 16px; color: var(--secondary); font-size: 12px; }
-.wait-caption, #wait-options, .live-process > summary, .live-wave, .pending-status { display: flex; align-items: center; gap: 8px; }
+.wait-caption, #wait-options, .live-process > summary, .live-wave { display: flex; align-items: center; gap: 8px; }
 #wait-time, #chat-live time { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #chat-live time:not(:empty) { min-width: calc(2ch + 1.25em); text-align: right; }
 #wait-time { margin-left: auto; flex: none; }
@@ -600,7 +601,7 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
 }
 .wait-target::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 7px 1px 0; border-radius: 100%; background: var(--task-hue); }
 .wait-target:hover { border-color: var(--task-hue); color: var(--ink); }
-#chat-live, .chat-scroll > .pending-status { color: var(--secondary); margin: 20px auto 7px; font-size: 13px; max-width: var(--content-width); line-height: 22px; }
+#chat-live { color: var(--secondary); margin: 20px auto 7px; font-size: 13px; max-width: var(--content-width); line-height: 22px; }
 .live-wave { gap: 3px; color: var(--hub-accent); height: 14px; margin-right: 2px; }
 .live-wave i { border-radius: 3px; background: currentColor; width: 3px; height: 7px; }
 .live-wave i:nth-child(2) { height: 12px; }
@@ -640,7 +641,7 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
   #route-wait { padding: 10px; }
 }
 
-.live-process > summary, .chat-scroll > .pending-status { line-height: 26px; }
+.live-process > summary { line-height: 26px; }
 .live-process > summary { cursor: pointer; list-style: none; width: fit-content; color: var(--secondary); }
 .live-process > summary::-webkit-details-marker { display: none; }
 .live-process > summary:hover { color: var(--ink); }
@@ -801,10 +802,8 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
 /* The local echo occupies the same space as a confirmed chat message. */
 .pending-prompt { max-width: var(--content-width); margin: 16px auto 0; }
 .chat-scroll:has(.pending-prompt) .chat-empty { display: none; }
-summary:has(> .pending-status) { flex-wrap: wrap; }
-summary > .pending-status { white-space: nowrap; }
-summary > .pending-status .live-wave { display: none; }
-summary > .pending-status::before { content: '·'; color: var(--muted); }
+#chat-live[data-preview] :is(time, #live-count, .live-content),
+#chat-live[data-preview] > summary::after { display: none; }
 .route-flight .chat-message { pointer-events: none; }
 .flight-message, .flight-session {
   white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--ink);
@@ -814,13 +813,6 @@ summary > .pending-status::before { content: '·'; color: var(--muted); }
   background: var(--chat-bubble); padding: 10px 17px; border-radius: 19px;
   font-size: 14px; line-height: 22px;
 }
-.route-flight:not([data-phase="switch"]) > .flight-message { opacity: 1; }
-.flight-message:not(.landing) {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-ink) 50%, transparent), 0 5px 18px #0002;
-  background-image: linear-gradient(108deg, transparent 30%, #ffffff20 50%, transparent 70%);
-  background-size: 240% 100%; animation: flight-shine 1.25s linear infinite;
-}
-@keyframes flight-shine { from { background-position: 100% 0; } to { background-position: -60% 0; } }
 .flight-session {
   padding: 7px 13px; font-size: 13px; line-height: 18px; font-weight: 550;
   background: var(--composer); border-radius: 9px;

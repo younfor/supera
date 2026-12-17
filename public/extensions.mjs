@@ -575,8 +575,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
         }),
         ...(entry.id === 'route-flight' && {
           register: api => install('flight', {
-            begin: guard(api.begin), settle: guard(api.settle),
-            departure: guard(api.departure), play: guard(api.play), finish: guard(api.finish), cancel: guard(api.cancel),
+            departure: guard(api.departure), play: guard(api.play), cancel: guard(api.cancel),
           }, signal),
         }),
         ...(entry.id === 'desktop' && {

@@ -6,11 +6,14 @@ const at = ([x, y], scale = 1) => 'translate3d(' + x + 'px,' + y + 'px,0) transl
 const middle = box => [box.left + box.width / 2, box.top + box.height / 2];
 const arc = ([x, y], [u, v]) => [(x + u) / 2, (y + v) / 2 - Math.min(62, Math.abs(x - u) * .14, Math.min(y, v) / 3)];
 
+function inputOrigin(input) {
+  return [input.left + Math.min(120, input.width / 3), input.top + Math.min(16, input.height / 2)];
+}
+
 export function flightPath(input, row, panel) {
   if (!input?.width || !row?.width || !panel?.width || !panel.height || !row.height) return;
   if (row.left < 0 || row.right > panel.left + 1 || row.bottom <= 0) return;
-  const origin = [input.left + Math.min(120, input.width / 3), input.top + Math.min(16, input.height / 2)];
-  return { origin, target: middle(row), center: middle(panel) };
+  return { origin: inputOrigin(input), target: middle(row), center: middle(panel) };
 }
 
 function decoration(parent, name, value = '') {
@@ -28,7 +31,6 @@ export function activate({ signal, register }) {
     const run = current;
     current = null;
     if (!run) return;
-    clearTimeout(run.timer);
     run.layer.remove();
     for (const animation of run.animations) animation.cancel();
   }
@@ -53,43 +55,13 @@ export function activate({ signal, register }) {
     return current;
   }
 
-  // Terminal panes have no chat rows. Keep this overlay visual only and
-  // never type into a PTY until the router has picked its destination.
-  function begin({ text, panel }) {
-    cancel();
-    if (document.hidden || reduced.matches || !text?.trim() || !panel?.animate) return;
-    const pane = panel.getBoundingClientRect();
-    if (!pane.width || pane.height < 90) return;
-    const run = start();
-    run.layer.dataset.phase = 'matching';
-    const msg = run.message = decoration(run.layer, 'flight-message', text);
-    msg.style.maxWidth = Math.min(540, pane.width * .82) + 'px';
-    const size = msg.getBoundingClientRect();
-    msg.style.transform = at([pane.right - size.width / 2 - 20, pane.bottom - size.height / 2 - 32]);
-    return true;
-  }
-
-  function settle() {
-    if (!current?.message) return;
-    current.layer.dataset.phase = 'landing';
-    current.message.classList.add('landing');
-  }
-
-  function finish(sent) {
-    const run = current;
-    if (!run?.message) return;
-    if (!sent || run.layer.dataset.phase !== 'landing') return cancel();
-    run.timer = setTimeout(() => { if (current === run) cancel(); }, 320);
-  }
-
-  // Capture geometry before navigation tears down the old view. The detached
-  // chat bubble itself can fly, preserving line wraps, links and code blocks.
-  function departure(body) {
-    const message = body || current?.message;
-    if (!message || document.hidden || reduced.matches) return;
-    const box = message.getBoundingClientRect();
-    if (!box.width || !box.height) return;
-    return { origin: middle(box), width: box.width, body };
+  // Capture only after the destination is known, before the source view is
+  // torn down. Terminals have no message bubble, so leave from the composer.
+  function departure(body, input) {
+    if (document.hidden || reduced.matches) return;
+    const box = (body || input)?.getBoundingClientRect();
+    if (!box?.width || !box.height) return;
+    return body ? { origin: middle(box), width: box.width, body } : { origin: inputOrigin(box) };
   }
 
   function play({ input, row, list, panel, text, title, departure, color }) {
@@ -170,5 +142,5 @@ export function activate({ signal, register }) {
     end.finished.then(cleanup, cleanup);
     return true;
   }
-  register({ begin, settle, departure, play, finish, cancel });
+  register({ departure, play, cancel });
 }
