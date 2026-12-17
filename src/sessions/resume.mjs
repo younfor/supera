@@ -45,9 +45,10 @@ function reject(message = '会话已变化，请重新查看。') {
 // thread. Only use its current footer to explain a failure, never as an ID.
 function codexLocked(screen) {
   if (screen?.how !== 'screen' || !screen.complete || typeof screen.text !== 'string') return false;
-  const [title, hint] = screen.text.trimEnd().split('\n').slice(-2);
-  return /^🔒\uFE0F? +This conversation is open in another app +r to retry$/u.test(title?.trim()) &&
-    hint?.trim() === 'Close it there and press R to continue here.';
+  const lines = screen.text.trimEnd().split('\n').slice(-4).map(line => line.trim()).filter(Boolean);
+  if (/^r retry +f fork +.*\bexit\b/.test(lines.at(-1))) lines.pop();
+  return /^🔒\uFE0F? +This conversation is open in another app +r to retry$/u.test(lines.at(-2)) &&
+    lines.at(-1) === 'Close it there and press R to continue here.';
 }
 
 export function createResume({ list, get, label, launch, probe, readScreen, discard, unavailable, find = findResumeId }) {

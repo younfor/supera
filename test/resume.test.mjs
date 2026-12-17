@@ -162,11 +162,14 @@ test('a live Codex lock preserves the original and allows a fresh resume after r
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
   const footer = ' 🔒  This conversation is open in another app        r to retry\n Close it there and press R to continue here.';
-  state.screen = { how: 'screen', complete: true, text: 'private history\n' + footer + '\n\n' };
+  const shortcuts = '   r retry   f fork   ←/esc command center   ⌃c/q exit   ⌃t transcript';
   state.probe = () => { now += 1100; return null; };
-  await assert.rejects(resume(old), { status: 409, message: '其他应用正在使用这条 Codex 会话。请先在那里关闭该会话，再点恢复。' });
-  assert.equal(all[1].state, 'finished');
-  assert.deepEqual(projectResumes(all), [old]);
+  for (const suffix of ['', shortcuts]) {
+    state.screen = { how: 'screen', complete: true, text: 'private history\n' + footer + '\n\n' + suffix };
+    await assert.rejects(resume(old), { status: 409, message: '其他应用正在使用这条 Codex 会话。请先在那里关闭该会话，再点恢复。' });
+    assert.equal(all.at(-1).state, 'finished');
+    assert.deepEqual(projectResumes(all), [old]);
+  }
   state.probe = () => native;
   const replacement = await resume(old);
   assert.equal(replacement.labels['supera.resumeVerified'], '1');
