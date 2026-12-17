@@ -24,17 +24,53 @@ export function agyFooter(screen, allowTrust = false, composing = false) {
   return /^(?:\? for shortcuts)? {2,}(auto · )?((?:Gemini|Claude|GPT)[\w .+()-]{1,64}?) · (none|low|medium|high|xhigh|max)$/i.exec(footer);
 }
 
+// Only a bracketed paste may carry newlines. Reject control sequences
+// and native commands even if they start on a continuation line.
+export function agyMessage(text) {
+  return typeof text === 'string' && /\S/u.test(text) &&
+    !/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/u.test(text) &&
+    !/(?:^|\n)[^\S\n]*[!/]/u.test(text);
+}
+
+export function agyReadyState(state) {
+  return state === 'idle' || state === 'done';
+}
+
+// agy indents continuation rows by two cells. A soft wrap may consume
+// a space, but each explicit newline must start a new physical row.
+function matchesPastedText(rows, text) {
+  let index = 0;
+  for (const line of text.split('\n')) {
+    let rest = line.trimEnd();
+    do {
+      const row = rows[index]?.trimEnd();
+      const prefix = index++ ? '  ' : '> ';
+      if (!rest) {
+        if (row !== prefix.trimEnd()) return false;
+        break;
+      }
+      if (!row?.startsWith(prefix)) return false;
+      const part = row.slice(prefix.length);
+      if (!part || !rest.startsWith(part)) return false;
+      rest = rest.slice(part.length);
+      if (rest.startsWith(' ') && !rows[index]?.startsWith('   ')) rest = rest.slice(1);
+    } while (rest);
+  }
+  return index === rows.length;
+}
+
 // The media row is outside the prompt border. An empty text field alone
 // must never authorize sending an attachment the user already staged.
 export function matchesAgyPrompt(terminal, screen, count = 0, text = '') {
   const footer = agyFooter(screen, false, Boolean(text));
   if (!footer || !Number.isSafeInteger(terminal.cols) || terminal.cols < 20) return false;
   const rows = screen.text.trimEnd().split('\n');
-  const [top, input, bottom] = rows.slice(-4);
   if (rows.length < 4) return false;
-  const rule = top.trimEnd();
-  if (rule.length !== terminal.cols || !/^─+$/.test(rule) || bottom?.trimEnd() !== rule) return false;
-  const media = rows.at(-5)?.trim() || '';
+  const rule = rows.at(-2).trimEnd();
+  if (rule.length !== terminal.cols || !/^─+$/.test(rule)) return false;
+  const top = rows.findLastIndex((row, i) => i < rows.length - 2 && row.trimEnd() === rule);
+  if (top < 0 || ((!text || count) && top !== rows.length - 4)) return false;
+  const media = rows[top - 1]?.trim() || '';
   if (count) {
     const match = /^▸ 📎 (\d+) media attached(?: \(file, [^()]+, image\/(?:png|jpeg|webp)\))? +\(ctrl\+o to expand\)$/.exec(media);
     if (Number(match?.[1]) !== count) return false;
@@ -44,7 +80,8 @@ export function matchesAgyPrompt(terminal, screen, count = 0, text = '') {
     if (/📎|media attached|ctrl\+o to (?:expand|collapse)/i.test(media) ||
         rows.some(row => /^\s*▾\s*📎/.test(row))) return false;
   }
-  const prompt = input.trimEnd();
+  if (text && !count) return matchesPastedText(rows.slice(top + 1, -2), text);
+  const prompt = rows[top + 1].trimEnd();
   if (text) return prompt === '> ' + text.trimEnd();
   return prompt === '>' || Boolean(footer[1] &&
     prompt === '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)');

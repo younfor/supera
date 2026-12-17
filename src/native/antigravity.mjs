@@ -3,8 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { rename, rm, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { readBounded } from './native-model.mjs';
-import { agyFooter } from '../../public/antigravity-prompt.mjs';
-export { matchesAgyPrompt, agyTrustChoice } from '../../public/antigravity-prompt.mjs';
+import { agyFooter, agyMessage } from '../../public/antigravity-prompt.mjs';
+export { matchesAgyPrompt, agyTrustChoice, agyMessage, agyReadyState } from '../../public/antigravity-prompt.mjs';
 
 const execute = promisify(execFile);
 const modelId = /^[a-z0-9][a-z0-9_.:/+-]{0,119}$/i;
@@ -111,11 +111,7 @@ export function agyRedrawing(screen) {
   return Boolean(agyFooter(screen)) && !screen.text.trimEnd().includes('\n');
 }
 
-export function agyMessage(text) {
-  return typeof text === 'string' && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(text) &&
-    /^[^/!\s]/u.test(text.trimStart());
-}
-
+// Core’s status-guarded send is reserved for single-line idle turns.
 export function canSubmitAgy(terminal, text) {
-  return agyForeground(terminal) && terminal.status.state === 'idle' && agyMessage(text);
+  return agyForeground(terminal) && terminal.status.state === 'idle' && agyMessage(text) && !text.includes('\n');
 }

@@ -221,6 +221,94 @@ test('Antigravity submits only to a verified empty prompt and never retries an a
   assert.equal(sent.length, 2);
 });
 
+function agyTextFrame(rows) {
+  return screen(rows.join('\n'), '       auto · Gemini 4 Neon · high');
+}
+
+test('Antigravity verifies explicit newlines, blank lines, indentation and soft wraps in the pasted editor', () => {
+  const text = '1. first\n\n  第二行\nwrapped words\n中文换行';
+  const rows = ['> 1. first', '', '    第二行', '  wrapped', '  words', '  中文', '  换行'];
+  const match = view => matchesAgyPrompt(terminal, view, 0, text);
+  assert.ok(match(agyTextFrame(rows)));
+  for (const invalid of [
+    agyTextFrame(rows.slice(0, -1)), agyTextFrame(rows.filter(Boolean)), agyTextFrame([...rows, '  extra']),
+    agyTextFrame(['> ↑ 1 more lines', ...rows.slice(1)]), agyTextFrame([...rows.slice(0, 2), '  第二行', ...rows.slice(3)]),
+    agyTextFrame(rows.map(r => r.replace('words', 'wrong'))), { ...agyTextFrame(rows), complete: false },
+    { ...agyTextFrame(rows), how: 'tail' }, { ...agyTextFrame(rows), text: '  ▸ 📎 1 media attached\n' + agyTextFrame(rows).text },
+  ]) assert.equal(match(invalid), false);
+  assert.equal(matchesAgyPrompt(terminal, agyTextFrame(rows)), false);
+});
+
+function agyFollowup(state, read, after = t => t) {
+  const writes = [], lock = new Set();
+  const target = { ...terminal, turn: 1, status: { ...terminal.status, state } };
+  const client = {
+    async connect() {}, close() {},
+    async request(method) {
+      if (method === 'terminal.read') return read(writes);
+      assert.equal(method, 'terminal.get');
+      return after(target, writes);
+    },
+    async attach(id, { verify }) {
+      assert.equal(id, terminal.address);
+      assert.ok(verify(target));
+      return { send: bytes => writes.push(bytes.toString()) };
+    },
+  };
+  return { writes, lock, send: text => deliverNative(target, text, () => assert.fail('no fallback send'),
+    lock, { newClient: () => client, available: () => true }) };
+}
+
+test('Antigravity delivers completed follow-ups and multiline text once, after a literal echo and a new turn', async () => {
+  for (const [state, text] of [['done', '继续'], ['done', '第一行\n\n第二行'], ['idle', 'first\nsecond']]) {
+    const ready = screen('> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)', '? for shortcuts    auto · Gemini 4 Neon · high');
+    const echo = agyTextFrame(text.split('\n').map((line, i) => line && (i ? '  ' : '> ') + line));
+    const f = agyFollowup(state, writes => writes.length ? echo : ready,
+      (t, writes) => writes.length === 2 ? { ...t, turn: 2 } : t);
+    assert.equal((await f.send(text)).delivery, 'sent');
+    assert.deepEqual(f.writes, ['\x1b[200~' + text + '\x1b[201~', '\r']);
+    assert.equal(f.lock.size, 0);
+  }
+});
+
+test('Antigravity follow-ups respect drafts, trust, controls and changes during a paste', async () => {
+  const text = 'first\nsecond';
+  for (const invalid of ['/model', '!pwd', 'test\n /help', 'test\n!pwd', 'a\rb', 'a\ttext', 'a\x1b[201~', '  ']) {
+    const f = agyFollowup('done', () => assert.fail('invalid text'));
+    assert.equal((await f.send(invalid)).delivery, 'draft');
+    assert.deepEqual(f.writes, []);
+  }
+  for (const view of [screen('> draft'), trustScreen(), imageScreen(1), { ...screen(), complete: false }]) {
+    const f = agyFollowup('done', () => view);
+    assert.equal((await f.send(text)).delivery, 'draft');
+    assert.deepEqual(f.writes, []);
+  }
+  for (const changedAt of [1, 2]) {
+    const f = agyFollowup('done', writes => writes.length ? agyTextFrame(['> first', '  second']) : screen(),
+      (t, writes) => writes.length === changedAt ? { ...t, pid: 7 } : t);
+    const result = await f.send(text);
+    assert.equal(result.delivery, 'draft');
+    assert.equal(result.fillUnknown, true);
+    if (changedAt === 2) assert.match(result.message, /Antigravity/);
+    assert.deepEqual(f.writes, ['\x1b[200~first\nsecond\x1b[201~', '\r'].slice(0, changedAt));
+    assert.equal(f.lock.size, 0);
+  }
+});
+
+test('Antigravity never presses Enter on a collapsed paste or writes into an editor changed after attach', async () => {
+  for (const collapsed of [false, true]) {
+    let reads = 0;
+    const f = agyFollowup('done', writes => {
+      if (writes.length) return agyTextFrame(['> ↑ 1 more lines', '  next']);
+      return ++reads === 2 && !collapsed ? screen('> existing') : screen();
+    });
+    const result = await f.send('first\nnext');
+    assert.equal(result.delivery, 'draft');
+    assert.equal(!!result.fillUnknown, collapsed);
+    assert.deepEqual(f.writes, collapsed ? ['\x1b[200~first\nnext\x1b[201~'] : []);
+  }
+});
+
 test('Antigravity waits for the prompt border after resizing, stopping immediately on a real draft', async () => {
   const resized = { ...terminal, rows: 27 };
   for (const input of ['>', '> unsent']) {

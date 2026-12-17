@@ -162,6 +162,7 @@ export const english = {
   "原文未发送": "Original not sent",
   "取消等待后可继续编辑，两份草稿都会保留。": "Cancel to keep editing. Both drafts will be kept.",
   "请在终端处理确认请求。": "Review the prompt in the terminal.",
+  "请在终端中发送命令或特殊字符。": "Use the terminal for commands or special characters.",
   "请在终端中发送多行消息或命令。": "Use the terminal to send multiline messages or commands.",
   "会话已就绪": "Session ready",
   "就绪后自动发送。": "Your message will send automatically when ready.",

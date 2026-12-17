@@ -22,7 +22,7 @@ import { chatSocket, createChat } from './src/native/chat.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { claudeDefaultLabel, claudeDirectory, codexDiscovery } from './src/native/model-directory.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
-import { agyCatalog, agyForeground, agyMessage, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
+import { agyCatalog, agyForeground, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
 import { imageCaptionAllowed, imagePlan, submitNativeInput } from './src/native/image-submit.mjs';
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
@@ -676,12 +676,20 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
   // A working Claude can accept keystrokes even when core's terminal.send
   // times out waiting for quiet. Choose the transport before writing.
   const claudeText = harness === 'claude' && newClient && (created || state === 'done' || state === 'working');
-  if (!files && !claudeText) return deliverText(terminal, text, query, nativeSubmitting, available);
+  // Core cannot guard terminal.send on 'done'. Verify the framed paste and
+  // wait for a new turn on that path, and for multiline text in either state.
+  const agyText = !files && harness === 'antigravity' && newClient && agyReadyState(state) &&
+    (state === 'done' || (typeof text === 'string' && text.includes('\n')));
+  if (!files && !claudeText && !agyText) return deliverText(terminal, text, query, nativeSubmitting, available);
   if (!owned(terminal)) return { delivery: 'draft', message: '目标终端状态已变化。原文已保留。' };
   const plan = files ? imagePlan(harness, files, text) : { steps: [{ paste: text, echo: text }] };
   if (!plan) return { delivery: 'draft', message: '图片已保留，请在原生终端粘贴。' };
   const draft = message => ({ delivery: 'draft', ...(files && { nativeInput: plan.nativeInput }), message });
-  if (files ? !imageCaptionAllowed(text) : !claudeMessage(text)) return draft('请在终端中发送多行消息或命令。');
+  if (agyText) {
+    if (!agyMessage(text)) return draft('请在终端中发送命令或特殊字符。');
+  } else if (files ? !imageCaptionAllowed(text) : !claudeMessage(text)) {
+    return draft('请在终端中发送多行消息或命令。');
+  }
   if (state === 'blocked') return draft('目标终端在等待确认。原文已保留。');
   if (nativeSubmitting.has(id)) return draft('目标终端已有消息正在提交。原文已保留。');
   let result;
@@ -711,6 +719,7 @@ async function deliverText(terminal, text, query, nativeSubmitting, available = 
     return { ...draft('Claude 已完成上一轮，可以填入原文后按回车发送。'), autoFill: true };
   }
   const agy = terminal.labels?.['supera.harness'] === 'antigravity';
+  if (agy && !agyMessage(text)) return draft('请在终端中发送命令或特殊字符。');
   const canSubmit = t => agy ? canSubmitAgy(t, text) : canSubmitClaude(t, text);
   if (!owned(terminal) || !canSubmit(terminal)) return draft();
   const sameTarget = current => owned(current) && !archiveState(current) && canSubmit(current) &&
