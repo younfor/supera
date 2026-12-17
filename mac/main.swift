@@ -98,6 +98,8 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     private var waiting: Task<Void, Never>?
     private var notice: WorkspaceNotice?
     private var noticeView: NSStackView?
+    private var headerLayout: NSKeyValueObservation?
+    private var appliedHeader: NSSize?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenu()
@@ -205,10 +207,22 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     func windowDidExitFullScreen(_ notification: Notification) { alignHeader() }
 
     private func alignHeader() {
-        let full = window.styleMask.contains(.fullScreen)
+        guard !web.isHidden else { return }
         let edge = window.standardWindowButton(.zoomButton).map { $0.convert($0.bounds, to: nil).maxX } ?? 72
-        let inset = full ? 16.0 : max(82, edge + 15) / web.pageZoom
-        let height = full ? 40.0 : max(36, (window.frame.height - window.contentLayoutRect.maxY) / web.pageZoom)
+        applyHeader(top: window.frame.height - window.contentLayoutRect.maxY, edge: edge,
+                    fullScreen: window.styleMask.contains(.fullScreen))
+    }
+
+    private func applyHeader(top: CGFloat, edge: CGFloat, fullScreen: Bool) {
+        // During frame restoration the content rect can still be empty or
+        // belong to the previous frame. Validate in points before page zoom.
+        let toolbar = (28...64).contains(top) ? top : 40
+        let buttons = (40...140).contains(edge) ? edge : 72
+        let inset = fullScreen ? 16.0 : max(82, buttons + 15) / web.pageZoom
+        let height = fullScreen ? 40.0 : max(36, toolbar / web.pageZoom)
+        let size = NSSize(width: inset, height: height)
+        guard appliedHeader != size else { return }
+        appliedHeader = size
         web.evaluateJavaScript("""
             document.documentElement.style.setProperty('--mac-inset', '\(inset)px')
             document.documentElement.style.setProperty('--mac-head', '\(height)px')
@@ -356,11 +370,18 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     }
 
     private func finishOpening(_ state: WorkspaceNotice?) {
+        headerLayout = nil
+        appliedHeader = nil
         waiting?.cancel()
         waiting = nil
         opening = nil
         showNotice(state)
         window.showWorkspace(web, visible: state == nil)
+        guard state == nil else { return }
+        // WebKit can finish before AppKit restores the saved window geometry.
+        headerLayout = window.observe(\.contentLayoutRect, options: [.initial, .new]) { [weak self] _, _ in
+            self?.alignHeader()
+        }
     }
 
     @objc private func reconnect() {
@@ -465,7 +486,6 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             guard let opening, navigation === opening else { return }
         }
         finishOpening(nil)
-        alignHeader()
         if sharedWorkspace {
             webView.evaluateJavaScript("document.getElementById('mac-phone')?.remove()")
         } else { updatePhone(phoneState, force: true) }
