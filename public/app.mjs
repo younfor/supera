@@ -3389,7 +3389,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     if (delivery === 'draft') {
       restorePendingText(text, editorRevision, recipient);
       const reason = result.starting ? '目标 Codex 尚未启动完成，原文已保留。'
-        : !images.length && !['codex', 'antigravity', 'claude'].includes(session.harness) && plan.action === 'create' ? '' : result.message;
+        : !images.length && !session.chat && !['codex', 'antigravity', 'claude'].includes(session.harness) && plan.action === 'create' ? '' : result.message;
       saveRouteOriginal(text, session, images, result.nativeInput, reason, recipient, result.fillUnknown, result.waitingFor);
     }
     renderSessions();
@@ -3984,8 +3984,11 @@ async function readChat(view) {
         playSwitchMotion();
       }
       view.unchanged = changed ? 0 : (view.unchanged || 0) + 1;
+      // Some native CLIs write a response without changing terminal status.
+      const awaitingAnswer = ['antigravity', 'pi', 'gemini', 'trae'].includes(view.session.harness) &&
+        view.snapshot?.messages?.at(-1)?.role === 'user';
       const delay = chatReadDelay({ pending: view.refreshPending, status: view.snapshot?.status,
-        unchanged: view.unchanged, failed: !view.verified });
+        unchanged: awaitingAnswer ? 0 : view.unchanged, failed: !view.verified });
       view.refreshPending = false;
       view.timer = setTimeout(() => void readChat(view), delay);
     }

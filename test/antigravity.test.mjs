@@ -430,7 +430,7 @@ test('SuperA launches agy separately from Gemini, pins chosen model and keeps th
   const result = await api('route/dispatch', { routeId: plan.routeId });
   assert.equal(result.delivery, 'sent', JSON.stringify(result));
   assert.equal(result.session.harness, 'antigravity');
-  assert.equal(result.session.chat, false);
+  assert.equal(result.session.chat, true);
   assert.deepEqual(runs, [[exe, '--model', 'Gemini 4 Neon (Medium)']]);
   assert.deepEqual(sends, ['看一下测试']);
   assert.ok(reads >= 3); // Startup, ready and the final read immediately before submission.
