@@ -57,24 +57,18 @@ test('flight respects reduced motion and cleans up even if interrupted by a seco
   activate({ signal: controller.signal, register: api => { motion = api; } });
   const play = () => motion.play({ input: element(input), row: element(row), panel: element(panel),
     list: element({top:120,bottom:490}), title: '旅行', text: '西湖几点日落？' });
-  const begin = () => motion.begin({ text: 'hello', panel: element(panel) });
-  assert.equal(begin(), undefined);
+  assert.equal(motion.departure(null, element(input)), undefined);
   assert.equal(motion.departure(element()), undefined);
   assert.equal(play(), false);
   assert.equal(animations.size, 0);
   reduced.matches = false;
-  assert.ok(begin());
-  assert.equal(layers.size, 1);
-  assert.equal([...layers][0].dataset.phase, 'matching');
-  assert.deepEqual(motion.departure().origin, [407.5, 251]);
-  assert.equal(animations.size, 0);
-  motion.finish(false);
+  const terminal = motion.departure(null, element(input));
+  assert.deepEqual(terminal.origin, [420, 556]);
   assert.equal(layers.size, 0);
-  assert.ok(begin());
-  motion.settle();
-  assert.equal([...layers][0].dataset.phase, 'landing');
-  motion.finish(true);
-  assert.equal(layers.size, 1);
+  assert.equal(animations.size, 0);
+  assert.equal(motion.play({ input: element(input), list: element({ top: 0, bottom: 0 }),
+    panel: element(panel), departure: terminal, title: 'New task', text: 'hello' }), true);
+  assert.equal([...layers][0].dataset.phase, 'switch');
   motion.cancel();
   // Moving from a chat uses the real bubble's current bounds after reflow.
   const body = element({ left: 410, top: 192, width: 340, height: 86 });
@@ -86,7 +80,6 @@ test('flight respects reduced motion and cleans up even if interrupted by a seco
   assert.equal([...layers][0].dataset.phase, 'switch');
   assert.equal([...layers][0].children[1].children[0], body);
   assert.equal([...animations][1].timing.delay, 0);
-  motion.finish(true);
   assert.equal(layers.size, 1);
   motion.cancel();
   assert.equal(play(), true);

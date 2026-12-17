@@ -232,6 +232,7 @@ let viewRevision = 0;
 let sessionOpenRevision = 0;
 let routeBusy = false;
 let planning = null;
+let cancelDelay;
 const routeCancel = byId('route-cancel');
 let routeComposing = false;
 let routeResizeDrag = null;
@@ -2214,7 +2215,7 @@ function openSession(session, source, { animate = true, flight, created = false,
   if (!routeBusy) endWait();
   handoffUI.reset();
   if (composingNew) setNewView(false);
-  const departure = flight && conversation.flight?.departure(activeChat?.pendingPrompt?.body);
+  const departure = flight && conversation.flight?.departure(activeChat?.pendingPrompt?.body, routeInput);
   sessionOpenRevision = ++viewRevision;
   closeModelPicker(false);
   stopChat();
@@ -2706,8 +2707,9 @@ function renderRouteControls() {
   byId('launch').classList.toggle('standalone', shell || creating);
   byId('route-image-pick').hidden = shell;
   byId('route-image-pick').disabled = !canAddImages();
-  routeCancel.hidden = !planning;
-  routeSend.hidden = Boolean(planning || shell || creating);
+  const showCancel = planning && !cancelDelay;
+  routeCancel.hidden = !showCancel;
+  routeSend.hidden = Boolean(showCancel || shell || creating);
   routeSend.disabled = Boolean(routeDraftSession) || cannotSubmitDraft();
   routeOriginal.hidden = routeInput.value === routeOriginal.textContent;
   renderDraftActions();
@@ -3057,7 +3059,7 @@ function renderDraftActions() {
   if (!target) {
     if (routeForm.hidden) {
       const draft = routeInput.value || routeImages.length || !routeKept.hidden;
-      ui(routeFoldStatus, planning ? '正在匹配' : routeBusy ? '正在发送…' :
+      ui(routeFoldStatus, planning && !followsTask() ? '正在匹配' : routeBusy ? '正在发送…' :
         routeFeedback.dataset.delivery || (draft ? '有草稿' : ''));
     }
     return;
@@ -3254,30 +3256,13 @@ function showProgress(text) {
 
 // A local echo belongs to this view only. Keep it outside the verified log,
 // history, unread counts and routing context until the harness echoes it back.
-function previewPrompt(view, text, direct) {
+function previewPrompt(view, text) {
   view.pendingPrompt?.remove();
   const row = element('article', 'chat-message user pending-prompt');
   ui(row, '你', 'aria-label');
   const body = chatMessageBody(text, true);
   body.dataset.source = text;
   row.append(body, messageActions(body, Date.now()));
-  const live = byId('chat-live');
-  const summary = live.querySelector('summary');
-  const state = element('span', 'pending-status');
-  state.setAttribute('role', 'status');
-  const label = ui(element('span'), direct ? '正在投递' : '正在匹配');
-  state.append(summary.querySelector('.live-wave').cloneNode(true), label);
-  // Use the same slot as native progress. During a follow-up keep the
-  // running turn's disclosure intact and share its wave until dispatch.
-  function placeStatus() {
-    if (live.hidden) {
-      if (state.parentNode !== chatScroll) live.after(state);
-    } else if (prompt.dispatched) {
-      state.remove();
-    } else if (state.parentNode !== summary) {
-      summary.append(state);
-    }
-  }
   cancelLatestJump(chatScroll);
   view.follow = true;
   // Keep the local echo ahead of streaming output and live progress, just
@@ -3285,30 +3270,30 @@ function previewPrompt(view, text, direct) {
   chatHistory.after(row);
   let timer;
   const prompt = {
-    row, body, text: text.trim(), placeStatus,
+    row, body, text: text.trim(),
     sending(here) {
       prompt.dispatched = here;
-      ui(label, here ? '正在投递' : '正在新建任务…');
-      placeStatus();
+      prompt.creating = !here;
+      if (!here) renderChatStatus(view);
     },
     finish(sent) {
       if (view.pendingPrompt !== prompt) return;
       if (!sent || !prompt.dispatched) return prompt.remove();
-      // A receipt can precede the native transcript. Allow a short overlap
-      // without claiming the model is running, including for queued prompts.
-      prompt.placeStatus = null;
-      state.remove();
+      // A receipt or user echo can precede the first native progress snapshot.
       timer = setTimeout(prompt.remove, 2400);
     },
-    remove() {
+    release() {
       clearTimeout(timer);
-      state.remove();
-      row.remove();
       if (view.pendingPrompt === prompt) view.pendingPrompt = null;
+    },
+    remove() {
+      if (!prompt.echoed) row.remove();
+      prompt.release();
+      if (view === activeChat) renderChatStatus(view);
     },
   };
   view.pendingPrompt = prompt;
-  placeStatus();
+  renderChatStatus(view);
   chatScroll.scrollTop = chatScroll.scrollHeight;
   return prompt;
 }
@@ -3332,13 +3317,12 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     const here = revision === viewRevision && plannedSession && plannedSession.id === selected?.id;
     const preview = revision === viewRevision && (here || plan.action === 'create') && activeChat?.pendingPrompt;
     if (preview) preview.sending(Boolean(here));
-    if (here && flight) conversation.flight?.settle();
     if (!unified && plannedSession && plannedSession.id !== selected?.id && revision === viewRevision && !settingsDialog.open) {
       openRouteTarget(plannedSession, { animate: true, flight, terminal });
       revision = viewRevision;
     }
     if (unified) inbox.planned(plan);
-    else if (preview) showProgress('');
+    else if (preview || here || revision !== viewRevision) showProgress('');
     else if (plan.action === 'create' && plan.harness === 'codex') showProgress('正在启动 Codex…');
     else showProgress(plan.action === 'create' ? '新建 · ' + plan.title : '正在投递 · ' + (plannedSession?.title || '当前任务'));
     const body = { routeId: plan.routeId };
@@ -3531,9 +3515,7 @@ function routeChoices(targets, choose, pending, text = '', reason = '', options 
   }
   waitTimer = setInterval(() => {
     const ms = performance.now() - started;
-    // Don't push a visible bubble up and down on an ordinary match. Keep
-    // manual shortcuts for slow routes and the immediate cancel button.
-    if (ms < (activeChat?.pendingPrompt ? 5000 : 1000)) return;
+    if (ms < 1000) return;
     const label = ms >= 5000 ? '还在核对，可以继续写下一条' : '正在核对话题，匹配后自动发送';
     if (original(title) !== label) ui(title, label);
     updateElapsed(elapsed, ms);
@@ -3678,7 +3660,11 @@ async function planRoute(resume = false, chosen, choiceTicket) {
   routeInput.focus({ preventScroll: true });
   const direct = fresh || Boolean(target);
   showRouteFeedback('');
-  if (!unified) showProgress(direct ? '正在投递…' : '正在匹配 · ' + (text.trim().slice(0, 80) || '图片'));
+  const follow = !fresh && !unified && followsTask() && selected;
+  const chat = follow && mode === 'chat' && (!target || target.id === selected.id) && activeChat;
+  // Follow the sending tab even when motion is disabled or Codex needs setup.
+  const autoView = follow && !direct ? mode : null;
+  if (!unified && !chat && !autoView) showProgress(direct ? '正在投递…' : '正在匹配 · ' + (text.trim().slice(0, 80) || '图片'));
   const profile = isTemporary() || (fresh && composingCategory) ? null : inbox.routeProfile();
   // The very first task has no competing destinations. A router isn't
   // required just to start the selected local agent.
@@ -3714,12 +3700,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
     if (nextModel && body.currentSessionId) body.newTaskModel = nextModel;
   }
   if (unified) inbox.begin(body.text, images.length, body);
-  const follow = !fresh && !unified && followsTask() && selected;
-  const chat = follow && mode === 'chat' && (!target || target.id === selected.id) && activeChat;
-  // Follow the sending tab even when motion is disabled or Codex needs setup.
-  const autoView = follow && !direct ? mode : null;
-  const motion = autoView === 'terminal' && conversation.flight;
-  let prompt, terminalPreview;
+  let prompt;
   let confirmed = false;
   // Free the text editor immediately, even for direct sends. The submitted
   // revision is restored separately on failure without overwriting new typing.
@@ -3736,14 +3717,21 @@ async function planRoute(resume = false, chosen, choiceTicket) {
   const candidates = sessions;
   if (!direct && !firstTool) {
     planning = classifier;
+    if (follow) {
+      // Keep the composer still on fast matches. Escape is available immediately.
+      cancelDelay = setTimeout(() => {
+        cancelDelay = null;
+        renderRouteControls();
+      }, 1200);
+    } else {
+      const latest = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
+      routeChoices(latest, choice => {
+        if (planning !== classifier || classifier.signal.aborted) return;
+        override = choice;
+        classifier.abort();
+      }, true, unified ? '' : body.text);
+    }
     renderRouteControls();
-    const latest = [...sessions]
-      .sort((a, b) => b.updatedAt - a.updatedAt);
-    routeChoices(latest, choice => {
-      if (planning !== classifier || classifier.signal.aborted) return;
-      override = choice;
-      classifier.abort();
-    }, true, unified || chat || motion ? '' : body.text);
   }
   try {
     let plan;
@@ -3752,11 +3740,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
       const request = routeRequest('plan', body, classifier.signal);
       if (chat) {
         const display = body.text || `[图片 ×${images.length}]`;
-        prompt = previewPrompt(chat, display, direct);
-        showProgress('');
-      } else if (motion) {
-        terminalPreview = motion.begin({ text, panel: surface });
-        if (terminalPreview) showProgress('正在匹配');
+        prompt = previewPrompt(chat, display);
       }
       plan = await request;
       classifier.signal.throwIfAborted();
@@ -3764,12 +3748,13 @@ async function planRoute(resume = false, chosen, choiceTicket) {
       if (!override) throw error;
     } finally {
       endWait();
+      clearTimeout(cancelDelay);
+      cancelDelay = null;
       planning = null;
       renderRouteControls();
     }
     if (override) {
       prompt?.remove();
-      if (terminalPreview) motion.cancel();
       target = override;
       recipient = draftRecipient(target);
       if (!availableTarget(target)) throw new Error('目标会话已变化，请重新选择。');
@@ -3808,7 +3793,8 @@ async function planRoute(resume = false, chosen, choiceTicket) {
     if (choiceTicket && delivered && sameRecipient(chosen, delivered)) {
       conversation.routeLearning?.remember(choiceTicket, delivered, sessions);
     }
-    if (!direct && !override) inbox.report(plan);
+    const stayed = autoView && plan.action === 'continue' && plan.sessionId === body.currentSessionId;
+    if (!direct && !override && !stayed) inbox.report(plan);
   } catch (error) {
     if (unified) inbox.cancel();
     restorePendingText(text, editorRevision, recipient);
@@ -3818,7 +3804,6 @@ async function planRoute(resume = false, chosen, choiceTicket) {
     else showRouteFeedback(fresh ? (error.message || '创建失败，原文已保留。') : direct ? '当前会话无法接收消息，原文已保留。' : '自动归线暂不可用，原文已保留。', 'error', null, fresh ? '' : error.message);
   } finally {
     prompt?.finish(confirmed);
-    if (terminalPreview) motion.finish(confirmed);
     planning = null;
     showProgress('');
     routeBusy = false;
@@ -3880,6 +3865,8 @@ function stopChat() {
   showApproval(false);
   byId('chat-approval')?.remove();
   byId('chat-live').hidden = true;
+  byId('chat-live').inert = false;
+  byId('chat-live').removeAttribute('data-preview');
   byId('chat-live').open = false;
   activityView.reset(byId('chat-live'));
   ui(byId('live-count'), '');
@@ -4150,9 +4137,9 @@ function renderChat(view) {
     // Reuse the actual bubble in the same render, even if the transcript
     // arrived before dispatch returned. Never match a previously painted row.
     const pending = view.pendingPrompt;
-    if (!row && user && pending?.dispatched && message.text.trim() === pending.text) {
+    if (!row && user && pending?.dispatched && !pending.echoed && message.text.trim() === pending.text) {
       row = pending.row;
-      pending.remove();
+      pending.echoed = message.id;
       row.classList.remove('pending-prompt');
     }
     if (!row) {
@@ -4201,6 +4188,10 @@ function renderChat(view) {
     }
     if (chatHistory.children[index] !== row) chatHistory.insertBefore(row, chatHistory.children[index] || null);
     current.set(message.id, row);
+  }
+  const pending = view.pendingPrompt;
+  if (pending?.echoed && (view.snapshot?.status !== 'ready' || records.at(-1)?.id !== pending.echoed)) {
+    pending.release();
   }
   view.messages = current;
   conversation.sessionMessage?.(view);
@@ -4255,8 +4246,17 @@ function renderChatStatus(view) {
   const detail = snapshot?.message;
   const active = phase === 'busy';
   const live = byId('chat-live');
-  live.hidden = !active;
-  view.pendingPrompt?.placeStatus?.();
+  // The same summary and animated wave stay mounted from submit through
+  // routing, delivery and native progress. Only native work has steps or a clock.
+  const preview = phase === 'ready' && view.pendingPrompt;
+  live.hidden = !active && !preview;
+  live.toggleAttribute('data-preview', Boolean(preview));
+  live.inert = Boolean(preview);
+  if (preview) {
+    const caption = byId('chat-live-label');
+    const text = preview.creating ? '正在新建任务…' : processLabel();
+    if (original(caption) !== text) ui(caption, text);
+  }
   if (active) {
     updateProcess(view);
     const turn = snapshot.trace?.at(-1);
@@ -5105,8 +5105,13 @@ routeInput.addEventListener('keydown', event => {
 routeResume.addEventListener('click', () => void planRoute(true));
 routeDismiss.addEventListener('click', dismissRouteDraft);
 routeInput.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || event.isComposing || !routeDraftSession ||
-      routeDraftFillUnknown || handoffUI.pending || routeDismiss.disabled) return;
+  if (event.key !== 'Escape' || event.isComposing) return;
+  if (planning) {
+    event.preventDefault();
+    planning.abort();
+    return;
+  }
+  if (!routeDraftSession || routeDraftFillUnknown || handoffUI.pending || routeDismiss.disabled) return;
   event.preventDefault();
   dismissRouteDraft();
 });

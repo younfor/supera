@@ -64,6 +64,9 @@ async function check(page, width) {
     if (path === '/api/route/plan') {
       pending = req.postDataJSON();
       if (gate) await gate.promise;
+      if (target === null) return ok({
+        mode: 'manual', action: 'clarify', routeId: 'clarify', candidates: sessions.map(({ id }) => ({ id })),
+      });
       if (target === sessions.length) {
         return ok({ mode: 'model', action: 'create', harness: 'codex', title: pending.text, routeId: 'fixture-' + target });
       }
@@ -90,7 +93,8 @@ async function check(page, width) {
   await page.goto(server.url);
   const editor = page.locator('#route-draft'), log = page.locator('#chat-history');
   const preview = page.locator('#chat-scroll > .pending-prompt');
-  const status = page.locator('#chat-scroll .pending-status');
+  const status = page.locator('#chat-live[data-preview]');
+  const request = action => page.waitForRequest(req => new URL(req.url()).pathname === '/api/route/' + action);
   const live = page.locator('#chat-live');
   const bubble = preview.locator('.chat-message-body');
   const layer = page.locator('.route-flight');
@@ -98,7 +102,7 @@ async function check(page, width) {
     await page.locator('#new-session:enabled').waitFor({ state: 'attached' });
     await layer.waitFor({ state: 'detached' });
     await preview.waitFor({ state: 'detached' });
-    assert.equal(await status.count(), 0, 'No stale routing status after the local echo is removed');
+    await status.waitFor({ state: 'detached' });
   };
   const ask = async text => {
     await editor.fill(text);
@@ -109,19 +113,39 @@ async function check(page, width) {
   };
   await log.getByText(/CI/).waitFor();
   gate = Promise.withResolvers();
-  const planning = page.waitForRequest(req => new URL(req.url()).pathname === '/api/route/plan');
+  const planning = request('plan');
+  // Catch even a one-frame routing hint or a hide/show of the progress wave.
+  const watch = await page.evaluateHandle(() => {
+    const flashes = [];
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        if (record.attributeName === 'hidden' && record.oldValue === null) flashes.push('live hidden');
+        for (const el of record.addedNodes) {
+          if (/正在匹配|正在投递/.test(el.textContent) || el.classList?.contains('route-flight')) flashes.push(el.textContent);
+        }
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.querySelector('#chat-live'), {
+      attributeFilter: ['hidden'], attributeOldValue: true, childList: true, subtree: true,
+    });
+    return { flashes, observer };
+  });
   const question = '那条 MR 呢？';
   await ask(question);
   await bubble.waitFor();
   const original = await bubble.elementHandle();
   assert.equal(await bubble.innerText(), question);
-  assert.equal(await status.innerText(), '正在匹配');
-  assert.equal(await preview.locator('.pending-status').count(), 0);
+  assert.equal(await status.innerText(), '正在处理');
+  assert.equal(await page.locator('#chat-scroll .live-wave:visible').count(), 1);
   const matching = await status.boundingBox();
   const userRow = await preview.boundingBox();
   assert.ok(matching.y >= userRow.y + userRow.height);
   assert.equal(matching.x, userRow.x);
-  assert.equal(await live.isVisible(), false);
+  assert.equal(await live.isVisible(), true);
+  assert.equal(await page.locator('#route-cancel').isVisible(), false);
+  assert.equal(await page.locator('#route-send').isVisible(), true);
+  const wave = await status.locator('.live-wave').elementHandle();
   assert.equal(await status.locator('.live-wave').isVisible(), true);
   assert.equal(await preview.locator('time').isVisible(), true);
   assert.equal(await layer.count(), 0);
@@ -130,7 +154,7 @@ async function check(page, width) {
   assert.equal(await editor.inputValue(), '');
   const anchor = await bubble.boundingBox();
   if (width === 1280) {
-    await page.waitForTimeout(1200);
+    await page.locator('#route-cancel').waitFor();
     assert.equal(await page.locator('#route-wait').isVisible(), false);
     assert.deepEqual(await bubble.boundingBox(), anchor);
   }
@@ -138,16 +162,21 @@ async function check(page, width) {
   await editor.fill('下一条草稿');
   assert.equal(writes.length, 0);
   hold = Promise.withResolvers();
+  const delivery = request('dispatch');
   gate.resolve();
-  await status.getByText('正在投递').waitFor();
+  await delivery;
+  assert.equal(await status.innerText(), '正在处理');
   assert.deepEqual(await status.boundingBox(), matching);
   assert.deepEqual(await bubble.boundingBox(), anchor);
   assert.equal(await layer.count(), 0);
   // A busy snapshot can beat both the delivery receipt and the native echo.
   running = { status: 'inProgress', startedAt: Date.now(), steps: [] };
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await status.waitFor({ state: 'detached' });
   await live.getByText('正在处理').waitFor();
-  assert.deepEqual(await live.boundingBox(), matching, 'Native progress should replace matching in place');
+  assert.ok(await wave.evaluate(el => el.isConnected));
+  assert.deepEqual(await watch.evaluate(({ observer, flashes }) => { observer.disconnect(); return flashes; }), []);
+  assert.deepEqual(await live.boundingBox(), matching, 'Native progress stays in the same row');
   assert.equal(await status.count(), 0);
   await capture('processing');
   running.progress = [{ id: 'p1', text: '正在核对', after: 0 }];
@@ -175,14 +204,15 @@ async function check(page, width) {
   hold = null;
   await ask('西湖日落画好了吗？');
   await bubble.waitFor();
-  assert.equal(await live.locator('summary .pending-status').innerText(), '正在匹配');
+  assert.equal(await status.count(), 0);
+  assert.doesNotMatch(await live.innerText(), /正在匹配|正在投递/);
   assert.equal(await page.locator('#chat-scroll .live-wave:visible').count(), 1);
   await checkOrder(bubble);
   await capture('follow-up');
   running = null;
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await page.locator('#chat-scroll > .pending-status').waitFor();
-  assert.equal(await status.innerText(), '正在匹配');
+  await status.waitFor();
+  assert.equal(await status.innerText(), '正在处理');
   const outgoing = await bubble.elementHandle();
   assert.equal(await layer.count(), 0);
   assert.deepEqual(writes, ['fixture-0']);
@@ -219,10 +249,22 @@ async function check(page, width) {
     gate = Promise.withResolvers();
     await ask('取消这条');
     await preview.waitFor();
-    await page.locator('#route-cancel').click();
+    await editor.press('Escape');
     gate.resolve();
     await idle();
     assert.equal(await editor.inputValue(), '取消这条');
+    assert.equal(writes.length, 2);
+    target = null;
+    gate = Promise.withResolvers();
+    await ask('需要我选会话');
+    await preview.waitFor();
+    await page.locator('#route-cancel').waitFor();
+    const choices = page.locator('#route-wait');
+    assert.equal(await choices.isVisible(), false);
+    gate.resolve();
+    await choices.waitFor();
+    await idle();
+    assert.equal(await editor.inputValue(), '需要我选会话');
     assert.equal(writes.length, 2);
     target = 0;
     gate = null;
@@ -248,13 +290,14 @@ async function check(page, width) {
     // Native echo before the HTTP acknowledgment, including repeated text.
     gate = null;
     hold = Promise.withResolvers();
+    const early = request('dispatch');
     await ask(question);
-    await status.getByText('正在投递').waitFor();
+    await early;
     chats[0].push({ id: 'user-5', role: 'user', text: question });
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await log.getByText(question).nth(1).waitFor();
     assert.equal(await preview.count(), 0);
-    assert.equal(await status.count(), 0);
+    assert.equal(await status.innerText(), '正在处理');
     chats[0].pop();
     hold.resolve();
     await idle();
@@ -288,10 +331,25 @@ async function check(page, width) {
   await page.locator('#terminal-tab').click();
   await attached('t2');
   const before = writes.length;
+  target = 1;
+  gate = Promise.withResolvers();
+  const same = request('plan');
+  await ask('继续上一个插画');
+  await same;
+  assert.equal(await layer.count(), 0);
+  assert.equal(await page.locator('#follow-status').isVisible(), false);
+  assert.equal(writes.length, before);
+  gate.resolve();
+  await idle();
+  await attached('t2');
+  assert.deepEqual(writes.slice(before), ['fixture-1']);
   target = sessions.length;
   gate = Promise.withResolvers();
+  const other = request('plan');
   await ask('另起任务做个菜单');
-  await page.locator('.route-flight[data-phase=matching]').waitFor({ state: 'attached' });
+  await other;
+  assert.equal(await layer.count(), 0);
+  assert.equal(await page.locator('#follow-status').isVisible(), false);
   await editor.fill('下一条终端草稿');
   gate.resolve();
   await idle();
@@ -314,7 +372,7 @@ async function check(page, width) {
   await page.locator('#route-handoff').waitFor({ state: 'hidden' });
   await idle();
   await attached('t4');
-  assert.deepEqual(writes.slice(before), ['fixture-2', 'fixture-0', 'fixture-3', 'fixture-3']);
+  assert.deepEqual(writes.slice(before), ['fixture-1', 'fixture-2', 'fixture-0', 'fixture-3', 'fixture-3']);
   assert.equal(chats[3].length, 1);
   // A deliberate tab change during a slow creation takes precedence.
   setup = false;
