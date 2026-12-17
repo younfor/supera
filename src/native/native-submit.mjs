@@ -1,9 +1,14 @@
 const CLAUDE_EXECUTABLES = new Set(['claude', 'claude.exe']);
-// Long sessions replace the right-hand effort hint with a token-saving
-// suggestion. Match the whole hint, never a /clear command in the editor.
-const CLAUDE_DETAIL_HINT = String.raw`(?:[◐◑◒◓●○◔◕] [\w-]+ · /effort|new task\? /clear to save \d+(?:\.\d+)?[kM]? tokens)`;
+// Long sessions can replace the effort hint with a /clear suggestion
+// or a context warning. Match the entire right-hand column.
+const CLAUDE_DETAIL_HINT = String.raw`(?:[◐◑◒◓●○◔◕] [\w-]+ · /effort|new task\? /clear to save \d+(?:\.\d+)?[kM]? tokens|(?:100|[1-9]?\d)% until auto-compact)`;
 const CLAUDE_IDLE_HINT = new RegExp(String.raw`^(?: · ← for agents)?(?: {2,}${CLAUDE_DETAIL_HINT})?$`, 'u');
 const CLAUDE_AGENT_COUNT = String.raw` · ← (?:1 agent|(?:[2-9]|[1-9]\d+) agents)`;
+// With background shells Claude can replace the mode shortcut with
+// shell and agent counts. Only a working turn may show the interrupt key.
+const CLAUDE_SHELL_FOOTER = new RegExp(
+  String.raw`^⏵⏵ bypass permissions on( · (?:1 shell|(?:[2-9]|[1-9]\d+) shells)` +
+  String.raw`( · esc to interrupt)?${CLAUDE_AGENT_COUNT} · ↓ to manage)(?: {2,}${CLAUDE_DETAIL_HINT})?$`, 'u');
 const CLAUDE_PANEL_AGENT_HINT = new RegExp(`^${CLAUDE_AGENT_COUNT} · ↓ to manage$`, 'u');
 const CLAUDE_COUNTED_HINT = new RegExp(String.raw`^${CLAUDE_AGENT_COUNT}( {2,}\S.*)?$`, 'u');
 const CLAUDE_CLIPBOARD_HINT = /^(?: {2,}Image in clipboard · ctrl\+v to paste)?$/u;
@@ -50,9 +55,15 @@ function hasCountedAgentHint(suffix, prefill = false) {
   return !right || CLAUDE_IDLE_HINT.test(right) || (prefill && CLAUDE_CLIPBOARD_HINT.test(right));
 }
 
+function shellHint(footer, state) {
+  const [, hint, interrupt] = CLAUDE_SHELL_FOOTER.exec(footer) || [];
+  if (state === 'working' || (!interrupt && (state === 'idle' || state === 'done'))) return hint;
+}
+
 // The advisor and clipboard hints can disappear as soon as a file is pasted.
 // Only ignore these exact hints while matching the image composer's echo.
 export function hasClaudeImageFooter(footer) {
+  if (shellHint(footer.trim(), 'idle')) return true;
   const hint = footer.trim().replace(/ +(?:Advisor Tool \(experimental\) is on and may use more tokens · \/advisor|Image in clipboard · ctrl\+v to paste)$/u, '');
   const suffix = CLAUDE_FOOTER.exec(hint)?.[1];
   return suffix !== undefined && (CLAUDE_IDLE_HINT.test(suffix) || hasCountedAgentHint(suffix));
@@ -84,8 +95,9 @@ export function claudeEditor(terminal, screen) {
   if (rule.length !== terminal?.cols || !/^─+$/.test(rule)) return null;
   const top = lines.findLastIndex((line, index) => index <= end - 4 && line.trimEnd() === rule);
   const footer = lines[end - 1].trim();
-  const suffix = CLAUDE_FOOTER.exec(footer)?.[1];
-  if (top < 0 || suffix === undefined || !(CLAUDE_CLIPBOARD_HINT.test(suffix) ||
+  const shell = shellHint(footer, terminal.status?.state);
+  const suffix = shell ?? CLAUDE_FOOTER.exec(footer)?.[1];
+  if (top < 0 || suffix === undefined || !(shell || CLAUDE_CLIPBOARD_HINT.test(suffix) ||
       (terminal.status?.state === 'idle' && hasCountedAgentHint(suffix)) ||
       (!working && CLAUDE_IDLE_HINT.test(suffix)) || (working && CLAUDE_WORKING_HINT.test(suffix)) ||
       (taskPanel && CLAUDE_PANEL_AGENT_HINT.test(suffix)))) return null;
@@ -147,7 +159,8 @@ export function readClaudePrefillPrompt(terminal, snapshot) {
   const [top, prompt, bottom, footer] = snapshot.text.trimEnd().split('\n').slice(-4);
   if (!footer || TERMINAL_CONTROLS_OR_LINE_BREAKS.test(footer) || !top || !prompt || !bottom) return null;
   const suffix = CLAUDE_FOOTER.exec(footer.trim())?.[1];
-  if (suffix === undefined || !(CLAUDE_PREFILL_HINT.test(suffix) || hasCountedAgentHint(suffix, true))) return null;
+  if (!shellHint(footer.trim(), 'done') &&
+      (suffix === undefined || !(CLAUDE_PREFILL_HINT.test(suffix) || hasCountedAgentHint(suffix, true)))) return null;
   const rule = top.trimEnd();
   if (rule.length !== terminal.cols || !/^─+$/u.test(rule) || bottom.trimEnd() !== rule) return null;
   const line = prompt.trimEnd();
