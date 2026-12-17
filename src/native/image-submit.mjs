@@ -8,6 +8,7 @@ const changed = '目标终端状态已变化。原文已保留。';
 const review = '未确认终端中的图片或文字，请先核对，避免重复发送。';
 const setupPrompt = /Do you trust the (?:contents|files)|Trust folder|Not logged in|Please run \/login|Sign in to use|Hooks need review|Use Enter to select|Proceed with selected/i;
 const waitForPrompt = '请先在终端完成登录或确认，清空输入框后再发送。';
+const unconfirmedClaude = '未确认 Claude 输入框为空。原文已保留。';
 const draft = (message, fillUnknown = false) => ({ delivery: 'draft', message, ...(fillUnknown && { fillUnknown }) });
 
 // TRAE rotates examples in the empty editor. Its shortcuts hint also has
@@ -179,17 +180,17 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       if (harness === 'antigravity' && agyForeground(t) && agyTrustChoice(screen)) return agyTrustDraft();
       if (t.status?.state === 'blocked') return draft('目标终端在等待确认。原文已保留。');
       if (!writable(t)) return draft(changed);
-      if (created && harness === 'claude' && setupPrompt.test(screen?.text || '')) return draft(waitForPrompt);
+      const setup = setupPrompt.test(screen?.text || '');
+      if (created && harness === 'claude' && setup) return draft(waitForPrompt);
       if (unchanged(t) && matchesImagePrompt(t, screen)) {
         ready = t;
         break;
       }
       if (queueing && (!claudeRedrawing(t, screen) || Date.now() >= startup)) {
-        return draft('未确认 Claude 输入框为空。原文已保留。');
+        return draft(unconfirmedClaude);
       }
-      if (Date.now() >= startup || (!created && !agyRedrawing(screen) && harness === 'antigravity') ||
-          setupPrompt.test(screen?.text || '')) {
-        return draft(waitForPrompt);
+      if (Date.now() >= startup || (!created && !agyRedrawing(screen) && harness === 'antigravity') || setup) {
+        return draft(harness === 'claude' && !setup ? unconfirmedClaude : waitForPrompt);
       }
       await delay(created ? 180 : 100);
     }

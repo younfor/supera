@@ -68,6 +68,7 @@ test('done prefill recognizes counted agents without masking a draft or an unkno
   assert.equal(prompt(single), '');
   assert.equal(prompt(single, '❯ draft'), 'draft');
   assert.equal(prompt(single + '    ' + clipboard), '');
+  assert.equal(prompt(single + '    new task? /clear to save 180.5k tokens'), '');
   assert.equal(prompt('⏸ manual mode on · ? for shortcuts · ← 2 agents'), '');
   assert.equal(prompt('? for shortcuts · ← 12 agents    ◐ medium · /effort'), '');
   for (const hint of ['0 agents', '02 agents', '1 agents', '2 agent', '10 agent', '1 agent · unknown',

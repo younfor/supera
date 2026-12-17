@@ -76,6 +76,21 @@ test('idle Claude accepts agent counts only in the agent hint before optional ef
   assert.equal(hasEmptyClaudePrompt(terminal, screen([ruler, '❯ draft', ruler, agentFooter])), false);
 });
 
+test('the Claude token-saving hint is recognized only in the right-hand status column', () => {
+  const hint = 'new task? /clear to save 180.5k tokens';
+  for (const [target, left] of [[terminal, footer], [terminal, agentFooter],
+    [workingTerminal, footer + ' · esc to interrupt · ← 2 agents']]) {
+    const prompt = (status, editor = '❯') => hasEmptyClaudePrompt(target, screen([ruler, editor, ruler, status]));
+    for (const amount of ['950', '42k', '180.5k', '1.2M']) {
+      assert.ok(prompt(left + '    ' + hint.replace('180.5k', amount)));
+    }
+    assert.equal(prompt(left + '    ' + hint, '❯ ' + hint), false);
+    assert.equal(prompt(left + '    ' + hint + ' · confirm'), false);
+    assert.equal(prompt(left + '    ' + hint.replace('/clear', '/login')), false);
+    assert.equal(prompt(left + ' · ' + hint), false);
+  }
+});
+
 test('existing drafts, approval screens, and incomplete or mismatched frames remain unconfirmed', () => {
   for (const lines of [
     [ruler, '❯ draft', ruler, footer],
