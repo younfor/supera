@@ -76,6 +76,15 @@ export async function readLegacyClaudeHistory(terminal, recheck, { claudeHome } 
   return { messages: turns.flatMap(turn => turn.messages), trace };
 }
 
+function messageText(parts) {
+  return typeof parts === 'string' ? parts : Array.isArray(parts)
+    ? parts.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n') : '';
+}
+
+function visiblePrompt(text) {
+  return text.trim() && !/^<(?:system-reminder|local-command-|command-name|task-notification|teammate-message)/.test(text);
+}
+
 function appendEntry(state, entry) {
   const { turns, seen, pending } = state;
   if (entry.agentId || entry.isSidechain) return;
@@ -90,8 +99,29 @@ function appendEntry(state, entry) {
     return;
   }
   const { type, uuid: id, message } = entry;
-  if (!id || typeof id !== 'string' || seen.has(id) || entry.isMeta || entry.isCompactSummary ||
-      !['assistant', 'user'].includes(type) || message?.role !== type) return;
+  if (!id || typeof id !== 'string' || seen.has(id) || entry.isMeta || entry.isCompactSummary) return;
+  if (type === 'attachment') {
+    // Claude absorbs a queued follow-up into the running turn. The attachment
+    // confirms delivery. Queue operations can be cancelled or describe tasks.
+    const item = entry.attachment;
+    const turn = turns.at(-1);
+    if (!turn || item?.type !== 'queued_command' || item.commandMode !== 'prompt' ||
+        item.origin?.kind !== 'human' || item.humanTurn !== true) return;
+    const source = typeof item.source_uuid === 'string' && item.source_uuid ? item.source_uuid : id;
+    if (seen.has(source)) return;
+    let text = messageText(item.prompt);
+    if (!text.trim() && Array.isArray(item.prompt)) {
+      const count = item.prompt.filter(part => part?.type === 'image').length;
+      if (count) text = '[图片 ×' + count + ']';
+    }
+    if (!visiblePrompt(text)) return;
+    seen.add(id);
+    seen.add(source);
+    const startedAt = Date.parse(entry.timestamp ?? item.timestamp);
+    turn.messages.push({ id: source, role: 'user', text, ...(startedAt > 0 && { startedAt }) });
+    return;
+  }
+  if (!['assistant', 'user'].includes(type) || message?.role !== type) return;
   seen.add(id);
   const parts = message.content;
   if (Array.isArray(parts) && type === 'user' && parts.some(p => p?.type === 'tool_result')) {
@@ -104,10 +134,9 @@ function appendEntry(state, entry) {
     }
     return;
   }
-  const text = typeof parts === 'string' ? parts : Array.isArray(parts)
-    ? parts.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n') : '';
+  const text = messageText(parts);
   if (type === 'user') {
-    if (!text.trim() || /^<(?:system-reminder|local-command-|command-name|task-notification|teammate-message)/.test(text)) return;
+    if (!visiblePrompt(text)) return;
     pending?.clear();
     state.outputs.clear();
     state.usage = undefined;
