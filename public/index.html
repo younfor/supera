@@ -169,21 +169,45 @@
                 <path id="hub-branch-up" pathLength="100" d="M205 41h18c30 0 29-31 60-31h23"/>
                 <path id="hub-branch-mid" pathLength="100" d="M205 41h18c30 0 32 7 60 7h23"/>
                 <path id="hub-branch-down" pathLength="100" d="M205 41h18c30 0 29 45 60 45h23"/>
+                <filter id="hub-bloom" filterUnits="userSpaceOnUse" x="188" y="-6" width="136" height="108" color-interpolation-filters="sRGB">
+                  <feGaussianBlur stdDeviation="3.8"/>
+                </filter>
+                <filter id="hub-soften" filterUnits="userSpaceOnUse" x="196" y="0" width="122" height="96" color-interpolation-filters="sRGB">
+                  <feGaussianBlur stdDeviation="1.2"/>
+                </filter>
               </defs>
               <path d="M11 48h60m20 0h18M45 32h64M29 64h68" stroke="url(#hub-trail)" stroke-width="1.5"/>
               <path class="hub-spark" fill="#ffbc27" d="M81 39Q82 47 90 48Q82 49 81 57Q80 49 72 48Q80 47 81 39Z"/>
               <circle cx="104" cy="64" r="2" fill="#ffbc27"/>
               <use class="hub-bird" href="#route-bird" x="122" y="16" width="76" height="64"/>
               <g class="hub-branch" color="var(--category-green)">
-                <use href="#hub-branch-up"/><use class="hub-pulse" href="#hub-branch-up"/>
+                <use href="#hub-branch-up"/>
+                <g class="hub-pulse">
+                  <use href="#hub-branch-up" class="hub-tail"/>
+                  <use href="#hub-branch-up" class="hub-glow"/>
+                  <use href="#hub-branch-up" class="hub-flare"/>
+                  <use href="#hub-branch-up" class="hub-core"/>
+                </g>
                 <circle cx="306" cy="10" r="3"/>
               </g>
               <g class="hub-branch" color="var(--category-blue)">
-                <use href="#hub-branch-mid"/><use class="hub-pulse" href="#hub-branch-mid"/>
+                <use href="#hub-branch-mid"/>
+                <g class="hub-pulse">
+                  <use href="#hub-branch-mid" class="hub-tail"/>
+                  <use href="#hub-branch-mid" class="hub-glow"/>
+                  <use href="#hub-branch-mid" class="hub-flare"/>
+                  <use href="#hub-branch-mid" class="hub-core"/>
+                </g>
                 <circle cx="306" cy="48" r="3"/>
               </g>
               <g class="hub-branch" color="var(--category-violet)">
-                <use href="#hub-branch-down"/><use class="hub-pulse" href="#hub-branch-down"/>
+                <use href="#hub-branch-down"/>
+                <g class="hub-pulse">
+                  <use href="#hub-branch-down" class="hub-tail"/>
+                  <use href="#hub-branch-down" class="hub-glow"/>
+                  <use href="#hub-branch-down" class="hub-flare"/>
+                  <use href="#hub-branch-down" class="hub-core"/>
+                </g>
                 <circle cx="306" cy="86" r="3"/>
               </g>
             </svg>

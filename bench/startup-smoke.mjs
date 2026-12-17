@@ -16,6 +16,15 @@ async function checkWelcomeMotion(page) {
   // between branches are covered even on a slow CI machine.
   const coverage = await emblem.evaluate(svg => {
     const paths = [...svg.querySelectorAll('.hub-pulse')];
+    const layers = paths.map(p => [...p.querySelectorAll('use')]);
+    for (const [index, pulse] of paths.entries()) {
+      const branch = pulse.previousElementSibling.getAttribute('href');
+      const glow = getComputedStyle(pulse.querySelector('.hub-glow'));
+      const core = getComputedStyle(pulse.querySelector('.hub-core'));
+      if (glow.filter === 'none' || glow.stroke === core.stroke ||
+          !(parseFloat(core.strokeDasharray) <= 1) || !pulse.querySelector('.hub-tail') ||
+          layers[index].some(layer => layer.getAttribute('href') !== branch)) return { brokenLight: index };
+    }
     const motions = paths.map(p => p.getAnimations()[0]);
     const duration = motions[0].effect.getTiming().duration;
     const positions = paths.map(() => new Set());
@@ -25,6 +34,9 @@ async function checkWelcomeMotion(page) {
       const visible = paths.map((p, index) => {
         const style = getComputedStyle(p);
         if (Number(style.opacity) < .5) return false;
+        if (layers[index].some(layer => getComputedStyle(layer).strokeDashoffset !== style.strokeDashoffset)) {
+          throw new Error('The glow and its trail separated on branch ' + index);
+        }
         positions[index].add(style.strokeDashoffset);
         return true;
       });
