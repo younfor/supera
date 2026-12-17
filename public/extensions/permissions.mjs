@@ -9,6 +9,15 @@ const modes = {
   full: ['完全访问权限', '可访问本机文件和网络，不再请求批准', 'shield'],
 };
 
+const claudeModes = {
+  manual: ['手动批准', '需要权限时先询问你'],
+  auto: ['自动模式', '由 Claude Code 自动审核操作'],
+  acceptEdits: ['自动接受编辑', '编辑文件时无需逐次批准'],
+  plan: ['计划模式', '先制定计划，暂不执行修改'],
+  bypassPermissions: ['跳过权限确认', 'Claude Code 可直接执行操作'],
+  unknown: ['当前模式未显示', '请在终端查看权限状态'],
+};
+
 function el(tag, name, text) {
   const node = document.createElement(tag);
   if (name) node.className = name;
@@ -48,9 +57,10 @@ function mount(anchor, detail, { signal, invoke }) {
   }, { once: true });
 
   function status(view) {
-    const full = view?.scope === 'dangerFullAccess';
+    const full = view?.scope === 'dangerFullAccess' || view?.mode === 'bypassPermissions';
     trigger.dataset.mode = full ? 'full' : view?.mode || '';
-    const label = view ? ' · ' + (modes[view.mode]?.[0] || '自定义权限') : '';
+    const labels = target?.harness === 'claude' ? claudeModes : modes;
+    const label = view ? ' · ' + (labels[view.mode]?.[0] || '自定义权限') : '';
     ui(trigger, '会话权限' + label, 'title');
     ui(trigger, original(trigger, 'title'), 'aria-label');
   }
@@ -64,9 +74,41 @@ function mount(anchor, detail, { signal, invoke }) {
     }
   }
 
+  function claudeChoices(view, heading) {
+    const [label, hint] = claudeModes[view.mode] || claudeModes.unknown;
+    const current = el('div', 'choice-row permission-current');
+    current.dataset.mode = view.mode === 'bypassPermissions' ? 'full' : view.mode;
+    current.setAttribute('role', 'status');
+    const text = ui(el('span'), label);
+    const note = view.unconfirmed ? '未确认切换结果，请在终端核对。'
+      : view.unavailable ? '无法安全切换，请在终端检查输入框和快捷键。' : hint;
+    text.append(ui(el('small'), note));
+    current.append(icon('shield'), text);
+    const actions = el('div', 'permission-actions');
+    const action = (name, click, subtle) => {
+      const button = ui(el('button', 'button' + (subtle ? ' subtle' : '')), name);
+      button.type = 'button';
+      button.setAttribute('role', 'menuitem');
+      button.onclick = click;
+      actions.append(button);
+      return button;
+    };
+    action('打开终端', () => {
+      menu.hidePopover();
+      document.getElementById(detail ? 'hub-terminal-tab' : 'terminal-tab').click();
+    }, true);
+    if (!view.token) {
+      action('刷新', () => void request());
+      return show(heading, current, actions);
+    }
+    action('切换模式', () => confirm(view)).append(el('kbd', '', '⇧ Tab'));
+    show(heading, current, actions);
+  }
+
   function choices(view) {
     const heading = ui(el('div', 'choice-heading'), '仅此会话 · ' + target.title);
     heading.title = target.title;
+    if (target.harness === 'claude') return claudeChoices(view, heading);
     const scope = view.restricted === 'readOnly' ? '只读限制' : '工作区限制';
     const note = view.scope === 'dangerFullAccess' ? '切回请求批准或自动审核，将恢复' + scope
       : (view.mode === 'custom' ? '当前为自定义权限 · ' : '') + '当前范围 · ' + scope;
@@ -91,14 +133,21 @@ function mount(anchor, detail, { signal, invoke }) {
   }
 
   function confirm(view) {
+    const claude = target.harness === 'claude';
     const message = el('div', 'permission-warning');
-    message.append(ui(el('strong', ''), '允许完全访问？'), ui(el('p', ''), '「' + target.title + '」可在工作目录外读写文件、运行命令和访问网络，无需再次询问你。'));
+    if (claude) {
+      message.append(ui(el('strong'), '切换到下一个权限模式？'),
+        ui(el('p'), '向当前终端发送一次 Shift+Tab。顺序由 Claude Code 决定，可能切换到跳过权限确认。'));
+    } else {
+      message.append(ui(el('strong', ''), '允许完全访问？'), ui(el('p', ''), '「' + target.title + '」可在工作目录外读写文件、运行命令和访问网络，无需再次询问你。'));
+    }
     const cancel = ui(el('button', 'button subtle'), '取消');
-    const grant = ui(el('button', 'button'), '允许完全访问');
+    const grant = ui(el('button', 'button'), claude ? '切换一次' : '允许完全访问');
     cancel.type = grant.type = 'button';
     cancel.onclick = () => choices(view);
     grant.onclick = event => {
-      if (event.detail < 2) void request({ mode: 'full', token: view.token, confirmFull: true });
+      if (event.detail < 2) void request(claude ? { action: 'cycle', token: view.token, confirmCycle: true }
+        : { mode: 'full', token: view.token, confirmFull: true });
     };
     const actions = el('div', 'permission-actions');
     actions.append(cancel, grant);
@@ -139,6 +188,10 @@ function mount(anchor, detail, { signal, invoke }) {
       const inspect = () => invoke(target, { action: 'inspect', revision }, controller.signal);
       let view = change ? await invoke(target, { action: 'set', revision, ...change }, controller.signal) : await inspect();
       if (controller.signal.aborted) return;
+      if (change?.action === 'cycle' && !view.unconfirmed) {
+        view = await inspect();
+        if (controller.signal.aborted) return;
+      }
       if (stopping) {
         // Interrupt acknowledges the request. Only a fresh inspection can unlock the menu.
         for (const wait of [0, 150, 300, 600, 1000, 1500]) {
@@ -149,20 +202,25 @@ function mount(anchor, detail, { signal, invoke }) {
           if (!view.busy) break;
         }
       }
-      if (view.busy) return running(view);
+      if (view.busy) {
+        status(null);
+        return running(view);
+      }
       status(view);
-      if (change && !stopping) menu.hidePopover();
+      if (change && !stopping && target.harness !== 'claude') menu.hidePopover();
       else choices(view);
     } catch (error) {
       if (controller.signal.aborted) return;
+      if (change?.action === 'cycle') status(null);
       ui(message, /[\u4e00-\u9fff]/.test(error.message) ? error.message : '暂时无法确认权限，请在终端中查看。');
       position();
     }
   }
 
   return session => {
-    const next = session?.chat && session.harness === 'codex' && !session.archived && session.state !== 'finished' ? session : null;
-    if (target?.id !== next?.id || target?.revision !== next?.revision) {
+    const supported = session?.harness === 'claude' || (session?.chat && session.harness === 'codex');
+    const next = supported && !session.archived && session.state !== 'finished' ? session : null;
+    if (target?.id !== next?.id || target?.revision !== next?.revision || target?.harness !== next?.harness) {
       reset();
       status(null);
       trigger.hidden = !next;

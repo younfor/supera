@@ -186,7 +186,7 @@ const catalog = [
   },
   {
     id: 'permissions', group: 'devices', operation: true, title: '会话权限菜单', workspace: true,
-    note: '在输入框旁调整当前 Codex 会话的批准方式。关闭菜单会保留已有权限。',
+    note: '在输入框旁调整 Codex 或 Claude Code 当前会话的批准方式。关闭菜单会保留已有权限。',
     load: () => import('./extensions/permissions.mjs'),
   },
   {
@@ -407,7 +407,7 @@ export function moduleHooks(entry, { request, activeSession, guard, signal }) {
         const pending = pendingSignal(signal, call);
         const result = await request('/api/sessions/' + encodeURIComponent(session.id) + '/extensions/' + entry.id, {
           method: 'POST', signal: pending, headers: { 'Content-Type': 'application/json',
-            ...(entry.local && { 'X-SuperA-Local': '1' }) }, body: JSON.stringify(body),
+            ...((entry.local || (entry.id === 'permissions' && session.harness === 'claude')) && { 'X-SuperA-Local': '1' }) }, body: JSON.stringify(body),
         }, entry.timeout ?? 16000);
         pending.throwIfAborted();
         return result;
