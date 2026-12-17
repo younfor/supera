@@ -219,7 +219,8 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
 }
 #hub-welcome { min-height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 12px; }
 .hub-emblem { width: min(100%, clamp(222px, 39cqw, 316px)); margin-bottom: 9px; }
-.hub-branch use { stroke: currentColor; stroke-width: 1.6; opacity: .32; }
+.hub-branch > use, .hub-pulse { stroke: currentColor; }
+.hub-branch > use { stroke-width: 1.6; opacity: .32; }
 .hub-branch circle { fill: currentColor; opacity: .77; }
 .hub-branch .hub-pulse { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
@@ -231,11 +232,15 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
   .hub-branch:nth-of-type(2) { --phase: -4.6s; }
   .hub-branch:nth-of-type(3) { --phase: -2.6s; }
   .hub-branch .hub-pulse {
-    stroke: color-mix(in srgb, currentColor 65%, white);
-    stroke-width: 3.5; stroke-dasharray: 13 115;
-    filter: drop-shadow(0 0 3px currentColor);
+    stroke-dasharray: .1 110;
     animation: hub-travel 6s linear var(--phase) infinite;
   }
+  /* All layers inherit one dash offset. The final dash of the previous
+     repeat trails the head, even on the tight bend of the lower branch. */
+  .hub-tail { stroke-dasharray: .1 110 18 0; stroke-width: 2.2; opacity: .52; filter: url(#hub-soften); }
+  .hub-glow { stroke-width: 10; opacity: .85; filter: url(#hub-bloom); }
+  .hub-flare { stroke-dasharray: .1 110 5 0; stroke-width: 3.8; filter: url(#hub-soften); }
+  .hub-core { stroke: color-mix(in srgb, currentColor 15%, white); stroke-width: 3.2; }
   .hub-branch circle {
     transform-box: fill-box;
     transform-origin: center;
@@ -245,13 +250,14 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
 @keyframes hub-glide { 50% { transform: translate(2px, -3px); } }
 @keyframes hub-glint { 50% { opacity: .36; } }
 @keyframes hub-travel {
-  0% { opacity: 0; stroke-dashoffset: 13; }
-  5%, 35% { opacity: 1; }
+  0% { opacity: 0; stroke-dashoffset: 0; }
+  4% { opacity: 1; }
+  36% { opacity: 1; stroke-dashoffset: -100; }
   40%, 100% { opacity: 0; stroke-dashoffset: -100; }
 }
 @keyframes hub-arrive {
   0%, 30%, 43%, 100% { transform: scale(1); opacity: .77; }
-  36% { transform: scale(1.45); opacity: 1; }
+  37% { transform: scale(1.24); opacity: 1; }
 }
 #hub-welcome h2 { font-size: clamp(22px, 4.2cqw, 31px); font-weight: 560; margin: 0; letter-spacing: -.03em; text-wrap: balance; }
 #hub-welcome > h2:lang(zh) { text-indent: .5em; }
