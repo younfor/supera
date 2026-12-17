@@ -4,6 +4,8 @@ export const english = {
   "待恢复": "Resume",
   "这条会话没有可恢复的对话记录，原条目已保留。": "No conversation history to resume. The original entry was kept.",
   "未找到唯一匹配的原生历史，原会话已保留。": "No unique history match. The original session was kept.",
+  "未找到唯一匹配的 Codex 历史。请检查会话是否已归档，原条目已保留。": "No unique Codex history match. Check whether the conversation is archived. The original entry was kept.",
+  "其他应用正在使用这条 Codex 会话。请先在那里关闭该会话，再点恢复。": "This Codex conversation is open in another app. Close it there, then retry here.",
   "这条原生会话已在其他终端打开。": "This session is already open in another terminal.",
   "原生工具未能恢复，原会话已保留。": "Resume failed. The original session was kept.",
   "原生工具尚未就绪，请稍后再点一次。": "The CLI is still starting. Try again in a moment.",
