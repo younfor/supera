@@ -5,8 +5,9 @@ import { appendFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } fr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { claudeConversation, hookArgs, hookFile, readClaudeChat, readClaudeHistory } from '../src/native/claude-hook.mjs';
+import { claudeConversation, claudeQueueReceipt, hookArgs, hookFile, readClaudeChat, readClaudeHistory } from '../src/native/claude-hook.mjs';
 import { readClaudeModel } from '../src/native/native-model.mjs';
+import { deliverNative } from '../server.mjs';
 
 const id = '12345678-abcd-1234-abcd-123456781234';
 const labels = { 'supera.harness': 'claude', 'supera.claude': id };
@@ -107,7 +108,7 @@ async function liveTranscript(t) {
   const read = (state = 'working', inbox = false) =>
     readClaudeChat({ ...terminal, status: { state } }, file, { inbox, claudeHome: home });
   const model = () => readClaudeModel(terminal.pid, terminal.cwd, { claudeHome: home, history: readClaudeHistory });
-  return { read, model, log };
+  return { read, model, log, home, file };
 }
 
 function line(type, uuid, content, extra = {}) {
@@ -123,6 +124,89 @@ function followUp(source, prompt, options = {}) {
       commandMode: 'prompt', origin: { kind: 'human' }, humanTurn: true, ...options },
   };
 }
+
+test('a busy Claude acknowledges an exact new enqueue even if the screen never showed the queue', async t => {
+  const { home, file, log, read } = await liveTranscript(t);
+  const previous = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = previous;
+  });
+  const text = 'https://example.test/team/project/merge_requests 继续看剩下的';
+  const active = { ...terminal, address: 't1', created_ms: 1, turn: 1, cols: 100, rows: 25,
+    labels: { ...labels, 'supera.owner': 'native' }, status: { app: 'claude-code', state: 'working' } };
+  const rule = '─'.repeat(active.cols);
+  const writes = [];
+  await writeFile(log, line('user', 'q1', 'review'));
+  let queued = false;
+  const client = {
+    async connect() {},
+    async attach() { return { send: bytes => writes.push(bytes.toString()) }; },
+    async request(method) {
+      if (method === 'terminal.get') {
+        if (writes.length === 2 && !queued) {
+          queued = true;
+          await appendFile(log, JSON.stringify({ type: 'queue-operation', operation: 'enqueue',
+            timestamp: new Date().toISOString(), sessionId: id, content: text }) + '\n');
+        }
+        return active;
+      }
+      const editing = writes.length === 1;
+      return { how: 'screen', complete: true, text: [rule, '❯ ' + (editing ? text : ''), rule,
+        '⏸ manual mode on' + (editing ? '' : ' · esc to interrupt')].join('\n') };
+    },
+    close() {},
+  };
+  const result = await deliverNative(active, text, assert.fail, new Set(), { newClient: () => client, claudeHook: file });
+  assert.deepEqual(writes, ['\x1b[200~' + text + '\x1b[201~', '\r']);
+  assert.equal(result.delivery, 'sent');
+  assert.equal(result.queued, true);
+  assert.deepEqual((await read()).messages.map(m => m.id), ['q1']);
+  await appendFile(log, JSON.stringify(followUp('q2', text)) + '\n');
+  assert.deepEqual((await read()).messages.map(m => m.id), ['q1', 'q2']);
+});
+
+test('a Claude receipt ignores previous, partial, unrelated and non-human records', async t => {
+  const { home, file, log } = await liveTranscript(t);
+  const queue = { type: 'queue-operation', operation: 'enqueue', sessionId: id, content: '继续',
+    timestamp: '2026-12-15T01:00:10Z' };
+  const row = JSON.stringify(queue) + '\n';
+  const sent = Date.parse(queue.timestamp);
+  await writeFile(log, row + row.slice(0, -4));
+  const receipt = await claudeQueueReceipt(terminal, file, queue.content, { claudeHome: home });
+  await appendFile(log, row.slice(-4) + [
+    { ...queue, sessionId: 'another' }, { ...queue, isSidechain: true }, { ...queue, agentId: 'child' },
+    { ...queue, operation: 'remove' }, { ...queue, content: '请继续' }, { ...queue, timestamp: new Date(sent - 1) },
+    followUp('auto', queue.content, { humanTurn: false }), followUp('sub', queue.content, { commandMode: 'task' }),
+  ].map(e => JSON.stringify(e) + '\n').join(''));
+  assert.equal(await receipt(sent), false);
+  const accepted = JSON.stringify(followUp('q2', queue.content)) + '\n';
+  await appendFile(log, accepted.slice(0, -3));
+  assert.equal(await receipt(sent), false);
+  await appendFile(log, accepted.slice(-3));
+  assert.equal(await receipt(sent), true);
+});
+
+test('Claude receipt stays bound to the hook, PID registration and original transcript boundary', async t => {
+  const { home, file, log } = await liveTranscript(t);
+  const queue = JSON.stringify({ type: 'queue-operation', operation: 'enqueue', sessionId: id,
+    content: 'again', timestamp: new Date().toISOString() }) + '\n';
+  await writeFile(log, line('user', 'q1', 'first'));
+  const receipt = await claudeQueueReceipt(terminal, file, 'again', { claudeHome: home });
+  const other = id.slice(0, -1) + '5';
+  await appendFile(log, queue);
+  await writeFile(file, JSON.stringify({ event: 'SessionStart', id: other }));
+  assert.equal(await receipt(0), false);
+  await writeFile(file, JSON.stringify({ event: 'UserPromptSubmit', id }));
+  const register = sessionId => writeFile(join(home, 'sessions', '451.json'),
+    JSON.stringify({ pid: 451, cwd: '/project', sessionId }));
+  await register(other);
+  assert.equal(await receipt(0), false);
+  await register(id);
+  await writeFile(log, line('user', 'q2', 'other') + queue);
+  assert.equal(await receipt(0), false);
+});
 
 test('Claude adds an absorbed prompt to its running turn across polls without losing steps or receipts', async t => {
   const { log, read } = await liveTranscript(t);

@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { basename } from 'node:path';
 import { agyForeground, agyRedrawing, agyTrustChoice, agyTrustDraft, matchesAgyPrompt } from './antigravity.mjs';
 import { readPiModel } from './native-model.mjs';
+import { claudeQueueReceipt } from './claude-hook.mjs';
 import { claudeEditor, claudeRedrawing, isClaudeProcess, hasClaudeImageFooter } from './native-submit.mjs';
 
 const changed = '目标终端状态已变化。原文已保留。';
@@ -142,7 +143,7 @@ export function matchesImagePrompt(t, screen, step) {
 
 // Check the process, current session generation and prompt again at every
 // transition. A partial paste or unconfirmed Enter is never retried.
-export async function submitNativeInput(terminal, plan, { newClient, available, created = false }) {
+export async function submitNativeInput(terminal, plan, { newClient, available, created = false, claudeHook }) {
   const harness = terminal.labels['supera.harness'];
   const target = { terminal: terminal.address };
   const client = newClient();
@@ -206,6 +207,8 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       } while (Date.now() < deadline);
       return false;
     }
+    const expected = plan.steps.at(-1).echo;
+    const receipt = queueing && await claudeQueueReceipt(ready, claudeHook, expected);
     if (!await check()) return draft(changed);
     for (const step of plan.steps) {
       writing = true;
@@ -213,6 +216,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       if (!await check(step)) return draft(review, true);
     }
     submitted = true;
+    const submittedAt = Date.now();
     stream.send(Buffer.from('\r'));
     const deadline = Date.now() + 4000;
     do {
@@ -220,15 +224,15 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       const t = await current();
       if (!same(t) || !foreground(t, harness)) break;
       if (queueing) {
-        // 'working' already described the old turn. Require the editor to
-        // clear and the native queue to show this new entry after Enter.
+        // 'working' alone describes the old turn. Claude can absorb a
+        // follow-up before the transient queue is ever visible to us.
+        const queued = { delivery: 'sent', queued: true, message: '等待 Claude 处理。' };
+        if (receipt && await receipt(submittedAt)) return queued;
         if (t.status?.state !== 'working') break;
         const queue = claudeEditor(t, await read())?.queue;
         if (queue && queue.join('\n') !== previousQueue?.join('\n')) {
           const last = queue.findLastIndex(line => /^❯[ \u00a0]/u.test(line));
-          if (last >= 0 && exactEcho([queue[last].slice(2), ...queue.slice(last + 1)], plan.steps.at(-1).echo)) {
-            return { delivery: 'sent', queued: true, message: '等待 Claude 处理。' };
-          }
+          if (last >= 0 && exactEcho([queue[last].slice(2), ...queue.slice(last + 1)], expected)) return queued;
         }
         continue;
       }
