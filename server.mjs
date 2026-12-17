@@ -682,7 +682,7 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
   // wait for a new turn on that path, and for multiline text in either state.
   const agyText = !files && harness === 'antigravity' && newClient && agyReadyState(state) &&
     (state === 'done' || (typeof text === 'string' && text.includes('\n')));
-  const nativeText = !files && newClient && ['pi', 'gemini', 'trae'].includes(harness);
+  const nativeText = !files && newClient && ['pi', 'trae'].includes(harness);
   if (!files && !claudeText && !agyText && !nativeText) return deliverText(terminal, text, query, nativeSubmitting, available);
   if (!owned(terminal)) return { delivery: 'draft', message: '目标终端状态已变化。原文已保留。' };
   const plan = files ? imagePlan(harness, files, text) : { steps: [{ paste: text, echo: text, textOnly: !!nativeText }] };
@@ -878,7 +878,7 @@ export async function createSuperA({
   if (process.env.XDG_RUNTIME_DIR) harnessEnv.XDG_RUNTIME_DIR = process.env.XDG_RUNTIME_DIR;
   if (process.env.CODEX_HOME) harnessEnv.CODEX_HOME = process.env.CODEX_HOME;
   if (process.env.CLAUDE_CONFIG_DIR) harnessEnv.CLAUDE_CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR;
-  for (const key of ['PI_CODING_AGENT_DIR', 'PI_CODING_AGENT_SESSION_DIR', 'GEMINI_CLI_HOME', 'TRAE_HOME']) {
+  for (const key of ['PI_CODING_AGENT_DIR', 'PI_CODING_AGENT_SESSION_DIR', 'TRAE_HOME']) {
     if (process.env[key]) harnessEnv[key] = process.env[key];
   }
   // herdr-core launches from the daemon environment. Forward network
@@ -893,12 +893,13 @@ export async function createSuperA({
     ['claude', 'Claude Code', 'claude'],
     ['pi', 'Pi', 'pi'],
     ['trae', 'TRAE CLI', process.env.SUPERA_TRAE || 'traecli'],
-    ['gemini', 'Gemini CLI', process.env.SUPERA_GEMINI || 'gemini'],
     ['antigravity', 'Antigravity CLI', process.env.SUPERA_AGY || 'agy'],
     ['shell', 'Shell', process.env.SHELL || '/bin/sh'],
   ].map(async ([id, label, name]) => ({ id, label, executable: await findExecutable(name, path) })));
   const chat = createChat();
-  const readTerminalHistory = createTerminalHistory();
+  const readTerminalHistory = createTerminalHistory({
+    readScreen: t => query('terminal.read', { terminal: t.address, lines: 0 }, 1000),
+  });
   const agy = harnesses.find(item => item.id === 'antigravity').executable;
   const agyModels = agyCatalog(agy, home, { cacheFile: join(home, 'state', 'antigravity-models.json') });
   const codex = harnesses.find(item => item.id === 'codex').executable;

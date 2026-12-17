@@ -467,7 +467,7 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
         };
         const prompt = routingPrompt(inbox, separateCategory, data.project) +
           (otherTask ? '\n已判定不是当前任务的追问。候选来自检索，可能全部无关。只有具体任务目标匹配才选 topic，否则新建。不可选 followup。' : '') +
-          (available.has('antigravity') ? '\nAntigravity CLI (agy) uses harness "antigravity". Gemini CLI uses "gemini".' : '');
+          (available.has('antigravity') ? '\nAntigravity CLI (agy) uses harness "antigravity".' : '');
         const decision = await complete(prompt, data, { signal, timeoutMs: ROUTE_TIMEOUT_MS, maxTokens: 384 });
         if (decision === undefined) return manual('自动归线暂不可用。');
         return validateDecision(decision, { text, inbox, sessions: sessionMap, workspace, active, harnesses: available, defaultHarness: preferred });

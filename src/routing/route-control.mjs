@@ -279,7 +279,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
       }
       // With no destination to choose, avoid a round trip just to generate a
       // title. Explicit tool requests still go to the router for interpretation.
-      const mentionsTool = /(?:codex|claude|gemini|antigravity|\bagy\b|trae|\bpi\b|克劳德|切换工具)/iu.test(text);
+      const mentionsTool = /(?:codex|claude|antigravity|\bagy\b|trae|\bpi\b|克劳德|切换工具)/iu.test(text);
       const first = inbox && !createOnly && !currentOnly && !currentSessionId && !eligible.length &&
         (classifier.configured === false || !mentionsTool);
       const ambiguous = workspace?.paths.length > 1;
@@ -524,7 +524,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
       let result;
       // Only adapters that verify the live prompt may submit a first message.
       const managedStart = images.length > 0 || ['antigravity', 'claude'].includes(session.harness) ||
-        (session.chat && ['pi', 'gemini', 'trae'].includes(session.harness)) ||
+        (session.chat && ['pi', 'trae'].includes(session.harness)) ||
         (session.harness === 'codex' && session.chat && job.inbox && job.decision.action === 'create' && job.decision.mode === 'model');
       if (target.create && !managedStart) {
         // A newly started native harness may show an authorization or startup dialog.

@@ -3,7 +3,7 @@ import { basename, isAbsolute } from 'node:path';
 import { WebSocket } from 'ws';
 
 const tools = new Map([
-  ['codex', 'Codex'], ['claude', 'Claude Code'], ['gemini', 'Gemini'], ['agy', 'Antigravity CLI'], ['dsh', 'DeepSeek'],
+  ['codex', 'Codex'], ['claude', 'Claude Code'], ['agy', 'Antigravity CLI'], ['dsh', 'DeepSeek'],
   ['traecli', 'TRAE'], ['pi', 'Pi'], ['zsh', 'zsh'], ['bash', 'bash'], ['sh', 'sh'], ['fish', 'fish'],
 ]);
 

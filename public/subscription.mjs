@@ -166,7 +166,7 @@ export function installSubscription(request) {
     summary.replaceChildren();
     summary.removeAttribute('data-low');
     for (const [id, name] of Object.entries(names)) {
-      // Gemini quota comes from agy, independent of the Gemini CLI harness.
+      // Gemini quota comes from Antigravity.
       if (id === 'gemini' ? !snapshot?.geminiAvailable : !tools.get(id)?.available) continue;
       const data = id === 'gemini' ? gemini : snapshot?.[id];
       const groups = currentGroups(data, now);

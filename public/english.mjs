@@ -1203,6 +1203,8 @@ export const english = {
   "Claude Code 仅通过原生终端接收输入。": "Claude Code only accepts input from its native terminal.",
   "此工具仅通过原生终端接收输入。": "This tool accepts input through its native terminal.",
   "等待终端写入对话记录。": "Waiting for the terminal to record the conversation.",
+  "模型未能回复，请在终端查看错误。": "The model could not reply. Check the terminal for the error.",
+  "请先在终端完成登录或确认。": "Finish sign-in or confirmation in Terminal first.",
   "尚未确认这条会话的记录，请在终端查看。": "Could not verify this conversation yet. Check the terminal.",
   "请在终端中处理。": "Continue in the terminal.",
   "未确认投递结果，请先查看终端，避免重复发送。": "Delivery is unconfirmed. Check the terminal before sending again.",

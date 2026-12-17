@@ -23,7 +23,7 @@ import { createInbox, categoryColor, deliveryNotice, directRoute, draftKeyFor, d
 installLanguage();
 
 const byId = id => document.getElementById(id);
-const toolMarks = { codex: '⌘', claude: '✳', pi: 'π', trae: 'T', gemini: '✦', antigravity: 'Λ', shell: '›_' };
+const toolMarks = { codex: '⌘', claude: '✳', pi: 'π', trae: 'T', antigravity: 'Λ', shell: '›_' };
 const tools = new Map();
 const states = new Map([
   ['live', ['运行中', 'running']],
@@ -209,7 +209,7 @@ try {
 try {
   const history = JSON.parse(localStorage.getItem(modelHistoryStorageKey) || '[]');
   if (Array.isArray(history)) for (const entry of history.slice(-maxModelScopes)) {
-    if (!entry || !['codex', 'claude', 'pi', 'trae', 'gemini', 'antigravity'].includes(entry.harness) ||
+    if (!entry || !['codex', 'claude', 'pi', 'trae', 'antigravity'].includes(entry.harness) ||
         (entry.provider !== null && !validModelValue(entry.provider))) continue;
     const { harness, provider } = entry;
     modelHistory.set(JSON.stringify([harness, provider]), {
@@ -3078,7 +3078,7 @@ function renderDraftActions() {
   // Antigravity accepts verified multiline text, but image captions stay single-line.
   // Paths may start with "/" or contain separators. Only test the user's
   // caption for commands. The server rechecks the actual TUI on resume.
-  const nativeImages = routeDraftImages.length > 0 && ['pi', 'trae', 'gemini', 'antigravity', 'claude'].includes(target.harness);
+  const nativeImages = routeDraftImages.length > 0 && ['pi', 'trae', 'antigravity', 'claude'].includes(target.harness);
   const agy = target.harness === 'antigravity';
   const terminalOnly = agy && !nativeImages ? !agyMessage(original)
     : (nativeImages || target.harness === 'claude') && /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|^\s*[!/]/u.test(original);
@@ -3985,7 +3985,7 @@ async function readChat(view) {
       }
       view.unchanged = changed ? 0 : (view.unchanged || 0) + 1;
       // Some native CLIs write a response without changing terminal status.
-      const awaitingAnswer = ['antigravity', 'pi', 'gemini', 'trae'].includes(view.session.harness) &&
+      const awaitingAnswer = view.snapshot?.status !== 'unavailable' && ['antigravity', 'pi', 'trae'].includes(view.session.harness) &&
         view.snapshot?.messages?.at(-1)?.role === 'user';
       const delay = chatReadDelay({ pending: view.refreshPending, status: view.snapshot?.status,
         unchanged: awaitingAnswer ? 0 : view.unchanged, failed: !view.verified });

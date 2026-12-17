@@ -5,19 +5,17 @@ import { open, readdir, readlink, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { matchesImagePrompt } from './image-submit.mjs';
 
 const execute = promisify(execFile);
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const maxBytes = 8 * 1024 * 1024;
 const binding = 'supera.transcript';
 
-// Keep the CLI in charge of its own interactive session. Pi and Gemini
-// close files between updates, so reserve a unique name at launch.
+// Pi closes its session file between updates. Reserve a unique name at launch.
 export function historyArgs(labels, cwd, env = process.env) {
-  const harness = labels['supera.harness'];
-  if (harness !== 'pi' && harness !== 'gemini') return [];
+  if (labels['supera.harness'] !== 'pi') return [];
   const id = labels[binding] = randomUUID();
-  if (harness === 'gemini') return ['--session-id', id];
   return ['--session', piFile(cwd, id, env)];
 }
 
@@ -31,7 +29,7 @@ function piFile(cwd, id, env) {
 export function hasTerminalHistory(labels) {
   const harness = labels['supera.harness'];
   return harness === 'antigravity' || harness === 'trae' ||
-    (['pi', 'gemini'].includes(harness) && uuid.test(labels[binding]));
+    (harness === 'pi' && (!Object.hasOwn(labels, binding) || uuid.test(labels[binding])));
 }
 
 async function openFiles(pid) {
@@ -55,16 +53,37 @@ function single(values) {
   if (ids.size === 1) return ids.values().next().value;
 }
 
-async function geminiFile(root, id) {
+// Older Pi terminals did not reserve an id. Look only at files
+// created around launch. A matching directory and timestamp are insufficient:
+// require a delivered user turn or a question and answer on this terminal.
+async function legacyPiSource(t, env, cache, readScreen) {
+  const { labels, cwd, created_ms: start } = t;
+  if (!Number.isSafeInteger(start) || start <= 0 || !cwd || t.foreground?.pid !== t.pid || !t.pid) return;
+  const root = dirname(piFile(cwd, '', env));
+  const minutes = [-1000, 0, 30000].map(offset =>
+    new Date(start + offset).toISOString().slice(0, 16).replace(':', '-'));
+  const paths = (await entries(root)).filter(f => f.isFile() && f.name.endsWith('.jsonl') &&
+    minutes.includes(f.name.slice(0, 16))).map(f => join(root, f.name));
+  if (!paths.length || paths.length > 8) return;
+  const normalize = s => typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '';
+  const summary = normalize(labels['supera.lastDelivered']);
+  const screen = await readScreen();
+  const visible = screen?.complete && screen.how === 'screen' ? normalize(screen.text) : '';
   const matches = [];
-  const tmp = join(root, 'tmp');
-  for (const project of await entries(tmp)) {
-    if (!project.isDirectory()) continue;
-    const chats = join(tmp, project.name, 'chats');
-    for (const file of await entries(chats)) {
-      if (file.isFile() && file.name.startsWith('session-') &&
-          file.name.endsWith('-' + id.slice(0, 8) + '.jsonl')) matches.push(join(chats, file.name));
-    }
+  for (const path of paths) {
+    const source = { path, root, legacy: true };
+    const record = await readLog(source, t, cache);
+    if (!record) continue;
+    const known = record.turns.some(({ messages }) => {
+      const text = normalize(messages[0].text);
+      const label = Array.from(text).slice(0, 130).join('');
+      if (label.length >= 12 && (summary === label || summary.endsWith(' · ' + label))) return true;
+      const reply = normalize(messages.find(m => m.role === 'assistant')?.text);
+      const offset = visible.indexOf(text);
+      return reply.length >= 4 && text.length + reply.length >= 16 && offset >= 0 &&
+        visible.includes(reply, offset + text.length);
+    });
+    if (known) matches.push({ ...source, id: record.id });
   }
   return single(matches);
 }
@@ -102,10 +121,6 @@ async function locate(terminal, env, descriptors) {
   if (harness === 'pi') {
     const path = piFile(cwd, id, env);
     return { id, path, root: dirname(path) };
-  }
-  if (harness === 'gemini') {
-    const root = join(env.GEMINI_CLI_HOME || homedir(), '.gemini');
-    return { id, path: await geminiFile(root, id), root };
   }
   if (!Number.isSafeInteger(pid) || pid < 1) return;
   const files = await descriptors(pid);
@@ -148,10 +163,6 @@ function message(harness, row) {
     return { id: row.id, timestamp: row.timestamp, role: row.message.role,
       text: textBlocks(row.message.content, ['text']) };
   }
-  if (harness === 'gemini' && ['user', 'gemini'].includes(row.type)) {
-    return { id: row.id, timestamp: row.timestamp, role: row.type === 'user' ? 'user' : 'assistant',
-      text: textBlocks(row.content, [undefined, 'text']) };
-  }
   if (harness === 'trae' && row.type === 'event_msg') {
     const event = row.payload;
     const item = event?.item;
@@ -164,7 +175,6 @@ function message(harness, row) {
 
 function matchesHeader(harness, header, id, cwd) {
   if (harness === 'pi') return header?.type === 'session' && header.cwd === cwd;
-  if (harness === 'gemini') return header?.sessionId === id && header.kind !== 'subagent';
   if (harness === 'trae') return header?.type === 'session_meta' && header.payload?.id === id &&
     header.payload.cwd === cwd && header.payload.source === 'cli';
   return harness === 'antigravity';
@@ -204,44 +214,81 @@ async function readBytes(file, position, size) {
   return bytes.toString('utf8', 0, bytesRead);
 }
 
-async function readLog({ root, path, id }, { labels, cwd }, cache) {
+async function readLog({ root, path, id, legacy }, { labels, cwd, created_ms }, cache) {
   if (!path || !(await realpath(path)).startsWith(await realpath(root) + sep)) return;
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await file.stat();
     if (!stat.isFile() || !stat.size || stat.nlink !== 1 || (process.getuid && stat.uid !== process.getuid())) return;
     const harness = labels['supera.harness'];
-    const stamp = JSON.stringify([harness, path, id, cwd, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]);
+    const stamp = JSON.stringify([harness, path, id, cwd, legacy && created_ms, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]);
     if (cache.has(stamp)) return cache.get(stamp);
     const start = Math.max(0, stat.size - maxBytes);
     const lines = (await readBytes(file, start, stat.size - start)).split('\n');
     const first = start ? (await readBytes(file, 0, 1024 * 1024)).split('\n', 1)[0] : lines[0];
-    if (!matchesHeader(harness, parse(first), id, cwd)) return;
+    const header = parse(first);
+    if (legacy) {
+      const key = header?.id;
+      const time = Date.parse(header?.timestamp);
+      if (!uuid.test(key) || (id && id !== key) || !Number.isFinite(time) ||
+          time < created_ms - 1000 || time > created_ms + 30000 ||
+          !basename(path).endsWith('_' + key + '.jsonl')) return;
+      id = key;
+    }
+    if (!matchesHeader(harness, header, id, cwd)) return;
     if (start) lines.shift();
-    const turns = terminalTurns(harness, lines.map(parse));
+    const rows = lines.map(parse);
+    const turns = terminalTurns(harness, rows);
+    const last = harness === 'pi' && rows.findLast(row => row?.type === 'message')?.message;
+    const failed = last?.role === 'assistant' && last.stopReason === 'error';
+    const record = { id, turns, failed };
     if (cache.size >= 12) cache.delete(cache.keys().next().value);
-    cache.set(stamp, turns);
-    return turns;
+    cache.set(stamp, record);
+    return record;
   } finally {
     await file.close();
   }
 }
 
-export function createTerminalHistory({ env = process.env, descriptors = openFiles } = {}) {
+export function createTerminalHistory({ env = process.env, descriptors = openFiles, readScreen } = {}) {
   const cache = new Map();
+  const verified = new Map();
   return async function read(terminal, recheck, { inbox = false, detail = false } = {}) {
     const waiting = { status: 'starting', message: '等待终端写入对话记录。', ...(inbox ? { timeline: [] } : { messages: [] }) };
     if (terminal.state !== 'live' || !hasTerminalHistory(terminal.labels)) return waiting;
-    const source = await locate(terminal, env, descriptors).catch(() => null);
-    const turns = source?.path && await readLog(source, terminal, cache).catch(() => null);
+    const harness = terminal.labels['supera.harness'];
+    const legacy = harness === 'pi' && !Object.hasOwn(terminal.labels, binding);
+    const key = JSON.stringify([terminal.address, terminal.created_ms, terminal.pid, harness, terminal.cwd]);
+    const screen = async () => {
+      try { return await readScreen?.(terminal); } catch { return null; }
+    };
+    const source = legacy
+      ? verified.get(key) || await legacyPiSource(terminal, env, cache, screen).catch(() => null)
+      : await locate(terminal, env, descriptors).catch(() => null);
+    const record = source?.path && await readLog(source, terminal, cache).catch(() => null);
+    const turns = record?.turns;
+    // New Pi and TRAE launches can have an empty editor before the first log entry.
+    const prompt = !legacy && !turns?.length && ['pi', 'trae'].includes(harness) ? await screen() : null;
     const current = await recheck();
     if (!current || current.state !== 'live' || current.pid !== terminal.pid || current.cwd !== terminal.cwd ||
         current.address !== terminal.address || current.created_ms !== terminal.created_ms ||
         current.labels['supera.harness'] !== terminal.labels['supera.harness'] ||
-        current.labels[binding] !== terminal.labels[binding]) return waiting;
+        current.labels[binding] !== terminal.labels[binding] ||
+        (legacy && current.foreground?.pid !== terminal.pid)) return waiting;
+    if (legacy && record && !verified.has(key)) {
+      if (verified.size >= 64) verified.delete(verified.keys().next().value);
+      verified.set(key, source);
+    }
     const state = current.status?.state;
     const blocked = state === 'blocked' || state === 'waiting';
     if (!turns?.length && !blocked) {
+      if (prompt?.complete && prompt.how === 'screen') {
+        if (matchesImagePrompt(current, prompt) && !current.labels['supera.lastDelivered'] &&
+            (!state || ['idle', 'done'].includes(state))) return { ...waiting, status: 'ready', message: '' };
+        if (/Trust folder \(|Review hooks|Proceed with selected|Sign in to use/i.test(prompt.text)) {
+          return { ...waiting, status: 'unavailable', message: '请先在终端完成登录或确认。' };
+        }
+      }
       if (!turns && Date.now() - terminal.created_ms > 15000) {
         return { ...waiting, status: 'unavailable', message: '尚未确认这条会话的记录，请在终端查看。' };
       }
@@ -256,6 +303,10 @@ export function createTerminalHistory({ env = process.env, descriptors = openFil
       timeline[timeline.length - 1] = last;
     }
     const view = { threadId: source?.id, status, ...(blocked && { message: '请在终端中处理。' }) };
+    if (status === 'ready' && record?.failed) {
+      view.status = 'unavailable';
+      view.message = '模型未能回复，请在终端查看错误。';
+    }
     if (inbox) return { ...view, timeline };
     const trace = timeline.map(({ id, messages, steps, startedAt, completedAt, durationMs, status }) => ({
       promptId: id, answerId: messages.findLast(m => m.role === 'assistant')?.id,

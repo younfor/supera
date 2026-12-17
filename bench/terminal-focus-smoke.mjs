@@ -6,7 +6,7 @@ import { serve } from './serve.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-const sessions = ['codex', 'claude', 'antigravity', 'pi', 'gemini', 'trae'].map((harness, i) => ({
+const sessions = ['codex', 'claude', 'antigravity', 'pi', 'trae'].map((harness, i) => ({
   id: 't' + i, title: harness, cwd: '/demo', state: 'idle', updatedAt: Date.now(), harness, chat: true,
 }));
 
