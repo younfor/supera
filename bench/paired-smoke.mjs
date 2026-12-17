@@ -60,6 +60,7 @@ async function check(page, width, summary) {
     if (key === 'GET /api/sessions') return ok({
       sessions, router, harnesses: [{ id: 'codex', available: true, label: 'Codex' }], extensions: {},
     });
+    if (key === 'GET /api/subscription') return ok({ expiresAt: Date.now() + 60000, groups: [] });
     if (key === 'GET /api/route/local') return ok({ state: 'off' });
     if (key === 'POST /api/route/detect') return ok(router);
     if (key === 'POST /api/route/plan') {

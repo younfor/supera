@@ -7,7 +7,7 @@ import { serve } from './serve.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 const sessions = ['codex', 'claude', 'antigravity', 'pi', 'trae'].map((harness, i) => ({
-  id: 't' + i, title: harness, cwd: '/demo', state: 'idle', updatedAt: Date.now(), harness, chat: true,
+  id: 't' + i, title: harness, cwd: '/demo', state: 'idle', createdAt: 100 + i, updatedAt: 1000 - i, harness, chat: true,
 }));
 
 async function checkImageInput(page, editor, touch) {
@@ -226,6 +226,35 @@ async function check(browser, url, touch) {
     assert.equal(await editor.evaluate(el => el === document.activeElement), true);
     assert.equal(await editor.inputValue(), 'keep draft');
   }
+  // A newer background task must not take over on reload. Chat and Terminal
+  // are independent per task, including menu actions and tablist navigation.
+  const visit = async id => {
+    if (touch) await click('#drawer-open');
+    await click('.session-row[data-session-id="' + id + '"]');
+  };
+  const expectTab = async (title, tab) => {
+    await page.locator('#active-title').filter({ hasText: title }).waitFor();
+    await page.locator('#' + tab + '-tab[aria-selected=true]').waitFor();
+    await page.locator('#' + tab + '-panel:not([hidden])').waitFor();
+  };
+  await editor.fill('');
+  input = '';
+  if (!touch) await page.locator('#chat-tab').press('End');
+  await expectTab('trae', 'terminal');
+  await visit('t0');
+  if (touch) await click('#chat-tab');
+  await expectTab('codex', 'chat');
+  await visit('t4');
+  await expectTab('trae', 'terminal');
+  await page.reload();
+  await expectTab('trae', 'terminal');
+  await visit('t0');
+  await expectTab('codex', 'chat');
+  await visit('t4');
+  await activate('#chat-tab');
+  await page.reload();
+  await expectTab('trae', 'chat');
+  assert.equal(input, '');
   assert.deepEqual(errors, []);
   await page.close();
 }

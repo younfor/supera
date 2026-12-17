@@ -7,7 +7,7 @@ import { attachTerminalIme } from './terminal-ime.mjs';
 import { installLanguage, ui, original, t, translateLabel } from './i18n.mjs';
 import {
   compactWorkspaceQuery, planImageInsert, pendingDraftState, chatReadDelay, visualFrame, drawerAction, atChatEnd,
-  cancelLatestJump, jumpToLatest,
+  cancelLatestJump, jumpToLatest, sessionTabs,
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from './workspace.mjs';
 
@@ -170,6 +170,7 @@ const chatScroll = byId('chat-scroll');
 const engineIndicator = document.querySelector('.engine');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const modes = new Map([['chat', chatTab], ['terminal', terminalTab]]);
+const tabs = sessionTabs();
 const chatSnapshots = recentChats();
 const chatPositions = new Map();
 const chatLabels = {
@@ -2213,7 +2214,7 @@ function playSwitchMotion() {
 function showLatestTask(animate = true) {
   const available = sessions.filter(ordinaryTask);
   const prior = isTemporary() && available.find(s => sameRecipient(temporaryReturn, s));
-  const latest = prior || available.find(s => s.id === recentTask) ||
+  const latest = prior || available.find(s => s.id === recentTask) || tabs.last(available) ||
     available.sort((a, b) => b.updatedAt - a.updatedAt)[0];
   if (latest && latest.id !== selected?.id) openSession(latest, null, { animate });
   else if (!latest || !selected) clearSessionSelection();
@@ -2243,7 +2244,7 @@ function clearSessionSelection() {
   renderDirectRouteInput();
 }
 
-function openSession(session, source, { animate = true, flight, created = false, terminal = false } = {}) {
+function openSession(session, source, { animate = true, flight, created = false, terminal } = {}) {
   if (sessionIsArchived(session)) return;
   if (switchTemporaryDraft(session.temporary ? session : false, created) === false) return;
   if (!session.temporary) temporaryReturn = null;
@@ -2258,7 +2259,7 @@ function openSession(session, source, { animate = true, flight, created = false,
   stopTerminal();
   sessionMenu.open = false;
   setComposerFolded(false);
-  mode = session.chat && !terminal ? 'chat' : 'terminal';
+  mode = tabs.open(session, { terminal, created });
   if (sessionFilter && !filterSessions([session], sessionFilter, showArchives).length) setSessionFilter('');
   source?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   selected = session;
@@ -3348,7 +3349,7 @@ function restorePendingText(text, editorRevision, recipient) {
 async function dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, autoView, recipient) {
   // Capture only the submitted line, never a draft typed while the plan was pending.
   const flight = autoView ? text : '';
-  const terminal = autoView === 'terminal';
+  const terminal = autoView ? autoView === 'terminal' : undefined;
   const plannedSession = plan.action === 'continue'
     ? sessions.find(session => session.id === plan.sessionId && !session.archived && session.state !== 'finished')
     : null;
@@ -5047,7 +5048,12 @@ async function launchSession(body) {
 byId('chat-check-terminal').addEventListener('click', () => {
   if (selected) focusNativeTerminal(selected);
 });
-for (const [name, tab] of modes) tab.addEventListener('click', () => switchMode(name, true));
+function selectTab(name, focusInput) {
+  if (!selected || modes.get(name).hidden) return;
+  tabs.remember(selected, name);
+  switchMode(name, focusInput);
+}
+for (const [name, tab] of modes) tab.addEventListener('click', () => selectTab(name, true));
 byId('mode-tabs').addEventListener('keydown', event => {
   if (!selected || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
   const order = [...modes.keys()].filter(name => !modes.get(name).hidden);
@@ -5058,7 +5064,7 @@ byId('mode-tabs').addEventListener('keydown', event => {
   const next = event.key === 'Home' ? order[0]
     : event.key === 'End' ? order.at(-1)
     : order[(current + step + order.length) % order.length];
-  switchMode(next, false);
+  selectTab(next, false);
   modes.get(next).focus();
 });
 for (const type of ['pointerdown', 'keydown', 'paste', 'wheel']) {
