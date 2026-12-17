@@ -2130,6 +2130,7 @@ function stopTerminal() {
   if (!old) return;
   old.resize.disconnect();
   cancelAnimationFrame(old.resizeFrame);
+  old.foldFrame?.dispose();
   old.ws.close();
   old.detachLinks();
   old.detachIme();
@@ -2137,8 +2138,41 @@ function stopTerminal() {
   surface.replaceChildren();
 }
 
+// A TUI may send erase-display and the new grid in separate PTY writes.
+// Keep just the painted rows available across that gap. Never copy the input
+// element, queue terminal bytes, or inject display controls into the stream.
+function keepFoldFrame(view) {
+  const { terminal } = view;
+  const live = terminal.element?.querySelector('.xterm-screen > .xterm-rows');
+  if (!live) return;
+  // A second toggle may land while the first repaint is still blank.
+  const previous = live.textContent.trim() ? live : view.foldFrame?.rows;
+  if (!previous) return;
+  const rows = previous.cloneNode(true);
+  view.foldFrame?.dispose();
+  rows.classList.add('terminal-fold-frame');
+  rows.hidden = false;
+  rows.inert = true;
+  terminal.element.append(rows);
+  const paint = terminal.onRender(() => {
+    rows.hidden = Boolean(live.textContent.trim());
+  });
+  // A quiet terminal or an intentional clear may never send another frame.
+  const timeout = setTimeout(dispose, 350);
+  function dispose() {
+    clearTimeout(timeout);
+    paint.dispose();
+    rows.remove();
+    view.foldFrame = null;
+  }
+  view.foldFrame = { rows, dispose };
+}
+
 function fitTerminal(view) {
   if ((!detailTerminal && mode !== 'terminal' && !inlineApproval) || attachment !== view) return;
+  const folded = routeForm.hidden;
+  if (view.attached && view.folded !== folded) keepFoldFrame(view);
+  view.folded = folded;
   fitGrid(view.terminal, view.fit);
   const { cols, rows } = view.terminal;
   if (view.attached && (view.cols !== cols || view.rows !== rows)) {
@@ -2355,13 +2389,15 @@ function attachTerminal(session) {
     ...(createdAt && { createdAt }), ...(setup && { setup }) }).toString();
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
-  const view = { sessionId: session.id, createdAt, setup, terminal, fit, search, detachLinks, detachIme, ws, cols, rows, attached: false, error: '', resizeFrame: 0, resize: null };
+  const view = { sessionId: session.id, createdAt, setup, terminal, fit, search, detachLinks, detachIme, ws, cols, rows,
+    attached: false, error: '', resizeFrame: 0, resize: null, folded: routeForm.hidden, foldFrame: null };
   attachment = view;
   renderTerminalInput();
 
   terminal.onData(data => input(view, data));
   terminal.onBinary(data => input(view, data, true));
   terminal.onKey(({ key, domEvent }) => {
+    view.foldFrame?.dispose();
     // Observe the user's own confirmation. Never select an option or
     // synthesize a confirmation key, even when "Yes" is the default.
     if (!trustDraft || !canUseTerminal(view)) return;
@@ -2469,6 +2505,7 @@ function switchMode(next, moveFocus = false) {
   cancelSwitchMotion();
   renderMode();
   if (mode !== 'terminal') {
+    attachment?.foldFrame?.dispose();
     if (attachment?.setup) stopTerminal();
     if (!terminalSearch.hidden) setTerminalSearch(false);
     if (!activeChat) startChat();
