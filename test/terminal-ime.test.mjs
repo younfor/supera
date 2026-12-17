@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { attachTerminalIme } from '../public/terminal-ime.mjs';
+
+function fixture() {
+  const dataset = {};
+  const preview = { style: {}, classList: { add() {}, remove() {} } };
+  const field = Object.assign(new EventTarget(), {
+    style: {}, ownerDocument: { documentElement: { dataset } },
+    querySelector: selector => selector === '.composition-view' ? preview : null,
+  });
+  const options = {};
+  const writes = [];
+  let renders = 0;
+  const detach = attachTerminalIme({
+    element: field, textarea: field, options, input: text => writes.push(text),
+    onRender() {
+      renders++;
+      return { dispose() { renders--; } };
+    },
+  });
+  const emit = (type, props) => field.dispatchEvent(Object.assign(new Event(type), props));
+  function type(data, keyCode = 229) {
+    emit('keydown', { keyCode });
+    emit('input', { inputType: 'insertText', data });
+    emit('keyup');
+  }
+  return { type, emit, dataset, preview, options, writes, detach, renders: () => renders };
+}
+
+test('Mac IME emits each direct or marked commit once in event order', () => {
+  const t = fixture();
+  t.dataset.superaMac = 'true';
+  t.type('e');
+  t.emit('keydown', { keyCode: 229 });
+  t.emit('compositionstart');
+  t.emit('compositionupdate', { data: 'wo' });
+  assert.equal(t.preview.textContent, 'wo');
+  t.emit('input', { inputType: 'insertFromComposition', data: '我' });
+  assert.deepEqual(t.writes, ['e']);
+  t.emit('compositionend', { data: '我' });
+  t.type('d');
+  assert.deepEqual(t.writes, ['e', '我', 'd']);
+  assert.equal(t.renders(), 0);
+  t.detach();
+});
+
+test('blur, cancellation and teardown discard preedit and stop tracking the cursor', () => {
+  const t = fixture();
+  t.dataset.superaMac = 'true';
+  for (const end of [() => t.emit('blur'), () => t.emit('compositionend', { data: '' }), t.detach]) {
+    t.emit('compositionstart');
+    t.emit('compositionupdate', { data: 'word' });
+    assert.equal(t.renders(), 1);
+    end();
+    assert.equal(t.renders(), 0);
+    assert.equal(t.preview.textContent, '');
+    t.emit('compositionend', { data: 'stale' });
+  }
+  t.type('x');
+  assert.deepEqual(t.writes, []);
+});
+
+test('bridge leaves regular input to xterm and cannot inject control keys or write to a disabled terminal', () => {
+  const t = fixture();
+  t.type('web');
+  t.dataset.superaMac = 'true';
+  t.type('a', 65);
+  t.type('text\r');
+  t.options.screenReaderMode = true;
+  t.type('screen reader');
+  t.options.screenReaderMode = false;
+  t.options.disableStdin = true;
+  t.type('read only');
+  assert.deepEqual(t.writes, []);
+  t.detach();
+});

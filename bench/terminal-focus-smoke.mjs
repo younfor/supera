@@ -46,6 +46,59 @@ async function checkImageInput(page, editor, touch) {
   }
 }
 
+// Replay WebKit edits in one task. A deferred read of textarea.value will
+// see the next word, or an empty field after Enter, instead of this edit.
+async function rapidIme(field) {
+  document.documentElement.dataset.superaMac = 'true';
+  const key = (type, code = 229) => {
+    const event = new KeyboardEvent(type, { key: code === 13 ? 'Enter' : 'Process', bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'keyCode', { value: code });
+    Object.defineProperty(event, 'charCode', { value: type === 'keypress' ? code : 0 });
+    field.dispatchEvent(event);
+  };
+  const edit = (inputType, data, isComposing = false) => {
+    field.dispatchEvent(new InputEvent('input', { inputType, data, isComposing, bubbles: true, composed: true }));
+  };
+  const composition = (type, data) => field.dispatchEvent(new CompositionEvent('composition' + type, { data, bubbles: true }));
+  function insert(text) {
+    key('keydown');
+    field.value += text;
+    edit('insertText', text);
+    key('keyup');
+  }
+  function compose(preedit, text) {
+    const before = field.value;
+    key('keydown');
+    composition('start', '');
+    composition('update', preedit);
+    field.value += preedit;
+    edit('insertCompositionText', preedit, true);
+    const preview = field.closest('.xterm').querySelector('.composition-view.active');
+    if (preview?.textContent !== preedit) throw new Error('Missing IME preview');
+    field.value = before;
+    edit('deleteCompositionText', null, true);
+    if (text) {
+      field.value += text;
+      edit('insertFromComposition', text, true);
+    }
+    composition('end', text);
+    key('keypress', 13);
+    key('keyup');
+  }
+  for (let n = 0; n < 12; n++) {
+    for (const c of 'supera') insert(c);
+    compose('wo', 'wo');
+    compose('ni', '你');
+    compose('cancel', '');
+    insert('a');
+    key('keydown');
+    field.value = field.value.slice(0, -1);
+    edit('deleteContentBackward', null);
+    key('keyup');
+  }
+  if (field.closest('.xterm').querySelector('.composition-view.active')) throw new Error('Stale IME preview');
+}
+
 async function check(browser, url, touch) {
   const page = await browser.newPage({
     viewport: { width: touch ? 390 : 1100, height: 760 }, hasTouch: touch, isMobile: touch,
@@ -150,6 +203,7 @@ async function check(browser, url, touch) {
     await activate('#terminal-tab');
     assert.equal(await page.locator(terminal + ':focus').count(), 1);
     input = '';
+    await page.locator(terminal).evaluate(rapidIme);
     if (!i) await page.keyboard.type('sample');
     else await page.evaluate(() => {
       const clipboardData = new DataTransfer();
@@ -158,7 +212,7 @@ async function check(browser, url, touch) {
     });
     await page.keyboard.press('Enter');
     await page.locator('.xterm-rows').getByText('received').waitFor();
-    assert.equal(input, 'sample\r');
+    assert.equal(input, 'superawo你a\x7f'.repeat(12) + 'sample\r');
     await activate('#chat-tab');
     assert.equal(await editor.evaluate(el => el === document.activeElement), true);
     assert.equal(await editor.inputValue(), 'keep draft');
