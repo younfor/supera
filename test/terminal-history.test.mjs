@@ -56,6 +56,47 @@ test('Antigravity reads the exact live conversation, excluding tools, metadata a
   assert.deepEqual((await f.history()).messages, []);
 });
 
+test('a cold Antigravity reader can verify a completed chat after agy closes its database', async t => {
+  const f = await fixture(t, 'antigravity');
+  const root = join(f.cwd, '.gemini', 'antigravity-cli'), id = randomUUID(), other = randomUUID();
+  const lock = join(root, 'presence', id + '.lock');
+  const brain = join(root, 'brain', id);
+  const log = key => join(root, 'brain', key, '.system_generated', 'logs', 'transcript.jsonl');
+  const question = text => ({ step_index: 0, created_at: start, type: 'USER_INPUT', source: 'USER_EXPLICIT',
+    content: '<USER_REQUEST>' + text + '</USER_REQUEST>' });
+  await save(log(id), question('original'), { step_index: 1, created_at: end, type: 'PLANNER_RESPONSE',
+    source: 'MODEL', content: 'response' });
+  await save(log(other), question('different conversation'));
+  const active = f.terminal;
+  active.foreground = { pid: active.pid, name: 'agy' };
+  active.status.app = 'antigravity';
+  f.open.push(lock, brain);
+  const chat = await f.history();
+  assert.equal(chat.status, 'ready');
+  assert.equal(chat.threadId, id);
+  assert.deepEqual(chat.messages.map(m => m.text), ['original', 'response']);
+  assert.equal((await f.history({ inbox: true })).timeline.length, 1);
+  const switched = { ...active, foreground: { pid: active.pid, name: 'sh' } };
+  assert.deepEqual((await f.history({}, switched)).messages, []);
+  const read = createTerminalHistory({ env: f.env, descriptors: async () => f.open });
+  const moved = await read(active, async () => {
+    f.open.splice(0, 2, join(root, 'presence', other + '.lock'), join(root, 'brain', other));
+    return active;
+  });
+  assert.deepEqual(moved.messages, []);
+  assert.equal((await read(active, async () => active)).threadId, other);
+  for (const files of [[lock], [brain], [lock, join(brain, 'scratch')], [lock, join(root, 'brain', other)],
+    [lock, brain, join(root, 'brain', other)], [lock, brain, join(root, 'conversations', other + '.db')],
+    [lock, brain, join(root, 'presence', other + '.lock')]]) {
+    f.open.splice(0, f.open.length, ...files);
+    assert.equal((await f.history()).status, 'unavailable');
+  }
+  const alias = randomUUID();
+  await symlink(brain, join(root, 'brain', alias));
+  f.open.splice(0, f.open.length, join(root, 'presence', alias + '.lock'), join(root, 'brain', alias));
+  assert.equal((await f.history()).status, 'unavailable');
+});
+
 test('Pi follows its own named file, including consecutive questions and partial JSONL writes', async t => {
   const f = await fixture(t, 'pi');
   assert.equal(f.args[0], '--session');
