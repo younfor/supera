@@ -9,6 +9,66 @@ trap 'rm -rf "$tmp"' EXIT
 sed '/^let delegate = SuperA()$/,$d' main.swift > "$tmp/main.swift"
 cat >> "$tmp/main.swift" <<'SWIFT'
 private extension SuperA {
+    @MainActor func checkHeader() throws {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.userContentController.addUserScript(WKUserScript(
+            source: try String(contentsOfFile: "window.js", encoding: .utf8),
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+        web = WKWebView(frame: .zero, configuration: config)
+        window.installWorkspace(web)
+        web.loadHTMLString("""
+            <!doctype html><body style="margin:0">
+            <aside class="rail"><header class="sidebar-brand">
+              <div class="brand">SuperA</div><button class="drawer-close"></button>
+            </header><footer class="rail-footer"></footer></aside>
+            <div id="session-bar"><div class="title-row"></div></div>
+            """, baseURL: nil)
+        func wait(_ done: () -> Bool) {
+            let deadline = Date(timeIntervalSinceNow: 8)
+            while !done() && Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            precondition(done(), "Timed out waiting for the workspace header")
+        }
+        wait { !self.web.isLoading }
+        finishOpening(nil)
+        func check(_ expected: CGFloat) {
+            var values: [CGFloat]?
+            web.evaluateJavaScript("""
+                ['.title-row', '.sidebar-brand', '.drawer-close'].map(selector => {
+                    const rect = document.querySelector(selector).getBoundingClientRect()
+                    return selector === '.drawer-close' ? rect.y + rect.height / 2 : rect.height
+                })
+                """) { result, error in
+                    precondition(error == nil)
+                    values = result as? [CGFloat]
+                }
+            wait { values != nil }
+            // Page zoom rounds rectangles to fractional CSS pixels.
+            let target = [expected, expected + 50, expected / 2]
+            precondition(values!.count == target.count && zip(values!, target).allSatisfy { abs($0 - $1) < 0.1 },
+                         "Unexpected header \(values!)")
+        }
+        for top in [window.frame.height, 350, -150, 0, .nan] {
+            applyHeader(top: top, edge: .infinity, fullScreen: false)
+            check(40)
+            precondition(appliedHeader?.width == 87)
+        }
+        web.pageZoom = 0.8
+        applyHeader(top: 44, edge: 72, fullScreen: false)
+        check(55)
+        applyHeader(top: 0, edge: 0, fullScreen: true)
+        check(40)
+        precondition(appliedHeader?.width == 16)
+        web.pageZoom = 1.6
+        applyHeader(top: 40, edge: 72, fullScreen: false)
+        check(36)
+        web.pageZoom = 1
+        window.setContentSize(NSSize(width: 950, height: 650))
+        wait { self.appliedHeader?.width ?? 0 >= 82 }
+        check(appliedHeader!.height)
+        print("Header checks passed · frame restore, toolbar, zoom, full screen and resize")
+    }
+
     @MainActor func checkWindows() {
         setupMenu()
         precondition(!imagePicker(multiple: false).allowsMultipleSelection)
@@ -97,8 +157,9 @@ private extension SuperA {
     }
 }
 @main struct WindowTest {
-    @MainActor static func main() {
+    @MainActor static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
+        try SuperA().checkHeader()
         let owner = SuperA()
         owner.checkWindows()
     }
