@@ -236,12 +236,9 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
   .hub-branch { --phase: -.6s; }
   .hub-branch:nth-of-type(2) { --phase: -4.6s; }
   .hub-branch:nth-of-type(3) { --phase: -2.6s; }
+  /* The pulse brightens the fixed beacon on arrival. Scaling a positioned
+     SVG use can move it off the end of its track in WebKit. */
   .hub-pulse { animation: hub-travel 6s linear var(--phase) infinite; }
-  .hub-node {
-    transform-box: fill-box;
-    transform-origin: center;
-    animation: hub-arrive 6s ease-in-out var(--phase) infinite;
-  }
 }
 @keyframes hub-glide { 50% { transform: translate(2px, -3px); } }
 @keyframes hub-glint { 50% { opacity: .36; } }
@@ -250,10 +247,6 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
   4% { opacity: 1; }
   36% { opacity: 1; stroke-dashoffset: -100; }
   40%, 100% { opacity: 0; stroke-dashoffset: -100; }
-}
-@keyframes hub-arrive {
-  0%, 30%, 43%, 100% { transform: scale(1); }
-  37% { transform: scale(1.24); }
 }
 #hub-welcome h2 { font-size: clamp(22px, 4.2cqw, 31px); font-weight: 560; margin: 0; letter-spacing: -.03em; text-wrap: balance; }
 #hub-welcome > h2:lang(zh) { text-indent: .5em; }

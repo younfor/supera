@@ -36,6 +36,9 @@ async function checkWelcomeMotion(page) {
   // Sample animation time, not wall time, so the first frame and the gaps
   // between branches are covered even on a slow CI machine.
   const coverage = await emblem.evaluate(svg => {
+    if ([...svg.querySelectorAll('.hub-node')].some(node => node.getAnimations().length)) {
+      throw new Error('Route beacons must stay fixed when the pulse arrives');
+    }
     const paths = [...svg.querySelectorAll('.hub-pulse')];
     const layers = paths.map(p => [...p.querySelectorAll('use')]);
     for (const [index, pulse] of paths.entries()) {
