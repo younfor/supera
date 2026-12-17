@@ -9,6 +9,27 @@ const html = await readFile(new URL('../public/index.html', import.meta.url), 'u
 const server = await serve();
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 
+// Check painted light outside the 3.2-unit dots, even when the page can't animate.
+async function checkBeaconHalos(emblem) {
+  const png = await emblem.screenshot();
+  const contrasts = await emblem.evaluate(async (svg, data) => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + data;
+    await img.decode();
+    const { width, height } = svg.viewBox.baseVal;
+    const ctx = new OffscreenCanvas(width, height).getContext('2d');
+    ctx.drawImage(img, 0, 0, width, height);
+    return [...svg.querySelectorAll('.hub-node')].map(node => {
+      const x = node.x.baseVal.value, y = node.y.baseVal.value;
+      const halo = ctx.getImageData(x + 6, y, 1, 1).data;
+      const background = ctx.getImageData(x + 12, y, 1, 1).data;
+      return Math.max(...halo.map((value, i) => Math.abs(value - background[i])));
+    });
+  }, png.toString('base64'));
+  assert.equal(contrasts.length, 3);
+  assert.ok(contrasts.every(value => value > 15), 'Expected three glowing nodes, got ' + contrasts);
+}
+
 async function checkWelcomeMotion(page) {
   const emblem = page.locator('#hub-welcome .hub-emblem');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -45,8 +66,14 @@ async function checkWelcomeMotion(page) {
     return positions.map(offsets => offsets.size > 1);
   });
   assert.deepEqual(coverage, [true, true, true]);
+  await checkBeaconHalos(emblem);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   assert.equal(await emblem.evaluate(svg => svg.getAnimations({ subtree: true }).length), 0);
+  await checkBeaconHalos(emblem);
+  assert.ok(await emblem.evaluate(svg => [...svg.querySelectorAll('.hub-pulse')].some(pulse => {
+    const style = getComputedStyle(pulse);
+    return Number(style.opacity) > .5 && style.strokeDasharray !== 'none' && parseFloat(style.strokeDashoffset) < 0;
+  })));
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 }
 

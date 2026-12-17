@@ -218,11 +218,16 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
   padding: 26px var(--main-gutter) 12px;
 }
 #hub-welcome { min-height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 12px; }
-.hub-emblem { width: min(100%, clamp(222px, 39cqw, 316px)); margin-bottom: 9px; }
-.hub-branch > use, .hub-pulse { stroke: currentColor; }
-.hub-branch > use { stroke-width: 1.6; opacity: .32; }
-.hub-branch circle { fill: currentColor; opacity: .77; }
-.hub-branch .hub-pulse { opacity: 0; }
+.hub-emblem { width: min(100%, clamp(222px, 39cqw, 316px)); margin-bottom: 9px; overflow: visible; }
+.hub-track { stroke: currentColor; stroke-width: 1.6; opacity: .38; }
+/* The still illustration has a lit route even without CSS animations. */
+.hub-pulse { stroke: currentColor; stroke-dasharray: .5 110; opacity: 0; }
+.hub-branch:first-of-type .hub-pulse { opacity: 1; stroke-dashoffset: -55; }
+/* The final dash of the previous repeat trails the head around each bend. */
+.hub-tail { stroke-dasharray: .5 110 20 0; stroke-width: 2.6; opacity: .66; filter: url(#hub-soften); }
+.hub-glow { stroke-width: 13; opacity: .95; filter: url(#hub-bloom); }
+.hub-flare { stroke-dasharray: .5 110 5 0; stroke-width: 4.4; filter: url(#hub-soften); }
+.hub-core { stroke: color-mix(in srgb, currentColor 12%, white); stroke-width: 3.6; }
 @media (prefers-reduced-motion: no-preference) {
   .hub-bird { animation: hub-glide 2s ease-in-out infinite; }
   .hub-spark { animation: hub-glint 2s ease-in-out infinite; }
@@ -231,17 +236,8 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
   .hub-branch { --phase: -.6s; }
   .hub-branch:nth-of-type(2) { --phase: -4.6s; }
   .hub-branch:nth-of-type(3) { --phase: -2.6s; }
-  .hub-branch .hub-pulse {
-    stroke-dasharray: .1 110;
-    animation: hub-travel 6s linear var(--phase) infinite;
-  }
-  /* All layers inherit one dash offset. The final dash of the previous
-     repeat trails the head, even on the tight bend of the lower branch. */
-  .hub-tail { stroke-dasharray: .1 110 18 0; stroke-width: 2.2; opacity: .52; filter: url(#hub-soften); }
-  .hub-glow { stroke-width: 10; opacity: .85; filter: url(#hub-bloom); }
-  .hub-flare { stroke-dasharray: .1 110 5 0; stroke-width: 3.8; filter: url(#hub-soften); }
-  .hub-core { stroke: color-mix(in srgb, currentColor 15%, white); stroke-width: 3.2; }
-  .hub-branch circle {
+  .hub-pulse { animation: hub-travel 6s linear var(--phase) infinite; }
+  .hub-node {
     transform-box: fill-box;
     transform-origin: center;
     animation: hub-arrive 6s ease-in-out var(--phase) infinite;
@@ -256,8 +252,8 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
   40%, 100% { opacity: 0; stroke-dashoffset: -100; }
 }
 @keyframes hub-arrive {
-  0%, 30%, 43%, 100% { transform: scale(1); opacity: .77; }
-  37% { transform: scale(1.24); opacity: 1; }
+  0%, 30%, 43%, 100% { transform: scale(1); }
+  37% { transform: scale(1.24); }
 }
 #hub-welcome h2 { font-size: clamp(22px, 4.2cqw, 31px); font-weight: 560; margin: 0; letter-spacing: -.03em; text-wrap: balance; }
 #hub-welcome > h2:lang(zh) { text-indent: .5em; }
