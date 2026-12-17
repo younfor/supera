@@ -20,6 +20,8 @@
 .permission-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 0 5px 5px; }
 .permission-actions button { font-size: 13px; }
 .permission-actions button:not(.subtle) { background: var(--hub-accent); color: var(--accent-fg); }
+.permission-menu .permission-current { margin-bottom: 8px; cursor: default; background: none; }
+.permission-actions kbd { margin-left: 6px; font: inherit; font-size: 11px; opacity: .8; }
 .permission-actions .permission-stop::before {
   content: ''; width: 9px; height: 9px; background: currentColor; border-radius: 2px;
 }

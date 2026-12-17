@@ -807,6 +807,12 @@ export async function createSuperA({
       return withCore(request => readSubtask(request, terminal, body, signal));
     },
     async permissions(terminal, body, signal, read) {
+      if (terminal.labels['supera.harness'] === 'claude') {
+        const { claudePermissions } = await import('./src/native/claude-permissions.mjs');
+        return withCore(request => claudePermissions(terminal, body, {
+          read, request, signal, submitting: nativeSubmitting,
+        }));
+      }
       const socket = codexControl(terminal, body);
       return chat.sessionPermissions(socket, body, {
         signal: AbortSignal.any([signal, AbortSignal.timeout(7000)]),
@@ -1770,6 +1776,8 @@ export async function createSuperA({
         response.once('close', () => controller.abort());
         const result = await extensions.invoke(extension.id, async () => {
           const terminal = await ownedSession(session);
+          if (extension.id === 'permissions' && terminal.labels['supera.harness'] === 'claude' &&
+              request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
           if (archiveState(terminal) || archiving.has(session) || handoff.busy(session) || terminal.state !== 'live') {
             throw new RequestError(409, '会话已归档或退出。');
           }
