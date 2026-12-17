@@ -3,8 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readdir, readlink, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { agyForeground } from './antigravity.mjs';
 import { matchesImagePrompt } from './image-submit.mjs';
 
 const execute = promisify(execFile);
@@ -132,8 +133,19 @@ async function locate(terminal, env, descriptors) {
   const locks = files.filter(file => dirname(file) === join(root, 'presence') && file.endsWith('.lock'))
     .map(file => basename(file, '.lock')).filter(key => uuid.test(key));
   const key = single(locks);
-  if (!key || !files.includes(join(root, 'conversations', key + '.db'))) return;
-  return { id: key, root, path: join(root, 'brain', key, '.system_generated', 'logs', 'transcript.jsonl') };
+  if (!key) return;
+  const databases = join(root, 'conversations');
+  const brains = join(root, 'brain');
+  const brain = join(brains, key);
+  const directoryOnly = !files.includes(join(databases, key + '.db'));
+  if (directoryOnly) {
+    // agy can close SQLite after a turn while retaining its presence lock
+    // and open conversation directory. Both must belong to this same PID.
+    if (!agyForeground(terminal) || !files.includes(brain)) return;
+    if (files.some(file => dirname(file) === databases && file.endsWith('.db'))) return;
+    if (files.some(file => dirname(file) === brains && uuid.test(basename(file)) && file !== brain)) return;
+  }
+  return { id: key, root, directoryOnly, path: join(brain, '.system_generated', 'logs', 'transcript.jsonl') };
 }
 
 // Only visible text blocks are eligible. Logs also contain private reasoning,
@@ -215,7 +227,11 @@ async function readBytes(file, position, size) {
 }
 
 async function readLog({ root, path, id, legacy }, { labels, cwd, created_ms }, cache) {
-  if (!path || !(await realpath(path)).startsWith(await realpath(root) + sep)) return;
+  if (!path) return;
+  const resolved = await realpath(path), base = await realpath(root);
+  if (!resolved.startsWith(base + sep)) return;
+  // A symlink into another conversation under the same root is still a mismatch.
+  if (labels['supera.harness'] === 'antigravity' && resolved !== join(base, relative(root, path))) return;
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await file.stat();
@@ -275,6 +291,12 @@ export function createTerminalHistory({ env = process.env, descriptors = openFil
         current.labels['supera.harness'] !== terminal.labels['supera.harness'] ||
         current.labels[binding] !== terminal.labels[binding] ||
         (legacy && current.foreground?.pid !== terminal.pid)) return waiting;
+    // A thread switch can keep the CLI PID and workspace unchanged.
+    if (source?.directoryOnly && record) {
+      if (!agyForeground(current)) return waiting;
+      const after = await locate(current, env, descriptors).catch(() => null);
+      if (after?.id !== source.id) return waiting;
+    }
     if (legacy && record && !verified.has(key)) {
       if (verified.size >= 64) verified.delete(verified.keys().next().value);
       verified.set(key, source);
