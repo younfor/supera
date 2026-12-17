@@ -417,6 +417,9 @@ html[data-theme="dsh"] .rail {
 .folder-toggle:focus-visible, .session-row:focus-visible { outline-offset: -2px; }
 .folder-sessions { display: grid; gap: 2px; margin-top: 2px; }
 .session-entry { --row-action: 26px; position: relative; min-width: 0; }
+.session-row[aria-busy="true"] { cursor: progress; background: var(--hover); }
+.session-entry .resume-error { margin: 0 8px 6px 30px; font-size: 11px; line-height: 1.5; color: var(--muted); }
+.session-entry:has(.resume-error) > :is(.session-rename, .session-archive) { top: 17px; }
 .session-rename, .session-archive, .category-create {
   display: grid;
   flex: none;
@@ -455,6 +458,7 @@ html[data-theme="dsh"] .rail {
 .session-row[aria-current="true"] { background: var(--muted-surface); }
 .row-age { flex: none; margin-left: auto; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .session-entry:is(:hover, :focus-within) .row-age, .archived-sessions .row-age { display: none; }
+.session-entry .session-row[aria-busy="true"] .row-age { display: inline; color: var(--accent-ink); }
 .session-entry:is(:hover, :focus-within) > button.session-row { padding-inline-end: calc(2 * var(--row-action) + 6px); }
 .archived-sessions .session-row { cursor: default; padding-inline-end: calc(var(--row-action) + 6px); }
 .session-entry > button:is(.session-rename, .session-archive):not(:disabled):active { transform: translateY(-50%); }

@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { findResumeId } from '../src/native/resume-history.mjs';
+import { createResume, interrupted, projectResumes, resumeLabels } from '../src/sessions/resume.mjs';
+
+const native = randomUUID();
+function original() {
+  return { address: 't1', created_ms: Date.now(), cwd: '/test/work', reason: 'stopped_by_restart', state: 'finished',
+    labels: { 'supera.owner': 'native', 'supera.harness': 'claude', 'supera.title': '任务',
+      'supera.lastDelivered': '投递 · 看看这里', 'supera.manualCategory': '开发', 'supera.claude': randomUUID() } };
+}
+
+test('only interrupted permanent primary sessions are eligible', () => {
+  const t = original();
+  assert.ok(interrupted(t));
+  for (const changes of [{ state: 'live' }, { reason: 'exited' }, { reason: null }, { parent: 't2' }, { link: {} }]) {
+    assert.equal(interrupted({ ...t, ...changes }), false);
+  }
+  for (const [key, value] of Object.entries({ archive: 'workspace', temporary: '1', harness: 'shell', parent: 't2', owner: '' })) {
+    assert.equal(interrupted({ ...t, labels: { ...t.labels, ['supera.' + key]: value } }), false);
+  }
+  const labels = resumeLabels(t, native);
+  assert.equal(labels['supera.manualCategory'], '开发');
+  assert.equal(labels['supera.claude'], undefined);
+});
+
+test('Claude legacy matching requires a unique user turn and directory, saved IDs never fall back', async t => {
+  const claudeHome = await realpath(await mkdtemp(join(tmpdir(), 'resume-')));
+  t.after(() => rm(claudeHome, { recursive: true, force: true }));
+  const dir = join(claudeHome, 'projects', '-test-work');
+  await mkdir(dir, { recursive: true });
+  const old = original();
+  const match = () => findResumeId(old, { claudeHome });
+  const file = id => join(dir, id + '.jsonl');
+  const log = (id, changes = {}) => writeFile(file(id), JSON.stringify({ sessionId: id, cwd: old.cwd, type: 'user',
+    timestamp: new Date().toISOString(), message: { content: [{ type: 'text', text: '看看这里' }] }, ...changes }) + '\n');
+  await log(native, { cwd: '/test-work' });
+  assert.equal(await match(), null);
+  await log(native, { type: 'assistant' });
+  assert.equal(await match(), null);
+  await log(native, { timestamp: '2020-01-01T01:00:00Z' });
+  assert.equal(await match(), null);
+  await log(native);
+  assert.equal(await match(), native);
+  const other = randomUUID();
+  await log(other);
+  assert.equal(await match(), null);
+  old.labels['supera.nativeId'] = native;
+  old.created_ms -= 86400000;
+  assert.equal(await match(), native);
+  await rm(file(native));
+  assert.equal(await match(), null);
+  await symlink(file(other), file(native));
+  await assert.rejects(match, { code: 'ELOOP' });
+  old.labels['supera.nativeId'] = '../' + other;
+  assert.equal(await match(), null);
+});
+
+function setup() {
+  const old = original();
+  const all = [old];
+  const state = { active: native, launches: 0 };
+  const api = createResume({
+    find: async () => native, list: async () => all, get: async address => all.find(t => t.address === address),
+    unavailable: () => false, probe: async target => state.probe ? state.probe(target) : state.active,
+    discard: async address => { all.find(item => item.address === address).state = 'finished'; },
+    label: async (address, labels) => {
+      const t = all.find(item => item.address === address);
+      Object.assign(t.labels, labels);
+      return t;
+    },
+    launch: async source => {
+      state.launches++;
+      const labels = { ...source.labels, ...resumeLabels(source, native) };
+      delete labels['supera.resumeVerified'];
+      const target = { ...source, labels, address: 't' + (all.length + 1), state: 'live', pid: 10, turn: 0 };
+      all.push(target);
+      return target;
+    },
+  });
+  return { api, old, state, all, resume: t => api.resume(t.address, t.created_ms) };
+}
+
+test('concurrent clicks and a lost receipt use a single verified replacement across restarts', async () => {
+  const { old, state, all, resume } = setup();
+  const [a, b] = await Promise.all([resume(old), resume(old)]);
+  assert.equal(a, b);
+  assert.equal(await resume(old), a);
+  assert.equal(state.launches, 1);
+  assert.deepEqual(projectResumes(all), [a]);
+  a.state = 'finished';
+  const c = await resume(a);
+  assert.deepEqual(projectResumes(all), [c]);
+  c.state = 'finished';
+  c.reason = 'exited';
+  assert.deepEqual(projectResumes(all), [c]);
+  await assert.rejects(resume(old), { status: 409 });
+});
+
+test('wrong native ID discards only the unused provisional terminal and keeps the original', async () => {
+  const { api, old, state, all, resume } = setup();
+  state.active = randomUUID();
+  await assert.rejects(resume(old), { status: 409 });
+  assert.deepEqual(projectResumes(all), [old]);
+  assert.equal(api.busy(old.address), false);
+  assert.equal(all[1].state, 'finished');
+  state.active = native;
+  const target = await resume(old);
+  assert.equal(state.launches, 2);
+  assert.deepEqual(projectResumes(all), [target]);
+});
+
+test('two addresses cannot launch the same history in parallel or adopt a different live thread', async () => {
+  const { old, state, all, resume } = setup();
+  const other = { ...old, address: 't9' };
+  all.push(other);
+  const results = await Promise.allSettled([resume(old), resume(other)]);
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  await assert.rejects(resume(other), { status: 409 });
+  assert.equal(state.launches, 1);
+});
+
+test('a late receipt reuses a live replacement and never stops a pre-existing process', async () => {
+  const { old, state, all, resume } = setup();
+  const previous = { ...old, address: 't8', state: 'live', turn: 0, pid: 8,
+    labels: { ...old.labels, ...resumeLabels(old, native) } };
+  all.push(previous);
+  state.active = randomUUID();
+  await assert.rejects(resume(old), { status: 409 });
+  assert.equal(previous.state, 'live');
+  state.active = native;
+  assert.equal(await resume(old), previous);
+  assert.equal(state.launches, 0);
+});
+
+test('a timeout preserves the original and never stops a terminal with a turn in progress', async t => {
+  const { old, state, all, resume } = setup();
+  const now = Date.now();
+  let clock = now;
+  t.mock.method(Date, 'now', () => clock);
+  state.probe = target => {
+    target.turn = 1;
+    clock += 17000;
+    return null;
+  };
+  await assert.rejects(resume(old), /尚未就绪/);
+  assert.equal(all[1].state, 'live');
+  assert.deepEqual(projectResumes(all), [old]);
+});
+
+test('remember binds only an observed live thread from the same terminal incarnation', async () => {
+  const { api, old } = setup();
+  old.state = 'live';
+  old.pid = 10;
+  await api.remember({ ...old, pid: 11 }, native);
+  await api.remember({ ...old, created_ms: old.created_ms - 1 }, native);
+  await api.remember(old, 'bad');
+  assert.equal(old.labels['supera.nativeId'], undefined);
+  await api.remember(old, native);
+  assert.equal(old.labels['supera.nativeId'], native);
+});

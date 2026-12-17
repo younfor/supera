@@ -368,6 +368,36 @@ function renderTitle(node, session) {
   return node;
 }
 
+const resuming = new Set();
+const resumeFailures = new Map();
+let resumeSelection = 0;
+
+async function resumeSession(previous, selection) {
+  if (resuming.has(previous.id)) return;
+  const revision = viewRevision;
+  const detail = inbox.selectedId();
+  resuming.add(previous.id);
+  resumeFailures.delete(previous.id);
+  renderSessions(true);
+  try {
+    const { session } = await request('/api/sessions/' + previous.id + '/resume', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-SuperA-Local': '1' },
+      body: JSON.stringify({ createdAt: previous.createdAt }),
+    }, 30000);
+    await refreshSessions();
+    const current = sessions.find(s => sameRecipient(s, session));
+    if (selection !== resumeSelection || revision !== viewRevision || detail !== inbox.selectedId() ||
+        !current || current.archived || current.state === 'finished' || routeBusy) return;
+    openSession(current, findSessionRow(current.id), { animate: false });
+  } catch (error) {
+    resumeFailures.set(previous.id, error.name === 'TimeoutError' ? '原生工具尚未就绪，请稍后再点一次。' : error.message);
+  } finally {
+    resuming.delete(previous.id);
+    renderSessions(true);
+  }
+}
+
 function sessionRow(session) {
   const [state, tone] = stateLabel(session);
   const harness = toolLabel(session.harness);
@@ -376,27 +406,39 @@ function sessionRow(session) {
   // dispatch to the same native destination and use its latest metadata.
   const onCurrent = action => () => {
     const current = sessions.find(item => item.id === session.id);
-    if (sameSession(session, current) && !!session.archived === !!current.archived) action(current);
+    if (sameRecipient(session, current) && !!session.archived === !!current.archived) action(current);
   };
   const row = element(session.archived ? 'div' : 'button', 'session-row');
   row.dataset.sessionId = session.id;
   const scope = { codex: '原生归档', workspace: 'SuperA 归档', pending: '原生归档待确认' };
-  const detail = session.archived ? scope[session.archiveScope] || '已归档' : state;
+  const pending = resuming.has(session.id);
+  const failure = session.resumable && resumeFailures.get(session.id);
+  const detail = session.archived ? scope[session.archiveScope] || '已归档'
+    : session.resumable ? (pending ? '正在恢复…' : '点击恢复对话') : state;
   const label = [session.title, harness, detail, session.chat && '可对话'].filter(Boolean).join(' · ');
   const enLabel = [session.title, harness, translateLabel(detail), session.chat && 'Chat available'].filter(Boolean).join(' · ');
   ui(row, label, 'title', enLabel);
   ui(row, label, 'aria-label', enLabel);
-  const age = sessionAge(session.updatedAt);
+  const age = session.resumable ? (pending ? '正在恢复…' : failure ? '重试' : '待恢复') : sessionAge(session.updatedAt);
   row.append(renderTitle(element('span', 'row-title'), session), ui(element('span', 'row-age'), age || harness));
   entry.append(row);
   if (!session.archived) {
     row.type = 'button';
+    if (pending) row.setAttribute('aria-busy', 'true');
+    if (failure) {
+      const notice = element('p', 'resume-error');
+      notice.setAttribute('role', 'status');
+      entry.append(ui(notice, failure));
+    }
     row.setAttribute('aria-current', String((selected?.id || inbox.selectedId()) === session.id));
     const status = element('span', 'status-dot');
     status.dataset.tone = tone;
     status.setAttribute('aria-hidden', 'true');
     row.append(status);
     row.addEventListener('click', onCurrent(current => {
+      if (resuming.has(current.id)) return;
+      const selection = ++resumeSelection;
+      if (current.resumable) return void resumeSession(current, selection);
       if (!composingNew && !selected && !followsTask() && ordinaryTask(current)) {
         setDrawer(false);
         inbox.inspect(current.id);
@@ -405,6 +447,7 @@ function sessionRow(session) {
     }));
     const rename = element('button', 'session-rename');
     rename.type = 'button';
+    rename.disabled = pending;
     rename.dataset.renameSessionId = session.id;
     ui(rename, '重命名会话', 'title');
     ui(rename, '重命名：' + session.title, 'aria-label');
@@ -419,7 +462,7 @@ function sessionRow(session) {
   ui(archive, session.archived ? '取消归档' : '归档会话', 'title');
   ui(archive, (session.archived ? '恢复：' : '归档：') + session.title, 'aria-label');
   archive.append(byId(session.archived ? 'restore-icon' : 'archive-icon').content.cloneNode(true));
-  archive.disabled = pendingArchives.has(session.id);
+  archive.disabled = pending || pendingArchives.has(session.id);
   archive.addEventListener('click', onCurrent(current => toggleArchive(current)));
   entry.append(archive);
   return entry;
@@ -428,7 +471,7 @@ function sessionRow(session) {
 function sessionFolderKey(session) {
   if (session?.archived) return 'archived';
   if (session?.temporary) return 'temporary';
-  if (session?.state === 'finished') return 'finished';
+  if (session?.state === 'finished' && !session.resumable) return 'finished';
   return session?.category ? 'category:' + session.category : 'uncategorized';
 }
 

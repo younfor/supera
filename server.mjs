@@ -13,6 +13,7 @@ import { nativeNotes } from './src/native/relay-notes.mjs';
 import { workspaceExtensions } from './src/workspace/workspace-extensions.mjs';
 import { extensionRequest } from './src/workspace/extension-access.mjs';
 import { createHandoff } from './src/sessions/handoff.mjs';
+import { createResume, interrupted, projectResumes, resumeLabels } from './src/sessions/resume.mjs';
 import { nativeHandoff } from './src/native/handoff-native.mjs';
 import { HerdrClient } from './src/native/herdr.mjs';
 import { terminalListReader } from './src/native/terminal-list.mjs';
@@ -302,6 +303,7 @@ function sessionView(terminal) {
     createdAt: terminal.created_ms,
     updatedAt: terminal.status_ms ?? terminal.created_ms,
     state: terminal.state === 'finished' ? 'finished' : (terminal.status?.state || 'live'),
+    ...(interrupted(terminal) && { resumable: true }),
     archived: Boolean(archive),
     chat: terminal.state !== 'finished' && Boolean(labels['supera.harness'] === 'codex'
       ? chatSocket('', labels) : hookFile('', labels)),
@@ -857,6 +859,7 @@ export async function createSuperA({
   };
   if (process.env.XDG_RUNTIME_DIR) harnessEnv.XDG_RUNTIME_DIR = process.env.XDG_RUNTIME_DIR;
   if (process.env.CODEX_HOME) harnessEnv.CODEX_HOME = process.env.CODEX_HOME;
+  if (process.env.CLAUDE_CONFIG_DIR) harnessEnv.CLAUDE_CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR;
   // herdr-core launches from the daemon environment. Forward network
   // settings explicitly for new harnesses, never the router's credentials.
   for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY']) {
@@ -961,7 +964,7 @@ export async function createSuperA({
   }
 
   async function launch({ harness, title, cwd, category, temporary = false, reference, antigravityModel, initialModel, initialEffort, initialFast },
-    { automaticTitle = false, separateCategory = false, parent, verifyDirectory = false, startupToken, useStartup } = {}) {
+    { automaticTitle = false, separateCategory = false, parent, verifyDirectory = false, startupToken, useStartup, resume } = {}) {
     checkTemporaryCreation(temporary, canCreateTemporary, !parent);
     checkTemporaryReference(temporary, reference);
     const choice = harnesses.find(item => item.id === harness);
@@ -991,6 +994,7 @@ export async function createSuperA({
       'supera.titleSource': suppliedName ? (automaticTitle ? 'generated' : 'provided') : 'default',
     };
     if (parent) labels['supera.parent'] = parent;
+    if (resume) Object.assign(labels, resumeLabels(resume.source, resume.nativeId));
     if (temporary) labels[TEMPORARY] = '1';
     else {
       if (separateCategory) labels['supera.categorySource'] = 'selected';
@@ -1017,6 +1021,10 @@ export async function createSuperA({
       if (extensions.preferences()['codex-http']) argv.push('--openai-http');
     }
     if (socket && extensions.preferences()['codex-auto-review']) argv.push('--auto-review');
+    if (resume) {
+      if (!socket && !hook) throw new RequestError(409, '当前工具不支持核对恢复的会话。');
+      argv.push('--resume', resume.nativeId);
+    }
     if (initialEffort !== undefined) argv.push('-c', 'model_reasoning_effort=' + JSON.stringify(initialEffort));
     if (initialFast !== undefined) argv.push('-c', initialFast ? 'service_tier="priority"' : 'service_tier="default"');
     if (initialModel) argv.push('--model', initialModel);
@@ -1062,7 +1070,7 @@ export async function createSuperA({
       }
       throw new RequestError(502, `未能确认 ${choice.label} 会话是否已创建，请先查看会话列表。`);
     });
-    return parent || startupToken ? result : sessionView(result);
+    return parent || startupToken || resume ? result : sessionView(result);
   }
 
   const handoffAvailable = Boolean(codexChat && process.env.SUPERA_CLAUDE_HOOKS !== '0' &&
@@ -1080,7 +1088,7 @@ export async function createSuperA({
   }
   async function listPhysical(request = query) {
     const result = await request('terminal.list', { all: true, labels: ownerLabels });
-    return result.terminals.filter(owned);
+    return projectResumes(result.terminals.filter(owned));
   }
 
   async function physicalSession(id, request = query) {
@@ -1091,6 +1099,26 @@ export async function createSuperA({
     if (!owned(terminal)) throw new RequestError(404, '找不到会话。');
     return terminal;
   }
+
+  const recovery = createResume({
+    list: async () => (await query('terminal.list', { all: true, labels: ownerLabels })).terminals.filter(owned),
+    get: async id => {
+      const terminal = await physicalSession(id);
+      if (handoff.linkOf(terminal)) throw new RequestError(409, '会话已变化，请重新查看。');
+      return terminal;
+    },
+    unavailable: id => archiving.has(id) || renamingCategory || handoff.busy(id),
+    discard: terminal => query('terminal.kill', { terminal }),
+    label: (terminal, labels) => query('terminal.label', { terminal, labels }),
+    launch: (source, nativeId) => launch({ harness: source.labels['supera.harness'], cwd: source.cwd },
+      { verifyDirectory: true, resume: { source, nativeId } }),
+    async probe(terminal) {
+      const hook = hookFile(env.XDG_RUNTIME_DIR, terminal.labels);
+      const view = hook ? await readClaudeChat(terminal, hook, { inbox: true })
+        : await chat.read(chatSocket(env.XDG_RUNTIME_DIR, terminal.labels), { inbox: true });
+      return view.threadId;
+    },
+  });
 
   // One optional reservation per server lifetime. The CLI belongs to the
   // user even if this page goes away. Discard only the reservation, never
@@ -1305,6 +1333,7 @@ export async function createSuperA({
       return await withCore(async request => {
         const all = await ownedTerminals(request);
         const matches = all.filter(t => sessionView(t).category === previous);
+        if (matches.some(t => recovery.busy(t.address))) throw new RequestError(409, '会话正在恢复，请稍后重试。');
         if (!matches.length) throw new RequestError(409, '分类已变化，请刷新列表后重试。');
         const key = text => text?.normalize('NFKC').toLowerCase();
         if (all.some(t => !matches.includes(t) && key(sessionView(t).category) === key(name))) {
@@ -1329,6 +1358,7 @@ export async function createSuperA({
   }
 
   async function renameSession(id, value) {
+    if (recovery.busy(id)) throw new RequestError(409, '会话正在恢复，请稍后重试。');
     const title = cleanSessionTitle(value);
     if (!title) throw new RequestError(400, '请输入会话名称。');
     return withCore(async request => {
@@ -1348,7 +1378,7 @@ export async function createSuperA({
 
   async function setSessionArchive(id, archived) {
     if (typeof archived !== 'boolean') throw new RequestError(400, '请选择归档或恢复。');
-    if (handoff.busy(id) || archiving.has(id)) throw new RequestError(409, '此会话正在更新归档状态。');
+    if (handoff.busy(id) || archiving.has(id) || recovery.busy(id)) throw new RequestError(409, '此会话正在更新归档状态。');
     archiving.add(id);
     try {
       return await withCore(async request => {
@@ -1681,7 +1711,7 @@ export async function createSuperA({
       const activity = searchParams.get('view') === 'activity';
       const includeTasks = !activity && extensions.preferences().subtasks;
       const all = includeTasks ? (await query('terminal.list', { all: true })).terminals : null;
-      const terminals = all ? handoff.project(all.filter(owned)) : await ownedTerminals();
+      const terminals = all ? handoff.project(projectResumes(all.filter(owned))) : await ownedTerminals();
       if (activity) {
         // An opted-in background observer needs no chat, paths, model
         // discovery, title generation or other foreground work.
@@ -1927,6 +1957,18 @@ export async function createSuperA({
       sendJson(response, 200, await openNativeModelPicker(pickerRoute[1].toLowerCase()));
       return;
     }
+    const resumeRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/resume$/);
+    if (request.method === 'POST' && resumeRoute) {
+      if (request.headers.origin !== origin || request.headers['x-supera-local'] !== '1') {
+        throw new RequestError(403, '请从本机工作区操作。');
+      }
+      const body = await readJson(request, 256);
+      if (!Number.isSafeInteger(body?.createdAt) || body.createdAt <= 0 || Object.keys(body).length !== 1) {
+        throw new RequestError(400, '请求格式无效。');
+      }
+      const result = await recovery.resume(resumeRoute[1], body.createdAt);
+      return sendJson(response, 200, { session: sessionView(result) });
+    }
     const legacyRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/legacy-history$/i);
     if (request.method === 'POST' && legacyRoute) {
       if (request.headers.origin !== origin || request.headers['x-supera-local'] !== '1') {
@@ -1961,6 +2003,9 @@ export async function createSuperA({
       if (archiveState(terminal) || archiving.has(chatRoute[1])) throw new RequestError(409, '请先恢复已归档的会话。');
       const view = searchParams.get('view');
       function observe(snapshot, tag) {
+        if (snapshot.threadId && !handoff.linkOf(terminal)) {
+          void recovery.remember(terminal, snapshot.threadId).catch(() => {});
+        }
         if (startup && terminal.labels['supera.chat'] === startup.token) {
           if (snapshot.messages?.length || snapshot.timeline?.length || snapshot.trace?.length ||
               ['busy', 'approval'].includes(snapshot.status) || (startup.threadId && snapshot.threadId && startup.threadId !== snapshot.threadId)) {

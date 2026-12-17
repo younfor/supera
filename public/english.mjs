@@ -1,5 +1,14 @@
 // Interface strings only. The Chinese source labels are the fallback.
 export const english = {
+  "点击恢复对话": "Click to resume",
+  "待恢复": "Resume",
+  "这条会话没有可恢复的对话记录，原条目已保留。": "No conversation history to resume. The original entry was kept.",
+  "未找到唯一匹配的原生历史，原会话已保留。": "No unique history match. The original session was kept.",
+  "这条原生会话已在其他终端打开。": "This session is already open in another terminal.",
+  "原生工具未能恢复，原会话已保留。": "Resume failed. The original session was kept.",
+  "原生工具尚未就绪，请稍后再点一次。": "The CLI is still starting. Try again in a moment.",
+  "当前工具不支持核对恢复的会话。": "This tool cannot verify resumed sessions.",
+  "会话正在恢复，请稍后重试。": "This session is resuming. Try again in a moment.",
   "订阅额度": "Plan limits",
   "最低剩余": "Min. remaining",
   "本机订阅": "Local plans",
