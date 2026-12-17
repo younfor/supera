@@ -6,7 +6,7 @@ import { serve } from './serve.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-const sessions = ['codex', 'claude'].map((harness, i) => ({
+const sessions = ['codex', 'claude', 'antigravity', 'pi', 'gemini', 'trae'].map((harness, i) => ({
   id: 't' + i, title: harness, cwd: '/demo', state: 'idle', updatedAt: Date.now(), harness, chat: true,
 }));
 
@@ -121,7 +121,14 @@ async function check(browser, url, touch) {
       sessions, harnesses: sessions.map(({ harness: id }) => ({ id, label: id, available: true })),
       router: { configured: true, provider: 'codex', model: 'fixture' },
     } });
-    return route.fulfill({ json: path.endsWith('/chat') ? { status: 'ready', messages: [] } : {} });
+    if (path.endsWith('/chat')) {
+      const id = path.split('/').at(-2);
+      const messages = [{ id: 'u', role: 'user', text: 'prompt ' + id },
+        { id: 'a', role: 'assistant', text: 'answer ' + id }];
+      return route.fulfill({ json: { status: 'ready', threadId: id, messages,
+        timeline: [{ id: 'u', messages, steps: [], status: 'completed' }] } });
+    }
+    return route.fulfill({ json: {} });
   });
   let input = '';
   await page.routeWebSocket('**/*', socket => {
@@ -140,6 +147,7 @@ async function check(browser, url, touch) {
   for (const [i, session] of sessions.entries()) {
     if (touch) await click('#drawer-open');
     await click('.session-row[data-session-id="' + session.id + '"]');
+    await page.locator('#chat-history .chat-message.assistant').getByText('answer ' + session.id).waitFor();
     if (!i) await checkImageInput(page, editor, touch);
     await editor.fill('keep draft');
     await click('#terminal-tab');
@@ -214,6 +222,7 @@ async function check(browser, url, touch) {
     await page.locator('.xterm-rows').getByText('received').waitFor();
     assert.equal(input, 'superawo你a\x7f'.repeat(12) + 'sample\r');
     await activate('#chat-tab');
+    await page.locator('#chat-history .chat-message.user').getByText('prompt ' + session.id).waitFor();
     assert.equal(await editor.evaluate(el => el === document.activeElement), true);
     assert.equal(await editor.inputValue(), 'keep draft');
   }

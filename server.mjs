@@ -19,6 +19,7 @@ import { HerdrClient } from './src/native/herdr.mjs';
 import { terminalListReader } from './src/native/terminal-list.mjs';
 import { hookArgs, hookFile, readClaudeChat, readClaudeHistory, readLegacyClaudeHistory } from './src/native/claude-hook.mjs';
 import { chatSocket, createChat } from './src/native/chat.mjs';
+import { createTerminalHistory, hasTerminalHistory, historyArgs } from './src/native/terminal-history.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { claudeDefaultLabel, claudeDirectory, codexDiscovery } from './src/native/model-directory.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
@@ -307,7 +308,7 @@ function sessionView(terminal) {
     ...(interrupted(terminal) && { resumable: true }),
     archived: Boolean(archive),
     chat: terminal.state !== 'finished' && Boolean(labels['supera.harness'] === 'codex'
-      ? chatSocket('', labels) : hookFile('', labels)),
+      ? chatSocket('', labels) : hookFile('', labels) || hasTerminalHistory(labels)),
     ...(legacyHistoryEligible(terminal) && { legacyHistory: true }),
     ...(temporary && { temporary }),
     ...(category && { category }),
@@ -681,14 +682,15 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
   // wait for a new turn on that path, and for multiline text in either state.
   const agyText = !files && harness === 'antigravity' && newClient && agyReadyState(state) &&
     (state === 'done' || (typeof text === 'string' && text.includes('\n')));
-  if (!files && !claudeText && !agyText) return deliverText(terminal, text, query, nativeSubmitting, available);
+  const nativeText = !files && newClient && ['pi', 'gemini', 'trae'].includes(harness);
+  if (!files && !claudeText && !agyText && !nativeText) return deliverText(terminal, text, query, nativeSubmitting, available);
   if (!owned(terminal)) return { delivery: 'draft', message: '目标终端状态已变化。原文已保留。' };
-  const plan = files ? imagePlan(harness, files, text) : { steps: [{ paste: text, echo: text }] };
+  const plan = files ? imagePlan(harness, files, text) : { steps: [{ paste: text, echo: text, textOnly: !!nativeText }] };
   if (!plan) return { delivery: 'draft', message: '图片已保留，请在原生终端粘贴。' };
   const draft = message => ({ delivery: 'draft', ...(files && { nativeInput: plan.nativeInput }), message });
   if (agyText) {
     if (!agyMessage(text)) return draft('请在终端中发送命令或特殊字符。');
-  } else if (files ? !imageCaptionAllowed(text) : !claudeMessage(text)) {
+  } else if ((files || nativeText) ? !imageCaptionAllowed(text) || (!files && !text.trim()) : !claudeMessage(text)) {
     return draft('请在终端中发送多行消息或命令。');
   }
   if (state === 'blocked') return draft('目标终端在等待确认。原文已保留。');
@@ -876,6 +878,9 @@ export async function createSuperA({
   if (process.env.XDG_RUNTIME_DIR) harnessEnv.XDG_RUNTIME_DIR = process.env.XDG_RUNTIME_DIR;
   if (process.env.CODEX_HOME) harnessEnv.CODEX_HOME = process.env.CODEX_HOME;
   if (process.env.CLAUDE_CONFIG_DIR) harnessEnv.CLAUDE_CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR;
+  for (const key of ['PI_CODING_AGENT_DIR', 'PI_CODING_AGENT_SESSION_DIR', 'GEMINI_CLI_HOME', 'TRAE_HOME']) {
+    if (process.env[key]) harnessEnv[key] = process.env[key];
+  }
   // herdr-core launches from the daemon environment. Forward network
   // settings explicitly for new harnesses, never the router's credentials.
   for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY']) {
@@ -893,6 +898,7 @@ export async function createSuperA({
     ['shell', 'Shell', process.env.SHELL || '/bin/sh'],
   ].map(async ([id, label, name]) => ({ id, label, executable: await findExecutable(name, path) })));
   const chat = createChat();
+  const readTerminalHistory = createTerminalHistory();
   const agy = harnesses.find(item => item.id === 'antigravity').executable;
   const agyModels = agyCatalog(agy, home, { cacheFile: join(home, 'state', 'antigravity-models.json') });
   const codex = harnesses.find(item => item.id === 'codex').executable;
@@ -1029,7 +1035,7 @@ export async function createSuperA({
     const socket = chatSocket(env.XDG_RUNTIME_DIR, labels);
     const hook = hookFile(env.XDG_RUNTIME_DIR, labels);
     const argv = socket ? [process.execPath, join(root, 'src/native/codex-native.mjs'), choice.executable, socket]
-      : [choice.executable, ...(hook ? hookArgs(hook) : [])];
+      : [choice.executable, ...(hook ? hookArgs(hook) : historyArgs(labels, directory))];
     // Interactive agy accepts display names even when it ignores the corresponding catalog ID.
     if (agyChoice) argv.push('--model', agyChoice.label);
     if (choice.id === 'codex' && extensions.preferences()['codex-http']) {
@@ -2035,6 +2041,15 @@ export async function createSuperA({
       const historyOptions = { inbox: view === 'inbox' || view === 'detail', detail: view === 'detail' };
       if (terminal.link && request.method === 'GET') {
         sendHistory(request, response, await handoff.history(terminal.link, await adapters.read(terminal), historyOptions.inbox));
+        return;
+      }
+      if (hasTerminalHistory(terminal.labels)) {
+        if (request.method !== 'GET') throw new RequestError(405, '此工具仅通过原生终端接收输入。');
+        const snapshot = await readTerminalHistory(terminal, async () => {
+          const current = await ownedSession(chatRoute[1]);
+          if (!current.link && !archiveState(current) && !archiving.has(chatRoute[1])) return current;
+        }, historyOptions);
+        sendHistory(request, response, snapshot, observe);
         return;
       }
       const hook = hookFile(env.XDG_RUNTIME_DIR, terminal.labels);

@@ -524,6 +524,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
       let result;
       // Only adapters that verify the live prompt may submit a first message.
       const managedStart = images.length > 0 || ['antigravity', 'claude'].includes(session.harness) ||
+        (session.chat && ['pi', 'gemini', 'trae'].includes(session.harness)) ||
         (session.harness === 'codex' && session.chat && job.inbox && job.decision.action === 'create' && job.decision.mode === 'model');
       if (target.create && !managedStart) {
         // A newly started native harness may show an authorization or startup dialog.

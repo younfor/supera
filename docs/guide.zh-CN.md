@@ -36,7 +36,8 @@ Claude Code 就绪后，主输入框里的单行消息和图片按一次回车�
 - `SUPERA_PORT` 设置本地端口，默认 `4317`。
 - `SUPERA_HC` 可以指定 `hc` 的绝对路径。
 - `SUPERA_CODEX` 可以指定 Codex CLI 的绝对路径，适用于同时安装了多个版本的机器。
-- `SUPERA_TRAE` 和 `SUPERA_GEMINI` 可指定 `traecli` 和 `gemini` 路径。TRAE、Gemini 和 Pi 保留终端草稿，提交前可检查内容。
+- `SUPERA_TRAE` 和 `SUPERA_GEMINI` 可指定 `traecli` 和 `gemini` 路径。在「对话」页可向 TRAE、Gemini 和 Pi 发送单行文字。命令、多行输入、登录和授权请在「终端」中处理。
+- Antigravity CLI 和 TRAE CLI 通过当前终端识别原生会话。Pi 和 Gemini CLI 在启动时绑定独立的记录文件或会话 ID，旧版未绑定的会话仍使用「终端」。原生工具写入本地记录后，「对话」会自动更新，最多显示最近 24 轮。无法核实会话时，请切换到「终端」查看。SuperA 不会只凭目录或时间猜测会话。
 - `SUPERA_AGY` 可指定 `agy` 路径，原生会话和额度查询共用这个可执行文件。新建会话时可独立选择 Antigravity CLI 和模型，默认跟随终端。SuperA 从原生状态栏读取当前模型和思考强度。终端空闲或上一轮完成、且确认输入框为空后，可以发送普通单行或多行文字。上一轮完成后的追问和多行文字会先粘贴，核对全文后才按回车。若终端折叠了部分内容，请先核对终端中的文字，避免重复粘贴。登录、目录信任、忙碌或命令输入时保留草稿。
 - `SUPERA_HOME` 设置独立状态目录，默认 `${XDG_STATE_HOME:-~/.local/state}/supera`。SuperA 在自己的 core 配置里默认关闭自动备注，使用独立的会话、状态和 socket。
 

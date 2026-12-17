@@ -71,6 +71,23 @@ function fixture(id, frames, options = {}) {
   return { t, writes, send, lock, closed: () => closed };
 }
 
+for (const harness of ['pi', 'gemini', 'trae']) {
+  test(harness + ' chat verifies the native editor for first messages and follow-ups', async () => {
+    const text = '看看结果';
+    for (const created of [true, false]) {
+      const f = fixture(harness, [text], { created });
+      assert.deepEqual(await f.send(text, 0), { delivery: 'sent', terminalSubmitted: true });
+      assert.deepEqual(f.writes, [paste(text), '\r']);
+    }
+    const changed = fixture(harness, [text], { read: () => screen(harness, 'already typing') });
+    assert.equal((await changed.send(text, 0)).delivery, 'draft');
+    assert.deepEqual(changed.writes, []);
+    const command = fixture(harness, []);
+    assert.equal((await command.send('/exit', 0)).delivery, 'draft');
+    assert.deepEqual(command.writes, []);
+  });
+}
+
 test('Claude first messages and completed turns get one paste and Enter after exact echo', async () => {
   const text = '帮我看一下';
   for (const created of [true, false]) {

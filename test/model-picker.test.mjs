@@ -232,7 +232,11 @@ test('browsing is read-only and new terminals only accept a current catalog ID f
   assert.equal(runs.length, 0);
   for (const [harness, id] of Object.entries(choices)) {
     assert.equal((await launch(harness, id)).status, 201);
-    assert.deepEqual(runs.at(-1), [join(home, harness), '--model', id]);
+    const args = runs.at(-1);
+    if (harness === 'pi') {
+      assert.match(args[2], /\/sessions\/[^/]+\/supera-[0-9a-f-]{36}\.jsonl$/);
+      assert.deepEqual(args, [join(home, harness), '--session', args[2], '--model', id]);
+    } else assert.deepEqual(args, [join(home, harness), '--model', id]);
   }
   assert.equal((await launch('codex', 'codex-demo', { initialEffort: 'high', initialFast: false })).status, 201);
   assert.deepEqual(runs.at(-1), [join(home, 'codex'), '-c', 'model_reasoning_effort="high"', '-c', 'service_tier="default"', '--model', 'codex-demo']);

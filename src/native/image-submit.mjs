@@ -145,7 +145,8 @@ export function matchesImagePrompt(t, screen, step) {
     if (!/ · Context \d+% left$/.test(rows.at(-2)) || !footer.includes('(shift+tab to cycle)')) return false;
     if (!step) return footer.includes('? for shortcuts') && body.length === 1 && traeEmptyRows.has(body[0]);
     while (body[0] === '') body.shift();
-    if (!/^❯ \[Image #1\]/u.test(body[0] || '') || footer.includes('? for shortcuts')) return false;
+    if (!/^❯ /u.test(body[0] || '') || footer.includes('? for shortcuts')) return false;
+    if (!step.textOnly && !body[0].startsWith('❯ [Image #1]')) return false;
     body[0] = body[0].slice(2);
     return exactEcho(body, step.echo, '  ');
   }
@@ -257,6 +258,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
   if (harness === 'antigravity' && !plan.nativeInput) {
     return draft('Antigravity 未确认投递结果。请先查看目标终端，原文已保留。', true);
   }
+  if (plan.steps[0]?.textOnly) return draft('未确认投递结果，请先查看终端，避免重复发送。', true);
   return draft(plan.nativeInput ? '终端未确认图片投递结果，请先查看目标终端，避免重复发送。'
     : 'Claude 未确认投递结果。请先查看目标终端，原文已保留。', true);
 }
