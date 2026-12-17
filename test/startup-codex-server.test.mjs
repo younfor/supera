@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -61,8 +61,8 @@ async function fixture(t, { available = true } = {}) {
     } else assert.fail(method);
     client.send(JSON.stringify({ id, result }));
   }));
-  const connect = async () => {
-    server.listen(terminals[0].argv[3]);
+  const connect = async (target = terminals[0]) => {
+    server.listen(target.argv[3]);
     await once(server, 'listening');
   };
   if (available) await writeFile(join(home, 'codex'), '#!/bin/sh\necho unix://PATH\n', { mode: 0o700 });
@@ -120,6 +120,48 @@ test('missing Codex cannot warm, even if the endpoint is called explicitly', asy
   assert.equal((await request('sessions')).canPrepareCodex, undefined);
   assert.equal((await warm()).session, null);
   assert.equal(terminals.length, 0);
+});
+
+test('a system restart retains the category and opens one verified Codex thread without sending', async t => {
+  const { request, home, thread, terminals, turns, connect, state } = await fixture(t);
+  process.env.CODEX_HOME = join(home, '.codex');
+  const createdAt = parseInt(thread.id.replaceAll('-', '').slice(0, 12), 16);
+  const date = new Date(createdAt);
+  const two = n => String(n).padStart(2, '0');
+  const directory = join(home, '.codex', 'sessions', String(date.getFullYear()), two(date.getMonth() + 1), two(date.getDate()));
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, 'rollout-test-' + thread.id + '.jsonl'), JSON.stringify({
+    type: 'session_meta', payload: { id: thread.id, cwd: home, source: 'cli', originator: 'supera', timestamp: date.toISOString() },
+  }));
+  const source = { address: 't1', created_ms: createdAt, state: 'finished', reason: 'stopped_by_restart',
+    cwd: home, labels: { 'supera.owner': 'native', 'supera.harness': 'codex', 'supera.nativeId': thread.id,
+      'supera.manualTitle': '原来的标题', 'supera.category': '开发', 'supera.chat': 'a'.repeat(20) } };
+  terminals.push(source);
+  const before = (await request('sessions')).sessions;
+  assert.equal(before[0].resumable, true);
+  assert.equal(before[0].category, '开发');
+  assert.equal(terminals.length, 1);
+  const endpoint = 'sessions/t1/resume';
+  assert.equal((await request(endpoint, { createdAt }, { Origin: 'https://other.invalid' })).status, 403);
+  assert.equal((await request(endpoint, { createdAt }, { 'X-SuperA-Local': '0' })).status, 403);
+  assert.equal((await request(endpoint, { createdAt, nativeId: thread.id })).status, 400);
+  assert.equal((await request(endpoint, { createdAt: createdAt + 1 })).status, 409);
+  assert.equal(terminals.length, 1);
+  state.onRun = connect;
+  const results = await Promise.all([request(endpoint, { createdAt }), request(endpoint, { createdAt })]);
+  for (const r of results) {
+    assert.equal(r.status, 200, r.error);
+    assert.equal(r.session.id, 't2');
+    assert.equal(r.session.title, '原来的标题');
+    assert.equal(r.session.category, '开发');
+    assert.equal(r.session.chat, true);
+  }
+  assert.deepEqual(terminals[1].argv.slice(-2), ['--resume', thread.id]);
+  assert.notEqual(terminals[1].labels['supera.chat'], source.labels['supera.chat']);
+  assert.deepEqual((await request('sessions')).sessions.map(t => t.id), ['t2']);
+  assert.equal((await request(endpoint, { createdAt })).session.id, 't2');
+  assert.equal(terminals.length, 2);
+  assert.deepEqual(turns, []);
 });
 
 test('two tabs and a first dispatch share one launch, even before terminal.run returns', async t => {
