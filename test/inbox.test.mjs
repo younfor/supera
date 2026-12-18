@@ -420,6 +420,7 @@ test('instant-reopen memory is bounded and never replays a different task enviro
   assert.equal(chats.get(b), undefined);
   assert.equal(chats.get(a), entry);
   assert.equal(chats.get({ ...a, revision: 'next' }), undefined);
+  assert.equal(chats.get({ ...a, createdAt: 100 }), undefined);
   assert.equal(chats.get({ ...a, harness: 'claude' }), undefined);
   chats.set(b, { messages: [{ text: 'a'.repeat(400) }] });
   assert.equal(chats.get(a), undefined);

@@ -16,6 +16,7 @@ import { choiceFolders, workspaceFolders } from './choice-folders.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { installLegacyHistory } from './legacy-history.mjs';
+import { installSessionBrief } from './session-brief.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, catalogRows, alternateModels, modelGroups, modelChoices, modelSource, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows } from './controls.mjs';
 import { createInbox, categoryColor, deliveryNotice, directRoute, draftKeyFor, draftRecipient, explainRoute, readChatSnapshot, readReplyStream, recentChats, routeIdentity, sameRecipient, sameSession, sessionKey } from './inbox.mjs';
@@ -270,6 +271,15 @@ const legacyHistory = installLegacyHistory({
   request, markdown,
   current: () => startupLocal && selected?.legacyHistory && !pendingArchives.has(selected.id)
     ? sessions.find(session => sameRecipient(session, selected)) : null,
+});
+const sessionBrief = installSessionBrief({
+  current: () => selected, active: () => activeChat, snapshots: chatSnapshots,
+  jump(id, threadId) {
+    selectTab('chat', false);
+    if (!activeChat) return;
+    activeChat.briefTarget = { id, threadId };
+    if (activeChat.verified) revealBriefTarget(activeChat);
+  },
 });
 let workingDirectory = '';
 let directoryView = null;
@@ -2019,6 +2029,7 @@ function renderSessionTool() {
 
 function renderSessionHeader() {
   legacyHistory.sync();
+  sessionBrief.sync();
   handoffUI.render();
   byId('temporary-label').hidden = !selected.temporary || selected.title === '临时会话';
   renderTitle(byId('active-title'), selected);
@@ -2235,6 +2246,7 @@ function clearSessionSelection() {
   stopTerminal();
   const previous = selected?.temporary ? undefined : selected?.id;
   selected = null;
+  sessionBrief.sync();
   void refreshActiveModel();
   byId('active-workspace').hidden = true;
   byId('empty').hidden = false;
@@ -3940,6 +3952,7 @@ function startChat(view = {}) {
 }
 
 function stopChat() {
+  sessionBrief.close();
   cancelLatestJump(chatScroll);
   rememberChatPosition();
   conversation.replies?.clear(chatScroll);
@@ -4054,6 +4067,8 @@ async function readChat(view) {
         renderChat(view);
         // Large histories can outlive the in-memory snapshot cache.
         if (firstRead && chatPositions.has(view.sessionId)) restoreChatPosition(view);
+        sessionBrief.onChat(view);
+        if (view.briefTarget) revealBriefTarget(view);
         if (arrival) conversation.replies?.mark(chatScroll, byId('chat-jump'),
           () => view.messages.get(arrival)?.querySelector('.chat-message-body'));
       }
@@ -4188,6 +4203,20 @@ function renderTurnNav(view, prompts) {
     if (nav.children[index] !== button) nav.insertBefore(button, nav.children[index] || null);
     index++;
   }
+}
+
+function revealBriefTarget(view) {
+  const { id, threadId } = view.briefTarget;
+  delete view.briefTarget;
+  if (!view.verified || view.snapshot.threadId !== threadId) return;
+  const row = view.messages.get(id);
+  if (!row) return;
+  cancelLatestJump(chatScroll);
+  view.follow = false;
+  row.scrollIntoView({ block: 'center', behavior: reducedMotion.matches ? 'instant' : 'smooth' });
+  const body = row.querySelector('.chat-message-body');
+  body.classList.add('brief-source');
+  setTimeout(() => body.classList.remove('brief-source'), 1700);
 }
 
 function renderChat(view) {
@@ -5047,6 +5076,7 @@ function showCreate(harness, category = '') {
     stopChat();
     stopTerminal();
     selected = null;
+    sessionBrief.sync();
     void refreshActiveModel();
     byId('active-workspace').hidden = true;
     inbox.setActive(false, false);

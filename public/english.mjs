@@ -1,5 +1,15 @@
 // Interface strings only. The Chinese source labels are the fallback.
 export const english = {
+  "摘要": "Summary",
+  "会话摘要": "Session summary",
+  "回看需求": "View request",
+  "查看最新回复": "View latest reply",
+  "最新进展": "Latest progress",
+  "正在读取会话…": "Loading conversation…",
+  "暂无可摘要的对话。": "No conversation to summarize yet.",
+  "暂时无法核实对话记录，请在终端查看。": "Could not verify this conversation. Check the terminal.",
+  "请在会话中确认后继续。": "Review the request in this session to continue.",
+  "等待回复": "Awaiting reply",
   "点击恢复对话": "Click to resume",
   "待恢复": "Resume",
   "这条会话没有可恢复的对话记录，原条目已保留。": "No conversation history to resume. The original entry was kept.",
