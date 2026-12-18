@@ -1,4 +1,4 @@
-# SuperA · 41 feature demos
+# SuperA · 38 feature demos
 
 [**Open the interactive gallery ↗**](https://younfor.github.io/supera/) · [Source](src/) · [40-second film](https://younfor.github.io/supera/film/) · [Back to SuperA](../../README.md) · [简体中文](README.zh-CN.md)
 
@@ -8,7 +8,7 @@ Halfway through planning a camping trip, you remember a coffee recipe from an ea
 
 [Routing](#routing) · [Collaboration](#collaboration) · [Projects](#projects) · [Devices](#devices) · [Mac](#mac) · [Settings](#settings) · [Actions](#actions)
 
-Select a feature to open its GIF. All clips have Chinese captions. We recorded 38 in the app with sample data. Clips 29 and 39 illustrate Mac interactions. Clip 35 diagrams the access rules. The demos use fictional sessions and run no system commands.
+Select a feature to open its GIF. All clips have Chinese captions. We recorded 35 in the app with sample data. Clips 29 and 39 illustrate Mac interactions. Clip 35 diagrams the access rules. The demos use fictional sessions and run no system commands.
 
 <a id="routing"></a>
 
@@ -29,9 +29,7 @@ Select a feature to open its GIF. All clips have Chinese captions. We recorded 3
 
 | # | Feature | What you’ll see |
 | --: | --- | --- |
-| 07 | [Collaboration](gif/07.gif) | Follow messages between sessions and open a completed subtask to read its result. |
 | 08 | [Side by side](gif/08.gif) | Keep a draft in each pane and switch either one to its own terminal. |
-| 09 | [Connect to a terminal](gif/09.gif) | Attach to an existing terminal in the workspace. Detach and leave its process running. |
 | 10 | [Send to another session](gif/10.gif) | Preview a reply and forward it to an idle session in the same folder. |
 | 12 | [Group subtasks](gif/12.gif) | Find tasks waiting for a reply first. Browse idle and finished tasks separately. |
 

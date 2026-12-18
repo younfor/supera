@@ -14,7 +14,7 @@
     <a href="https://github.com/younfor/supera/releases/download/android-v0.2.4/SuperA.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
     <a href="devices/README.md#english"><img alt="iOS · PWA" src="docs/brand/ios.svg" width="101"></a>
   </p>
-  <sub>English · <a href="README.zh-CN.md">简体中文</a> &nbsp; · &nbsp; <a href="#supera-in-40-seconds">Watch film</a> &nbsp; · &nbsp; <a href="#install">Setup & ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.75">Preview 75 · All downloads</a> &nbsp; · &nbsp; <a href="https://younfor.github.io/supera/"><b>Watch all 41 demos</b></a> &nbsp; · &nbsp; <a href="#features">Features</a></sub>
+  <sub>English · <a href="README.zh-CN.md">简体中文</a> &nbsp; · &nbsp; <a href="#supera-in-40-seconds">Watch film</a> &nbsp; · &nbsp; <a href="#install">Setup & ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.75">Preview 75 · All downloads</a> &nbsp; · &nbsp; <a href="https://younfor.github.io/supera/"><b>Watch all 38 demos</b></a> &nbsp; · &nbsp; <a href="#features">Features</a></sub>
 </div>
 
 <a id="npm"></a>
@@ -30,7 +30,7 @@ supera
 
 https://github.com/user-attachments/assets/86388e78-c8c9-433e-ab7f-e92a437667df
 
-[**Watch in 1440p60**](https://younfor.github.io/supera/film/) · [41 feature demos](https://younfor.github.io/supera/) · [Animation and score](docs/tour/)
+[**Watch in 1440p60**](https://younfor.github.io/supera/film/) · [38 feature demos](https://younfor.github.io/supera/) · [Animation and score](docs/tour/)
 
 <sub>Illustrated with sample conversations, terminal output and timings.</sub>
 

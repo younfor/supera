@@ -17,7 +17,6 @@ const items = [
 ];
 const toggles = {
   3: ['route-learning'],
-  7: ['collaboration'],
   8: ['paired'],
   12: ['subtask-lifecycle'],
 };
@@ -25,8 +24,6 @@ const workspace = {
   4: 'temporary',
   5: 'related',
   6: 'shared-context',
-  7: 'subtasks',
-  9: 'available-terminals',
   10: 'session-message',
   12: 'subtasks',
 };
@@ -92,8 +89,8 @@ async function run(page, n, { server, html, shot }) {
     data[1].title = '登录文案校对';
     data[1].turns = [turn(['登录文案呢？', '已校对。'], data[1].updatedAt)];
   }
-  if (n === 6 || n === 7 || n === 12) data.splice(2);
-  if (n === 7 || n === 12) {
+  if (n === 6 || n === 12) data.splice(2);
+  if (n === 12) {
     data[0].subtasks = [
       ['登录回归测试', 'completed'],
       ['深色模式检查', 'completed'],
@@ -109,18 +106,6 @@ async function run(page, n, { server, html, shot }) {
       finished: state === 'completed',
       ...(state === 'completed' ? { ended: now - 90000 - i * 10000 } : {}),
     }));
-    if (n === 7) {
-      data[0].turns = [
-        turn(
-          [
-            '<hc from="t6 review">登录、退出、重新打开三个场景都通过了。</hc>',
-            '回归检查已完成，结果已写入发布清单。',
-          ],
-          data[0].updatedAt,
-        ),
-      ];
-      data[0].subtasks = data[0].subtasks.filter((s) => ['t6', 't9', 't10'].includes(s.id));
-    }
   }
   if (n === 10) data.splice(3);
   if (n === 45 || n === 50) {
@@ -194,35 +179,13 @@ async function run(page, n, { server, html, shot }) {
 
   await page.addInitScript(
     ({ n, enabled }) => {
-      localStorage.setItem('supera.view', [6, 7, 12].includes(n) ? 'inbox' : 'follow');
+      localStorage.setItem('supera.view', [6, 12].includes(n) ? 'inbox' : 'follow');
       localStorage.setItem('supera.language', 'zh-CN');
       for (const x of enabled) localStorage.setItem('supera.extension.' + x, 'on');
     },
     { n, enabled: toggles[n] || [] },
   );
-  await page.routeWebSocket('**/*', (socket) => {
-    const path = new URL(socket.url()).pathname;
-    if (path === '/local-terminal') {
-      socket.onMessage((m) => {
-        if (typeof m !== 'string' || JSON.parse(m).type !== 'attach') return;
-        socket.send(JSON.stringify({ type: 'status', status: 'attached' }));
-        socket.send(
-          Buffer.from(
-            '\x1b[36morbit\x1b[0m  \x1b[35mmain\x1b[0m  ›  npm run dev\r\n\r\n> orbit@1.0.0 dev\r\n> vite\r\n\r\n  \x1b[1;32mVITE\x1b[0m  dev server\r\n\r\n  \x1b[32m➜\x1b[0m  Local    \x1b[36mhttp://localhost:5173/\x1b[0m\r\n  \x1b[32m➜\x1b[0m  press h + enter to show help\r\n\r\n  \x1b[90m[21:32:04]\x1b[0m  page reload  src/login.ts\r\n',
-          ),
-        );
-      });
-      socket.send(
-        JSON.stringify({
-          type: 'list',
-          rows: [
-            { id: 't7', tool: 'zsh', folder: 'orbit', ticket: 'example1' },
-            { id: 't8', tool: 'zsh', folder: 'studio', ticket: 'example2' },
-          ],
-        }),
-      );
-    }
-  });
+  await page.routeWebSocket('**/*', socket => socket.close());
   await page.route('**/*', (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
@@ -363,8 +326,8 @@ async function run(page, n, { server, html, shot }) {
   await page.goto(server.url);
   await wait('.session-row');
   await pause(340);
-  if (![6, 7, 12].includes(n)) await wait('#active-title');
-  if ([6, 7, 12].includes(n) && (await l('#hub-side-close').isVisible())) {
+  if (![6, 12].includes(n)) await wait('#active-title');
+  if ([6, 12].includes(n) && (await l('#hub-side-close').isVisible())) {
     await click('#hub-side-close');
     await pause(260);
   }
@@ -466,16 +429,6 @@ async function run(page, n, { server, html, shot }) {
       await wait('.reference-dialog');
       await snap('核对接收会话，再确认发送', '.reference-dialog .primary');
       break;
-    case 7:
-      await step('打开工作区工具', '#workspace-tools');
-      await step('进入协作概览', '#workspace-choices #show-collaboration');
-      await step(
-        '查看协作方向，选中已完成的测试',
-        page.locator('.collab-child').filter({ hasText: '登录回归' }),
-      );
-      await wait('#subtasks');
-      await snap('直接查看子任务的结果', null, { wait: 540 });
-      break;
     case 8:
       await type('记录回归结果');
       await step('打开会话菜单', '#session-menu summary');
@@ -484,13 +437,6 @@ async function run(page, n, { server, html, shot }) {
       await wait('#hub-draft');
       await l('#hub-draft').fill('更新测试进度');
       await snap('两栏可以分别起草和追问', '#hub-draft');
-      break;
-    case 9:
-      await step('打开工作区工具', '#workspace-tools');
-      await step('查找已有终端', '#workspace-choices #show-available-terminals');
-      await step('连接 orbit 工作区的终端', '.available-row button');
-      await wait('.available-dialog .xterm');
-      await snap('断开连接后，进程仍会运行', '.available-dialog header button:visible', { wait: 550 });
       break;
     case 10: {
       await step('将最新答复转给另一个会话', '.session-message-open');

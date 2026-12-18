@@ -4406,7 +4406,6 @@ document.addEventListener('conversation-settings', () => {
 function syncSubtasks() {
   conversation.subtasks?.update(sessions, selected?.id || inbox.selectedId() ||
     (!composingNew && !followsTask() && inbox.context()), mode === 'terminal' && Boolean(selected));
-  conversation.collaboration?.update();
 }
 
 const directoryLocation = byId('directory-location');
@@ -5461,7 +5460,6 @@ document.addEventListener('keydown', event => {
 const railView = byId('rail-view');
 const railChoices = byId('rail-choices');
 bindPopover(railView, railChoices, 'rail');
-bindPopover(byId('workspace-tools'), byId('workspace-choices'), 'rail');
 function setSessionFilter(value) {
   sessionFilter = value;
   for (const option of railChoices.querySelectorAll('[data-filter]')) {
@@ -5730,12 +5728,6 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
     };
   },
   referenceRows: () => inbox.references(),
-  collaborationHost: {
-    sessions: () => sessions,
-    available: () => Boolean(conversation.subtasks?.open),
-    open: (session, task) => conversation.subtasks?.open(session, task),
-    relay: () => Boolean(conversation.relay),
-  },
   currentEditor() {
     if (routeBusy || routeComposing || routeDraftSession || routePrefill || creating || composingNew || draftScope ||
         handoffUI.pending || routeImages.length || (selected && mode === 'terminal')) return null;

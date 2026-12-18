@@ -88,8 +88,6 @@ const assets = new Map([
   ['/extensions/subtasks.mjs', ['public/extensions/subtasks.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/subtask-lifecycle.mjs', ['public/extensions/subtask-lifecycle.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/subtask-lifecycle.css', ['public/extensions/subtask-lifecycle.css', 'text/css; charset=utf-8']],
-  ['/extensions/available-terminals.mjs', ['public/extensions/available-terminals.mjs', 'text/javascript; charset=utf-8']],
-  ['/extensions/available-terminals.css', ['public/extensions/available-terminals.css', 'text/css; charset=utf-8']],
   ['/extensions/run-preview.mjs', ['public/extensions/run-preview.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/run-preview.css', ['public/extensions/run-preview.css', 'text/css; charset=utf-8']],
   ['/extensions/dev-address.mjs', ['public/extensions/dev-address.mjs', 'text/javascript; charset=utf-8']],
@@ -110,8 +108,6 @@ const assets = new Map([
   ['/extensions/attention.css', ['public/extensions/attention.css', 'text/css; charset=utf-8']],
   ['/extensions/phone-approvals.mjs', ['public/extensions/phone-approvals.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/phone-approvals.css', ['public/extensions/phone-approvals.css', 'text/css; charset=utf-8']],
-  ['/extensions/collaboration.mjs', ['public/extensions/collaboration.mjs', 'text/javascript; charset=utf-8']],
-  ['/extensions/collaboration.css', ['public/extensions/collaboration.css', 'text/css; charset=utf-8']],
   ['/extensions/relay.mjs', ['public/extensions/relay.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/relay.css', ['public/extensions/relay.css', 'text/css; charset=utf-8']],
   ['/extensions/permissions.mjs', ['public/extensions/permissions.mjs', 'text/javascript; charset=utf-8']],
@@ -837,7 +833,6 @@ export async function createSuperA({
       });
     },
   }, {
-    'available-terminals': null,
     'codex-auto-review': null,
     async 'session-message'(terminal, body, signal, read) {
       const { sessionMessage } = await import('./src/sessions/session-message.mjs');
@@ -1666,8 +1661,6 @@ export async function createSuperA({
   });
 
   const attachedSessions = new WeakMap();
-  const localSockets = new Set();
-  const localEnabled = () => extensions.preferences()['available-terminals'];
   const childSockets = new Set();
   let subtaskEvents;
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024, perMessageDeflate: false });
@@ -1803,7 +1796,6 @@ export async function createSuperA({
       }
       if (extension.id === 'relay-notes') await notes.configure(enabled);
       else await extensions.configure(extension.id, enabled);
-      if (!localEnabled()) for (const ws of localSockets) ws.terminate();
       if (!extensions.preferences().retrieval) recentIndex.clear();
       if (!extensions.preferences().subtasks) {
         subtaskEvents?.close();
@@ -2091,17 +2083,6 @@ export async function createSuperA({
     try {
       const origin = expectedOrigin(request);
       const url = new URL(origin + request.url);
-      if (request.headers.origin === origin && request.url === '/local-terminal' && localEnabled() && localSockets.size < 4) {
-        sockets.handleUpgrade(request, socket, head, ws => {
-          localSockets.add(ws);
-          ws.once('close', () => localSockets.delete(ws));
-          ws.on('error', () => ws.terminate());
-          void import('./src/native/available-terminals.mjs').then(({ openAvailableTerminals }) =>
-            openAvailableTerminals(ws, newClient(), { enabled: localEnabled, grid, pipe: pipeTerminal })
-          ).catch(() => ws.terminate());
-        });
-        return;
-      }
       if (request.headers.origin === origin && url.pathname === '/subtask-events' && extensions.preferences().subtasks) {
         sockets.handleUpgrade(request, socket, head, ws => {
           void import('./src/native/native-subtasks.mjs').then(({ watchSubtasks }) => {

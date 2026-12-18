@@ -29,6 +29,7 @@ async function check(page, url, en) {
     // An old saved preference must not disable a built-in search field.
     localStorage.setItem('supera.extension.extension-filter', 'off');
     localStorage.setItem('supera.extension.desks', 'on');
+    localStorage.setItem('supera.extension.collaboration', 'on');
     localStorage.setItem('supera.builtin.code', 'on');
     if (en) localStorage.setItem('supera.extension.code', 'off');
     if (en) {
@@ -39,6 +40,11 @@ async function check(page, url, en) {
     window.fetch = async (url, options) => {
       if (url === '/api/route/local') return Response.json({ state: 'off' });
       if (url === '/api/route/detect') return Response.json({ provider: 'http', model: 'fixture', configured: true });
+      if (url === '/api/sessions') {
+        const data = await (await fake(url, options)).json();
+        data.extensions['available-terminals'] = true;
+        return Response.json(data);
+      }
       return fake(url, options);
     };
     await import('/app.mjs');
@@ -72,6 +78,7 @@ async function check(page, url, en) {
     await click('#extensions-tab');
     await query.waitFor();
     assert.equal(await page.locator('#extension-desks, .desk-open, .desk-manager').count(), 0);
+    assert.equal(await page.locator('#workspace-tools, #workspace-choices, #extension-collaboration, #extension-available-terminals').count(), 0);
     assert.equal(await page.locator('link[href="/extensions/desks.css"]').count(), 0);
     await page.waitForFunction(() => document.querySelector('link[href="/extensions/extension-filter.css"]')?.sheet);
   };
