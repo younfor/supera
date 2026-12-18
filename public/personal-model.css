@@ -184,6 +184,13 @@
   .pm-training .pm-card { padding: 12px; }
 }
 
+#personal-model button.pm-toggle { border-radius: 20px; display: inline-flex; gap: 7px; align-items: center; }
+#personal-model .pm-toggle::before { content: ''; background: var(--muted); border-radius: 50%; width: 9px; height: 9px; }
+#personal-model .pm-toggle[aria-checked=true] {
+  color: var(--pm-color); background: color-mix(in srgb,var(--pm-color) 10%,var(--panel));
+}
+#personal-model .pm-toggle[aria-checked=true]::before { background: currentColor; }
+#personal-model .pm-usage .pm-note { margin-top: 0; }
 .rsi-home > :empty,.rsi-sheet:empty { display: none; }
 #personal-model .rsi-home .pm-stack { gap: 12px; }
 #personal-model .rsi-home .pm-head > .pm-stack { gap: 3px; }

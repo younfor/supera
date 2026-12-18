@@ -29,3 +29,18 @@ export function cycleFixture() {
       {name:'lark-cli',before:5,after:6,total:7}]}});
   return s;
 }
+
+export function comparisonFixture() {
+  const s=cycleFixture();
+  const arm=(label,correct,remote)=>({label,correct,wrong:0,history:true,medianMs:1250,local:10,remote});
+  s.integrations={
+    name:'demo-cli',
+    agents:[{agent:'Studio',enabled:false,editable:true},{agent:'Other',enabled:true,editable:false}],
+    models:[{id:'live',step:120,label:'Current'},{id:'test',step:132,label:'Candidate'},
+      {id:'latest',actual:'test',step:132,label:'Latest'},{id:'older',step:100,label:'Previous'}],
+    references:[{id:'teacher',label:'Teacher'},{id:'rules',label:'Rules'}],
+    policy:{left:'live',right:'latest',reference:'teacher',enabled:false},
+    archive:{total:40,gained:3,lost:1,arms:[arm('Current',36,0),arm('Combo',38,20),arm('Teacher',40,100)]},
+  };
+  return s;
+}

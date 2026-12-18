@@ -142,6 +142,7 @@ const assets = new Map([
   ['/inbox.css', ['public/inbox.css', 'text/css; charset=utf-8']],
   ['/app.mjs', ['public/app.mjs', 'text/javascript; charset=utf-8']],
   ['/antigravity-prompt.mjs', ['public/antigravity-prompt.mjs', 'text/javascript; charset=utf-8']],
+  ['/comparison.mjs', ['public/comparison.mjs', 'text/javascript; charset=utf-8']],
   ['/rsi.mjs', ['public/rsi.mjs', 'text/javascript; charset=utf-8']],
   ['/training.mjs', ['public/training.mjs', 'text/javascript; charset=utf-8']],
   ['/personal-model.mjs', ['public/personal-model.mjs', 'text/javascript; charset=utf-8']],

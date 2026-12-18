@@ -77,7 +77,7 @@ Example with synthetic numbers, to merge into a version 1 report:
 }
 ```
 
-「分工与收益」按同题实验展示分流、正确率、误读、缓存和时延。可调整同类任务数推算远端 Token 和累计用时差。只测推理时不代表端到端速度。「Skill 状态」将安装、运行时加载和确认调用分开显示，缺少证据时保留未知。两个视图均为只读。
+「分工与收益」按同题实验展示分流、正确率、误读、缓存和时延。可调整同类任务数推算远端 Token 和累计用时差。只测推理时不代表端到端速度。「Skill 状态」将安装、运行时加载和确认调用分开显示，缺少证据时保留未知。接入本机控制器后，「Skill 管理」允许用户逐个确认注册或移除托管链接。此操作对本机该 Agent 的所有项目生效。每日概览中的命令次数可能包含帮助和试跑，样本覆盖按当日同名合成样本统计。
 
 ## 训练与采集
 
@@ -100,6 +100,8 @@ See [the sample status](../test/training-fixture.mjs) and [the schema and action
 - SuperA reads state without executing the controller. The local view polls for active progress. LAN and SSH paired clients cannot access the report or controls.
 - On an action the app invokes the fixed executable without arguments, sending one JSON object via stdin. Validate the revision under an exclusive lock. Return only `ok` with exit status zero after persisting the result. Start long work in a detached worker with closed stdio. Advance the revision on state transitions and configuration changes.
 - Each request has an `action` and a `revision`. The `save` action carries a validated `policy`. The optional `scheduledChat` field accepts `none`, `codex` or `claude`. Manual `train` and `collect` requests use the saved policy. The internal `tick` requests a scheduled training job. Check the local clock again and deduplicate across processes and restarts. The app may create a separate empty session after a new scheduled job is accepted.
+- With optional `integrations`, list manageable agents, local model versions, matched historical references and a default-off replay policy. The browser sends `skill` with an agent label and boolean, `shadow-settings` with two distinct model IDs, a reference ID and an automatic toggle, or `shadow` to use the saved selection. Validate again inside the controller, including any "latest" alias. Only change verified links after confirmation. Reject conflicts. Never accept paths, commands or remote URLs from the UI.
+- Replay the same read-only cases serially, optionally after a completed training cycle. Store only matched scores in `report`, with local A, local B and the historical reference in order. Keep archived comparisons separate. Show correct answers, incorrect calls, local and remote tokens, median latency and paired gains and losses. Partial runs have no report. Replays never promote a model, modify live traffic or send new requests to reference models.
 - Controllers advertising `rsi: true` accept `cycle`, `retry` with a previous job ID, and `schedule` with an enabled flag. Publish aggregate `pendingData`, per-run `data`, `dailyScore` and `assistant` as in [cycleFixture](../test/training-fixture.mjs). Pin a dataset and parent on the controller. Keep daily holdout scores separate from fixed benchmarks and require no regressions on either set. Only the chosen chat harness and catalog model are used for session creation. The controller owns training decisions and limits.
 - The `stop`, `adopt` and `reject` actions carry a run `id`. The `rollback` action refers to the previous training base. The controller must enforce the same gate on immutable results, verify files before adoption or rollback, invalidate stale candidates and preserve the serving model.
 - Enforce resource limits and independent collection consent in the controller. Never accept paths, shell snippets, model downloads, raw tool input or external requests from browser settings. Report failures in sanitized job status. Screen tests use synthetic reports and simulated workers.

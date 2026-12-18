@@ -1,4 +1,5 @@
 import { trainingPanel } from './training.mjs';
+import { comparisonPanel, usageForDay } from './comparison.mjs';
 import { rsiPanel } from './rsi.mjs';
 
 // Only aggregate labels reach the DOM. No HTML fragments, file paths or commands
@@ -190,6 +191,36 @@ export function estimateImpact(group, tasks) {
   };
 }
 
+function usagePanel(days,index,control) {
+  const day=days[index], name=control?.integrations?.name;
+  const usage=usageForDay(day,name);
+  const prev=index>0?usageForDay(days[index-1],name):null;
+  const panel=div('pm-card pm-stack pm-usage');
+  const top=div('pm-head',title(text('使用分析','Usage analysis')));
+  if (prev) top.append(note(text('对比 ','vs ')+days[index-1].date));
+  panel.append(top);
+  const tools=div('rsi-scores');
+  for (const {tool,matched,count,services} of usage.rows.slice(0,3)) {
+    const before=prev?.rows.find(x=>x.tool===tool)?.count??0;
+    const delta=count-before;
+    const first=[...services].sort((a,b)=>b[1]-a[1])[0];
+    const tile=div('rsi-score',div('pm-head',el('b','',tool),prev?note((delta>0?'+':'')+number(delta)):null),
+      el('strong','',number(count)),note(text('有同名样本 ','With sample ')+ratio(matched,count)));
+    if (first) tile.append(note(text('最多 ','Top ')+first[0]+' × '+number(first[1])));
+    tools.append(tile);
+  }
+  if (name) {
+    const agentLabels=[...usage.agents].map(([agent,n])=>agent+' × '+number(n));
+    const replay=control.runs.filter(r=>r.report && r.updated.slice(0,10)===day.date);
+    tools.append(div('rsi-score',el('b','',name),el('strong','',number(usage.appearances)),
+      note(agentLabels.join(' · ')||text('未记录命令','No recorded commands')),
+      note(text('当日完成回放 ','Replays completed ')+number(replay.length))));
+  }
+  panel.append(tools,note(text('按命令出现次数统计，可能包含帮助和试跑。比例表示有同名合成样本的次数占比，无法据此确认 Skill 加载、成功调用或实际节省。',
+    'Counts may include help and dry runs. Coverage is the share with a matching synthetic sample. Loading, success and savings require separate evidence.')));
+  return panel;
+}
+
 function skillPanel(skills) {
   const labels = [text('Skill','Skill'),text('来源','Agent'),text('安装','Installed'),
     text('加载','Loaded'),text('已核实调用','Verified calls')];
@@ -317,7 +348,7 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose, 
   const workspace=root.parentElement;
   const siblings=[workspace.querySelector('.main-area'),document.getElementById('hub-side')];
   let current,selectedDate,previousFocus,controller,previousInert;
-  let section, disposeTraining, collectionChanged=false, connected=false;
+  let section, control, disposeTraining, collectionChanged=false, connected=false;
   const closeButton=button('×',()=>close(true),'pm-close');
   function close(restore=false) {
     if(root.hidden)return;
@@ -347,7 +378,9 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose, 
     if (!connected) pages.push(['training',text('训练中心','Training')]);
     pages.push(['collection',text('数据与采集','Data & collection')]);
     if (handoffs.length) pages.push(['impact',text('分工与收益','Delegation & impact')]);
-    if (skills.length) pages.push(['skills',text('Skill 状态','Skill status')]);
+    const managed=connected && control.integrations;
+    if (managed) pages.push(['shadow',text('影子对比','Shadow comparison')]);
+    if (skills.length || managed) pages.push(['skills',managed?text('Skill 管理','Manage skills'):text('Skill 状态','Skill status')]);
     if (!pages.some(([key]) => section === key)) section = 'overview';
     const index=days.findIndex(d=>d.date===selectedDate);
     const day=days[index];
@@ -367,7 +400,7 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose, 
         const item = button(label, () => {
           section = key;
           draw();
-          if (key === 'overview' && collectionChanged) void load();
+          if (key === 'overview' && (collectionChanged || control?.runs.some(r=>r.kind==='shadow' && !r.report))) void load();
           root.querySelector('.pm-nav-' + key).focus({preventScroll:true});
         }, 'pm-nav-' + key);
         item.setAttribute('aria-pressed', String(section === key));
@@ -383,6 +416,12 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose, 
         disposeTraining = view(box, section, {
           request,chats,el,div,note,title,badge,button,text,number,meter,
           onCollection: () => { collectionChanged=true; },
+        });
+      } else if (managed && (section==='skills'||section==='shadow')) {
+        const box=div('pm-training');
+        content.append(box);
+        disposeTraining=comparisonPanel(box,section,{
+          request,el,div,note,title,badge,button,text,number,skills,skillPanel,meter,onChange:s=>{control=s;},
         });
       } else content.append(section === 'impact' ? impactPanel(handoffs) : skillPanel(skills));
       root.replaceChildren(head,content);
@@ -404,6 +443,7 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose, 
         [text('工具调用','Tool calls'),calls],[text('操作种类','Operations'),operations.length],
         [text('新操作','New operations'),index?discovered:null],[text('脱敏样本','Samples'),day.samples.length]];
       content.append(div('pm-facts',...facts.map(([name,n])=>div('pm-card',note(name),el('strong','',n===null?'—':number(n))))));
+      if (!local && (operations.length || managed)) content.append(usagePanel(days,index,control));
       const plot=div('pm-plot');
       for(const row of series) {
         const n=total(row);
@@ -446,13 +486,14 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose, 
     root.setAttribute('aria-busy','true');
     let summary,error=false;
     const capabilities=request('/api/personal-model/control',{headers:{'X-SuperA-Local':'1'},signal})
-      .then(v=>v.control?.rsi===true).catch(()=>false);
+      .then(v=>v.control).catch(()=>null);
     try {
       ({ summary }=await request('/api/personal-model',{headers:{'X-SuperA-Local':'1'},signal}));
     }catch{error=true;}
     const ready=await capabilities;
     if(signal.aborted)return;
-    connected=ready;
+    control=ready;
+    connected=control?.rsi===true;
     collectionChanged=false;
     current=summary||{days:sessionDays(sessions()),results:[],local:true,error};
     const ds=current.days;

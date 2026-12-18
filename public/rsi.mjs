@@ -17,7 +17,7 @@ const decision=r=>r.trigger==='history'?t('历史基线','Historical base'):t(..
 })[r.decision]||[phase(r),phase(r)]);
 const family=s=>s==='bytedcli'?'ByteCLI':s==='lark-cli'?'Lark CLI':s;
 const method=r=>r.strategy==='gentle'?t('保守回放','Conservative'):t('均衡回放','Balanced');
-const status=r=>r.completed+' / '+r.total+t(' 步',' steps');
+const status=r=>r.completed+' / '+r.total+(r.kind==='shadow'?t(' 次评测',' evaluations'):t(' 步',' steps'));
 const delta=x=>{const d=(x.after-x.before)*100/x.total;return (d>0?'+':'')+Number(d.toFixed(1))+t(' 个百分点',' pp');};
 const summary=(s,r)=>{
   const x=r.evaluation,y=r.dailyScore;
@@ -221,14 +221,14 @@ export function rsiPanel(box,section,{request,chats,el,div,note,title,badge,butt
   }
   function record(r) {
     const x=r.evaluation,y=r.dailyScore,h=r.historical;
-    const chips=line(badge(decision(r)),strong(r.cycle?method(r):r.label),note('#'+r.base+(r.checkpoint?' → #'+r.checkpoint:'')));
+    const chips=line(badge(decision(r)),strong(r.cycle?method(r):r.label),r.kind==='shadow'?null:note('#'+r.base+(r.checkpoint?' → #'+r.checkpoint:'')));
     const item=card(head(chips,note(date(r.started))));
     item.dataset.phase=r.phase;
     const btns=line();
     if (active(r)) {
       item.append(head(note(r.detail||phase(r)),note(r.total?status(r):'')),meter(r.completed,r.total||1));
-      btns.append(button(t('停止','Stop'),()=>prompt(t('停止本轮训练？','Stop this run?'),
-        note(t('保留完整断点和上次基线。','Keep complete checkpoints and current base.')),t('确认停止','Stop'),()=>send('stop',{id:r.id}))));
+      btns.append(button(t('停止','Stop'),()=>prompt(t('停止当前任务？','Stop this run?'),
+        note(r.kind==='shadow'?t('不完整的回放不会计分。','Incomplete replays are not scored.'):t('保留完整断点和上次基线。','Keep complete checkpoints and current base.')),t('确认停止','Stop'),()=>send('stop',{id:r.id}))));
     } else if (r.detail && !h) item.append(note(r.detail));
     if (x || h) {
       const o=x||h;
