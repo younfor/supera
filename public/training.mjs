@@ -1,10 +1,16 @@
 // A training job and an assistant session have independent lifetimes. Only the
 // explicit follow-up action may open the composer. No message is submitted here.
+export function trainingTag(session) {
+  const title=session?.trainingTitle || session?.title;
+  return !session?.temporary && !session?.archived && ['codex','claude'].includes(session?.harness) &&
+    /^RSI · #\d+ · [a-zA-Z0-9_-]{1,12}$/.test(title) ? title : '';
+}
+
 export function trainingChats({request, sessions, harness, choices, models, register, open}) {
   const pending = new Map();
   const heading = row => row.chatTitle;
   const find = row => sessions().find(s => !s.temporary && !s.archived && s.state !== 'finished' &&
-    s.title === heading(row) && ['codex','claude'].includes(s.harness));
+    (row.cycle ? trainingTag(s) : s.title) === heading(row) && ['codex','claude'].includes(s.harness));
   async function prepare(row) {
     const found = find(row);
     if (found) return found;
