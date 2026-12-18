@@ -102,6 +102,8 @@ const modelTabs = [...modelPicker.querySelectorAll('[data-model-tab]')];
 const renameDialog = byId('rename-dialog');
 const renameTitle = byId('rename-title');
 const renameGenerate = byId('rename-generate');
+const activeGenerate = byId('active-generate');
+activeGenerate.append(renameGenerate.querySelector('svg').cloneNode(true));
 const renameUndo = byId('rename-undo');
 const renameError = byId('rename-error');
 const renameCancel = byId('rename-cancel');
@@ -468,7 +470,7 @@ function sessionRow(session) {
     ui(rename, '重命名会话', 'title');
     ui(rename, '重命名：' + session.title, 'aria-label');
     rename.append(activeRename.firstElementChild.cloneNode(true));
-    rename.addEventListener('click', onCurrent(current => showRename(current, false)));
+    rename.addEventListener('click', onCurrent(current => showRename(current)));
     entry.append(rename);
     if (ordinaryTask(session)) conversation.paired?.row(entry, session);
   }
@@ -535,7 +537,7 @@ function renderSessionFolder(key, label, items, reveal) {
     edit.addEventListener('click', event => {
       event.preventDefault();
       event.stopPropagation();
-      showRename({ title: label }, false, label);
+      showRename({ title: label }, { category: label });
     });
     actions.append(create, edit);
     summary.append(actions);
@@ -2035,11 +2037,12 @@ function renderSessionHeader() {
   handoffUI.render();
   byId('temporary-label').hidden = !selected.temporary || selected.title === '临时会话';
   renderTitle(byId('active-title'), selected);
+  activeGenerate.hidden = !canSuggestTitle(selected);
   renderModelTrigger();
   const location = byId('active-cwd');
   if (location.textContent !== (selected.cwd || '')) {
     location.textContent = location.title = selected.cwd || '';
-    const heading = byId('active-title').parentElement;
+    const heading = byId('active-title').closest('.session-identity');
     heading.querySelector('.task-directory')?.remove();
     if (selected.cwd) heading.append(taskDirectory(selected.cwd));
   }
@@ -4664,12 +4667,16 @@ directoryDialog.addEventListener('close', () => {
   directoryRequest = null;
 });
 
-function showRename(session, fromHeader, category, saveChild) {
+function canSuggestTitle(session) {
+  return !session.temporary && !session.archived && session.harness !== 'shell';
+}
+
+function showRename(session, { headerTrigger, category, saveChild } = {}) {
   if (renameTarget) return;
   const { id, title, createdAt, revision } = session;
-  renameTarget = { id, fromHeader, category, saveChild, model: inbox.categoryModel(),
+  renameTarget = { id, headerTrigger, category, saveChild, model: inbox.categoryModel(),
     source: category ? { category } : { id, title, createdAt, revision } };
-  renameGenerate.hidden = Boolean(saveChild || session.temporary || session.archived || session.harness === 'shell');
+  renameGenerate.hidden = Boolean(saveChild || !canSuggestTitle(session));
   renameUndo.hidden = true;
   renderRenameAction();
   ui(byId('rename-heading'), category ? '重命名分类' : '重命名会话');
@@ -4682,11 +4689,16 @@ function showRename(session, fromHeader, category, saveChild) {
   renameDialog.showModal();
   ++viewRevision;
   renameTitle.select();
+  if (headerTrigger === activeGenerate) void suggestName();
 }
 
+activeGenerate.addEventListener('click', () => {
+  sessionMenu.open = false;
+  if (selected && canSuggestTitle(selected)) showRename(selected, { headerTrigger: activeGenerate });
+});
 activeRename.addEventListener('click', () => {
   sessionMenu.open = false;
-  if (selected) showRename(selected, true);
+  if (selected) showRename(selected, { headerTrigger: sessionMenu.querySelector('summary') });
 });
 byId('active-archive').addEventListener('click', () => {
   sessionMenu.open = false;
@@ -4704,6 +4716,7 @@ sessionMenu.addEventListener('keydown', event => {
 function renderRenameAction() {
   const { category, generating, model } = renameTarget;
   renameGenerate.disabled = Boolean(generating || savingTitle);
+  renameSave.disabled = Boolean(generating || savingTitle);
   renameGenerate.setAttribute('aria-busy', String(Boolean(generating)));
   ui(renameGenerate.querySelector('span'), generating ? '生成中…' : category ? '智能生成分类名' : '智能生成标题');
   if (!model) ui(renameGenerate, '请在智能路由设置中选择分类模型。', 'title');
@@ -4719,7 +4732,8 @@ function clearRenameError() {
   ui(renameError, '');
 }
 
-renameGenerate.addEventListener('click', async () => {
+renameGenerate.addEventListener('click', suggestName);
+async function suggestName() {
   const target = renameTarget;
   if (!target || target.generating || savingTitle || renameGenerate.hidden) return;
   clearRenameError();
@@ -4752,7 +4766,7 @@ renameGenerate.addEventListener('click', async () => {
       renderRenameAction();
     }
   }
-});
+}
 
 renameUndo.addEventListener('click', () => {
   renameTitle.value = renameTarget.beforeSuggestion;
@@ -4789,14 +4803,13 @@ renameDialog.addEventListener('close', () => {
   }
   const row = findSessionRow(target.id);
   const folder = row?.closest('details');
-  const trigger = target.fromHeader
-    ? sessionMenu.querySelector('summary')
-    : folder?.open ? row.parentElement.querySelector('.session-rename') : folder?.querySelector('summary');
+  const trigger = target.headerTrigger ??
+    (folder?.open ? row.parentElement.querySelector('.session-rename') : folder?.querySelector('summary'));
   (trigger ?? routeInput).focus({ preventScroll: true });
 });
 byId('rename-form').addEventListener('submit', async event => {
   event.preventDefault();
-  if (savingTitle || !renameTarget) return;
+  if (savingTitle || !renameTarget || renameTarget.generating) return;
   const { id, category } = renameTarget;
   const title = renameTitle.value.trim();
   const limit = category ? 24 : 80;
@@ -4808,14 +4821,11 @@ byId('rename-form').addEventListener('submit', async event => {
     renameTitle.focus();
     return;
   }
-  renameTarget.generating?.abort();
-  renameTarget.generating = null;
   savingTitle = true;
   renderRenameAction();
   renameUndo.disabled = true;
   renameTitle.readOnly = true;
   renameCancel.disabled = true;
-  renameSave.disabled = true;
   ui(renameSave, '保存中…');
   renameError.hidden = true;
   ui(renameError, '');
@@ -4868,7 +4878,6 @@ byId('rename-form').addEventListener('submit', async event => {
     if (renameTarget) renderRenameAction();
     renameTitle.readOnly = false;
     renameCancel.disabled = false;
-    renameSave.disabled = false;
     ui(renameSave, '保存');
   }
 });
@@ -5853,7 +5862,7 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
   },
   subtaskHost: {
     chatMessageBody, messageActions, activityView, sessionAge, makeTerminal, terminalTheme, fitGrid,
-    rename(task, save) { showRename(task, false, null, save); },
+    rename(task, save) { showRename(task, { saveChild: save }); },
     open(id) { setDrawer(false); inbox.showSubtasks(id); },
     close() { inbox.hideSubtasks(); },
     focus() {

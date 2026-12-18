@@ -150,6 +150,7 @@ async function check(browser, url, mode, language) {
   await click('[data-folder="temporary"] [data-session-id="t2"]');
   await page.locator('#temporary-label').waitFor();
   assert.equal(await page.locator('#active-title').innerText(), 'Scratch');
+  assert.equal(await page.locator('#active-generate').isVisible(), false);
   assert.ok(await page.locator('#route-harness-button').isDisabled());
   assert.equal(await input.inputValue(), '');
   await send('blocked temporary note');

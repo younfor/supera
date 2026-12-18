@@ -50,6 +50,21 @@ test('manual suggestions use a bounded saved title and task excerpt even for a m
   assert.equal(f.calls[1].data.context.split('\n')[1].length, 220);
 });
 
+test('image prompt titles match the saved name locally but omit staged paths from model hints', async () => {
+  const title = '看看这个问题 /tmp/supera-501-16f7a';
+  const item = terminal('t1', title, { 'supera.harness': 'antigravity',
+    'supera.lastDelivered': '排查安装失败 @/private/tmp/supera-501-16f7a1234567/images/input.png' });
+  const f = fixture({ title: '排查安装失败' }, [item]);
+  await f.run({ ...session, title });
+  await f.run(folder);
+  assert.deepEqual(f.calls.map(c => c.data.context), ['看看这个问题\n排查安装失败', '看看这个问题']);
+  assert.equal(item.labels['supera.title'], title);
+  const path = '/tmp/supera-501-16f7a';
+  const empty = fixture(undefined, [terminal('t1', path, { 'supera.lastDelivered': path })]);
+  await assert.rejects(empty.run({ ...session, title: path }), { status: 409 });
+  assert.equal(empty.calls.length, 0);
+});
+
 test('category suggestions use only visible member titles, including manual names, with no private excerpts', async () => {
   const f = fixture({ title: '界面设计' }, [
     terminal(), terminal('t2', 'old', { 'supera.manualCategory': '设计', 'supera.manualTitle': '配色' }),

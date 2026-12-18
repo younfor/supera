@@ -536,6 +536,8 @@ html[data-theme="dsh"] .rail {
 .title-row, .session-identity, .session-actions, .mode-tabs { display: flex; align-items: center; }
 .title-row { gap: 8px; min-height: 36px; }
 .session-identity { gap: 17px; min-width: 0; }
+.session-title { display: flex; align-items: center; gap: 4px; min-width: 0; }
+#active-generate:is(:hover, :focus-visible) { color: var(--accent-ink); background: var(--accent-surface); }
 .session-identity h1 { margin: 0; font-size: 14px; line-height: 22px; font-weight: 530; }
 #active-symbol { font: 14px/1 var(--mono); }
 .session-actions { margin-left: auto; gap: 5px; }
