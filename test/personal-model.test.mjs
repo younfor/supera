@@ -127,6 +127,13 @@ test('summary endpoint requires the local header, never accepts paths or returns
   assert.equal((await fetch(url)).status, 403);
   assert.equal((await fetch(url + '?path=other', local)).status, 400);
   assert.deepEqual(await (await fetch(url, local)).json(), { summary: null });
+  const control = url + '/control';
+  assert.equal((await fetch(control)).status, 403);
+  assert.deepEqual(await (await fetch(control,local)).json(),{control:null});
+  const init={method:'POST',headers:{...local.headers,'Content-Type':'application/json'},body:'{"action":"train"}'};
+  assert.equal((await fetch(control,init)).status,403);
+  init.headers.Origin=app.url;
+  assert.equal((await fetch(control,init)).status,409);
   const file = join(home, 'personal-model.json');
   await writeFile(file, 'private', { mode: 0o600 });
   const bad = await fetch(url, local);

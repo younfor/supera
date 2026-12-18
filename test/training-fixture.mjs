@@ -1,0 +1,17 @@
+export function fixture() {
+  const policy = {strategy:'sft',dataset:'general',steps:12,interval:6,timing:'manual',
+    at:'02:00',weekday:0,autoCollect:true,days:2,sources:['Codex','Claude Code']};
+  const evaluation = {total:40,correct:38,parent:36,reference:40,regressions:0,improved:2,
+    wrong:0,referenceWrong:0,blocked:1};
+  const updated = '2026-06-12T18:20:00';
+  return {version:1,revision:'v1',model:'Demo · 4 bit',batch:1,base:120,
+    reference:'Teacher',examSize:40,checkpoints:5,storageMiB:320,
+    runs:[{id:'sample',base:120,total:12,completed:12,trigger:'manual',phase:'completed',
+      decision:'pending',kind:'train',checkpoint:132,label:'SFT · Demo',peakMiB:2440,count:2,
+      validLoss:0.17,loss:0.09,started:updated,updated,evaluation}],
+    policy,steps:[12,48],intervals:[6,12,24],sources:[...policy.sources],
+    strategies:[{id:'sft',enabled:true,name:'LoRA SFT',detail:'Rank 8'},
+      {id:'other',enabled:false,name:'DPO',detail:'Unavailable'}],
+    datasets:[{id:'general',name:'Demo mix',train:100,valid:30,replay:50}],
+    collection:{updated,schedule:'00:15',available:['Codex'],retained:0,skipped:2}};
+}

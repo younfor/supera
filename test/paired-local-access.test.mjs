@@ -45,6 +45,12 @@ for (const ssh of [false, true]) test((ssh ? 'SSH' : 'LAN') + ' pairing grants n
     assert.equal(devices.status, 403);
     const personal = await fetch(origin + '/api/personal-model', { headers: { Cookie: cookie, 'X-SuperA-Local': '1' } });
     assert.equal(personal.status, 403);
+    for (const method of ['GET','POST']) {
+      const control = await fetch(origin + '/api/personal-model/control', { method, headers: {
+        Cookie: cookie, 'X-SuperA-Local': '1', Origin: origin,
+      } });
+      assert.equal(control.status, 403);
+    }
     const limits = await fetch(origin + '/api/subscription?refresh=1', { headers: { Cookie: cookie, 'X-SuperA-Local': '1' } });
     assert.equal(limits.status, 403);
     const google = await fetch(origin + '/api/subscription?source=gemini', { headers: { Cookie: cookie, 'X-SuperA-Local': '1' } });

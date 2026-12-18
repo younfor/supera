@@ -146,3 +146,33 @@
   .pm-step .pm-note { grid-column: 1 / -1; }
   #personal-model .pm-navigation button { padding: 5px; }
 }
+
+.pm-training { display: grid; gap: 14px; min-width: 0; }
+.pm-stack { display: grid; gap: 12px; }
+.pm-training .pm-notice:empty,.pm-training:empty { display: none; }
+.pm-training .pm-notice > .pm-card { border-color: var(--pm-color); scroll-margin-top: 90px; }
+.pm-training .pm-notice { scroll-margin-top: 88px; }
+#personal-model .pm-training .pm-note { margin: 0; }
+.pm-training .pm-options { display: grid; grid-template-columns: 1.4fr 1.5fr 1fr 1fr; gap: 12px; }
+.pm-choice { display: grid; gap: 4px; font-size: 12px; color: var(--secondary); }
+#personal-model .pm-choice :is(select,input) { width: 100%; min-height: 34px; }
+#personal-model .pm-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 6px; }
+#personal-model .pm-check input { min-height: 0; width: 15px; height: 15px; padding: 0; margin: 0; accent-color: var(--pm-color); }
+#personal-model .pm-training button.pm-primary { background: var(--ink); color: var(--panel); border-color: var(--ink); font-weight: 570; }
+#personal-model .pm-training button.pm-primary:hover:enabled { opacity: .86; }
+#personal-model .pm-training :disabled { opacity: .48; cursor: default; }
+.pm-training .pm-info { color: var(--muted); font-size: 12px; }
+.pm-training .pm-info summary { cursor: pointer; }
+.pm-training .pm-positive { color: var(--pm-color); font-weight: 550; }
+.pm-training .pm-facts .pm-card { padding: 10px 12px; }
+.pm-training .pm-facts strong { font-size: 17px; }
+.pm-training [data-phase=training],.pm-training [data-phase=evaluating] { border-color: var(--pm-color); }
+.pm-training [data-phase=failed] .pm-chip,.pm-training [data-phase=blocked] .pm-chip { color: var(--category-orange); }
+@container personal (max-width: 790px) {
+  .pm-training .pm-options { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .pm-training .pm-facts { grid-auto-flow: row; grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@container personal (max-width: 420px) {
+  .pm-training .pm-options { grid-template-columns: minmax(0,1fr); }
+  .pm-training .pm-card { padding: 12px; }
+}
