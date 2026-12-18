@@ -4,6 +4,9 @@ import { draftKeyFor, readChatSnapshot } from './inbox.mjs';
 import { ui } from './i18n.mjs';
 
 const followUp = /^(?:(?:嗯|好|好的|行|可以|继续|接着来|搞|确认|[1-9A-F])\s*(?:吧|啊|呀|的)?|ok(?:ay)?|yes|continue|go ahead)[。.!！\s]*$/i;
+// Operational follow-ups can describe the current step without naming the
+// task. Keep their progress, but prefer the request that gave it context.
+const nextStep = /^(?:[你再先就那去请帮我\s]*(?:找|让|用|叫|派).{0,35}(?:\bcr\b|评审|审查|复核|review)|(?:再|你|那|先|顺便|直接|记得|请|\s)*(?:跑下|跑一下|测试一下|重启|提交|合入|发版|继续|进度|怎么样了|还有呢|然后呢|push|merge|ship it|run the tests|review it))/i;
 const pending = /待处理|待确认|待办|待审批|等待|阻塞|卡在|还需|尚未|未能|仍需|需要你|请(?:你)?(?:确认|选择|提供|授权)|下一步|才能继续|\b(?:pending|blocked|waiting for|still need|next steps?|please (?:confirm|choose|approve|provide))\b|[?？]$/i;
 const completed = /已(?:经)?(?:完成|通过|修复|解决|合入|移除|更新|添加|安装|打包|发布|提交|推送|验证)|完成了|修好了|\b(?:completed|passed|fixed|merged|shipped|done)\b/i;
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -47,24 +50,21 @@ function replyExcerpts(text) {
   };
 }
 
-// Only extract visible messages from a verified native snapshot. A completed
-// turn alone means the assistant answered, not that the requested work passed.
+function taskRequest(messages, title) {
+  const requests = messages.filter(m => m.role === 'user').map(m => ({ id: m.id, text: prose(m.text) }));
+  const topics = requests.filter(q => q.text && !followUp.test(q.text) && !nextStep.test(q.text));
+  const heading = prose(title);
+  const anchor = topics.at(-1);
+  const source = anchor || requests.at(-1);
+  return { requestId: source.id, goal: excerpt(anchor?.text || heading || source.text, 88) };
+}
+
+// This local outline is also available with all model providers turned off.
 export function summarizeChat(snapshot, title = '') {
   if (!snapshot || snapshot.status === 'unavailable') return null;
-  const messages = snapshot.messages?.slice(-24) || [];
+  const messages = snapshot.messages || [];
   const latest = messages.findLastIndex(m => m.role === 'user');
   if (latest < 0) return null;
-  let request = messages[latest], goal = '';
-  for (let i = latest; i >= 0; i--) {
-    const message = messages[i];
-    if (message.role !== 'user') continue;
-    const text = prose(message.text);
-    if (text && !followUp.test(text)) {
-      goal = text;
-      request = message;
-      break;
-    }
-  }
   const answer = messages.slice(latest + 1).findLast(m => m.role === 'assistant' && m.text.trim());
   const turn = snapshot.trace?.at(-1);
   const { progress, todo } = replyExcerpts(answer?.text || '');
@@ -78,21 +78,21 @@ export function summarizeChat(snapshot, title = '') {
   if (running && !approval) label = '正在处理';
   if (failure) label = failure;
   return {
-    goal: excerpt(goal || prose(title) || prose(request.text), 88),
+    ...taskRequest(messages, title),
     label,
     progress: excerpt(progress, 130),
     pending: excerpt(todo, 110), approval,
-    requestId: request.id, answerId: answer?.id, threadId: snapshot.threadId,
+    answerId: answer?.id, threadId: snapshot.threadId,
     updatedAt: replyTime(turn) || turn?.startedAt || messages[latest].startedAt,
   };
 }
 
-export function installSessionBrief({ current, active, snapshots, jump }) {
+export function installSessionBrief({ current, active, snapshots, model, request, jump }) {
   const trigger = document.getElementById('session-brief');
   const get = name => document.getElementById('brief-' + name);
   const panel = get('panel'), progress = get('progress'), pending = get('pending');
   ui(pending.querySelector('h3'), '待处理', '', 'Pending');
-  let key, brief, read, notice, lastState;
+  let key, brief, read, notice;
   const close = () => { if (popoverOpen(panel)) panel.hidePopover(); };
 
   function paint() {
@@ -117,42 +117,56 @@ export function installSessionBrief({ current, active, snapshots, jump }) {
     get('answer').hidden = !brief?.answerId;
   }
 
-  function update(snapshot, failed = false) {
-    brief = summarizeChat(snapshot, current()?.title);
-    notice = failed || snapshot?.status === 'unavailable' ? '暂时无法核实对话记录，请在终端查看。'
-      : brief ? '' : !snapshot || snapshot.status === 'starting' ? '正在读取会话…' : '暂无可摘要的对话。';
-    if (popoverOpen(panel)) paint();
-  }
-
-  // The terminal tab has no chat poller. Revalidate on demand without
-  // mounting a chat view, moving focus to the terminal or writing to it.
   function cancelRead() {
     read?.abort();
     read = null;
   }
 
-  async function refreshTerminal() {
+  // Only opening the popover may trigger inference. A chat poll, a tool
+  // update, a reconnect or a change of tab must never submit a new request.
+  async function open() {
     const session = current();
-    if (!session || active()) return;
+    if (!session || key !== draftKeyFor(session)) return;
     cancelRead();
     const controller = read = new AbortController();
+    const profile = model();
+    const path = '/api/sessions/' + encodeURIComponent(session.id);
+    brief = null;
+    notice = profile ? '正在总结会话…' : '正在读取会话…';
+    paint();
     try {
-      const path = '/api/sessions/' + encodeURIComponent(session.id) + '/chat';
-      const snapshot = await readChatSnapshot(path, snapshots.get(session), controller.signal);
-      if (read !== controller || key !== draftKeyFor(session) || active()) return;
-      snapshots.set(session, snapshot);
-      update(snapshot);
+      if (profile) {
+        const { createdAt, revision, cwd, harness } = session;
+        const { model, provider } = profile;
+        const result = await request(path + '/summary', {
+          method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ createdAt, revision, cwd, harness, model, provider }),
+        }, 25000);
+        if (read !== controller) return;
+        notice = result.status === 'empty' ? '暂无可摘要的对话。' :
+          result.status === 'unavailable' ? '暂时无法核实对话记录，请在终端查看。' : '';
+        const labels = { failed: '执行失败', interrupted: '已中断', approval: '等待确认', busy: '正在处理' };
+        if (result.goal) brief = { ...result, label: labels[result.status] || (result.progress ? '最新进展' : '') };
+      } else {
+        const view = active();
+        const snapshot = view?.verified ? view.snapshot :
+          await readChatSnapshot(path + '/chat', snapshots.get(session), controller.signal);
+        if (read !== controller) return;
+        brief = summarizeChat(snapshot, session.title);
+        notice = snapshot.status === 'unavailable' ? '暂时无法核实对话记录，请在终端查看。' :
+          brief ? '未设置分类模型，仅显示本机摘录。' : '暂无可摘要的对话。';
+      }
     } catch {
-      if (read === controller) update(null, true);
+      if (read === controller) notice = profile ? '生成失败，请重新打开摘要再试。' : '暂时无法核实对话记录，请在终端查看。';
     } finally {
-      if (read === controller) read = null;
+      if (read === controller) {
+        read = null;
+        paint();
+      }
     }
   }
 
-  bindPopover(trigger, panel, 'brief', () => {
-    paint();
-    void refreshTerminal();
-  });
+  bindPopover(trigger, panel, 'brief', open);
   panel.addEventListener('beforetoggle', event => {
     if (event.newState === 'closed') cancelRead();
   });
@@ -170,14 +184,11 @@ export function installSessionBrief({ current, active, snapshots, jump }) {
       const next = trigger.hidden ? null : draftKeyFor(session);
       if (key !== next) {
         close();
+        cancelRead();
         key = next;
-        update(key ? snapshots.get(session) : null);
+        brief = notice = null;
         paint();
-      } else if (popoverOpen(panel) && session.state !== lastState) void refreshTerminal();
-      lastState = session?.state;
-    },
-    onChat(view) {
-      if (key && key === draftKeyFor(view.session)) update(view.verified ? view.snapshot : null, Boolean(view.readError));
+      }
     },
   };
 }

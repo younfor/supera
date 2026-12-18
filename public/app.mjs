@@ -274,6 +274,7 @@ const legacyHistory = installLegacyHistory({
 });
 const sessionBrief = installSessionBrief({
   current: () => selected, active: () => activeChat, snapshots: chatSnapshots,
+  model: () => inbox.categoryModel(), request,
   jump(id, threadId) {
     selectTab('chat', false);
     if (!activeChat) return;
@@ -4067,7 +4068,6 @@ async function readChat(view) {
         renderChat(view);
         // Large histories can outlive the in-memory snapshot cache.
         if (firstRead && chatPositions.has(view.sessionId)) restoreChatPosition(view);
-        sessionBrief.onChat(view);
         if (view.briefTarget) revealBriefTarget(view);
         if (arrival) conversation.replies?.mark(chatScroll, byId('chat-jump'),
           () => view.messages.get(arrival)?.querySelector('.chat-message-body'));

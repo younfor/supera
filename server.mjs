@@ -35,6 +35,7 @@ import { filterPiPicker, readPiChoices } from './src/native/pi-picker.mjs';
 import { isClaudeProcess, claudeMessage, canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './src/native/native-submit.mjs';
 import { createProjectReader } from './src/workspace/project-context.mjs';
 import { claudeRecap, createSessionTitles, MANUAL_CATEGORY, MANUAL_TITLE } from './src/sessions/session-titles.mjs';
+import { createSessionSummaries } from './src/sessions/session-summary.mjs';
 import { checkTemporaryCreation, checkTemporaryReference, isTemporary, TEMPORARY, TEMPORARY_TITLE } from './src/sessions/temporary.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -1673,6 +1674,32 @@ export async function createSuperA({
     }
     return 'http://' + host;
   }
+  async function sessionHistory(terminal, options = {}) {
+    if (terminal.link) return handoff.history(terminal.link, await adapters.read(terminal), options.inbox);
+    if (hasTerminalHistory(terminal.labels)) {
+      return readTerminalHistory(terminal, async () => {
+        const current = await ownedSession(terminal.address);
+        if (!current.link && !archiveState(current) && !archiving.has(terminal.address)) return current;
+      }, options);
+    }
+    const hook = hookFile(env.XDG_RUNTIME_DIR, terminal.labels);
+    if (hook) return readClaudeChat(terminal, hook, options);
+    const socket = sessionView(terminal).chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
+    return chat.read(socket, options);
+  }
+
+  const summarizeSession = createSessionSummaries({
+    routes,
+    async lookup(id) {
+      const terminal = await ownedSession(id);
+      // ownedSession rejects a direct child address but may resolve a
+      // legitimate handoff to its active CLI on behalf of the parent.
+      if (handoff.busy(id) || archiving.has(id)) return;
+      return { ...sessionView(terminal), terminal };
+    },
+    read: session => sessionHistory(session.terminal),
+  });
+
   async function handle(request, response) {
     const origin = expectedOrigin(request);
     const { pathname, searchParams } = new URL(origin + request.url);
@@ -2004,6 +2031,15 @@ export async function createSuperA({
       // No ETag, chat observation, index update or thread handle.
       return sendJson(response, 200, { id, createdAt, readOnly: true, ...snapshot });
     }
+    const summaryRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/summary$/i);
+    if (summaryRoute && request.method === 'POST') {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const controller = new AbortController();
+      response.once('close', () => { if (!response.writableFinished) controller.abort(); });
+      const summary = await summarizeSession(summaryRoute[1], await readJson(request), controller.signal);
+      if (!response.destroyed) sendJson(response, 200, summary);
+      return;
+    }
     const chatRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/chat$/i);
     if (chatRoute && ['GET', 'POST'].includes(request.method)) {
       if (request.method === 'POST' && request.headers.origin !== origin) {
@@ -2026,29 +2062,16 @@ export async function createSuperA({
         if (!isTemporary(terminal) && extensions.preferences().retrieval) recentIndex.observe(terminal, snapshot, tag);
       }
       const historyOptions = { inbox: view === 'inbox' || view === 'detail', detail: view === 'detail' };
-      if (terminal.link && request.method === 'GET') {
-        sendHistory(request, response, await handoff.history(terminal.link, await adapters.read(terminal), historyOptions.inbox));
+      if (request.method === 'GET') {
+        sendHistory(request, response, await sessionHistory(terminal, historyOptions), terminal.link ? undefined : observe);
         return;
       }
-      if (hasTerminalHistory(terminal.labels)) {
-        if (request.method !== 'GET') throw new RequestError(405, '此工具仅通过原生终端接收输入。');
-        const snapshot = await readTerminalHistory(terminal, async () => {
-          const current = await ownedSession(chatRoute[1]);
-          if (!current.link && !archiveState(current) && !archiving.has(chatRoute[1])) return current;
-        }, historyOptions);
-        sendHistory(request, response, snapshot, observe);
-        return;
-      }
-      const hook = hookFile(env.XDG_RUNTIME_DIR, terminal.labels);
-      if (hook) {
-        if (request.method !== 'GET') throw new RequestError(405, 'Claude Code 仅通过原生终端接收输入。');
-        sendHistory(request, response, await readClaudeChat(terminal, hook, historyOptions), observe);
-        return;
+      if (hasTerminalHistory(terminal.labels)) throw new RequestError(405, '此工具仅通过原生终端接收输入。');
+      if (hookFile(env.XDG_RUNTIME_DIR, terminal.labels)) {
+        throw new RequestError(405, 'Claude Code 仅通过原生终端接收输入。');
       }
       const socket = sessionView(terminal).chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
-      if (request.method === 'GET') {
-        sendHistory(request, response, await chat.read(socket, historyOptions), observe);
-      } else if (searchParams.get('view') === 'live') {
+      if (searchParams.get('view') === 'live') {
         const { turnId } = await readJson(request, 1024);
         const controller = new AbortController();
         response.once('close', () => controller.abort());

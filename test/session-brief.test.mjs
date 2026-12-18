@@ -34,6 +34,12 @@ test('does not carry a previous reply or pending item into an unrelated task', (
   assert.equal(brief.label, '正在处理');
 });
 
+test('a review request stays a step in local mode, not the task title', () => {
+  const data = snapshot(question, reply('已调整按钮位置。'), { ...question, text: '你找 deepseek cr 下再找我', id: 'q2' });
+  assert.equal(summarizeChat(data).goal, question.text);
+  assert.equal(summarizeChat(data).requestId, question.id);
+});
+
 test('keeps pending bullets under their own heading and skips an empty list', () => {
   const data = snapshot(question, reply('已修复侧栏布局。\n### 待处理\n- 复测窄屏\n- 发布新版'));
   const brief = summarizeChat(data);

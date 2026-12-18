@@ -1,11 +1,13 @@
 // Interface strings only. The Chinese source labels are the fallback.
 export const english = {
-  "摘要": "Summary",
   "会话摘要": "Session summary",
   "回看需求": "View request",
   "查看最新回复": "View latest reply",
   "最新进展": "Latest progress",
   "正在读取会话…": "Loading conversation…",
+  "正在总结会话…": "Summarizing conversation…",
+  "未设置分类模型，仅显示本机摘录。": "No classification model selected. Showing local excerpts.",
+  "生成失败，请重新打开摘要再试。": "Could not generate the summary. Reopen to retry.",
   "暂无可摘要的对话。": "No conversation to summarize yet.",
   "暂时无法核实对话记录，请在终端查看。": "Could not verify this conversation. Check the terminal.",
   "请在会话中确认后继续。": "Review the request in this session to continue.",

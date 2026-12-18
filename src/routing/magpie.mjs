@@ -147,8 +147,8 @@ export function createMagpieGateway(env, fetchImpl, refresh) {
       return {
         get model() { return pinned ?? defaultModel; },
         get available() { return models.has(pinned ?? defaultModel); },
-        complete: (prompt, data, signal, maxTokens) =>
-          complete(pinned ?? defaultModel, prompt, data, signal, maxTokens, pinned === undefined),
+        complete: (prompt, data, signal, maxTokens, followDefault = true) =>
+          complete(pinned ?? defaultModel, prompt, data, signal, maxTokens, followDefault && pinned === undefined),
       };
     },
   };

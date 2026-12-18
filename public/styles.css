@@ -539,12 +539,7 @@ html[data-theme="dsh"] .rail {
 .session-identity h1 { margin: 0; font-size: 14px; line-height: 22px; font-weight: 530; }
 #active-symbol { font: 14px/1 var(--mono); }
 .session-actions { margin-left: auto; gap: 5px; }
-#session-brief { gap: 5px; height: 30px; padding: 0 7px; font-size: 13px; }
 #session-brief[aria-expanded="true"] { color: var(--accent-ink); background: var(--accent-surface); }
-@container main-area (max-width: 600px) {
-  #session-brief { padding: 0; width: 30px; }
-  #session-brief span { display: none; }
-}
 #brief-panel {
   position: fixed; inset: auto; margin: 0; padding: 16px 18px 0;
   width: min(356px, 100vw - 16px); overflow: auto; overscroll-behavior: contain;
