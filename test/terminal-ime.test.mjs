@@ -45,6 +45,49 @@ test('Mac IME emits each direct or marked commit once in event order', () => {
   t.detach();
 });
 
+test('Shift+letter uses the committed text only if xterm missed its printable keypress', () => {
+  const t = fixture();
+  t.dataset.superaMac = 'true';
+  const down = { key: 'S', keyCode: 83, shiftKey: true };
+  const edit = data => t.emit('input', { inputType: 'insertText', data });
+  t.emit('keydown', down);
+  t.emit('keypress', { charCode: 83 });
+  edit('S');
+  t.emit('keyup');
+  assert.deepEqual(t.writes, []); // Normal keypress belongs to xterm.
+  t.emit('keydown', down);
+  edit('S');
+  t.emit('keydown', { ...down, repeat: true });
+  t.emit('keypress', { charCode: 0 });
+  edit('Ś');
+  t.emit('keyup');
+  assert.deepEqual(t.writes, ['S', 'Ś']);
+  t.detach();
+});
+
+test('Shift fallback does not survive shortcuts, composition, focus changes or the next key', () => {
+  const t = fixture();
+  t.dataset.superaMac = 'true';
+  const down = { key: 'S', keyCode: 83, shiftKey: true };
+  const edit = () => t.emit('input', { inputType: 'insertText', data: 'S' });
+  for (const props of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: false }]) {
+    t.emit('keydown', { ...down, ...props });
+    edit();
+  }
+  for (const type of ['blur', 'keyup', 'keydown']) {
+    t.emit('keydown', down);
+    t.emit(type, { key: 's', keyCode: 83 });
+    edit();
+  }
+  t.emit('keydown', down);
+  t.emit('compositionstart');
+  edit();
+  t.emit('compositionend', { data: '你' });
+  edit();
+  assert.deepEqual(t.writes, ['你']);
+  t.detach();
+});
+
 test('blur, cancellation and teardown discard preedit and stop tracking the cursor', () => {
   const t = fixture();
   t.dataset.superaMac = 'true';

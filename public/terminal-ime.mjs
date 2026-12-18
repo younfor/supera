@@ -11,6 +11,7 @@ export function attachTerminalIme(terminal) {
   const controller = new AbortController();
   let composing = false;
   let imeKey = false;
+  let shiftedLetter = false;
   let render;
   const listen = (type, handle) => root.addEventListener(type, event => {
     if (event.target === field && field.ownerDocument.documentElement.dataset.superaMac === 'true' &&
@@ -41,14 +42,20 @@ export function attachTerminalIme(terminal) {
   // Suppress xterm's delayed key handler without cancelling the WebKit edit.
   listen('keydown', event => {
     imeKey = composing || event.isComposing || event.keyCode === 229;
+    // xterm 6 defers A-Z to keypress and ignores a composed insertText
+    // after keydown. WebKit can deliver the edit without that keypress.
+    shiftedLetter = !imeKey && event.shiftKey && !event.metaKey && !event.ctrlKey &&
+      !event.altKey && /^[A-Z]$/.test(event.key);
     if (imeKey) event.stopPropagation();
   });
   listen('keypress', event => {
+    if (event.charCode) shiftedLetter = false; // xterm handles the character.
     if (composing || imeKey || event.isComposing) event.stopPropagation();
   });
-  listen('keyup', () => { imeKey = false; });
+  listen('keyup', () => { imeKey = shiftedLetter = false; });
   listen('compositionstart', event => {
     event.stopPropagation();
+    shiftedLetter = false;
     clearPreview();
     composing = true;
     preview.classList.add('active');
@@ -72,17 +79,17 @@ export function attachTerminalIme(terminal) {
       event.stopPropagation();
       return;
     }
-    if (!imeKey) return;
-    if (event.inputType === 'insertText') {
+    if ((imeKey || shiftedLetter) && event.inputType === 'insertText') {
+      shiftedLetter = false;
       event.stopPropagation();
       commit(event.data);
-    } else if (event.inputType === 'deleteContentBackward') {
+    } else if (imeKey && event.inputType === 'deleteContentBackward') {
       event.stopPropagation();
       if (!field.disabled && !terminal.options.disableStdin) terminal.input('\x7f');
     }
   });
   listen('blur', () => {
-    imeKey = false;
+    imeKey = shiftedLetter = false;
     clearPreview();
   });
   return () => {

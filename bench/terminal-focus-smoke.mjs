@@ -99,6 +99,16 @@ async function rapidIme(field) {
   if (field.closest('.xterm').querySelector('.composition-view.active')) throw new Error('Stale IME preview');
 }
 
+// Simulate WebKit committing text without the legacy printable keypress.
+function shiftedEdit(field) {
+  for (const key of 'SO') {
+    const props = { key, code: 'Key' + key, keyCode: key.charCodeAt(0), shiftKey: true, bubbles: true };
+    field.dispatchEvent(new KeyboardEvent('keydown', props));
+    field.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: key, composed: true, bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent('keyup', props));
+  }
+}
+
 async function check(browser, url, touch) {
   const page = await browser.newPage({
     viewport: { width: touch ? 390 : 1100, height: 760 }, hasTouch: touch, isMobile: touch,
@@ -212,6 +222,9 @@ async function check(browser, url, touch) {
     assert.equal(await page.locator(terminal + ':focus').count(), 1);
     input = '';
     await page.locator(terminal).evaluate(rapidIme);
+    await page.keyboard.press('Shift+KeyS');
+    await page.keyboard.press('s');
+    await page.locator(terminal).evaluate(shiftedEdit);
     if (!i) await page.keyboard.type('sample');
     else await page.evaluate(() => {
       const clipboardData = new DataTransfer();
@@ -220,7 +233,7 @@ async function check(browser, url, touch) {
     });
     await page.keyboard.press('Enter');
     await page.locator('.xterm-rows').getByText('received').waitFor();
-    assert.equal(input, 'superawo你a\x7f'.repeat(12) + 'sample\r');
+    assert.equal(input, 'superawo你a\x7f'.repeat(12) + 'SsSOsample\r');
     await activate('#chat-tab');
     await page.locator('#chat-history .chat-message.user').getByText('prompt ' + session.id).waitFor();
     assert.equal(await editor.evaluate(el => el === document.activeElement), true);
