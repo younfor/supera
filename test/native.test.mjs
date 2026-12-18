@@ -153,6 +153,13 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
     assert.equal(beta.cwd, await realpath(picked));
     const initialList = await (await fetch(app.url + '/api/sessions')).json();
     assert.equal(initialList.sessions.length, 2);
+    // An outdated client must not receive the full inventory in place of the retired layout view.
+    const legacy = await fetch(app.url + '/api/sessions?view=desks', { headers: { 'X-SuperA-Local': '1' } });
+    assert.equal(legacy.status, 400);
+    assert.equal((await legacy.json()).sessions, undefined);
+    for (const asset of ['desks.css', 'desks.mjs']) {
+      assert.equal((await fetch(app.url + '/extensions/' + asset)).status, 404);
+    }
     const background = await (await fetch(app.url + '/api/sessions?view=activity')).json();
     assert.deepEqual(Object.keys(background), ['sessions']);
     assert.equal(background.sessions.length, 2);

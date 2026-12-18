@@ -1,7 +1,6 @@
 import { readFile } from 'node:fs/promises';
 const extras = {
   15: ['run-preview'],
-  17: ['desks', 'paired'],
   20: ['deliverables'],
   21: ['devices'],
   22: ['handoff-scope'],
@@ -101,20 +100,6 @@ export default async function projects(n, { browser, server, html, shot }) {
   );
   const now = Date.now() - 40000;
   const tasks = structuredClone(titles);
-  if (n === 17) {
-    tasks[0] = [
-      '运费规则验收',
-      '轻舟商店',
-      '新版运费规则上线前怎么验证？',
-      '**先检查金额边界。**\n\n- 满 99 元时运费为零。\n- 不满 99 元时按地区计费。\n- 退款后重新核对免邮门槛。',
-    ];
-    tasks[1] = [
-      '配送体验回归',
-      '轻舟商店',
-      tasks[0][2],
-      '**走一遍真实下单流程。**\n\n| 场景 | 预期 |\n|---|---|\n| 切换地址 | 运费更新 |\n| 重复点击 | 只提交一次 |\n| 弱网重试 | 保留选择 |',
-    ];
-  }
   if (n === 14 || n === 16)
     tasks[0] = [
       '满额免运费',
@@ -254,18 +239,7 @@ export default async function projects(n, { browser, server, html, shot }) {
     if (!path.startsWith('/api/')) return route.continue();
     const ok = (json) => route.fulfill({ json });
     if (path === '/api/sessions')
-      return ok(
-        u.searchParams.get('view') === 'desks'
-          ? { sessions }
-          : {
-              sessions,
-              harnesses,
-              extensions,
-              router,
-              handoffEnabled: n === 22,
-              handoffAvailable: n === 22,
-            },
-      );
+      return ok({ sessions, harnesses, extensions, router, handoffEnabled: n === 22, handoffAvailable: n === 22 });
     if (path === '/api/route/plan' && n === 47)
       return ok({
         mode: 'model',
@@ -377,13 +351,6 @@ export default async function projects(n, { browser, server, html, shot }) {
   const click = async (label, loc) => {
     await snap(label, loc);
     await $(loc).click();
-  };
-  const pair = async () => {
-    const row = $('.session-row[data-session-id=t2]');
-    await row.hover();
-    const control = row.locator('..').locator('.session-pair');
-    await control.click();
-    await $('#hub-thread .hub-answer').first().waitFor();
   };
   const sm = '#session-menu > summary',
     rail = '#rail-view',
@@ -521,21 +488,6 @@ export default async function projects(n, { browser, server, html, shot }) {
         await click('筛选并打开运费文件', $('.project-item').filter({ hasText: 'shipping.ts' }));
         await $('.project-line').first().waitFor();
         await snap('不离开对话就能查看源码');
-        break;
-      case 17:
-        await pair();
-        await click('打开工作区快照', '.desk-open');
-        await $('.desk-name').fill('上线前双栏验收');
-        await click('给当前双栏布局命名并保存', '.desk-save');
-        await $('.desk-restore').waitFor();
-        await $('.desk-close').click();
-        await p.reload();
-        await $('#chat-history .assistant').last().waitFor();
-        await $('.session-row[data-session-id=t3]').click();
-        await click('换了任务，也能找回旧布局', '.desk-open');
-        await click('选择刚保存的快照', '.desk-restore');
-        await $('#hub-thread .hub-answer').first().waitFor();
-        await snap('上一次的两栏对话都回来了');
         break;
       case 18:
         await click('打开会话菜单', sm);

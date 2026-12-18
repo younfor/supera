@@ -28,6 +28,7 @@ async function check(page, url, en) {
     window.unexpected = installFixture();
     // An old saved preference must not disable a built-in search field.
     localStorage.setItem('supera.extension.extension-filter', 'off');
+    localStorage.setItem('supera.extension.desks', 'on');
     localStorage.setItem('supera.builtin.code', 'on');
     if (en) localStorage.setItem('supera.extension.code', 'off');
     if (en) {
@@ -70,6 +71,8 @@ async function check(page, url, en) {
     }
     await click('#extensions-tab');
     await query.waitFor();
+    assert.equal(await page.locator('#extension-desks, .desk-open, .desk-manager').count(), 0);
+    assert.equal(await page.locator('link[href="/extensions/desks.css"]').count(), 0);
     await page.waitForFunction(() => document.querySelector('link[href="/extensions/extension-filter.css"]')?.sheet);
   };
   await page.locator('.session-row').first().waitFor({ state: 'attached' });

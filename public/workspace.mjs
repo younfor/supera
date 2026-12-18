@@ -34,8 +34,7 @@ export function sessionTabs(storage = () => localStorage) {
       return last && sessions.find(session => identity(session) === last);
     },
     open(session, { terminal, created } = {}) {
-      // Explicit navigation (e.g. routing from Terminal or restoring a
-      // workspace snapshot) may override this visit, not the user's choice.
+      // Routing from Terminal can override this visit without changing the saved tab.
       const preferred = tabs.get(identity(session)) ?? (created && terminal ? 'terminal' : 'chat');
       remember(session, preferred);
       if (!session.chat || terminal === true) return 'terminal';

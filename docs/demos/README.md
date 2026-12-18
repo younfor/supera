@@ -44,7 +44,6 @@ Select a feature to open its GIF. All clips have Chinese captions. We recorded 3
 | 14 | [Workspace changes](gif/14.gif) | Filter a Git diff by filename and jump to the changed lines. |
 | 15 | [Live preview](gif/15.gif) | Open a local development page from a URL in terminal output. |
 | 16 | [Project files](gif/16.gif) | Browse text files tracked by Git and read source lines alongside the chat. |
-| 17 | [Workspace snapshots](gif/17.gif) | Save a two-pane layout by name and restore it later. Snapshots store only the layout. |
 | 18 | [Git worktrees](gif/18.gif) | Find a branch and return to the task in its working directory. |
 | 20 | [Artifacts](gif/20.gif) | Distinguish tool edits from reply references and open the Git changes for the workspace. |
 

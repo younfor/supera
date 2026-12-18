@@ -48,7 +48,8 @@ async function check(page, url, view, language, bridge = '') {
       const json = result => Promise.resolve(Response.json(result));
       if (!options?.method || options.method === 'GET') {
         if (path === '/api/sessions' || path.startsWith('/api/sessions?')) return json(data);
-        if (path.endsWith('/model')) return json({ model: 'fixture' });
+        if (path.endsWith('/model') || path.endsWith('/model?controls=1')) return json({ model: 'fixture' });
+        if (path.startsWith('/api/codex/models?cwd=')) return json({ models: [] });
       }
       if (options?.method === 'POST' && path === '/api/sessions/t1/extensions/worktrees') {
         const body = JSON.parse(options.body);
