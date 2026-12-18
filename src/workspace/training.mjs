@@ -66,9 +66,34 @@ export function passesGate(x) {
   return Boolean(x && x.total > 0 && (x.reference - x.correct) * 100 <= 5 * x.total &&
     x.wrong <= x.referenceWrong && x.regressions === 0 && x.correct >= x.parent);
 }
+function assistant(value) {
+  const harness=choice(value?.harness ?? 'none',['none','codex','claude']);
+  const model=value?.model ?? '';
+  check(typeof model==='string' && (!model || (harness!=='none' && /^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,159}$/.test(model))));
+  return {harness,model};
+}
+function batch(x) {
+  if (!x) return null;
+  const groups=array(x.groups,g=>({name:label(g.name),items:array(g.items,i=>({name:label(i.name),count:integer(i.count)}),256)}));
+  const samples=integer(x.samples);
+  check(groups.flatMap(g=>g.items).reduce((n,i)=>n+i.count,0)===samples);
+  return { samples,groups,start:samples?label(x.start,10):'',end:samples?label(x.end,10):'',days:integer(x.days),
+    remaining:integer(x.remaining), calls:integer(x.calls),skipped:integer(x.skipped),hash:identifier(x.hash).slice(0,12) };
+}
+function matched(x) {
+  const total=integer(x.total);
+  check(total>0);
+  return {total,before:integer(x.before,total),after:integer(x.after,total)};
+}
 function run(x) {
   const evaluation = assessment(x.evaluation);
+  const d=x.dailyScore, h=x.historical;
   return {
+    cycle:x.cycle===true,assistant:assistant(x.assistant),data:batch(x.data),replay:integer(x.replay??0),
+    retry:x.retry?identifier(x.retry):null, strategy:x.cycle?identifier(x.policy.strategy):null,
+    historical:h?{total:integer(h.total),correct:integer(h.correct,h.total),reference:integer(h.reference,h.total)}:null,
+    dailyScore:d?{...matched(d),regressions:integer(d.regressions,d.total),
+      groups:array(d.groups,g=>({name:label(g.name),...matched(g)}))}:null,
     id: identifier(x.id), kind: choice(x.kind, ['train','collect']),
     phase: choice(x.phase, [...active,'completed','failed','stopped','blocked']),
     decision: choice(x.decision, ['pending','adopted','rejected','superseded','reverted','none']),
@@ -84,6 +109,7 @@ export function normalizeControl(s) {
   check(s.version === 1);
   const positive = v => { check(integer(v) > 0); return v; };
   const spec = {
+    rsi:s.rsi===true,assistant:assistant(s.assistant),pendingData:batch(s.pendingData),
     examSize: positive(s.examSize), reference: label(s.reference),
     model: label(s.model), base: integer(s.base), batch: positive(s.batch), revision: identifier(s.revision),
     steps: distinct(array(s.steps, positive)), intervals: distinct(array(s.intervals, positive)),
@@ -102,16 +128,19 @@ export function normalizeControl(s) {
   for (const options of [spec.strategies, spec.datasets]) distinct(options.map(o => o.id));
   check(new Set(spec.runs.map(r => r.id)).size === spec.runs.length);
   for (const row of spec.runs) {
-    row.chatTitle = '训练 · ' + row.base + ' → ' + (row.base + row.total) + ' · ' + row.id.slice(0,12);
+    row.chatTitle = row.cycle ? 'RSI · #' + row.base + ' · ' + row.id.slice(0,12) : '训练 · ' + row.base + ' → ' + (row.base + row.total) + ' · ' + row.id.slice(0,12);
     row.eligible = row.phase === 'completed' && row.kind === 'train' && row.decision === 'pending' &&
       row.base === spec.base && row.total > 0 && row.total === row.completed && row.checkpoint === row.base + row.total &&
-      row.evaluation?.total === spec.examSize && passesGate(row.evaluation);
+      row.evaluation?.total === spec.examSize && passesGate(row.evaluation) &&
+      (!row.cycle || (row.dailyScore?.total===row.data?.samples && !!row.data && !!row.dailyScore &&
+        row.dailyScore.after>=row.dailyScore.before && !row.dailyScore.regressions &&
+        row.dailyScore.groups.every(g=>g.after>=g.before)));
   }
   return { ...spec, policy: settings(s.policy,spec) };
 }
 
 export function controlAction(body, state) {
-  const action = choice(body.action, ['save','train','collect','stop','adopt','reject','rollback']);
+  const action = choice(body.action, ['save','train','collect','stop','adopt','reject','rollback','cycle','retry','schedule']);
   check(body.revision === state.revision);
   const request = { action, revision: state.revision };
   const job = state.runs.find(r => active.includes(r.phase));
@@ -120,6 +149,19 @@ export function controlAction(body, state) {
     request.id = job.id;
   } else {
     check(!job);
+    if (['cycle','retry','schedule'].includes(action)) {
+      check(state.rsi);
+      Object.assign(request,assistant(body));
+      if (action==='schedule') request.enabled=choice(body.enabled,[true,false]);
+      else {
+        request.strategy=choice(body.strategy,state.strategies.filter(m=>m.enabled).map(m=>m.id));
+        if (action==='retry') {
+          const source=state.runs.find(r=>r.id===body.id);
+          check(source?.cycle && source.data?.samples);
+          request.id=source.id;
+        }
+      }
+    }
     if (action === 'save') request.policy = settings(body.policy,state);
     if (action === 'rollback') check(state.previous != null);
     if (action === 'adopt' || action === 'reject') {
@@ -177,7 +219,9 @@ export function trainingControl(home, onScheduled) {
     const row = next?.runs[0];
     if (s.policy.scheduledChat !== 'none' && row?.kind === 'train' && row.trigger === 'scheduled' &&
         !s.runs.some(r => r.id === row.id)) {
-      await onScheduled?.({ harness: s.policy.scheduledChat, title: row.chatTitle, category: '训练' });
+      const model=row.assistant.harness===s.policy.scheduledChat && row.assistant.model;
+      await onScheduled?.({ harness: s.policy.scheduledChat, title: row.chatTitle, category: '训练',
+        ...(model ? {initialModel:model} : {}) });
     }
   }
   return {

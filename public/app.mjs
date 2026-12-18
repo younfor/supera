@@ -4,6 +4,7 @@ import { monitorCodex } from './codex-startup.mjs';
 import { agyMessage, agyReadyState, agyVisiblePrompt } from './antigravity-prompt.mjs';
 import { installPersonalModel } from './personal-model.mjs';
 import { trainingChats } from './training.mjs';
+import { sessionTraining } from './rsi.mjs';
 import { installSubscription } from './subscription.mjs';
 import { attachTerminalLinks } from './terminal-links.mjs';
 import { attachTerminalIme } from './terminal-ime.mjs';
@@ -227,7 +228,7 @@ try {
 } catch { /* Model history still works when storage is unavailable. */ }
 
 let sessions = [];
-let personalModel;
+let personalModel, trainingStream;
 let selected = null;
 let activeModelState = null;
 // Presentation only. Never pass fallback labels to the picker or its actions.
@@ -2036,6 +2037,7 @@ function renderSessionTool() {
 }
 
 function renderSessionHeader() {
+  trainingStream?.(selected);
   legacyHistory.sync();
   sessionBrief.sync();
   handoffUI.render();
@@ -5907,11 +5909,22 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
     },
   },
 });
+if (startupLocal) trainingStream = sessionTraining({ request, active:()=>selected, draft(summary) {
+  if (routeInput.value || routeImages.length || routeBusy || creating || routeComposing ||
+      routeDraftSession || routePrefill || handoffUI.pending || inbox.replyTarget()) return false;
+  return swapEditorDraft(summary,[],draftRecipient(selected));
+}});
 if (startupLocal) personalModel = installPersonalModel({ request, sessions: () => sessions,
   chats: trainingChats({
     request, sessions: () => sessions,
     harness: () => [newSessionHarness, 'codex', 'claude'].find(id =>
       ['codex', 'claude'].includes(id) && tools.get(id)?.available),
+    choices: () => ['codex','claude'].filter(id=>tools.get(id)?.available),
+    async models(harness) {
+      const data=await request('/api/'+harness+'/models?cwd='+encodeURIComponent(defaultCwd),
+        {headers:{'X-SuperA-Local':'1'}});
+      return [...normalizeCatalog(harness,data).values()];
+    },
     register(session) {
       ++listRequest;
       sessions = [session, ...sessions.filter(item => item.id !== session.id)];
@@ -5925,7 +5938,7 @@ if (startupLocal) personalModel = installPersonalModel({ request, sessions: () =
       personalModel.close();
       openSession(session, null);
       if (selected?.id !== session.id || routeInput.value || routeImages.length) return false;
-      return swapEditorDraft(summary, [], draftRecipient(session));
+      return !summary || swapEditorDraft(summary, [], draftRecipient(session));
     },
   }),
   closeDrawer: () => setDrawer(false), onClose: renderRouteControls });

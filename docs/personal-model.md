@@ -1,6 +1,6 @@
 # Personal model · 私有模型
 
-Open the stacked layers next to **Settings** in the local sidebar. The right pane shows the latest day in a local report. Use the date selector or a bar to pick another day. Search by source, operation or field, expand a row for its breakdown and examples, or compare methods within one evaluation suite. **Esc** or the close button returns to the current conversation. Refresh rereads the file.
+Open **RSI training** next to **Settings** in the local sidebar. Its visibility switch is on by default in Appearance & Preferences. An RSI controller opens on training runs. Daily overview shows the latest day in a local report. Use the date selector or a bar to pick another day. Search by source, operation or field, expand a row for its breakdown and examples, or compare methods within one evaluation suite. **Esc** or the close button returns to the current conversation. Refresh rereads the file.
 
 Without a report, SuperA groups the current unarchived, non-temporary sessions by local last activity date and agent. Session counts can move between dates as you work. They do not measure historical tool usage. No additional software is required for this view.
 
@@ -45,7 +45,7 @@ SuperA reads the report on demand. A report alone cannot enable training, scan h
 
 ## 接入说明
 
-在本机设置旁打开叠层图标。没有汇总文件时，仅按最后活跃日期统计现有会话。接入时由任意本地程序按上面的格式生成汇总，统一日期时区、去重口径和操作名称。来源和模型名都可以自定义。请在生成端先脱敏，只保留字段名和合成示例。刷新仅重新读取文件。评测不随日期切换，同一套题可横向比较不同方法。
+点击本机设置旁的「RSI 训练」。入口默认显示，可在「设置 → 外观与偏好」隐藏。此开关只控制入口，训练计划单独设置。没有汇总文件时，仅按最后活跃日期统计现有会话。接入时由任意本地程序按上面的格式生成汇总，统一日期时区、去重口径和操作名称。来源和模型名都可以自定义。请在生成端先脱敏，只保留字段名和合成示例。刷新仅重新读取文件。评测不随日期切换，同一套题可横向比较不同方法。
 
 ## Delegation and impact · 分工与收益
 
@@ -81,7 +81,11 @@ Example with synthetic numbers, to merge into a version 1 report:
 
 ## 训练与采集
 
-「训练中心」显示训练基线、策略、训练数据、保存间隔和任务记录。可手动启动并停止任务。选择每天或每周并确认保存后，SuperA 按本机时间检查计划。电脑需要唤醒且 SuperA 服务需要在运行。错过的时段不会补跑。自动采集由本机数据源单独调度，时间显示在「数据与采集」。
+连接 RSI 控制器后，首屏列出待训练数据和各轮成绩。展开工具类别可查看服务和具体操作。点击「新一轮训练」补采当日及遗漏记录，由本机程序去重、验证样本、回放旧题、保存断点并评分。历史样本只提供操作和字段名，模型学习的是已验证只读模板生成的合成数据。换值题与训练样本共用模板，衡量参数替换能力，泛化效果仍需独立评测。
+
+「训练偏好」可选会话助手、模型和定时训练。助手只在你发送消息时收到草稿。对话中的本机进度卡直接读取任务状态。点击「换策略重训」复用相同数据和父断点。合入前查看固定题、换值题和回归情况，仅通过的候选可手动合入下轮基线。
+
+使用旧版控制器时，「训练中心」显示训练基线、策略、训练数据、保存间隔和任务记录。可手动启动并停止任务。选择每天或每周并确认保存后，SuperA 按本机时间检查计划。电脑需要唤醒且 SuperA 服务需要在运行。错过的时段不会补跑。自动采集由本机数据源单独调度，时间显示在「数据与采集」。
 
 手动训练默认新建独立会话，可在确认前取消勾选。定时训练另有开关，默认不建会话。会话仅包含训练编号和步数。点「带摘要追问」会将模型名、进度和评测摘要填入可编辑的草稿。先核对内容和助手，再决定是否发送。已在编辑的内容会保留。会话被改名、归档或退出后，可另建会话继续讨论。关闭会话不会停止训练。
 
@@ -96,5 +100,6 @@ See [the sample status](../test/training-fixture.mjs) and [the schema and action
 - SuperA reads state without executing the controller. The local view polls for active progress. LAN and SSH paired clients cannot access the report or controls.
 - On an action the app invokes the fixed executable without arguments, sending one JSON object via stdin. Validate the revision under an exclusive lock. Return only `ok` with exit status zero after persisting the result. Start long work in a detached worker with closed stdio. Advance the revision on state transitions and configuration changes.
 - Each request has an `action` and a `revision`. The `save` action carries a validated `policy`. The optional `scheduledChat` field accepts `none`, `codex` or `claude`. Manual `train` and `collect` requests use the saved policy. The internal `tick` requests a scheduled training job. Check the local clock again and deduplicate across processes and restarts. The app may create a separate empty session after a new scheduled job is accepted.
+- Controllers advertising `rsi: true` accept `cycle`, `retry` with a previous job ID, and `schedule` with an enabled flag. Publish aggregate `pendingData`, per-run `data`, `dailyScore` and `assistant` as in [cycleFixture](../test/training-fixture.mjs). Pin a dataset and parent on the controller. Keep daily holdout scores separate from fixed benchmarks and require no regressions on either set. Only the chosen chat harness and catalog model are used for session creation. The controller owns training decisions and limits.
 - The `stop`, `adopt` and `reject` actions carry a run `id`. The `rollback` action refers to the previous training base. The controller must enforce the same gate on immutable results, verify files before adoption or rollback, invalidate stale candidates and preserve the serving model.
 - Enforce resource limits and independent collection consent in the controller. Never accept paths, shell snippets, model downloads, raw tool input or external requests from browser settings. Report failures in sanitized job status. Screen tests use synthetic reports and simulated workers.
