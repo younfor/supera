@@ -39,6 +39,7 @@ async function check(browser, url, language) {
     if (key === 'GET /api/sessions') return ok({ sessions: [root], defaultCwd: root.cwd,
       harnesses: [{ id: 'codex', label: 'Codex', available: true }],
       router: { configured: false }, extensions: { subtasks: true } });
+    if (key === 'GET /api/subscription') return ok({ expiresAt: Date.now() + 60000, groups: [] });
     if (key === 'GET /api/sessions/t1/model') return ok({ model: 'fixture' });
     if (key === 'GET /api/sessions/t1/chat') return ok({ status: 'ready', threadId: 't1', messages: [], timeline: [] });
     if (key === 'POST /api/sessions/t1/extensions/subtasks') {

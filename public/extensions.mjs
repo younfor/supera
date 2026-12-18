@@ -86,11 +86,6 @@ const catalog = [
     load: () => import('./extensions/deliverables.mjs'),
   },
   {
-    id: 'available-terminals', group: 'project', local: true, title: '连接已有终端', apiVersion: 1, workspace: true,
-    note: '从侧栏底部的工作区工具连接已有终端。仅限本机，断开后进程继续运行。',
-    load: () => import('./extensions/available-terminals.mjs'),
-  },
-  {
     id: 'run-preview', group: 'project', local: true, title: '运行预览', apiVersion: 1, defaultOn: false,
     note: '终端显示本机开发地址时，点标题栏的地址打开预览。',
     load: () => import('./extensions/run-preview.mjs'),
@@ -134,11 +129,6 @@ const catalog = [
     id: 'session-message', group: 'collab', operation: true, title: '跨会话发送', workspace: true, apiVersion: 1, defaultOn: false,
     note: '在最新答复下点「发给…」，预览后发给同目录的空闲会话。可选附上答复。',
     load: () => import('./extensions/session-message.mjs'),
-  },
-  {
-    id: 'collaboration', group: 'collab', title: '协作概览', apiVersion: 1, defaultOn: false,
-    note: '从侧栏底部的工作区工具查看子任务和消息方向。需要开启「原生子任务」。',
-    load: () => import('./extensions/collaboration.mjs'),
   },
   {
     id: 'subtasks', group: 'collab', operation: true, title: '原生子任务', workspace: true,
@@ -332,7 +322,6 @@ export const chatImpact = Object.freeze({
   'workspace-routing': ['发送前', '本机比对项目名，唯一命中时跳过路由模型。'],
   subtasks: ['会话刷新', '会话列表包含子任务，并订阅任务变化。'],
   'subtask-lifecycle': ['会话刷新', '按已有状态整理子任务，不增加请求。'],
-  'available-terminals': ['按需', '打开时读取列表，选择后连接，不参与路由。'],
   'run-preview': ['按需', '只在当前终端有输出时检查可见行，不扫描端口。'],
   deliverables: ['按需', '打开时整理现有会话记录，不额外扫描工作区。'],
   devices: ['按需', '打开时只读本机设备列表，不自动连接。'],
@@ -346,7 +335,6 @@ export const chatImpact = Object.freeze({
   worktrees: ['按需', '只在查看和选择时读取 Git，不切换分支。'],
   'project-files': ['按需', '点击目录或文件才读取，不参与聊天和路由。'],
   'session-message': ['按需', '只在预览和发送时核对两个会话，不自动共享记录。'],
-  collaboration: ['按需', '只在打开概览时整理已有任务和页面上的消息标记。'],
   'relay-notes': ['消息收发', '处理跨会话消息来源和回执。'],
   relay: ['消息渲染', '识别并绘制跨会话卡片。'],
   compact: ['消息渲染', '精简汇总内容，减少主栏渲染。'],
@@ -435,7 +423,7 @@ export function moduleHooks(entry, { request, activeSession, guard, signal }) {
   };
 }
 
-export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, collaborationHost, pairedHost,
+export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, pairedHost,
   categoryHost, temporaryHost, messageHost, historyArtifacts, referenceRows, currentEditor, inspectDelivery,
   runPreviewHost, worktreeHost, attentionHost }) {
   const shared = new Map();
@@ -593,7 +581,6 @@ export function mountExtensions(container, { request, activeSession, draftState,
             attach: guard(api.attach), review: guard(api.review, () => false), clear: guard(api.clear),
           }, signal),
         }),
-        ...(entry.id === 'available-terminals' && { host: subtaskHost }),
         ...(entry.id === 'worktrees' && { host: worktreeHost }),
         ...(entry.id === 'devices' && {
           block,
@@ -616,10 +603,6 @@ export function mountExtensions(container, { request, activeSession, draftState,
           host: messageHost,
           register: render => install('sessionMessage', guard(render), signal),
         }),
-        ...(entry.id === 'collaboration' && {
-          host: collaborationHost,
-          register: api => install('collaboration', { update: guard(api.update) }, signal),
-        }),
         ...(entry.id === 'subtask-lifecycle' && {
           register: plan => install('subtaskLifecycle', guard(plan), signal),
         }),
@@ -627,7 +610,7 @@ export function mountExtensions(container, { request, activeSession, draftState,
           host: subtaskHost,
           organize: tasks => conversation.subtaskLifecycle?.(tasks),
           register: api => install('subtasks', {
-            update: guard(api.update), hide: guard(api.hide), link: guard(api.link), open: guard(api.open),
+            update: guard(api.update), hide: guard(api.hide), link: guard(api.link),
             group: guard(api.group, () => document.createDocumentFragment()),
           }, signal),
         }),

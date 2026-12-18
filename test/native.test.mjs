@@ -84,6 +84,8 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
   let second;
   try {
     const opened = [];
+    // An upgrade may leave an opt-in marker from the old terminal picker.
+    await writeFile(join(home, 'extension-available-terminals.enabled'), '');
     app = await createSuperA({ port: 0, home, defaultCwd: work, desktopWindow: { open: url => opened.push(url), close() {} } });
     const openWindow = (origin, args) => fetch(app.url + '/api/desktop/open', {
       method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(args),
@@ -157,9 +159,19 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
     const legacy = await fetch(app.url + '/api/sessions?view=desks', { headers: { 'X-SuperA-Local': '1' } });
     assert.equal(legacy.status, 400);
     assert.equal((await legacy.json()).sessions, undefined);
-    for (const asset of ['desks.css', 'desks.mjs']) {
-      assert.equal((await fetch(app.url + '/extensions/' + asset)).status, 404);
+    for (const id of ['desks', 'collaboration', 'available-terminals']) {
+      assert.equal(Object.hasOwn(initialList.extensions, id), false);
+      for (const suffix of ['css', 'mjs']) {
+        assert.equal((await fetch(app.url + '/extensions/' + id + '.' + suffix)).status, 404);
+      }
+      const response = await fetch(app.url + '/api/settings/extensions/' + id, {
+        method: 'PATCH', headers: { Origin: app.url, 'Content-Type': 'application/json', 'X-SuperA-Local': '1' },
+        body: JSON.stringify({ enabled: true }),
+      });
+      assert.equal(response.status, 404);
     }
+    const retired = new WebSocket(app.url.replace(/^http/, 'ws') + '/local-terminal', { origin: app.url });
+    await assert.rejects(once(retired, 'open'));
     const background = await (await fetch(app.url + '/api/sessions?view=activity')).json();
     assert.deepEqual(Object.keys(background), ['sessions']);
     assert.equal(background.sessions.length, 2);

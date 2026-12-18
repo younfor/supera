@@ -12,14 +12,7 @@ export function mountSessionTerminal(container, host, session, disconnected) {
   return mount(container, host, session, null, null, disconnected);
 }
 
-// A local selection is valid only on its original WebSocket. Never put the
-// one-time ticket in a URL or send it through a normal session connection.
-export function mountAvailableTerminal(container, host, socket, row, connected) {
-  const owner = { harness: row.tool === 'Codex' ? 'codex' : '' };
-  return mount(container, host, owner, null, null, socket.onclose, { socket, ticket: row.ticket, connected });
-}
-
-function mount(container, host, owner, task, snapshot, disconnected, local) {
+function mount(container, host, owner, task, snapshot, disconnected) {
   const { terminal, fit } = host.makeTerminal();
   const surface = document.createElement('div');
   surface.className = 'terminal-surface';
@@ -61,15 +54,12 @@ function mount(container, host, owner, task, snapshot, disconnected, local) {
     return dispose;
   }
 
-  if (local) socket = local.socket;
-  else {
-    const url = new URL(task ? '/child-terminal' : '/terminal', location.href);
-    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const target = task ? { child: task.id, created: task.created } : { createdAt: owner.createdAt };
-    url.search = new URLSearchParams({ sessionId: owner.id, revision: owner.revision || '',
-      ...target, cols: terminal.cols, rows: terminal.rows });
-    socket = new WebSocket(url);
-  }
+  const url = new URL(task ? '/child-terminal' : '/terminal', location.href);
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const target = task ? { child: task.id, created: task.created } : { createdAt: owner.createdAt };
+  url.search = new URLSearchParams({ sessionId: owner.id, revision: owner.revision || '',
+    ...target, cols: terminal.cols, rows: terminal.rows });
+  socket = new WebSocket(url);
   socket.binaryType = 'arraybuffer';
   function input(bytes) {
     if (!ready || socket.readyState !== WebSocket.OPEN) return;
@@ -89,10 +79,6 @@ function mount(container, host, owner, task, snapshot, disconnected, local) {
       terminal.options.disableStdin = false;
       ready = true;
       send({ type: 'resize', cols: terminal.cols, rows: terminal.rows });
-      if (local) {
-        local.connected();
-        terminal.focus();
-      }
     }
   };
   socket.onclose = event => {
@@ -101,6 +87,5 @@ function mount(container, host, owner, task, snapshot, disconnected, local) {
     ready = false;
     disconnected(event);
   };
-  if (local) send({ type: 'attach', ticket: local.ticket, cols: terminal.cols, rows: terminal.rows });
   return dispose;
 }

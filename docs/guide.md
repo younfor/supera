@@ -96,8 +96,8 @@ Open **Settings → Extensions** to search by name or browse five groups.
 | Group | Examples |
 | --- | --- |
 | Sessions & routing | Workspace routing, Recent sessions, Temporary chat, References in combined chat |
-| Collaboration & handoff | View side by side, Native subtasks, Collaboration, Switch tools |
-| Projects & terminals | Artifacts, Workspace changes, Live preview, Connect to terminal |
+| Collaboration & handoff | View side by side, Native subtasks, Switch tools |
+| Projects & terminals | Artifacts, Workspace changes, Live preview |
 | Devices & access | SSH devices, Command approvals, Session permissions |
 | Input & preferences | Recover drafts, Drop text excerpts, Keyboard shortcuts |
 
@@ -131,8 +131,6 @@ With **Workspace changes** enabled, choose **View workspace changes** to read th
 
 - **View side by side.** Enable **Settings → Extensions → Collaboration & handoff → View side by side**. Use the split icon on another session in the sidebar, or choose **… → View side by side** in an open session. Each pane has its own draft and terminal. On narrow screens, drag the horizontal divider to resize the panes. Closing the second pane leaves the task running.
 - **Send to another session.** Enable the extension, then choose **Forward…** under the latest completed reply in the main chat. Pick an idle Codex or Claude Code conversation in the same folder. Write a note, optionally include the reply and review the exact message before sending. The preview expires after a minute. Only recent replies in regular, unswitched conversations qualify. If delivery is uncertain, check the destination first.
-- **Connect to terminal.** On the host computer, turn on **Settings → Extensions → Projects & terminals → Connect to terminal**. At the bottom of the sidebar, choose **Workspace tools → Connect to terminal**. Select a standalone terminal in SuperA’s own local workspace. Other apps’ shells, managed sessions, subtasks and remote devices are excluded. Disconnect to leave the process running.
-- **See who is working together.** Turn on **Native subtasks** and **Collaboration** in **Settings → Extensions → Collaboration & handoff**. At the bottom of the sidebar, choose **Workspace tools → Collaboration**. Tasks needing input appear first. Select a task to inspect it. Arrows reflect visible message labels. They do not verify the sender or confirm delivery.
 - **Group subtasks by status.** Enable this with **Native subtasks**. Children that need a response appear first. Idle terminals can take more work, even after their last turn finished. Expand **Finished** to inspect exited tasks that the native service still retains. Collapsing a group keeps its processes running.
 
 ## Mobile

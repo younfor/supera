@@ -194,11 +194,8 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
 }
 .rail-footer .engine-indicator { inset: auto -2px 0 auto; }
 .rail-footer > :is(.desktop-workspace, .engine + span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#workspace-tools:not(:has(+ #workspace-choices button)) { display: none; }
-#workspace-choices { width: min(206px, calc(100vw - 16px)); }
-#workspace-tools:has(+ #workspace-choices button) ~ #open-settings { margin-left: -5px; }
-:is(#workspace-tools, #open-settings) { flex: none; margin-left: auto; width: 32px; height: 32px; border-radius: 9px; color: var(--muted); }
-:is(#workspace-tools, #open-settings):hover, #workspace-tools[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
+#open-settings { flex: none; margin-left: auto; width: 32px; height: 32px; border-radius: 9px; color: var(--muted); }
+#open-settings:hover { background: var(--hover); color: var(--ink); }
 #open-settings svg { width: 17px; height: 17px; }
 #hub-heading { display: flex; flex: 1; align-items: center; min-width: 0; gap: 14px; }
 #hub-heading h1 { margin: 0; flex: none; font-size: 15px; font-weight: 580; }
