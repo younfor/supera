@@ -18,6 +18,7 @@ import { nativeHandoff } from './src/native/handoff-native.mjs';
 import { HerdrClient } from './src/native/herdr.mjs';
 import { terminalListReader } from './src/native/terminal-list.mjs';
 import { hookArgs, hookFile, readClaudeChat, readClaudeHistory, readLegacyClaudeHistory } from './src/native/claude-hook.mjs';
+import { createChatImages } from './src/native/chat-images.mjs';
 import { chatSocket, createChat } from './src/native/chat.mjs';
 import { createTerminalHistory, hasTerminalHistory, historyArgs } from './src/native/terminal-history.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
@@ -921,6 +922,7 @@ export async function createSuperA({
   const nativeSubmitting = new Set();
   const archiving = new Set();
   const stageImages = createNativeImageFiles(env.XDG_RUNTIME_DIR);
+  const chatImages = createChatImages(env);
 
   const newClient = () => new HerdrClient({ executable: hc, env, cwd: localCwd });
   const terminalReads = terminalListReader(newClient);
@@ -1576,6 +1578,9 @@ export async function createSuperA({
         let files;
         try {
           files = await stageImages(images);
+          if (session.harness === 'claude' || session.harness === 'pi') {
+            chatImages.remember(terminal, imagePlan(session.harness, files, text).nativeInput, files, images);
+          }
         } catch (error) {
           if (created) return { delivery: 'draft', message: '会话已新建。暂时无法准备图片，图片和原文已保留。' };
           if (error instanceof RequestError) throw notSent(error.status, error.message);
@@ -2040,6 +2045,22 @@ export async function createSuperA({
       if (!response.destroyed) sendJson(response, 200, summary);
       return;
     }
+    const imageRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/chat\/images\/([0-9a-f]{64})$/);
+    if (imageRoute && request.method === 'GET') {
+      response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      if (request.headers['sec-fetch-site'] && request.headers['sec-fetch-site'] !== 'same-origin') {
+        throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      }
+      const terminal = await ownedSession(imageRoute[1]);
+      if (!archiveState(terminal) && !archiving.has(imageRoute[1])) {
+        const image = await chatImages.load(terminal, imageRoute[2], sessionHistory);
+        if (image) {
+          response.writeHead(200, { 'Content-Type': image.type, 'Content-Length': image.bytes.length });
+          return response.end(image.bytes);
+        }
+      }
+      return response.writeHead(404).end();
+    }
     const chatRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/chat$/i);
     if (chatRoute && ['GET', 'POST'].includes(request.method)) {
       if (request.method === 'POST' && request.headers.origin !== origin) {
@@ -2063,7 +2084,8 @@ export async function createSuperA({
       }
       const historyOptions = { inbox: view === 'inbox' || view === 'detail', detail: view === 'detail' };
       if (request.method === 'GET') {
-        sendHistory(request, response, await sessionHistory(terminal, historyOptions), terminal.link ? undefined : observe);
+        const snapshot = await sessionHistory(terminal, historyOptions);
+        sendHistory(request, response, chatImages.history(terminal, snapshot), terminal.link ? undefined : observe);
         return;
       }
       if (hasTerminalHistory(terminal.labels)) throw new RequestError(405, '此工具仅通过原生终端接收输入。');

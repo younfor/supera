@@ -1,3 +1,4 @@
+import { MAX_ROUTE_IMAGES, MAX_IMAGE_BYTES, MAX_ROUTE_IMAGE_BYTES, matchesImageType } from '../native/image-format.mjs';
 import { acknowledges, bypassWorkspaceShortcut, continuation, imageDetail, offlineFollowup } from './continuation.mjs';
 import { rankTopics } from './bm25.mjs';
 import { categoryLabel } from './router.mjs';
@@ -8,19 +9,6 @@ const PLAN_LIFETIME_MS = 10 * 60_000;
 const IMAGE_CONTEXT_MS = 3 * 60_000;
 const MAX_PLANS = 256;
 const MAX_SESSIONS = 24;
-const MAX_ROUTE_IMAGES = 4;
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const MAX_ROUTE_IMAGE_BYTES = 10 * 1024 * 1024;
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-
-function matchesImageType(type, bytes) {
-  switch (type) {
-    case 'image/png': return bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE);
-    case 'image/jpeg': return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-    case 'image/webp': return bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP';
-    default: return false;
-  }
-}
 
 export function validInitialModel(harness, value, effort, fast) {
   if (effort !== undefined && (harness !== 'codex' || typeof effort !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(effort))) return false;

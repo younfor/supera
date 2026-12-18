@@ -64,4 +64,24 @@ test('A Pi launch exposes the same conversation via Chat and Inbox and invalidat
   const inbox = await (await fetch(url + '?view=inbox')).json();
   assert.deepEqual(inbox.timeline[0].messages, snapshot.messages);
   assert.equal((await fetch(url, { method: 'POST', headers, body: '{}' })).status, 405);
+
+  const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
+  await appendFile(file, line({ id: 'picture', type: 'message', message: { role: 'user',
+    content: [{ type: 'image', mimeType: 'image/png', data }] } }));
+  const photo = await fetch(url);
+  const history = await photo.json();
+  assert.ok(!JSON.stringify(history).includes(data));
+  const key = history.messages.at(-1).images[0];
+  const source = url + '/images/' + key;
+  const image = await fetch(source);
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get('content-type'), 'image/png');
+  assert.equal(image.headers.get('cache-control'), 'no-store');
+  assert.equal(image.headers.get('cross-origin-resource-policy'), 'same-origin');
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), Buffer.from(data, 'base64'));
+  assert.equal((await fetch(url, { headers: { 'If-None-Match': photo.headers.get('etag') } })).status, 304);
+  assert.equal((await fetch(source, { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+  assert.equal((await fetch(url + '/images/' + '0'.repeat(64))).status, 404);
+  await writeFile(file, line({ type: 'session', cwd: home }));
+  assert.equal((await fetch(source)).status, 404);
 });

@@ -230,7 +230,8 @@ export function sameTurnMessages(before, after, hideReply) {
     after = after.filter(m => m.role === 'user');
   }
   return before.length === after.length &&
-    before.every((m, i) => m.role === after[i].role && m.text === after[i].text && m.referenced === after[i].referenced);
+    before.every((m, i) => m.role === after[i].role && m.text === after[i].text && m.referenced === after[i].referenced &&
+      m.images?.join(',') === after[i].images?.join(',') && m.localImages === after[i].localImages);
 }
 
 export function turnPresentation(row, brief, approvalInSide) {
@@ -550,7 +551,7 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
     if (row.handoff) node.append(handoffDivider(row.handoff));
     for (const message of messages.filter(item => item.role === 'user')) {
       const bubble = element('div', 'chat-message user');
-      bubble.append(chatMessageBody(message.text, true, session));
+      bubble.append(chatMessageBody(message.text, true, session, message));
       if (message.referenced) bubble.append(ui(element('small', 'hub-reference-label'), '已附问答摘录'));
       node.append(bubble);
     }
@@ -729,7 +730,7 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
           if (message.role !== 'user') continue;
           if (message.text?.startsWith('<hc')) {
             bodies ??= view.node.querySelectorAll(':scope > .chat-message.user > .chat-message-body');
-            bodies[prompt].replaceWith(chatMessageBody(message.text, true, row.session));
+            bodies[prompt].replaceWith(chatMessageBody(message.text, true, row.session, message));
           }
           prompt++;
         }
@@ -1125,6 +1126,9 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
             const receipt = receipts.get(id + '/' + turn.id);
             if (receipt) {
               receipt.seen = true;
+              if (turn.messages.some(m => m.role === 'user')) {
+                for (const prompt of receipt.messages) delete prompt.localImages;
+              }
               if (turn.status !== 'inProgress') {
                 streams.get(receipt.key)?.abort();
                 delete receipt.parts;
@@ -1614,7 +1618,7 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
     delivered(binding, session) {
       if (binding && binding === replyTo && sameRecipient(binding, session)) reply();
     },
-    begin(text, imageCount, body) {
+    begin(text, imageCount, body, localImages) {
       if (active && !paired) {
         returningTo = null;
         showDetails(true);
@@ -1625,7 +1629,7 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
       pending = {
         key: 'sending-' + ++sequence, order: sequence, startedAt: Date.now(), note: body.currentOnly ? '正在投递…' : '正在匹配任务…',
         session: body.currentOnly ? sessions.find(s => s.id === body.currentSessionId) : null,
-        messages: [{ role: 'user', text: text || '[图片 ×' + imageCount + ']' }],
+        messages: [{ role: 'user', text: text || '[图片 ×' + imageCount + ']', ...(localImages && { localImages }) }],
       };
       schedule();
       return pending;

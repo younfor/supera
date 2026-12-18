@@ -1,3 +1,4 @@
+import { imageCaption, messageGallery } from './extensions/images.mjs';
 import { renderUsage, replyStamp } from './chat-usage.mjs';
 import { monitorCodex } from './codex-startup.mjs';
 import { agyMessage, agyReadyState, agyVisiblePrompt } from './antigravity-prompt.mjs';
@@ -3315,11 +3316,11 @@ function showProgress(text) {
 
 // A local echo belongs to this view only. Keep it outside the verified log,
 // history, unread counts and routing context until the harness echoes it back.
-function previewPrompt(view, text, launch = false) {
+function previewPrompt(view, text, localImages, launch = false) {
   view.pendingPrompt?.remove();
   const row = element('article', 'chat-message user pending-prompt');
   ui(row, '你', 'aria-label');
-  const body = chatMessageBody(text, true);
+  const body = chatMessageBody(text, true, null, { localImages });
   body.dataset.source = text;
   row.append(body, messageActions(body, Date.now()));
   cancelLatestJump(chatScroll);
@@ -3329,7 +3330,7 @@ function previewPrompt(view, text, launch = false) {
   chatHistory.after(row);
   let timer;
   const prompt = {
-    row, body, text: text.trim(), launch,
+    row, body, text: text.trim(), imageCount: localImages?.length || 0, launch,
     sending(here) {
       prompt.dispatched = here;
       prompt.creating = !here;
@@ -3359,7 +3360,7 @@ function previewPrompt(view, text, launch = false) {
 
 // Show the destination layout immediately, but keep the real new-session
 // draft, tool, folder and editor revision intact until dispatch succeeds.
-function previewNewChat(text) {
+function previewNewChat(text, localImages) {
   cancelSwitchMotion();
   launchPreview = { readError: '' };
   workspace.removeAttribute('data-new');
@@ -3371,7 +3372,7 @@ function previewNewChat(text) {
   chatTab.hidden = false;
   mode = 'chat';
   renderMode();
-  return previewPrompt(launchPreview, text, true);
+  return previewPrompt(launchPreview, text, localImages, true);
 }
 
 function clearLaunchPreview(adopt = false) {
@@ -3792,7 +3793,8 @@ async function planRoute(resume = false, chosen, choiceTicket) {
     if (newSessionHarness) body.defaultHarness = newSessionHarness;
     if (nextModel && body.currentSessionId) body.newTaskModel = nextModel;
   }
-  if (unified) inbox.begin(body.text, images.length, body);
+  const localImages = images.length ? images.map(image => image.url) : undefined;
+  if (unified) inbox.begin(body.text, images.length, body, localImages);
   let prompt;
   let confirmed = false;
   // Free the text editor immediately, even for direct sends. The submitted
@@ -3833,7 +3835,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
       const request = routeRequest('plan', body, classifier.signal);
       if (fresh || chat) {
         const display = body.text || `[图片 ×${images.length}]`;
-        prompt = fresh ? previewNewChat(display) : previewPrompt(chat, display);
+        prompt = fresh ? previewNewChat(display, localImages) : previewPrompt(chat, display, localImages);
       }
       plan = await request;
       classifier.signal.throwIfAborted();
@@ -4104,13 +4106,18 @@ function chatInlineNode(token) {
   return document.createTextNode(token.text);
 }
 
-function chatMessageBody(text, user, session) {
+function chatMessageBody(text, user, session, { images, localImages } = {}) {
   const body = element('div', 'chat-message-body');
   if (!user) {
     markdown(body, text);
     return body;
   }
-  const relay = conversation.relay?.(text);
+  const count = localImages?.length || images?.length;
+  if (count) {
+    body.append(messageGallery(session, images, localImages));
+    text = imageCaption(text, count);
+  }
+  const relay = !count && conversation.relay?.(text);
   if (relay) {
     if (session?.id) {
       relay.dataset.recipient = session.id;
@@ -4161,7 +4168,8 @@ function messageActions(body, startedAt, turn) {
   let timer;
   copy.addEventListener('click', async () => {
     try {
-      await navigator.clipboard.writeText(body.dataset.source);
+      const count = Number(body.querySelector('.chat-images')?.dataset.count);
+      await navigator.clipboard.writeText(imageCaption(body.dataset.source, count) || body.dataset.source);
       ui(note, '已复制');
     } catch {
       ui(note, '请选中文字复制');
@@ -4254,7 +4262,9 @@ function renderChat(view) {
     // Reuse the actual bubble in the same render, even if the transcript
     // arrived before dispatch returned. Never match a previously painted row.
     const pending = view.pendingPrompt;
-    if (!row && user && pending?.dispatched && !pending.echoed && message.text.trim() === pending.text) {
+    if (!row && user && pending?.dispatched && !pending.echoed &&
+        (message.text.trim() === pending.text || (pending.imageCount && pending.imageCount === message.images?.length &&
+          imageCaption(message.text, pending.imageCount) === imageCaption(pending.text, pending.imageCount)))) {
       row = pending.row;
       pending.echoed = message.id;
       row.classList.remove('pending-prompt');
@@ -4266,10 +4276,13 @@ function renderChat(view) {
       if (append && pinned && !reducedMotion.matches) row.classList.add('turn-enter');
     }
     const body = row.querySelector(':scope > .chat-message-body');
-    if (body.dataset.source !== message.text || (user && (relayChanged || Boolean(message.referenced) !== body.hasAttribute('data-referenced')))) {
+    const imageKey = message.images ? JSON.stringify(message.images) : '';
+    if (body.dataset.source !== message.text || (body.dataset.images || '') !== imageKey ||
+        (user && (relayChanged || Boolean(message.referenced) !== body.hasAttribute('data-referenced')))) {
       body.dataset.source = message.text;
       if (user) {
-        body.replaceChildren(...chatMessageBody(message.text, true, view.session).childNodes);
+        body.dataset.images = imageKey;
+        body.replaceChildren(...chatMessageBody(message.text, true, view.session, message).childNodes);
         body.toggleAttribute('data-referenced', Boolean(message.referenced));
         if (message.referenced) body.append(ui(element('small', 'hub-reference-label'), '已附问答摘录'));
         ui(row, body.querySelector('.relay-card') ? '跨会话消息' : '你', 'aria-label');

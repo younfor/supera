@@ -1,3 +1,4 @@
+import { userImages } from './chat-images.mjs';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { artifactName, codexActivity } from './activity.mjs';
@@ -90,12 +91,10 @@ function displayMessages(turn) {
     }
     if (item.type === 'userMessage' && Array.isArray(item.content)) {
       const text = item.content.filter(part => part.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\n');
-      if (text) {
-        const original = originalPrompt(text);
-        return [{ id: item.id, role: 'user', text: original, ...(original !== text && { referenced: true }) }];
-      }
-      const imageCount = item.content.filter(part => part.type === 'image' || part.type === 'localImage').length;
-      return imageCount ? [{ id: item.id, role: 'user', text: `[图片 ×${imageCount}]` }] : [];
+      const original = originalPrompt(text);
+      const user = userImages({ id: item.id, role: 'user', text: original,
+        ...(original !== text && { referenced: true }) }, item.content, true);
+      return user.text ? [user] : [];
     }
     return [];
   });

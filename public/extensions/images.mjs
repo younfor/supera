@@ -10,12 +10,12 @@ function button(label, className) {
   return el;
 }
 
-function preview(thumb, list) {
+function preview(thumb, list, label = '待发送图片预览') {
   const images = [...list.querySelectorAll('img')];
   let index = images.indexOf(thumb);
   const dialog = document.createElement('dialog');
   dialog.className = 'image-viewer';
-  ui(dialog, '待发送图片预览', 'aria-label');
+  ui(dialog, label, 'aria-label');
   dialog.autofocus = true;
   const stage = document.createElement('div');
   stage.tabIndex = -1;
@@ -57,6 +57,10 @@ function preview(thumb, list) {
   const resize = new ResizeObserver(updateFit);
   resize.observe(stage);
   photo.onload = updateFit;
+  photo.onerror = () => {
+    zoom.hidden = true;
+    ui(status, '图片不可用');
+  };
   if (images.length > 1) {
     for (const step of [-1, 1]) {
       const arrow = button(step < 0 ? '上一张' : '下一张', 'button subtle icon-button');
@@ -83,6 +87,46 @@ function preview(thumb, list) {
   dialog.showModal();
   show(0);
   return dialog;
+}
+
+// Strip only markers backed by attachments. Literal markers in ordinary
+// messages (including explanations of this UI) are plain user text.
+export function imageCaption(text, count) {
+  if (!count) return text;
+  return text.replace(/^\[图片 ×\d+\]\s*/u, '').replace(/［图片 ([1-9]\d*)］/gu,
+    (marker, n) => Number(n) <= count ? '' : marker).trim();
+}
+
+export function messageGallery(session, tokens, local) {
+  const gallery = document.createElement('div');
+  gallery.className = 'chat-images';
+  gallery.dataset.count = String((local || tokens).length);
+  function missing() {
+    if (gallery.querySelector('.image-unavailable')) return;
+    const note = ui(document.createElement('span'), '图片不可用');
+    note.className = 'image-unavailable';
+    gallery.append(note);
+  }
+  for (const [index, item] of (local || tokens).entries()) {
+    let src;
+    if (local && /^data:image\/(?:png|jpeg|webp);base64,/.test(item)) src = item;
+    else if (/^t[0-9a-z]+$/.test(session?.id) && /^[0-9a-f]{64}$/.test(item)) {
+      src = '/api/sessions/' + session.id + '/chat/images/' + item;
+    }
+    if (!src) { missing(); continue; }
+    const img = document.createElement('img');
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    ui(img, '图片 ' + (index + 1), 'alt');
+    const thumb = button('预览图片 ' + (index + 1), 'chat-image');
+    thumb.setAttribute('aria-haspopup', 'dialog');
+    thumb.onclick = () => preview(img, gallery, '查看图片');
+    img.onerror = () => { thumb.remove(); missing(); };
+    thumb.append(img);
+    gallery.append(thumb);
+    img.src = src;
+  }
+  return gallery;
 }
 
 export function activate({ signal, imageInput }) {

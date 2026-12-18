@@ -1,3 +1,4 @@
+import { userImages } from './chat-images.mjs';
 import { recordClaudeUsage, turnUsage } from './chat-usage.mjs';
 import { isClaudeProcess } from './native-submit.mjs';
 import { artifactName, claudeActivity } from './activity.mjs';
@@ -90,7 +91,7 @@ function humanFollowUp(item) {
     item.origin?.kind === 'human' && item.humanTurn === true;
 }
 
-function appendEntry(state, entry) {
+function appendEntry(state, entry, readImage = false) {
   const { turns, seen, pending } = state;
   if (entry.agentId || entry.isSidechain) return;
   if (entry.type === 'system' && entry.subtype === 'turn_duration') {
@@ -113,16 +114,13 @@ function appendEntry(state, entry) {
     if (!turn || !humanFollowUp(item)) return;
     const source = typeof item.source_uuid === 'string' && item.source_uuid ? item.source_uuid : id;
     if (seen.has(source)) return;
-    let text = messageText(item.prompt);
-    if (!text.trim() && Array.isArray(item.prompt)) {
-      const count = item.prompt.filter(part => part?.type === 'image').length;
-      if (count) text = '[图片 ×' + count + ']';
-    }
-    if (!visiblePrompt(text)) return;
+    const startedAt = Date.parse(entry.timestamp ?? item.timestamp);
+    const user = userImages({ id: source, role: 'user', text: messageText(item.prompt),
+      ...(startedAt > 0 && { startedAt }) }, item.prompt, readImage);
+    if (!visiblePrompt(user.text)) return;
     seen.add(id);
     seen.add(source);
-    const startedAt = Date.parse(entry.timestamp ?? item.timestamp);
-    turn.messages.push({ id: source, role: 'user', text, ...(startedAt > 0 && { startedAt }) });
+    turn.messages.push(user);
     return;
   }
   if (!['assistant', 'user'].includes(type) || message?.role !== type) return;
@@ -138,7 +136,8 @@ function appendEntry(state, entry) {
     }
     return;
   }
-  const text = messageText(parts);
+  const visible = userImages({ id, role: type, text: messageText(parts) }, parts, readImage);
+  const text = visible.text;
   if (type === 'user') {
     if (!visiblePrompt(text)) return;
     pending?.clear();
@@ -167,7 +166,7 @@ function appendEntry(state, entry) {
       if (name) pending.set(part.id, { name, kind: part.name === 'Write' ? 'write' : 'update' });
     }
   }
-  if (text.trim()) turn.messages.push({ id, role: type, text });
+  if (text.trim()) turn.messages.push(visible);
 }
 
 // Keep only the conversation projection. Image data, reasoning, raw commands
@@ -190,10 +189,10 @@ function fingerprint(bytes) {
   return createHash('sha256').update(bytes.subarray(-guardSize)).digest('hex');
 }
 
-export async function readClaudeHistory(file, info, id, modelId) {
+export async function readClaudeHistory(file, info, id, modelId, readImage = false) {
   const { size, mtimeMs, ctimeMs } = info;
   const key = id + ':' + info.dev + ':' + info.ino;
-  const old = histories.get(key);
+  const old = !readImage && histories.get(key);
   if (old && size === old.size && mtimeMs === old.mtimeMs && ctimeMs === old.ctimeMs) return old.view;
 
   // Check the append boundary before reusing any prompt. Rebuild on clear,
@@ -201,6 +200,9 @@ export async function readClaudeHistory(file, info, id, modelId) {
   const resume = old && size > old.size && size - old.offset <= maxCatchUp &&
     fingerprint(await readBytes(file, Math.max(0, old.offset - guardSize), old.offset)) === old.guard;
   const state = resume ? structuredClone(old.state) : conversation(true);
+  // Messages are immutable. Preserve their private image fingerprints when
+  // cloning the mutable turn state for an incremental transcript read.
+  if (resume) state.turns.forEach((turn, i) => { turn.messages = old.state.turns[i].messages.slice(); });
   const start = resume ? old.offset : Math.max(0, size - maxCatchUp);
   const bytes = await readBytes(file, start, size);
   let cursor = 0;
@@ -222,7 +224,7 @@ export async function readClaudeHistory(file, info, id, modelId) {
     cursor = newline < 0 ? end : newline + 1;
     if (entry?.sessionId !== id || entry.isSidechain) continue;
     if (entry.type === 'assistant') state.model = modelId(entry.message?.model) || state.model;
-    appendEntry(state, entry);
+    appendEntry(state, entry, readImage);
     if (state.turns.length > 24) state.turns.shift();
   }
 
@@ -231,7 +233,7 @@ export async function readClaudeHistory(file, info, id, modelId) {
   const guard = fingerprint(cursor >= guardSize || !start ? bytes.subarray(0, cursor)
     : await readBytes(file, Math.max(0, offset - guardSize), offset));
   const current = histories.get(key);
-  if (current === old) {
+  if (!readImage && current === old) {
     histories.delete(key);
     // Bound both the number and size of hot sessions. Never keep raw JSONL.
     if (state.seen.size <= 8192 && state.pending.size <= 1024 && JSON.stringify(view).length <= 1024 * 1024) {
@@ -293,7 +295,7 @@ export async function claudeQueueReceipt(terminal, hook, text, { claudeHome } = 
   };
 }
 
-export async function readClaudeChat(terminal, file, { inbox, detail, claudeHome } = {}) {
+export async function readClaudeChat(terminal, file, { inbox, detail, claudeHome, readImage } = {}) {
   const waiting = { status: 'starting', message: '请在终端确认 Claude Code 已就绪。', messages: [] };
   const foreground = terminal.foreground;
   if (!file || terminal.state !== 'live' || !isClaudeProcess(terminal) ||
@@ -302,7 +304,8 @@ export async function readClaudeChat(terminal, file, { inbox, detail, claudeHome
   if (!marker) return waiting;
   // Resolve the transcript independently via the native foreground PID and
   // workspace directory. Ignore stale hooks after /clear or a process change.
-  const session = await readClaudeSession(terminal.pid, terminal.cwd, { claudeHome, history: readClaudeHistory });
+  const session = await readClaudeSession(terminal.pid, terminal.cwd, { claudeHome,
+    history: readImage ? (...args) => readClaudeHistory(...args, true) : readClaudeHistory });
   if (!session || marker.id !== session.id) return waiting;
   const state = terminal.status?.state;
   const status = ['blocked', 'waiting'].includes(state) ? 'approval' :
