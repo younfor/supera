@@ -67,7 +67,7 @@
   document.addEventListener('mousedown', event => {
     if (!event.isTrusted || event.button || event.ctrlKey || event.defaultPrevented) return;
     const target = event.target;
-    if (!target.closest('.sidebar-brand, .title-row, .workspace:not([data-inline=true]) #hub-side > header') ||
+    if (!target.closest('.sidebar-brand, .title-row, .pm-top, .workspace:not([data-inline=true]) #hub-side > header') ||
         target.closest('button, a, details, input, textarea, select, label, [contenteditable], [role="separator"]')) return;
     window.webkit.messageHandlers.dragWindow.postMessage(null);
   });
