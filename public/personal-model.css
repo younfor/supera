@@ -123,3 +123,26 @@
 @container personal (max-width: 620px) {
   .pm-top .pm-note { display: none; }
 }
+.pm-impact { display: grid; gap: 16px; }
+#personal-model .pm-navigation { gap: 3px; }
+#personal-model .pm-navigation button { border: 0; background: transparent; color: var(--secondary); }
+#personal-model .pm-navigation button:is(:hover,[aria-pressed=true]) { background: var(--hover); }
+#personal-model .pm-navigation button[aria-pressed=true] { color: var(--pm-color); font-weight: 600; }
+.pm-roles,.pm-forecast,.pm-impact .pm-card { min-width: 0; }
+.pm-routing { display: flex; overflow: hidden; height: 9px; margin: 16px 0 10px; border-radius: 5px; }
+.pm-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 24px; margin-bottom: 16px; color: var(--secondary); font-size: 12px; }
+.pm-legend i { width: 8px; height: 8px; border-radius: 50%; }
+.pm-routing i:first-child,.pm-legend > :first-child i { background: var(--pm-color); }
+.pm-routing i:nth-child(2),.pm-legend > :nth-child(2) i { background: var(--category-blue); }
+.pm-routing i:last-child,.pm-legend > :last-child i { background: var(--category-orange); }
+.pm-step { display: grid; grid-template-columns: 1fr 1fr 3fr; align-items: center; border-top: 1px solid var(--line); padding: 10px 0; gap: 8px; }
+.pm-step .pm-chip { justify-self: start; }
+#personal-model .pm-step .pm-note { margin: 0; }
+#personal-model .pm-forecast input { width: 100px; }
+.pm-estimates { display: flex; flex-wrap: wrap; gap: 12px 42px; margin: 12px 0; }
+.pm-estimates b { font-size: 20px; font-weight: 580; }
+@container personal (max-width: 600px) {
+  .pm-step { grid-template-columns: 1fr 1fr; }
+  .pm-step .pm-note { grid-column: 1 / -1; }
+  #personal-model .pm-navigation button { padding: 5px; }
+}

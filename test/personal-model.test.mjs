@@ -4,7 +4,48 @@ import { mkdtemp, symlink, writeFile, chmod, link, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { readPersonalModel, normalizeSummary } from '../src/workspace/personal-model.mjs';
-import { sessionDays, analyzeDay } from '../public/personal-model.mjs';
+import { sessionDays, analyzeDay, estimateImpact } from '../public/personal-model.mjs';
+
+const beforeArm = { correct: 8, proposals: 0, misreads: 0, remote: 1000, local: 0,
+  input: 900, cached: 800, meanMs: 3000, p50Ms: 2000, p95Ms: 4000 };
+const group = { name: 'Lookup', total: 10, local: 7, direct: 2, fallback: 1, baseline: beforeArm,
+  candidate: { ...beforeArm, remote: 200, input: 170, cached: 140, local: 1240, meanMs: 1700, p50Ms: 1200 } };
+const study = { name: 'Run A', baseline: 'A', candidate: 'B', scope: 'simulation', timing: 'model',
+  note: 'Paired fixture', steps: [{ name: 'Fetch', owner: 'Verifier', detail: 'Read only' }], categories: [group] };
+
+test('matched estimates distinguish mean time from median and remote from local tokens', () => {
+  assert.deepEqual(estimateImpact(group, 20), {
+    saved: 800, remoteChange: 0.8, medianChange: 0.4, projectedTokens: 1600, projectedSeconds: 26,
+  });
+  const reverse = estimateImpact({ ...group, baseline: group.candidate, candidate: group.baseline }, 10);
+  assert.equal(reverse.projectedTokens, -800);
+  assert.equal(reverse.projectedSeconds, -13);
+  const zero = estimateImpact({ ...group, baseline: { ...beforeArm, remote: 0, p50Ms: 0 } }, 1);
+  assert.equal(zero.medianChange, null);
+  assert.equal(zero.remoteChange, null);
+  for (const bad of [NaN, -1, 0, 1.4, 1000001]) assert.equal(estimateImpact(group, bad), null);
+});
+
+test('installation never implies loading or successful use, only allowed fields reach the view', () => {
+  const skill = { name: 'demo', agent: 'A', installed: true };
+  const result = normalizeSummary({ version: 1, days: [], handoffs: [{ ...study, command: 'private' }],
+    skills: [{ ...skill, path: 'private' }, { ...skill, agent: 'B', installed: false, loaded: false, calls: 0 }] });
+  assert.deepEqual(result.skills[0], { ...skill, loaded: null, calls: null });
+  assert.equal(result.skills[1].calls, 0);
+  assert.deepEqual(result.handoffs, [study]);
+  assert.doesNotMatch(JSON.stringify(result), /private/);
+  assert.deepEqual(normalizeSummary({ version: 1, days: [] }).skills, []);
+});
+
+test('reject inconsistent task counts, invalid metrics, unknown study types and fake loading flags', () => {
+  const valid = { version: 1, days: [] };
+  for (const bad of [ { fallback: 2 }, { total: 0 },
+    ...[{ cached: 901 }, { p95Ms: 2 }, { meanMs: -1 }, { correct: 11 }, { input: 1200 }]
+      .map(change => ({ baseline: { ...beforeArm, ...change } })),
+  ]) assert.throws(() => normalizeSummary({ ...valid, handoffs: [{ ...study, categories: [{ ...group, ...bad }] }] }));
+  assert.throws(() => normalizeSummary({ ...valid, handoffs: [{ ...study, scope: 'guess' }] }));
+  assert.throws(() => normalizeSummary({ ...valid, skills: [{ name: 'x', agent: 'Y', loaded: 'no' }] }));
+});
 
 const first = { date: '2026-06-01', sources: [{ name: 'X', count: 5 }],
   operations: [{ name: 'map', source: 'X', count: 1 }] };
