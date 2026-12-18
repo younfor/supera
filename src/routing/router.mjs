@@ -398,7 +398,9 @@ export function createRouter({ environment = process.env, fetchImpl = fetch, cla
     async suggestTitle(context, { category, signal }) {
       if (!context || Array.from(context).length > MAX_BACKGROUND_CONTEXT) return;
       const result = await complete(RENAME_PROMPT, { kind: category ? 'category' : 'session', context }, {
-        signal, timeoutMs: ROUTE_TIMEOUT_MS, maxTokens: 80,
+        // Magpie reasoning models can spend the first 80 tokens before
+        // emitting any JSON. Keep the visible title limit and model fixed.
+        signal, timeoutMs: ROUTE_TIMEOUT_MS, maxTokens: magpie ? 640 : 80, followDefault: false,
       });
       const title = generatedTitle(result);
       return category && title ? categoryLabel(title) : title;

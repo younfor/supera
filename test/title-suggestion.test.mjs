@@ -65,6 +65,20 @@ test('image prompt titles match the saved name locally but omit staged paths fro
   assert.equal(empty.calls.length, 0);
 });
 
+test('Magpie suggestions leave room for reasoning without changing models or allowing longer titles', async () => {
+  let title = '修复日历高亮错位';
+  const gateway = { model: 'demo', available: true, complete(prompt, data, signal, tokens, followDefault) {
+    assert.equal(followDefault, false);
+    if (tokens < 160) throw new Error('Truncated before the first visible token');
+    return { title };
+  } };
+  const router = createRouter({ gateway, environment: { SUPERA_ROUTE_PROVIDER: 'magpie' } });
+  const suggest = () => router.suggestTitle('检查日历中周末日期的高亮错位', { category: false });
+  assert.equal(await suggest(), title);
+  title = 'x'.repeat(29);
+  assert.equal(await suggest(), undefined);
+});
+
 test('category suggestions use only visible member titles, including manual names, with no private excerpts', async () => {
   const f = fixture({ title: '界面设计' }, [
     terminal(), terminal('t2', 'old', { 'supera.manualCategory': '设计', 'supera.manualTitle': '配色' }),
