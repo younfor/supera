@@ -9,13 +9,21 @@ function reject(message, status = 409) {
 
 const categoryOf = t => t.labels[MANUAL_CATEGORY] || t.labels['supera.category'];
 
+// Old image prompts can contain a staged file name, even cut off midway
+// through the runtime directory. Keep the original for the identity check.
+function savedHint(terminal, defaultTitle, titleOnly) {
+  return titleHint(terminal, defaultTitle, titleOnly)
+    .replace(/@?(?:\/private)?\/tmp\/supera-\d+-[^\s，。！？；、]*/gu, '')
+    .split('\n').map(line => line.trim()).filter(Boolean).join('\n');
+}
+
 // Keep each sibling on its own line. Only use the visible group's saved
 // titles, never the messages of other sessions.
 function folderContext(terminals, category, defaultTitle) {
   const names = new Set();
   for (const t of terminals) {
     if (t.state === 'finished' || categoryOf(t) !== category) continue;
-    const title = titleHint(t, defaultTitle, true);
+    const title = savedHint(t, defaultTitle, true);
     if (title) names.add(Array.from(title).slice(0, 44).join(''));
     if (names.size === 8) break;
   }
@@ -45,7 +53,7 @@ export async function suggestRename(body, signal, { routes, list, defaultTitle }
         (target.labels[MANUAL_TITLE] || target.labels['supera.title'] || target.name) !== original) {
       reject('会话已变化，请重新预览。');
     }
-    context = titleHint(target, defaultTitle);
+    context = savedHint(target, defaultTitle);
   }
   if (!context) reject('暂无线索，请手动命名。');
   let title;

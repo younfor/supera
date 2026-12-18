@@ -13,8 +13,9 @@ async function check(lang) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
   page.setDefaultTimeout(5000);
   const errors = [], writes = [], previews = [];
-  const item = { id: 't1', title: '修改侧边栏', category: '产品设计', state: 'done', chat: true,
-    harness: 'codex', cwd: '/demo', createdAt: 7, updatedAt: Date.now() };
+  const harness = lang === 'en' ? 'codex' : 'antigravity';
+  const item = { id: 't1', title: '修改侧边栏 /tmp/supera-501-16f7a', category: '产品设计', state: 'done', chat: true,
+    harness, cwd: '/demo', createdAt: 7, updatedAt: Date.now() };
   const category = { provider: 'codex:luna', model: 'luna' };
   let delay, fail = false;
   await page.addInitScript(locale => {
@@ -30,7 +31,7 @@ async function check(lang) {
     if (!path.startsWith('/api/')) return route.continue();
     const ok = json => route.fulfill({ json });
     if (path === '/api/sessions') return ok({
-      sessions: [item], harnesses: [{ id: 'codex', label: 'Codex', available: true }],
+      sessions: [item], harnesses: [{ id: harness, label: harness === 'codex' ? 'Codex' : 'Antigravity CLI', available: true }],
       router: { configured: true, provider: 'magpie', model: 'demo', alternatives: [category] },
       extensions: { subtasks: false, approvals: false, permissions: false, changes: false },
     });
@@ -65,6 +66,28 @@ async function check(lang) {
     await page.goto(server.url);
     await click('.session-row[data-session-id="t1"]');
     await page.locator('#route-draft').fill('unrelated draft');
+    const shortcut = page.locator('#active-generate');
+    const label = lang === 'en' ? 'Suggest title' : '智能生成标题';
+    assert.equal(await shortcut.getAttribute('aria-label'), label);
+    assert.equal(await shortcut.getAttribute('title'), label);
+    await click('#terminal-tab');
+    assert.equal(previews.length, 0);
+    if (process.env.SUPERA_CAPTURE) {
+      await mkdir('output/playwright', { recursive: true });
+      await page.locator('#session-bar').screenshot({ path: 'output/playwright/title-bar-' + lang + '.png' });
+    }
+    await shortcut.click();
+    await page.locator('#rename-undo').waitFor();
+    assert.deepEqual(previews, [{ ...category, id: item.id, createdAt: item.createdAt, title: item.title }]);
+    assert.equal(await input.inputValue(), '优化侧栏搜索');
+    await input.press('Escape');
+    await page.locator('#active-generate:focus').waitFor();
+    assert.equal(await page.locator('#terminal-tab').getAttribute('aria-selected'), 'true');
+    assert.equal(await page.locator('#active-title').textContent(), item.title);
+    assert.equal(await page.locator('#route-draft').inputValue(), 'unrelated draft');
+    assert.deepEqual(writes, []);
+    previews.length = 0;
+    await click('#chat-tab');
     await click('#session-menu summary');
     await click('#active-rename');
     assert.equal(previews.length, 0);
@@ -81,10 +104,12 @@ async function check(lang) {
     delay = Promise.withResolvers();
     await click('#rename-generate');
     await page.locator('#rename-generate:disabled').waitFor();
+    assert.equal(await page.locator('#rename-save').isDisabled(), true);
     await input.fill('keep typing');
     delay.resolve();
     delay = null;
     await page.locator('#rename-generate:enabled').waitFor();
+    assert.equal(await page.locator('#rename-save').isEnabled(), true);
     assert.equal(await input.inputValue(), 'keep typing');
     await click('#rename-cancel');
     await page.locator('.session-entry').first().hover();
@@ -118,6 +143,24 @@ async function check(lang) {
     await click('#rename-save');
     await page.locator('#rename-dialog').waitFor({ state: 'hidden' });
     assert.deepEqual(writes[1], ['/api/categories', { previous: '产品设计', name: '界面设计' }]);
+    const count = previews.length;
+    if (process.env.SUPERA_CAPTURE) {
+      await page.locator('#session-bar').screenshot({ path: 'output/playwright/title-narrow-' + lang + '.png' });
+    }
+    assert.ok(await shortcut.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.left >= document.querySelector('#active-title').getBoundingClientRect().right && rect.right <= innerWidth;
+    }));
+    await shortcut.click();
+    await page.locator('#rename-undo').waitFor();
+    assert.equal(previews.length, count + 1);
+    await input.fill('调整侧栏搜索');
+    await click('#rename-save');
+    await page.locator('#rename-dialog').waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#chat-tab').getAttribute('aria-selected'), 'true');
+    assert.equal(await page.locator('#active-title').textContent(), '调整侧栏搜索');
+    assert.equal(await page.locator('.session-row[data-session-id="t1"] .row-title').textContent(), '调整侧栏搜索');
+    assert.deepEqual(writes.slice(2), [['/api/sessions/t1', { title: '调整侧栏搜索' }]]);
     assert.equal(await page.locator('#route-draft').inputValue(), 'unrelated draft');
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
