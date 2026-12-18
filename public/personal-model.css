@@ -1,16 +1,15 @@
 #open-personal-model {
-  gap: 4px; padding: 0 10px; height: 32px; font-size: 12px; font-weight: 620; border-radius: 9px;
+  justify-content: start; gap: 8px; margin-top: 4px; padding-inline: 8px;
+  height: 36px; border-radius: 11px; font-size: 14px;
+}
+#open-personal-model svg { color: var(--category-green); flex: none; }
+#open-personal-model:hover { background: var(--hover); }
+#open-personal-model[aria-pressed=true] {
   background: color-mix(in srgb,var(--category-green) 15%,var(--panel));
-  color: color-mix(in srgb,var(--category-green) 64%,var(--ink));
-  border: 1px solid color-mix(in srgb,var(--category-green) 30%,transparent);
+  color: color-mix(in srgb,var(--category-green) 55%,var(--ink));
 }
-#open-personal-model svg { width: 16px; }
-#open-personal-model:hover,#open-personal-model[aria-pressed=true] { color: var(--ink); background: color-mix(in srgb,var(--category-green) 28%,var(--panel)); }
-@container sidebar (max-width: 248px) {
-  #open-personal-model .rsi-word { display: none; }
-}
-@container sidebar (max-width: 212px) {
-  .rail-footer .engine + span { display: none; }
+@container sidebar (max-width: 185px) {
+  #open-personal-model { padding-inline: 4px; font-size: 13px; gap: 4px; }
 }
 .workspace[data-personal=true] > :is(.main-area,#hub-side) { visibility: hidden; }
 #personal-model {

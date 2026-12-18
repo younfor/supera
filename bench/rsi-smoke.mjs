@@ -63,11 +63,30 @@ async function check(lang) {
   const root = page.locator('#personal-model');
   const open = '#open-personal-model';
   const draft = page.locator('#route-draft');
+  async function checkPlacement() {
+    const home = await page.locator('#hub-home').boundingBox();
+    const link = page.locator('.hub-navigation + ' + open + ' + .rail-heading');
+    const rsi = await page.locator(open).boundingBox();
+    const heading = await link.boundingBox();
+    assert.ok(rsi.y >= home.y + home.height && rsi.y + rsi.height <= heading.y);
+    assert.ok(Math.abs(home.x - rsi.x) < 1);
+    assert.equal((await page.locator(open).innerText()).trim(), lang === 'en' ? 'RSI training' : 'RSI 训练');
+    assert.equal(await page.locator('.rail-footer #open-settings').count(),1);
+  }
   try {
     await page.goto(server.url);
     await click('.session-row[data-session-id="t1"]');
+    await checkPlacement();
+    await page.locator('.workspace').evaluate(node => node.style.setProperty('--task-width','196px'));
+    await checkPlacement();
+    await page.locator('.workspace').evaluate(node => node.style.removeProperty('--task-width'));
+    await page.setViewportSize({width:410,height:800});
+    await click('#drawer-open');
+    await checkPlacement();
+    if (process.env.SUPERA_CAPTURE) await page.screenshot({path:'rsi-mobile-'+lang+'.png'});
     await click(open);
     await root.locator('.rsi-start').waitFor();
+    await page.setViewportSize({width:1280,height:800});
     assert.equal(await root.locator('.rsi-scores').count(),1);
     assert.equal(await root.locator('select').count(),0);
     if(process.env.SUPERA_CAPTURE) await page.screenshot({path:'rsi-'+lang+'.png'});

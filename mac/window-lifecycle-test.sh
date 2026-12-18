@@ -18,14 +18,15 @@ private extension SuperA {
         web = WKWebView(frame: .zero, configuration: config)
         window.installWorkspace(web)
         let html = try String(contentsOfFile: "../public/index.html", encoding: .utf8)
+        let navigation = html[html.range(of: #"<div class="hub-navigation">[\s\S]*?id="open-personal-model"[\s\S]*?</button>"#, options: .regularExpression)!]
         let footer = html[html.range(of: #"<footer class="rail-footer">[\s\S]*?</footer>"#, options: .regularExpression)!]
         let inbox = try String(contentsOfFile: "../public/inbox.css", encoding: .utf8)
         let personal = try String(contentsOfFile: "../public/personal-model.css", encoding: .utf8)
         web.loadHTMLString("""
             <!doctype html><style>\(inbox)\(personal)</style><body style="margin:0">
-            <aside class="rail"><header class="sidebar-brand">
+            <aside class="rail" style="display:flex;flex-direction:column"><header class="sidebar-brand">
               <div class="brand">SuperA</div><button class="drawer-close"></button>
-            </header>\(footer)</aside>
+            </header>\(navigation)\(footer)</aside>
             <div id="session-bar"><div class="title-row"></div></div>
             """, baseURL: nil)
         func wait(_ done: () -> Bool) {
@@ -41,15 +42,16 @@ private extension SuperA {
                 (() => {
                     const bounds = selector => document.querySelector(selector).getBoundingClientRect()
                     const close = bounds('.drawer-close')
-                    // Reveal before measuring either neighbor so both rectangles reflect the same layout.
+                    // Phone pairing stays in the footer when training moves below Smart chat.
                     document.querySelector('#open-personal-model').hidden = false
-                    const phone = bounds('#mac-phone')
-                    const personal = bounds('#mac-phone + #open-personal-model')
-                    const settings = bounds('#open-personal-model + #open-settings')
+                    const phone = bounds('.rail-footer #mac-phone')
+                    const hub = bounds('.hub-navigation')
+                    const personal = bounds('.hub-navigation + #open-personal-model')
+                    const settings = bounds('#mac-phone + #open-settings')
                     const footer = document.querySelector('.rail-footer')
                     const edge = footer.getBoundingClientRect().right - parseFloat(getComputedStyle(footer).paddingRight)
                     return [bounds('.title-row').height, bounds('.sidebar-brand').height, close.y + close.height / 2,
-                            personal.left - phone.right, settings.left - personal.right, edge - settings.right]
+                            personal.top - hub.bottom, settings.left - phone.right, edge - settings.right]
                 })()
                 """) { result, error in
                     precondition(error == nil)

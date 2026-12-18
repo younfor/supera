@@ -74,7 +74,7 @@ async function check(lang) {
     await root.locator('.pm-facts').waitFor();
     assert.deepEqual(requests, ['1']);
     assert.equal(await root.locator('h2').innerText(), lang === 'en' ? 'Personal model' : '私有模型');
-    assert.equal(await page.locator(open + ' + #open-settings').count(), 1);
+    assert.equal(await page.locator('.hub-navigation + ' + open + ' + .rail-heading').count(), 1);
     assert.equal(await page.locator('.main-area').evaluate(node => node.inert), true);
     assert.deepEqual(await root.locator('.pm-facts strong').allTextContents(), ['695','2','1','1']);
     if (process.env.SUPERA_CAPTURE) await page.screenshot({ path: 'personal-' + lang + '.png' });

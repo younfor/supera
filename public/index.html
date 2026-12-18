@@ -51,6 +51,9 @@
         </div>
         <button id="new-session" type="button" class="button icon-button" title="新建独立会话" aria-label="新建会话" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
+      <button id="open-personal-model" class="button" type="button" aria-label="RSI 训练" aria-controls="personal-model" aria-pressed="false" title="RSI 训练" hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19v-4m5 4v-7m5 7v-4m5 4v-8M3 10l5-5 5 5 7-7m-5 0h5v5"/></svg>RSI 训练
+      </button>
       <div class="rail-heading">
         <h2><button id="rail-view" class="choice-trigger" type="button" popovertarget="rail-choices" aria-haspopup="menu" aria-expanded="false" title="切换会话列表">
           <span>自动分类</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
@@ -94,10 +97,6 @@
         </span>
         <span>本地工作区</span>
         <div class="rail-actions">
-          <button id="open-personal-model" class="button subtle" type="button" aria-label="RSI 训练" aria-controls="personal-model" aria-pressed="false" title="RSI 训练" hidden>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5-9 5-9-5 9-5Zm-9 9.8 9 5 9-5M3 16.6l9 5 9-5"/></svg>
-            <span>RSI</span><span class="rsi-word">训练</span>
-          </button>
           <button id="open-settings" class="button subtle icon-button" type="button" aria-label="设置" aria-haspopup="dialog" aria-controls="settings-dialog" title="设置">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.7 2.5 2 .9 2.3-1.2 2 3.5-1.9 1.8v2.3l1.9 1.8-2 3.5-2.3-1.2-2 .9L14 21h-4l-.7-2.5-2-.9-2.3 1.2-2-3.5 1.9-1.8v-2.3L3 8.7l2-3.5 2.3 1.2 2-.9z"/><circle cx="12" cy="12" r="3"/></svg>
           </button>
