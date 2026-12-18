@@ -681,6 +681,7 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
 
 /* A new session is a draft in the existing workspace, until the first send. */
 [data-new] .title-row { min-height: 56px; }
+[data-launching] :is(.session-identity, .session-actions, #launch) { display: none; }
 #new-heading { display: flex; min-width: 0; align-items: center; gap: 7px; color: var(--muted); }
 #new-category {
   max-width: 24cqw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
@@ -790,6 +791,7 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
 }
 /* The local echo occupies the same space as a confirmed chat message. */
 .pending-prompt { max-width: var(--content-width); margin: 16px auto 0; }
+.chat-history:empty + .pending-prompt { margin-top: 0; }
 .chat-scroll:has(.pending-prompt) .chat-empty { display: none; }
 #chat-live[data-preview] :is(time, #live-count, .live-content),
 #chat-live[data-preview] > summary::after { display: none; }

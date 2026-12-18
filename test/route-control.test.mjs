@@ -400,6 +400,32 @@ test('plus starts exactly one new native thread in the chosen workspace without 
   await assert.rejects(state.api.plan({ ...body, currentOnly: true, currentSessionId: pi.id }), { status: 400 });
 });
 
+test('plus delivers before a slow folder scan and only offers categories from the chosen workspace', async () => {
+  const scan = Promise.withResolvers();
+  const saved = Promise.withResolvers();
+  const events = [];
+  const api = createRouteControl({
+    harnesses,
+    router: { configured: true, classifyMessage(text, categories) {
+      events.push([text, categories]);
+      return 'Work';
+    } },
+    inventory(options) { events.push(['scan', options]); return scan.promise; },
+    async launch(input) { events.push('launch'); return { ...input, id: 'new', state: 'live', chat: true }; },
+    async deliver() { events.push('deliver'); return { delivery: 'sent' }; },
+    async remember() {},
+    saveCategory(id, category) { saved.resolve([id, category]); },
+  });
+  const plan = await api.plan({ text: 'New task', inbox: true, createOnly: true, defaultHarness: 'claude', cwd: pi.cwd });
+  assert.deepEqual(events, []);
+  assert.equal((await api.dispatch(plan)).delivery, 'sent');
+  assert.deepEqual(events, ['launch', 'deliver', ['scan', { includeRecaps: false }]]);
+  scan.resolve({ sessions: [{ ...pi, category: 'Work' }, { ...claude, cwd: '/elsewhere', category: 'Other' },
+    { ...stopped, category: 'Old' }] });
+  assert.deepEqual(await saved.promise, ['new', 'Work']);
+  assert.deepEqual(events.at(-1), ['New task', ['Work']]);
+});
+
 test('only explicit new sessions can pin a model and dispatch keeps the original choice', async () => {
   const body = { text: '继续', inbox: true, createOnly: true, skipCategory: true };
   for (const [defaultHarness, initialModel] of Object.entries({ claude: 'lab/opus[1m]', pi: 'studio/demo', codex: 'gpt-demo' })) {
