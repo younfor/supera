@@ -5795,30 +5795,6 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
       return true;
     },
   },
-  deskHost: {
-    current() {
-      if (composingNew || !selected || !ordinaryTask(selected) || !availableTarget(selected) ||
-          handoffUI.pending || inlineApproval) return null;
-      const pair = inbox.pairedId() ? inbox.detailSession() : null;
-      const pairMode = inbox.pairMode();
-      if (inbox.pairedId() && (!pairMode || !pair || !availableTarget(pair))) return null;
-      return { main: selected, mode, pair, pairMode, collapsed: railCollapsed, panels: panelSizes.capture() };
-    },
-    sessions: () => sessions,
-    paired: () => Boolean(conversation.paired),
-    canRestore: canChangeWorkspace,
-    restore({ main, mode, pair, pairMode, collapsed, panels }) {
-      if (!canChangeWorkspace() || !ordinaryTask(main) || !availableTarget(main) ||
-          (pair && (!inbox.canPair(pair) || !availableTarget(pair) || pair.id === main.id))) return false;
-      inbox.unpair();
-      openSession(main, null, { terminal: mode === 'terminal' });
-      if (pair) inbox.pair(pair, pairMode === 'terminal');
-      railCollapsed = collapsed;
-      setDrawer(false);
-      panelSizes.restore(panels);
-      return true;
-    },
-  },
   runPreviewHost: {
     current() {
       const view = attachment, owner = detailTerminal || selected;
@@ -5967,7 +5943,7 @@ const startup = monitorCodex({
     }
   },
 });
-const panelSizes = resizablePanels(workspace);
+resizablePanels(workspace);
 const inbox = createInbox({
   openRoutePicker,
   hasDraft: () => routeBusy || routeComposing || routeInput.value.trim() || routeImages.length,

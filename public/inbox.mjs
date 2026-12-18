@@ -1495,17 +1495,13 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
       }
     },
     inspect,
-    pair(session, terminal = false) {
+    pair(session) {
       if (!conversation.paired || !session || !sameRecipient(session, allowed.get(session.id))) return;
       if (paired) unpair();
       paired = draftRecipient(session);
       side.dataset.paired = paired.id;
       inspect(session.id);
-      if (terminal) viewTerminal(session.id);
     },
-    canPair(session) { return Boolean(conversation.paired && session && sameRecipient(session, allowed.get(session.id))); },
-    pairMode() { return !paired || !panel || childPanel || detail.hidden ? null :
-      terminalMode || !selectedDetail().session?.chat ? 'terminal' : 'chat'; },
     detailBusy() {
       const state = drafts.get(draftId);
       return Boolean(draftId && (draft.value || state?.sending || state?.unsent?.length));

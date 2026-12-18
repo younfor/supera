@@ -578,7 +578,6 @@ export function inlinePanelSize(total, ratio) {
 }
 
 export function resizablePanels(workspace) {
-  const panels = new Map();
   for (const edge of ['left', 'right', 'bottom']) {
     const left = edge === 'left';
     const stacked = edge === 'bottom';
@@ -637,18 +636,6 @@ export function resizablePanels(workspace) {
       }
       apply();
     }
-    // A restored layout only belongs to this window. Keep the user's normal
-    // size preferences until they actually drag or adjust a divider.
-    panels.set(edge, {
-      capture: () => preference ? Number.parseFloat(preference) : null,
-      restore(value) {
-        if (drag) return;
-        if (!stacked) return set(Number.isFinite(value) ? value : null);
-        container = handle.parentElement;
-        preference = Number.isFinite(value) && value > 0 && value < 1 ? String(value) : '';
-        apply();
-      },
-    });
     if (stacked) {
       const resize = new ResizeObserver(() => {
         container = handle.parentElement;
@@ -705,10 +692,6 @@ export function resizablePanels(workspace) {
       persist();
     });
   }
-  return {
-    capture: () => Object.fromEntries(Array.from(panels, ([edge, panel]) => [edge, panel.capture()])),
-    restore(values) { for (const [edge, panel] of panels) panel.restore(values[edge]); },
-  };
 }
 
 // xterm 6 reduces small trackpad deltas to 30% and sends at most one mouse
