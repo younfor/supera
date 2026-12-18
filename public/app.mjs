@@ -253,6 +253,7 @@ let submittedRevision;
 let routeImages = [];
 const routeImageRemovals = new Set();
 let activeChat = null;
+let launchPreview = null;
 let switchMotion = null;
 let defaultCwd = '';
 let listRequest = 0;
@@ -2244,22 +2245,26 @@ function clearSessionSelection() {
   renderDirectRouteInput();
 }
 
-function openSession(session, source, { animate = true, flight, created = false, terminal } = {}) {
+function openSession(session, source, { animate = true, flight, created = false, terminal, adoptLaunch } = {}) {
   if (sessionIsArchived(session)) return;
   if (switchTemporaryDraft(session.temporary ? session : false, created) === false) return;
   if (!session.temporary) temporaryReturn = null;
   else if (selected && !selected.temporary) temporaryReturn = selected;
   if (!routeBusy) endWait();
   handoffUI.reset();
+  // The launch layout is already visible, including when setup is required.
+  if (launchPreview && created) animate = false;
+  const launch = adoptLaunch ? launchPreview : undefined;
+  if (launch) clearLaunchPreview(true);
   if (composingNew) setNewView(false);
   const departure = flight && conversation.flight?.departure(activeChat?.pendingPrompt?.body, routeInput);
   sessionOpenRevision = ++viewRevision;
   closeModelPicker(false);
-  stopChat();
+  if (!launch) stopChat();
   stopTerminal();
   sessionMenu.open = false;
   setComposerFolded(false);
-  mode = tabs.open(session, { terminal, created });
+  mode = tabs.open(session, { terminal: launch ? false : terminal, created });
   if (sessionFilter && !filterSessions([session], sessionFilter, showArchives).length) setSessionFilter('');
   source?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   selected = session;
@@ -2273,7 +2278,7 @@ function openSession(session, source, { animate = true, flight, created = false,
   if (session.temporary) byId('hub-return').hidden = false;
   byId('empty').hidden = true;
   byId('active-workspace').hidden = false;
-  if (mode !== 'terminal') startChat();
+  if (mode !== 'terminal') startChat(launch);
   else attachTerminal(session);
   const flying = flight && conversation.flight?.play({
     text: flight, title: session.title, departure, color: categoryColor(session.category || ''),
@@ -3297,7 +3302,7 @@ function showProgress(text) {
 
 // A local echo belongs to this view only. Keep it outside the verified log,
 // history, unread counts and routing context until the harness echoes it back.
-function previewPrompt(view, text) {
+function previewPrompt(view, text, launch = false) {
   view.pendingPrompt?.remove();
   const row = element('article', 'chat-message user pending-prompt');
   ui(row, '你', 'aria-label');
@@ -3311,7 +3316,7 @@ function previewPrompt(view, text) {
   chatHistory.after(row);
   let timer;
   const prompt = {
-    row, body, text: text.trim(),
+    row, body, text: text.trim(), launch,
     sending(here) {
       prompt.dispatched = here;
       prompt.creating = !here;
@@ -3321,7 +3326,7 @@ function previewPrompt(view, text) {
       if (view.pendingPrompt !== prompt) return;
       if (!sent || !prompt.dispatched) return prompt.remove();
       // A receipt or user echo can precede the first native progress snapshot.
-      timer = setTimeout(prompt.remove, 2400);
+      timer = setTimeout(prompt.remove, launch ? 12000 : 2400);
     },
     release() {
       clearTimeout(timer);
@@ -3337,6 +3342,38 @@ function previewPrompt(view, text) {
   renderChatStatus(view);
   chatScroll.scrollTop = chatScroll.scrollHeight;
   return prompt;
+}
+
+// Show the destination layout immediately, but keep the real new-session
+// draft, tool, folder and editor revision intact until dispatch succeeds.
+function previewNewChat(text) {
+  cancelSwitchMotion();
+  launchPreview = { readError: '' };
+  workspace.removeAttribute('data-new');
+  workspace.setAttribute('data-launching', '');
+  byId('new-intro').hidden = chooseDirectory.hidden = true;
+  byId('active-workspace').hidden = false;
+  byId('mode-tabs').inert = true;
+  byId('chat-empty').hidden = true;
+  chatTab.hidden = false;
+  mode = 'chat';
+  renderMode();
+  return previewPrompt(launchPreview, text, true);
+}
+
+function clearLaunchPreview(adopt = false) {
+  if (!launchPreview) return;
+  const view = launchPreview;
+  launchPreview = null;
+  workspace.removeAttribute('data-launching');
+  byId('mode-tabs').inert = false;
+  // Only the matching send receipt can promote this local bubble.
+  if (adopt) return view.pendingPrompt.sending(true);
+  view.pendingPrompt?.remove();
+  stopChat();
+  byId('active-workspace').hidden = true;
+  workspace.setAttribute('data-new', '');
+  byId('new-intro').hidden = chooseDirectory.hidden = false;
 }
 
 function restorePendingText(text, editorRevision, recipient) {
@@ -3363,7 +3400,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
       revision = viewRevision;
     }
     if (unified) inbox.planned(plan);
-    else if (preview || here || revision !== viewRevision) showProgress('');
+    else if (preview || launchPreview || here || revision !== viewRevision) showProgress('');
     else if (plan.action === 'create' && plan.harness === 'codex') showProgress('正在启动 Codex…');
     else showProgress(plan.action === 'create' ? '新建 · ' + plan.title : '正在投递 · ' + (plannedSession?.title || '当前任务'));
     const body = { routeId: plan.routeId };
@@ -3442,7 +3479,9 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     };
     const openedSetup = startup.committed(session, setup);
     if (!alreadyActive && canNavigate && !openedSetup) {
-      openRouteTarget(session, { animate: true, flight, terminal, created: plan.action === 'create' });
+      const created = plan.action === 'create';
+      const adoptLaunch = launchPreview && sent && created && session.chat && !terminal && session.harness === plan.harness;
+      openRouteTarget(session, { flight, terminal, created, adoptLaunch });
     } else {
       if (alreadyActive) {
         selected = session;
@@ -3705,7 +3744,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
   const chat = follow && mode === 'chat' && (!target || target.id === selected.id) && activeChat;
   // Follow the sending tab even when motion is disabled or Codex needs setup.
   const autoView = follow && !direct ? mode : null;
-  if (!unified && !chat && !autoView) showProgress(direct ? '正在投递…' : '正在匹配 · ' + (text.trim().slice(0, 80) || '图片'));
+  if (!fresh && !unified && !chat && !autoView) showProgress(direct ? '正在投递…' : '正在匹配 · ' + (text.trim().slice(0, 80) || '图片'));
   const profile = isTemporary() || (fresh && composingCategory) ? null : inbox.routeProfile();
   // The very first task has no competing destinations. A router isn't
   // required just to start the selected local agent.
@@ -3779,9 +3818,9 @@ async function planRoute(resume = false, chosen, choiceTicket) {
     try {
       // Start the request in the submit event. Neither path awaits a paint.
       const request = routeRequest('plan', body, classifier.signal);
-      if (chat) {
+      if (fresh || chat) {
         const display = body.text || `[图片 ×${images.length}]`;
-        prompt = previewPrompt(chat, display);
+        prompt = fresh ? previewNewChat(display) : previewPrompt(chat, display);
       }
       plan = await request;
       classifier.signal.throwIfAborted();
@@ -3844,6 +3883,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
       ? classifier.signal.reason : '已取消归线，消息未发送。', 'notice');
     else showRouteFeedback(fresh ? (error.message || '创建失败，原文已保留。') : direct ? '当前会话无法接收消息，原文已保留。' : '自动归线暂不可用，原文已保留。', 'error', null, fresh ? '' : error.message);
   } finally {
+    if (fresh) clearLaunchPreview();
     prompt?.finish(confirmed);
     planning = null;
     showProgress('');
@@ -3878,8 +3918,8 @@ function restoreChatPosition(view) {
   syncChatJump();
 }
 
-function startChat() {
-  const view = {
+function startChat(view = {}) {
+  Object.assign(view, {
     sessionId: selected.id,
     path: '/api/sessions/' + encodeURIComponent(selected.id) + '/chat',
     author: toolLabel(selected.harness),
@@ -3891,7 +3931,7 @@ function startChat() {
     read: null,
     timer: null,
     messages: new Map(),
-  };
+  });
   activeChat = view;
   chatHistory.replaceChildren();
   renderChat(view);
@@ -4028,7 +4068,11 @@ async function readChat(view) {
       const delay = chatReadDelay({ pending: view.refreshPending, status: view.snapshot?.status,
         unchanged: awaitingAnswer ? 0 : view.unchanged, failed: !view.verified });
       view.refreshPending = false;
-      view.timer = setTimeout(() => void readChat(view), delay);
+      // A just-launched CLI can return an empty ready snapshot before it
+      // writes the first turn. Don't enter the long idle backoff during startup.
+      const waiting = view.pendingPrompt?.launch && view.verified && !view.pendingPrompt.echoed &&
+        ['ready', 'starting'].includes(view.snapshot?.status);
+      view.timer = setTimeout(() => void readChat(view), waiting ? Math.min(delay, 500) : delay);
     }
   }
 }
@@ -4234,6 +4278,10 @@ function renderChat(view) {
     current.set(message.id, row);
   }
   const pending = view.pendingPrompt;
+  if (pending?.launch && !pending.echoed && records.some(m => m.role === 'user')) {
+    // Native tools can rewrite a prompt (for example, attachment paths).
+    pending.remove();
+  }
   if (pending?.echoed && (view.snapshot?.status !== 'ready' || records.at(-1)?.id !== pending.echoed)) {
     pending.release();
   }
@@ -4292,7 +4340,7 @@ function renderChatStatus(view) {
   const live = byId('chat-live');
   // The same summary and animated wave stay mounted from submit through
   // routing, delivery and native progress. Only native work has steps or a clock.
-  const preview = phase === 'ready' && view.pendingPrompt;
+  const preview = (phase === 'ready' || (phase === 'starting' && view.pendingPrompt?.launch)) && view.pendingPrompt;
   live.hidden = !active && !preview;
   live.toggleAttribute('data-preview', Boolean(preview));
   live.inert = Boolean(preview);
@@ -4337,9 +4385,9 @@ function renderChatStatus(view) {
   } else if (!card) byId('chat-approval')?.remove();
   const text = phase === 'approval' ? '等待确认 · 请在上方原生提示中选择' :
     detail && detail !== label ? label + ' · ' + detail : label;
-  byId('chat-check-terminal').hidden = Boolean(card) || !view.verified || !['starting', 'approval', 'unavailable'].includes(phase);
+  byId('chat-check-terminal').hidden = Boolean(card || preview) || !view.verified || !['starting', 'approval', 'unavailable'].includes(phase);
   ui(byId('chat-check-terminal'), phase === 'approval' ? '展开终端 ↗' : '查看终端 ↗');
-  status.hidden = Boolean(card) || active || (phase === 'ready' && !detail);
+  status.hidden = Boolean(card || preview?.launch) || active || (phase === 'ready' && !detail);
   status.dataset.state = phase;
   if (original(status) !== text) ui(status, text);
   const error = byId('chat-error');
@@ -4854,6 +4902,7 @@ function toggleTemporary() {
 }
 
 function setNewView(open) {
+  clearLaunchPreview();
   setComposerFolded(false);
   composingNew = open;
   composingTemporary = false;

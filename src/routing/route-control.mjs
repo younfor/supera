@@ -175,13 +175,14 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
     try {
       const typed = Boolean(text.trim());
       const canCategorize = Boolean(inbox && !temporary && !currentOnly && typed && !skipCategory && !localOnly && saveCategory && categoryModel.configured);
-      // An explicit new chat has no existing destination to validate. Only
-      // its optional folder suggestion needs the current workspace inventory.
-      const source = createOnly && !canCategorize ? { sessions: [] }
-        : await inventory({ currentSessionId, ...(currentOnly && { currentOnly }), includeRecaps: typed && !createOnly && !currentOnly && !localOnly && classifier === router });
+      // Explicit creation never needs an existing destination. Defer even
+      // the folder list to the optional post-delivery categorization job.
+      const source = createOnly ? { sessions: [] }
+        : await inventory({ currentSessionId, ...(currentOnly && { currentOnly }), includeRecaps: typed && !currentOnly && !localOnly && classifier === router });
       signal?.throwIfAborted();
-      let eligible = source.sessions.filter(session => routeVisible(session, currentSessionId, currentOnly) &&
-        (!cwd || session.cwd === cwd) && liveAgent(session));
+      const eligibleSession = session => routeVisible(session, currentSessionId, currentOnly) &&
+        (!cwd || session.cwd === cwd) && liveAgent(session);
+      let eligible = source.sessions.filter(eligibleSession);
       let foreground = eligible.find(session => session.id === currentSessionId);
       const temporaryTarget = temporary || Boolean(foreground?.temporary);
       if (preference && (temporaryTarget || !foreground?.cwd || foreground.cwd !== newTaskModel.cwd)) {
@@ -391,9 +392,12 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
       let categorize;
       const greeting = first && /^(?:你好[呀啊]?|您好|嗨|哈[啰喽]|hello|hey|hi)[！。.!…\s]*$/iu.test(text.trim());
       if (separate && canCategorize && !greeting && !['context', 'continuity', 'bm25'].includes(followup?.source)) {
-        const categories = [...new Set(eligible.map(s => s.category).filter(Boolean))].slice(0, MAX_SESSIONS);
         const excerpt = routeSummary(text, 360);
-        categorize = () => categoryModel.classifyMessage(excerpt, categories);
+        categorize = async () => {
+          const candidates = createOnly ? (await inventory({ includeRecaps: false })).sessions.filter(eligibleSession) : eligible;
+          const categories = [...new Set(candidates.map(s => s.category).filter(Boolean))].slice(0, MAX_SESSIONS);
+          return categoryModel.classifyMessage(excerpt, categories);
+        };
       }
       // Snapshot the destination, not the conversation text. A route can stay
       // pending while the user restarts a terminal or changes directories.
