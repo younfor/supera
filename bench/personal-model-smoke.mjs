@@ -8,7 +8,16 @@ const { chromium } = createRequire(import.meta.url)('playwright-core');
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 const server = await serve();
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const beforeArm = { correct: 8, proposals: 0, misreads: 0, remote: 1000, local: 0,
+  input: 900, cached: 800, meanMs: 3000, p50Ms: 2000, p95Ms: 4000 };
+const group = { name: 'Lookup', total: 10, local: 7, direct: 2, fallback: 1, baseline: beforeArm,
+  candidate: { ...beforeArm, remote: 200, input: 170, cached: 140, local: 1240, meanMs: 1700, p50Ms: 1200 } };
+const study = { name: 'Run A', baseline: 'A', candidate: 'B', scope: 'simulation', timing: 'model',
+  note: 'Paired fixture', steps: [{ name: 'Fetch', owner: 'Verifier', detail: 'Read only' }], categories: [group] };
 const summary = {
+  handoffs: [{ ...study, categories: [group, { ...group, name: 'Extra', candidate: beforeArm }] },
+    { ...study, scope: 'replay', name: 'Run B' }],
+  skills: [{ name: 'custom', agent: 'Lab', installed: true, loaded: null, calls: null }],
   version: 1,
   days: Array.from({ length: 7 }, (_, i) => ({
     date: '2026-06-0' + (i+1),
@@ -69,6 +78,22 @@ async function check(lang) {
     assert.equal(await page.locator('.main-area').evaluate(node => node.inert), true);
     assert.deepEqual(await root.locator('.pm-facts strong').allTextContents(), ['695','2','1','1']);
     if (process.env.SUPERA_CAPTURE) await page.screenshot({ path: 'personal-' + lang + '.png' });
+    await click('.pm-nav-impact');
+    assert.deepEqual(await root.locator('.pm-facts strong').allTextContents(), ['80%','70%','80%','40%']);
+    assert.match(await root.locator('.pm-estimates').innerText(), /8,000/);
+    await root.locator('.pm-forecast input').fill('20');
+    assert.match(await root.locator('.pm-estimates').innerText(), /1,600/);
+    await root.locator('.pm-impact select').last().selectOption('1');
+    assert.equal(await root.locator('.pm-facts strong').first().innerText(), '0%');
+    await root.locator('.pm-impact select').first().selectOption('1');
+    assert.equal(await root.locator('.pm-estimates b').count(), 1);
+    await page.setViewportSize({ width: 380, height: 750 });
+    assert.ok(await root.evaluate(node => node.scrollWidth <= node.clientWidth));
+    await click('.pm-nav-skills');
+    const status = await root.locator('.pm-skills tbody td').allTextContents();
+    assert.deepEqual(status, ['Lab',lang === 'en' ? 'Yes' : '是',lang === 'en' ? 'Unknown' : '未确认','—']);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await click('.pm-nav-overview');
     await root.locator('.pm-col').first().click();
     assert.equal(await root.locator('.pm-facts strong').nth(2).innerText(), '—');
     await root.locator('.pm-top select').selectOption('6');
@@ -78,7 +103,7 @@ async function check(lang) {
     assert.equal(await root.locator('.pm-table td').count(), 6);
     assert.equal(await root.locator('.pm-table td').first().innerText().then(s => s.startsWith('100%')), true);
     await click('.pm-compare');
-    await root.locator('button[aria-pressed=false]:not(.pm-col)').click();
+    await root.locator('.pm-card .pm-controls button[aria-pressed=false]').click();
     assert.equal(await root.locator('.pm-operation').count(), 1);
     await root.locator('input').fill('area');
     await click('.pm-operation > summary');

@@ -48,6 +48,54 @@ function daily(row) {
   return { date, sources, operations, samples };
 }
 
+function option(value, allowed) {
+  check(allowed.includes(value));
+  return value;
+}
+
+function summaryArm(row, total) {
+  const correct = count(row.correct);
+  const misreads = count(row.misreads);
+  const proposals = count(row.proposals);
+  check(Math.max(correct, misreads, proposals) <= total);
+  const remote = count(row.remote), input = count(row.input), cached = count(row.cached);
+  check(cached <= input && input <= remote);
+  const meanMs = count(row.meanMs), p50Ms = count(row.p50Ms), p95Ms = count(row.p95Ms);
+  check(p50Ms <= p95Ms);
+  return { correct, misreads, proposals, remote, input, cached, local: count(row.local), meanMs, p50Ms, p95Ms };
+}
+
+function handoff(study) {
+  const categories = unique(list(study.categories, 64, group => {
+    const total = count(group.total);
+    const local = count(group.local), direct = count(group.direct), fallback = count(group.fallback);
+    check(total > 0 && local + direct + fallback === total);
+    return {
+      name: label(group.name), total, local, direct, fallback,
+      baseline: summaryArm(group.baseline, total), candidate: summaryArm(group.candidate, total),
+    };
+  }), 'name');
+  check(categories.length > 0);
+  return {
+    name: label(study.name), baseline: label(study.baseline), candidate: label(study.candidate),
+    scope: option(study.scope, ['simulation', 'replay', 'live']),
+    timing: option(study.timing, ['model', 'endToEnd']),
+    note: label(study.note, 400), categories,
+    steps: list(study.steps, 32, step => ({
+      name: label(step.name), owner: label(step.owner), detail: label(step.detail, 300),
+    })),
+  };
+}
+
+function skillEntry(row) {
+  return {
+    name: label(row.name), agent: label(row.agent),
+    installed: option(row.installed ?? null, [null, true, false]),
+    loaded: option(row.loaded ?? null, [null, true, false]),
+    calls: row.calls == null ? null : count(row.calls),
+  };
+}
+
 export function normalizeSummary(data) {
   check(data?.version === 1 && Array.isArray(data.days));
   const days = unique(list(data.days, 366, daily), 'date').sort((a,b) => a.date.localeCompare(b.date));
@@ -58,7 +106,9 @@ export function normalizeSummary(data) {
   });
   const keys = results.map(r => JSON.stringify([r.suite, r.model, r.category]));
   check(new Set(keys).size === keys.length);
-  return { version: 1, days, results, ...(data.updated ? { updated: label(data.updated, 48) } : {}) };
+  const handoffs = unique(list(data.handoffs, 32, handoff), 'name');
+  const skills = list(data.skills, 128, skillEntry);
+  return { version: 1, days, results, handoffs, skills, ...(data.updated ? { updated: label(data.updated, 48) } : {}) };
 }
 
 export async function readPersonalModel(home) {

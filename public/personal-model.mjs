@@ -172,12 +172,149 @@ function operationsPanel(ops,samples) {
     note(text('展开查看来源、参数名和样本。同一次调用可能包含多个操作。','Expand to inspect sources, field names and samples. One call can include several operations.')),list);
 }
 
+// A matched task is the unit here. Daily tool events can include retries and
+// substeps, so they never seed the workload estimate.
+export function estimateImpact(group, tasks) {
+  if (!Number.isSafeInteger(tasks) || tasks < 1 || tasks > 1000000) return null;
+  const { baseline: a, candidate: b, total } = group;
+  const change = (before, after) => before ? (before - after) / before : null;
+  return {
+    saved: a.remote - b.remote,
+    remoteChange: change(a.remote, b.remote),
+    medianChange: change(a.p50Ms, b.p50Ms),
+    projectedTokens: Math.round((a.remote - b.remote) * tasks / total),
+    projectedSeconds: Math.round((a.meanMs - b.meanMs) * tasks / 1000),
+  };
+}
+
+function skillPanel(skills) {
+  const labels = [text('Skill','Skill'),text('来源','Agent'),text('安装','Installed'),
+    text('加载','Loaded'),text('已核实调用','Verified calls')];
+  const status = state => state === null ? text('未确认','Unknown') : state ? text('是','Yes') : text('否','No');
+  const head = el('tr','',...labels.map(label => el('th','',label)));
+  const body = el('tbody','',...skills.map(s => el('tr','',el('th','',s.name),el('td','',s.agent),
+    el('td','',status(s.installed)),el('td','',status(s.loaded)),
+    el('td','',s.calls === null ? '—' : number(s.calls)))));
+  const table = div('pm-table',el('table','',el('thead','',head), body));
+  table.tabIndex = 0;
+  return div('pm-card pm-skills', title(text('Skill 状态','Skill status')),
+    note(text('按最近一次汇总展示。安装只表示发现技能文件。加载和调用需有运行记录，缺少证据时显示未确认或 —。',
+      'Latest report. A file confirms installation only. Loading and calls require runtime records. Missing evidence is shown as Unknown or —.')), table);
+}
+
+function impactPanel(studies) {
+  const panel = div('pm-impact');
+  let studyIndex = 0, categoryIndex = 0, volume = '100';
+  const seconds = ms => number(+(ms / 1000).toFixed(3)) + ' s';
+  const percent = value => value === null ? '—' : ratio(Math.abs(value), 1);
+  function draw() {
+    const study = studies[studyIndex];
+    const group = study.categories[categoryIndex];
+    const { baseline: a, candidate: b, total } = group;
+    const stats = estimateImpact(group, total);
+    const isReplay = study.scope === 'replay';
+    const allRemote = group.direct === total;
+    const endToEnd = study.timing === 'endToEnd';
+    const scopes = { simulation: text('模拟工具','Simulated tools'), replay: text('历史回放','Replay'), live: text('真实任务','Live tasks') };
+    const controls = div('pm-controls',
+      select(text('对照实验','Study'), studies.map(s => s.name), studyIndex,
+        i => { studyIndex = i; categoryIndex = 0; draw(); }),
+      select(text('任务类别','Task group'), study.categories.map(c => c.name), categoryIndex,
+        i => { categoryIndex = i; draw(); }));
+    const names = div('pm-name',title(study.baseline + ' → ' + study.candidate),badge(scopes[study.scope]));
+    const summary = div('pm-card',div('pm-head',names,controls),note(study.note));
+    const fact = (name, value, detail) => div('pm-card',note(name),el('strong','',value),note(detail));
+    const savedTime = a.p50Ms >= b.p50Ms;
+    const slower = endToEnd ? text('端到端耗时增加','E2E time increase') : text('模型耗时增加','Model time increase');
+    const faster = endToEnd ? text('端到端耗时减少','E2E time reduction') : text('模型耗时减少','Model time reduction');
+    const facts = div('pm-facts',
+      allRemote ? fact(text('接管状态','Delegation'),text('未接管','No handoff'),text('全部直送大模型','All sent directly')) :
+      fact(stats.saved < 0 ? text('远端 Token 增加','More remote tokens') : text('远端 Token 节省','Remote tokens saved'),
+        percent(stats.remoteChange),number(a.remote) + ' → ' + number(b.remote)),
+      fact(text('本地独立处理','Local only'),ratio(group.local,total),number(group.local) + ' / ' + number(total)),
+      fact(text('整题正确率','Task accuracy'),ratio(b.correct,total),
+        text('基线 ','Baseline ') + ratio(a.correct,total) + ' · ' + number(b.correct) + ' / ' + number(total)),
+      (isReplay || allRemote) ? fact(text('本地 Token','Local tokens'),number(b.local),
+        allRemote ? text('不推算节省','No projection') : text('未测完整耗时','Timing unavailable')) :
+        fact(savedTime ? faster : slower,percent(stats.medianChange),'P50 · ' + seconds(a.p50Ms) + ' → ' + seconds(b.p50Ms)));
+    const segments = [
+      [text('仅本地处理','Local only'), group.local],
+      [text('直接交大模型','Direct to large model'), group.direct],
+      [text('本地尝试后兜底','Fallback after local attempt'), group.fallback],
+    ];
+    const strip = div('pm-routing');
+    const legend = div('pm-legend');
+    for (const [name, count] of segments) {
+      const bar = el('i','');
+      bar.style.flexGrow = String(count);
+      strip.append(bar);
+      legend.append(div('pm-name',el('i',''),el('span','',name),el('b','',number(count))));
+    }
+    const responsibilities = div('pm-card pm-roles',
+      div('pm-head',title(text('方案分工与本组去向','Workflow and group routing')),
+        badge(number(total) + text(' 道题',' tasks'))),strip,legend,
+      ...study.steps.map((step, i) => div('pm-step',
+        el('b','',String(i+1).padStart(2,'0') + '  ' + step.name),badge(step.owner),note(step.detail))));
+    const input = el('input','');
+    input.type = 'number';
+    input.min = '1';
+    input.max = '1000000';
+    input.value = volume;
+    const output = div('pm-estimates');
+    output.setAttribute('aria-live','polite');
+    function project() {
+      volume = input.value;
+      const estimate = estimateImpact(group, input.valueAsNumber);
+      if (!estimate) {
+        output.replaceChildren(note(text('请输入 1 至 1,000,000 的整数。','Enter a whole number from 1 to 1,000,000.')));
+        return;
+      }
+      const { projectedTokens: tokens, projectedSeconds: time } = estimate;
+      const amount = (value, unit) => div('', note(value < 0 ? text('预计增加','Estimated extra') : text('预计节省','Estimated savings')),
+        el('b','',number(Math.abs(value)) + ' ' + unit));
+      output.replaceChildren(amount(tokens, text('远端 Token','remote tokens')));
+      if (!isReplay) output.append(amount(time, endToEnd ? text('秒 · 端到端','s · E2E') : text('秒 · 模型耗时','s · model time')));
+    }
+    input.addEventListener('input', project);
+    project();
+    const forecast = div('pm-card pm-forecast',
+      div('pm-head',title(text('按任务量估算','Estimate by volume')),
+        el('label','pm-controls',text('同类任务数','Similar tasks'),input)),
+      output,note(text('按所选样本每题的平均差值推算。工具调用数不等于任务数。远端用量包含缓存输入与输出，本地 Token 单列。',
+        'Based on mean differences per matched task. Tool calls are not tasks. Remote totals include cached inputs and outputs. Local tokens are separate.')));
+    const columns = [
+      [text('远端 Token','Remote tokens'), r => number(r.remote)],
+      [text('本地 Token','Local tokens'), r => number(r.local)],
+      [text('输入缓存命中率','Cached input share'), r => ratio(r.cached, r.input)],
+      [text('答对题数','Correct'), r => number(r.correct) + ' / ' + number(total)],
+      [text('错误读取提议 · 题','Proposed misreads · tasks'), r => number(r.proposals)],
+      [text('实际误读 · 题','Actual misreads · tasks'), r => number(r.misreads)],
+    ];
+    if (!isReplay) columns.splice(3,0,...['meanMs','p50Ms','p95Ms'].map((key,i) =>
+      [[text('平均耗时','Mean time'),'P50','P95'][i], r => seconds(r[key])]));
+    const detail = div('pm-table',el('table','',
+      el('thead','',el('tr','',el('th','',text('指标','Metric')),el('th','',study.baseline),el('th','',study.candidate))),
+      el('tbody','',...columns.map(([label, format]) =>
+        el('tr','',el('th','',label),el('td','',format(a)),el('td','',format(b)))))));
+    detail.tabIndex = 0;
+    const measures = div('pm-card',title(text('同题明细','Matched comparison')),detail);
+    if (!isReplay) measures.append(note(endToEnd ? text('计时为端到端耗时。','Timing covers end-to-end execution.') :
+      text('计时只含模型推理，不含冷启动、工具网络和外层调度。','Model time excludes loading, tools and orchestration.')));
+    const noDelegation = text('该组全部直接交给大模型。两次请求的用量和时长可能不同，不计作本地接管收益。',
+      'All tasks went directly to the large model. Differences between requests are not attributed to local execution.');
+    panel.replaceChildren(summary, facts, responsibilities, allRemote ? div('pm-analysis',noDelegation) : forecast, measures);
+  }
+  draw();
+  return panel;
+}
+
 export function installPersonalModel({ request, sessions, closeDrawer, onClose }) {
   const root=document.getElementById('personal-model');
   const toggle=document.getElementById('open-personal-model');
   const workspace=root.parentElement;
   const siblings=[workspace.querySelector('.main-area'),document.getElementById('hub-side')];
   let current,selectedDate,previousFocus,controller,previousInert;
+  let section = 'overview';
   const closeButton=button('×',()=>close(true),'pm-close');
   function close(restore=false) {
     if(root.hidden)return;
@@ -197,12 +334,16 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose }
     root.replaceChildren();
   }
   function draw() {
-    const {days,results,local,error}=current;
+    const {days,results,local,error,handoffs=[],skills=[]}=current;
+    const pages = [['overview',text('每日概览','Daily overview')]];
+    if (handoffs.length) pages.push(['impact',text('分工与收益','Delegation & impact')]);
+    if (skills.length) pages.push(['skills',text('Skill 状态','Skill status')]);
+    if (!pages.some(([key]) => section === key)) section = 'overview';
     const index=days.findIndex(d=>d.date===selectedDate);
     const day=days[index];
     const content=div('pm-body');
     const actions=div('pm-controls');
-    if(day) actions.append(select(text('统计日期','Date'),days.map(d=>d.date),index,i=>{selectedDate=days[i].date;draw();}));
+    if(day && section === 'overview') actions.append(select(text('统计日期','Date'),days.map(d=>d.date),index,i=>{selectedDate=days[i].date;draw();}));
     actions.append(button(text('刷新','Refresh'),load));
     closeButton.title=text('返回会话','Back to session');
     closeButton.setAttribute('aria-label',closeButton.title);
@@ -210,6 +351,21 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose }
     const heading = div('pm-name',el('h2','',text('私有模型','Personal model')));
     if(current.updated) heading.append(note(text('更新于 ','Updated ') + current.updated.replace(/(\d)T(\d)/,'$1 $2')));
     const head=div('pm-head pm-top',heading,actions);
+    if (pages.length > 1) {
+      const nav = div('pm-controls pm-navigation');
+      for (const [key,label] of pages) {
+        const item = button(label, () => { section = key; draw(); root.querySelector('.pm-nav-' + key).focus({preventScroll:true}); }, 'pm-nav-' + key);
+        item.setAttribute('aria-pressed', String(section === key));
+        nav.append(item);
+      }
+      content.append(nav);
+    }
+    if (section !== 'overview') {
+      content.append(section === 'impact' ? impactPanel(handoffs) : skillPanel(skills));
+      root.replaceChildren(head,content);
+      root.scrollTop = 0;
+      return;
+    }
     if (error) content.append(div('pm-warning',text('汇总读取失败，请检查文件格式和权限。现显示本机会话统计。','Cannot read the summary. Check its format and permissions. Showing local session counts.')));
     if(local) content.append(div('pm-card pm-empty',title(text('本机会话概览','Local sessions')),
       note(text('按最后活跃日统计当前非临时、未归档的会话，并非历史调用量。','Current non-temporary, unarchived sessions by last active date, not historical call counts.')),
