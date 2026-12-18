@@ -69,7 +69,7 @@ async function check(lang) {
     const shortcut = page.locator('#active-generate');
     const label = lang === 'en' ? 'Suggest title' : '智能生成标题';
     assert.equal(await shortcut.getAttribute('aria-label'), label);
-    assert.equal(await shortcut.getAttribute('title'), label);
+    assert.equal(await shortcut.getAttribute('title'), lang === 'en' ? 'Suggest a title from the last 4 turns' : '智能生成标题 · 使用最近 4 轮问答');
     await click('#terminal-tab');
     assert.equal(previews.length, 0);
     if (process.env.SUPERA_CAPTURE) {

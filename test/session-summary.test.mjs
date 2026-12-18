@@ -123,7 +123,7 @@ test('the summary prompt follows the conversation language and pins the Magpie s
   assert.equal(policy.followDefault, false);
 });
 
-test('summary endpoint reads the owned Claude conversation, ignores client content and never sends input', async t => {
+test('summary and title endpoints use the owned Claude conversation and never send input', async t => {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'supera-brief-')));
   const env = await coreEnvironment(home);
   const saved = process.env, send = globalThis.fetch;
@@ -156,7 +156,8 @@ test('summary endpoint reads the owned Claude conversation, ignores client conte
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(url, 'https://example.invalid/v1/chat/completions');
     calls.push(JSON.parse(options.body));
-    return Response.json({ choices: [{ message: { content: JSON.stringify(result) } }] });
+    const output = JSON.parse(calls.at(-1).messages[1].content).kind === 'session' ? { title: '恢复中断的导入' } : result;
+    return Response.json({ choices: [{ message: { content: JSON.stringify(output) } }] });
   });
   app = await createSuperA({ port: 0, home, defaultCwd: home });
   const summarize = (origin = app.url) => send(app.url + '/api/sessions/t1/summary', {
@@ -171,5 +172,22 @@ test('summary endpoint reads the owned Claude conversation, ignores client conte
   assert.equal(calls.length, 1);
   assert.doesNotMatch(JSON.stringify(calls), /forged/);
   assert.match(JSON.stringify(calls), /导入到一半/);
+  const suggest = () => send(app.url + '/api/title-suggestion', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: app.url },
+    body: JSON.stringify({ ...body, title, id: 't1', turns: [{ question: 'forged content' }] }),
+  });
+  assert.deepEqual(await (await suggest()).json(), { title: '恢复中断的导入' });
+  assert.deepEqual(JSON.parse(calls[1].messages[1].content), { kind: 'session', turns: [
+    { question: messages[0].text, reply: messages[1].text },
+    { question: messages[2].text, reply: messages[3].text },
+  ] });
+  let lookups = 0;
+  t.mock.method(HerdrClient.prototype, 'request', async method => {
+    methods.push(method);
+    if (method === 'terminal.get') return ++lookups === 1 ? terminal : { ...terminal, created_ms: 8 };
+    return { terminals: [terminal] };
+  });
+  assert.equal((await suggest()).status, 409);
+  assert.equal(calls.length, 2);
   assert.ok(!methods.some(name => /input|send|paste|label/.test(name)));
 });

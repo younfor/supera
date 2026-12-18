@@ -1693,17 +1693,34 @@ export async function createSuperA({
     return chat.read(socket, options);
   }
 
+  async function conversationSource(id) {
+    const terminal = await ownedSession(id);
+    // ownedSession rejects a direct child address but may resolve a
+    // legitimate handoff to its active CLI on behalf of the parent.
+    if (handoff.busy(id) || archiving.has(id)) return;
+    return { ...sessionView(terminal), terminal };
+  }
   const summarizeSession = createSessionSummaries({
-    routes,
-    async lookup(id) {
-      const terminal = await ownedSession(id);
-      // ownedSession rejects a direct child address but may resolve a
-      // legitimate handoff to its active CLI on behalf of the parent.
-      if (handoff.busy(id) || archiving.has(id)) return;
-      return { ...sessionView(terminal), terminal };
-    },
+    routes, lookup: conversationSource,
     read: session => sessionHistory(session.terminal),
   });
+
+  async function titleHistory(target, signal) {
+    if (!sessionView(target).chat) return;
+    async function current() {
+      signal.throwIfAborted();
+      const session = await conversationSource(target.address);
+      signal.throwIfAborted();
+      if (!session?.chat || session.archived || session.temporary || !sameDestination(target, session)) {
+        throw new RequestError(409, '会话已变化，请重新预览。');
+      }
+      return session.terminal;
+    }
+    const terminal = await current();
+    const snapshot = await sessionHistory(terminal).catch(() => null);
+    await current();
+    return snapshot;
+  }
 
   async function handle(request, response) {
     const origin = expectedOrigin(request);
@@ -1894,7 +1911,9 @@ export async function createSuperA({
       response.once('close', () => { if (!response.writableFinished) controller.abort(); });
       const body = await readJson(request, 8192);
       const { suggestRename } = await import('./src/sessions/title-suggestion.mjs');
-      const suggestion = await suggestRename(body, controller.signal, { routes, list: ownedTerminals, defaultTitle });
+      const suggestion = await suggestRename(body, controller.signal, {
+        routes, list: ownedTerminals, defaultTitle, readHistory: titleHistory,
+      });
       if (!response.destroyed) sendJson(response, 200, suggestion);
       return;
     }
