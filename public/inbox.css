@@ -55,6 +55,7 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
 #hub-home { flex: 1; min-width: 0; justify-content: start; padding-inline: 8px 0; gap: 8px; font-size: 14px; white-space: nowrap; }
 #hub-home svg { color: var(--hub-accent); flex: none; }
 #hub-home:hover { color: var(--hub-accent); }
+.workspace[data-personal=true] .hub-navigation:has(#hub-home[aria-current="page"]) { background: transparent; }
 #new-session { width: 29px; height: 29px; color: var(--secondary); }
 #new-session:hover { background: var(--hover); color: var(--ink); }
 .rail { container: sidebar / inline-size; }
