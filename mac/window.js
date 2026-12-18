@@ -1,7 +1,6 @@
 // Loaded by the Mac host only. Keep the traffic lights in the system toolbar.
 (() => {
-  const rail = document.querySelector('.rail-footer');
-  if (!rail) return;
+  if (!document.querySelector('.rail-footer')) return;
   document.documentElement.dataset.superaMac = 'true';
   // Only consume an address set by xterm during this trusted mouseup.
   const terminalFor = event => event.target.closest?.('.terminal-surface > .xterm');
@@ -60,11 +59,9 @@
     .workspace:not([data-inline=true]) #hub-side header { min-height: calc(var(--mac-head) + 1px); }
     .workspace[data-collapsed=true] #session-bar { padding-left: var(--mac-inset); }
     @media (max-width: 768px) { #session-bar { padding-left: var(--mac-inset); } }
-    #mac-phone { margin-left: auto; color: var(--muted); border-radius: 9px; width: 32px; height: 32px; }
+    #mac-phone { color: var(--muted); border-radius: 9px; width: 32px; height: 32px; }
     #mac-phone:hover { color: var(--ink); }
     #mac-phone:is([data-state=paired],[data-state=qr]) { color: var(--hub-accent); background: var(--hover); }
-    #mac-phone + #open-settings { margin-left: -6px; }
-    .rail-footer:has(#local-activity:not([hidden])) #mac-phone[data-state=off] { display: none; }
   `;
   document.head.append(style);
   document.addEventListener('mousedown', event => {
@@ -81,5 +78,5 @@
   link.title = '连接手机  ⇧⌘M';
   link.setAttribute('aria-label', '连接手机');
   link.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="5.5" y="2" width="13" height="20" rx="3.2"/><path d="M10 18.5h4"/></svg>';
-  rail.insertBefore(link, document.getElementById('open-settings'));
+  document.getElementById('open-settings')?.before(link);
 })();

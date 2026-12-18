@@ -17,11 +17,14 @@ private extension SuperA {
             injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         web = WKWebView(frame: .zero, configuration: config)
         window.installWorkspace(web)
+        let html = try String(contentsOfFile: "../public/index.html", encoding: .utf8)
+        let footer = html[html.range(of: #"<footer class="rail-footer">[\s\S]*?</footer>"#, options: .regularExpression)!]
+        let inbox = try String(contentsOfFile: "../public/inbox.css", encoding: .utf8)
         web.loadHTMLString("""
-            <!doctype html><body style="margin:0">
+            <!doctype html><style>\(inbox)</style><body style="margin:0">
             <aside class="rail"><header class="sidebar-brand">
               <div class="brand">SuperA</div><button class="drawer-close"></button>
-            </header><footer class="rail-footer"></footer></aside>
+            </header>\(footer)</aside>
             <div id="session-bar"><div class="title-row"></div></div>
             """, baseURL: nil)
         func wait(_ done: () -> Bool) {
@@ -34,17 +37,23 @@ private extension SuperA {
         func check(_ expected: CGFloat) {
             var values: [CGFloat]?
             web.evaluateJavaScript("""
-                ['.title-row', '.sidebar-brand', '.drawer-close'].map(selector => {
-                    const rect = document.querySelector(selector).getBoundingClientRect()
-                    return selector === '.drawer-close' ? rect.y + rect.height / 2 : rect.height
-                })
+                (() => {
+                    const bounds = selector => document.querySelector(selector).getBoundingClientRect()
+                    const close = bounds('.drawer-close')
+                    const phone = bounds('#mac-phone')
+                    const settings = bounds('#mac-phone + #open-settings')
+                    const footer = document.querySelector('.rail-footer')
+                    const edge = footer.getBoundingClientRect().right - parseFloat(getComputedStyle(footer).paddingRight)
+                    return [bounds('.title-row').height, bounds('.sidebar-brand').height, close.y + close.height / 2,
+                            settings.left - phone.right, edge - settings.right]
+                })()
                 """) { result, error in
                     precondition(error == nil)
                     values = result as? [CGFloat]
                 }
             wait { values != nil }
             // Page zoom rounds rectangles to fractional CSS pixels.
-            let target = [expected, expected + 50, expected / 2]
+            let target = [expected, expected + 50, expected / 2, 4, 0]
             precondition(values!.count == target.count && zip(values!, target).allSatisfy { abs($0 - $1) < 0.1 },
                          "Unexpected header \(values!)")
         }

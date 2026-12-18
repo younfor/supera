@@ -194,7 +194,8 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
 }
 .rail-footer .engine-indicator { inset: auto -2px 0 auto; }
 .rail-footer > :is(.desktop-workspace, .engine + span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#open-settings { flex: none; margin-left: auto; width: 32px; height: 32px; border-radius: 9px; color: var(--muted); }
+.rail-actions { display: flex; flex: none; align-items: center; gap: 4px; margin-inline-start: auto; }
+#open-settings { width: 32px; height: 32px; border-radius: 9px; color: var(--muted); }
 #open-settings:hover { background: var(--hover); color: var(--ink); }
 #open-settings svg { width: 17px; height: 17px; }
 #hub-heading { display: flex; flex: 1; align-items: center; min-width: 0; gap: 14px; }
