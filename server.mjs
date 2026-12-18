@@ -23,6 +23,7 @@ import { chatSocket, createChat } from './src/native/chat.mjs';
 import { createTerminalHistory, hasTerminalHistory, historyArgs } from './src/native/terminal-history.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { claudeDefaultLabel, claudeDirectory, codexDiscovery } from './src/native/model-directory.mjs';
+import { trainingControl } from './src/workspace/training.mjs';
 import { readPersonalModel } from './src/workspace/personal-model.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
 import { agyCatalog, agyForeground, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
@@ -141,6 +142,7 @@ const assets = new Map([
   ['/inbox.css', ['public/inbox.css', 'text/css; charset=utf-8']],
   ['/app.mjs', ['public/app.mjs', 'text/javascript; charset=utf-8']],
   ['/antigravity-prompt.mjs', ['public/antigravity-prompt.mjs', 'text/javascript; charset=utf-8']],
+  ['/training.mjs', ['public/training.mjs', 'text/javascript; charset=utf-8']],
   ['/personal-model.mjs', ['public/personal-model.mjs', 'text/javascript; charset=utf-8']],
   ['/personal-model.css', ['public/personal-model.css', 'text/css; charset=utf-8']],
   ['/subscription.mjs', ['public/subscription.mjs', 'text/javascript; charset=utf-8']],
@@ -795,6 +797,8 @@ export async function createSuperA({
   if (!hc) throw new Error('找不到 herdr-core 的 hc。请安装 hc 或设置 SUPERA_HC。');
   const localCwd = await realpath(defaultCwd);
   const { env, notes } = await coreSetup(home);
+  // Start a separate empty assistant session only for a newly accepted scheduled job.
+  const training = trainingControl(home, body => launch(body, { separateCategory: true }));
   const recentIndex = createRecentIndex();
   const writeCategory = (id, labels) => query('terminal.label', { terminal: id, labels }, 2000);
   async function categoryAction(terminal, body, read, review) {
@@ -1744,6 +1748,22 @@ export async function createSuperA({
       response.end(content);
       return;
     }
+    if (pathname === '/api/personal-model/control') {
+      if (request.headers['x-supera-local'] !== '1' || (request.method !== 'GET' && request.headers.origin !== origin)) {
+        throw new RequestError(403, '请从本机工作区操作。');
+      }
+      if (searchParams.size) throw new RequestError(400, '不接受查询参数。');
+      if (request.method === 'GET') {
+        const control = await training.read().catch(() => { throw new RequestError(422, '本机训练状态不可用。'); });
+        return sendJson(response, 200, { control });
+      }
+      if (request.method !== 'POST') throw new RequestError(405, '不支持此操作。');
+      const body = await readJson(request);
+      const control = await training.apply(body).catch(() => {
+        throw new RequestError(409, '未执行。请刷新并检查任务状态、训练策略和采纳条件。');
+      });
+      return sendJson(response, 200, { control });
+    }
     if (request.method === 'GET' && pathname === '/api/personal-model') {
       if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
       if (searchParams.size) throw new RequestError(400, '不接受查询参数。');
@@ -2234,11 +2254,13 @@ export async function createSuperA({
       ready();
     });
   });
+  const stopTrainingClock = training.watch();
   // A failed bind (including desktop port fallback) must not leave a worker behind.
   return {
     url: 'http://' + loopback + ':' + server.address().port,
     warmup: terminalReads.warmup,
     async close() {
+      stopTrainingClock();
       desktopWindow?.close();
       recentIndex.clear();
       terminalReads.close();

@@ -8,7 +8,7 @@ Without a report, SuperA groups the current unarchived, non-temporary sessions b
 
 Any local process can generate `personal-model.json` in the SuperA state directory. This is `SUPERA_HOME` when set, otherwise `$XDG_STATE_HOME/supera` or `~/.local/state/supera`. Write a UTF-8 regular file, mode `0600`, owned by the SuperA user. Stage and atomically rename it in the same directory. Keep a single writer for each workspace. Links, shared files and snapshots larger than 4 MiB are rejected. Rotate old days in your producer if necessary. A missing or invalid file leaves the session overview available.
 
-SuperA reads this file on demand. It does not scan external histories, run tools from samples, train a model, or upload reports. LAN and SSH pairing do not serve this view. Other local software with access to the workspace can read its data. **Redact at the source**. Never include prompts from real sessions, command lines, argument values, credentials, identifiers or personal paths. Use synthetic examples. SuperA selects known fields and renders them as text. It cannot detect secrets within those fields.
+SuperA reads the report on demand. A report alone cannot enable training, scan histories, run tools or upload data. LAN and SSH pairing do not serve this view. Other local software with access to the workspace can read its data. **Redact at the source**. Never include prompts from real sessions, command lines, argument values, credentials, identifiers or personal paths. Use synthetic examples. SuperA selects known fields and renders them as text. It cannot detect secrets within those fields.
 
 ```json
 {
@@ -78,3 +78,23 @@ Example with synthetic numbers, to merge into a version 1 report:
 ```
 
 「分工与收益」按同题实验展示分流、正确率、误读、缓存和时延。可调整同类任务数推算远端 Token 和累计用时差。只测推理时不代表端到端速度。「Skill 状态」将安装、运行时加载和确认调用分开显示，缺少证据时保留未知。两个视图均为只读。
+
+## 训练与采集
+
+「训练中心」显示训练基线、策略、训练数据、保存间隔和任务记录。可手动启动并停止任务。选择每天或每周并确认保存后，SuperA 按本机时间检查计划。电脑需要唤醒且 SuperA 服务需要在运行。错过的时段不会补跑。自动采集由本机数据源单独调度，时间显示在「数据与采集」。
+
+手动训练默认新建独立会话，可在确认前取消勾选。定时训练另有开关，默认不建会话。会话仅包含训练编号和步数。点「带摘要追问」会将模型名、进度和评测摘要填入可编辑的草稿。先核对内容和助手，再决定是否发送。已在编辑的内容会保留。会话被改名、归档或退出后，可另建会话继续讨论。关闭会话不会停止训练。
+
+采纳需要独立确认。候选必须来自当前基线，完成全部计划和固定评测，整题正确率最多落后参考模型 5 个百分点，误调用次数不超过参考模型，父版本做对的题没有退化。采纳只更新下一次训练的起点。可以回退一次。现用 CLI 与模型服务保持原样。拒绝候选或停止任务不会删除完整断点。采集样本和可训练数据集分开展示，由控制器校验训练数据。
+
+## Local controller protocol
+
+The optional controller is installed separately by the machine owner. The app does not distribute a trainer, model weights or private data. On POSIX systems, create `personal-model-control/` inside the SuperA state directory with owner-only permissions (0700). Install a trusted executable named `control` (0700) and an atomically replaced `status.json` (0600) under it. Use regular files owned by the current user. Links are refused. Installing the executable grants it local code execution under your user account, including timer callbacks when enabled. Never install a controller from an untrusted report.
+
+See [the sample status](../test/training-fixture.mjs) and [the schema and actions](../src/workspace/training.mjs). Publish version 1, an opaque revision, a model label, checkpoint step, batch size, allowed plans, collection state and up to 32 recent runs, newest first. Each run needs a unique ID. Keep complete checkpoint identities, file hashes, evaluation evidence and parent relationships inside the controller. Step numbers alone can repeat across experiments. Only expose sanitized labels and aggregate metrics. The server derives eligibility and chat titles.
+
+- SuperA reads state without executing the controller. The local view polls for active progress. LAN and SSH paired clients cannot access the report or controls.
+- On an action the app invokes the fixed executable without arguments, sending one JSON object via stdin. Validate the revision under an exclusive lock. Return only `ok` with exit status zero after persisting the result. Start long work in a detached worker with closed stdio. Advance the revision on state transitions and configuration changes.
+- Each request has an `action` and a `revision`. The `save` action carries a validated `policy`. The optional `scheduledChat` field accepts `none`, `codex` or `claude`. Manual `train` and `collect` requests use the saved policy. The internal `tick` requests a scheduled training job. Check the local clock again and deduplicate across processes and restarts. The app may create a separate empty session after a new scheduled job is accepted.
+- The `stop`, `adopt` and `reject` actions carry a run `id`. The `rollback` action refers to the previous training base. The controller must enforce the same gate on immutable results, verify files before adoption or rollback, invalidate stale candidates and preserve the serving model.
+- Enforce resource limits and independent collection consent in the controller. Never accept paths, shell snippets, model downloads, raw tool input or external requests from browser settings. Report failures in sanitized job status. Screen tests use synthetic reports and simulated workers.

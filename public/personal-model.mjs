@@ -1,3 +1,5 @@
+import { trainingPanel } from './training.mjs';
+
 // Only aggregate labels reach the DOM. No HTML fragments, file paths or commands
 // are evaluated. The workspace and terminal stay mounted underneath this view.
 const text = (zh, en) => document.documentElement.lang === 'en' ? en : zh;
@@ -308,17 +310,18 @@ function impactPanel(studies) {
   return panel;
 }
 
-export function installPersonalModel({ request, sessions, closeDrawer, onClose }) {
+export function installPersonalModel({ request, sessions, closeDrawer, onClose, chats }) {
   const root=document.getElementById('personal-model');
   const toggle=document.getElementById('open-personal-model');
   const workspace=root.parentElement;
   const siblings=[workspace.querySelector('.main-area'),document.getElementById('hub-side')];
   let current,selectedDate,previousFocus,controller,previousInert;
-  let section = 'overview';
+  let section = 'overview', disposeTraining, collectionChanged=false;
   const closeButton=button('×',()=>close(true),'pm-close');
   function close(restore=false) {
     if(root.hidden)return;
     controller?.abort();
+    disposeTraining?.();
     root.hidden=true;
     root.removeAttribute('aria-busy');
     workspace.removeAttribute('data-personal');
@@ -334,8 +337,11 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose }
     root.replaceChildren();
   }
   function draw() {
+    disposeTraining?.();
+    disposeTraining=null;
     const {days,results,local,error,handoffs=[],skills=[]}=current;
-    const pages = [['overview',text('每日概览','Daily overview')]];
+    const pages = [['overview',text('每日概览','Daily overview')],
+      ['training',text('训练中心','Training')],['collection',text('数据与采集','Data & collection')]];
     if (handoffs.length) pages.push(['impact',text('分工与收益','Delegation & impact')]);
     if (skills.length) pages.push(['skills',text('Skill 状态','Skill status')]);
     if (!pages.some(([key]) => section === key)) section = 'overview';
@@ -354,14 +360,26 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose }
     if (pages.length > 1) {
       const nav = div('pm-controls pm-navigation');
       for (const [key,label] of pages) {
-        const item = button(label, () => { section = key; draw(); root.querySelector('.pm-nav-' + key).focus({preventScroll:true}); }, 'pm-nav-' + key);
+        const item = button(label, () => {
+          section = key;
+          draw();
+          if (key === 'overview' && collectionChanged) void load();
+          root.querySelector('.pm-nav-' + key).focus({preventScroll:true});
+        }, 'pm-nav-' + key);
         item.setAttribute('aria-pressed', String(section === key));
         nav.append(item);
       }
       content.append(nav);
     }
     if (section !== 'overview') {
-      content.append(section === 'impact' ? impactPanel(handoffs) : skillPanel(skills));
+      if (section === 'training' || section === 'collection') {
+        const box = div('pm-training');
+        content.append(box);
+        disposeTraining = trainingPanel(box, section, {
+          request,chats,el,div,note,title,badge,button,text,number,meter,
+          onCollection: () => { collectionChanged=true; },
+        });
+      } else content.append(section === 'impact' ? impactPanel(handoffs) : skillPanel(skills));
       root.replaceChildren(head,content);
       root.scrollTop = 0;
       return;
@@ -426,6 +444,7 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose }
       ({ summary }=await request('/api/personal-model',{headers:{'X-SuperA-Local':'1'},signal}));
     }catch{error=true;}
     if(signal.aborted)return;
+    collectionChanged=false;
     current=summary||{days:sessionDays(sessions()),results:[],local:true,error};
     const ds=current.days;
     if(!ds.some(d=>d.date===selectedDate))selectedDate=ds.at(-1)?.date;

@@ -3,6 +3,7 @@ import { renderUsage, replyStamp } from './chat-usage.mjs';
 import { monitorCodex } from './codex-startup.mjs';
 import { agyMessage, agyReadyState, agyVisiblePrompt } from './antigravity-prompt.mjs';
 import { installPersonalModel } from './personal-model.mjs';
+import { trainingChats } from './training.mjs';
 import { installSubscription } from './subscription.mjs';
 import { attachTerminalLinks } from './terminal-links.mjs';
 import { attachTerminalIme } from './terminal-ime.mjs';
@@ -5907,6 +5908,26 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
   },
 });
 if (startupLocal) personalModel = installPersonalModel({ request, sessions: () => sessions,
+  chats: trainingChats({
+    request, sessions: () => sessions,
+    harness: () => [newSessionHarness, 'codex', 'claude'].find(id =>
+      ['codex', 'claude'].includes(id) && tools.get(id)?.available),
+    register(session) {
+      ++listRequest;
+      sessions = [session, ...sessions.filter(item => item.id !== session.id)];
+      renderSessions();
+      void refreshSessions();
+    },
+    open(session, summary) {
+      if (sessionIsArchived(session) || routeBusy || creating || routeComposing || composingNew ||
+          composingTemporary || handoffUI.pending || routeDraftSession || routeInput.value ||
+          routeImages.length || inbox.replyTarget() || routePrefill) return false;
+      personalModel.close();
+      openSession(session, null);
+      if (selected?.id !== session.id || routeInput.value || routeImages.length) return false;
+      return swapEditorDraft(summary, [], draftRecipient(session));
+    },
+  }),
   closeDrawer: () => setDrawer(false), onClose: renderRouteControls });
 const updateSubscription = startupLocal ? installSubscription(request) : null;
 // Finish the original launch, without planning again or sending terminal keys.

@@ -330,7 +330,7 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
     const extension = extensionRequest(req.method, path);
     if (extension && extension.access !== 'paired') return deny();
     if (path === '/api/desktop/open' || path === '/_desktop/proof' || path === '/api/devices' || path === '/api/subscription' ||
-        path === '/api/personal-model' ||
+        (path === '/api/personal-model' || path.startsWith('/api/personal-model/')) ||
         (path === '/api/sessions' && searchParams.has('view') && searchParams.get('view') !== 'activity') ||
         /^\/api\/sessions\/t[0-9a-z]+\/legacy-history$/i.test(path) ||
         path === '/local-terminal') return deny();

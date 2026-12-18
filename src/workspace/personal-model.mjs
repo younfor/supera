@@ -111,10 +111,14 @@ export function normalizeSummary(data) {
   return { version: 1, days, results, handoffs, skills, ...(data.updated ? { updated: label(data.updated, 48) } : {}) };
 }
 
-export async function readPersonalModel(home) {
+export function readPersonalModel(home) {
+  return readPrivateJSON(join(home, 'personal-model.json'), normalizeSummary);
+}
+
+export async function readPrivateJSON(path, normalize) {
   let file;
   try {
-    file = await open(join(home, 'personal-model.json'),
+    file = await open(path,
       constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
     const info = await file.stat();
     check(info.isFile() && info.size <= limit && info.nlink === 1);
@@ -127,7 +131,7 @@ export async function readPersonalModel(home) {
       used += bytesRead;
     }
     check(used === info.size);
-    return normalizeSummary(JSON.parse(bytes.toString('utf8', 0, used)));
+    return normalize(JSON.parse(bytes.toString('utf8', 0, used)));
   } catch (error) {
     if (error.code === 'ENOENT' && !file) return null;
     throw error;
