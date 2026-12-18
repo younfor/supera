@@ -17,6 +17,9 @@ async function check(lang) {
   page.setDefaultTimeout(5000);
   const errors = [], writes = [], requests = [];
   const control=cycleFixture();
+  const example=control.runs[0];
+  Object.assign(example.evaluation,{correct:35,regressions:1,improved:0});
+  example.regressionGroups=[{name:'Review state',count:1}];
   const created=[];
   const actions=[];
   const item = { id: 't1', title: 'Demo', state: 'done', chat: true, harness: 'codex', cwd: '/demo', createdAt: 7, updatedAt: Date.now() };
@@ -65,7 +68,7 @@ async function check(lang) {
   const draft = page.locator('#route-draft');
   async function checkPlacement() {
     const home = await page.locator('#hub-home').boundingBox();
-    const link = page.locator('.hub-navigation + ' + open + ' + .rail-heading');
+    const link = page.locator('.hub-navigation + ' + open + ' + #rsi-last-chat + .rail-heading');
     const rsi = await page.locator(open).boundingBox();
     const heading = await link.boundingBox();
     assert.ok(rsi.y >= home.y + home.height && rsi.y + rsi.height <= heading.y);
@@ -90,9 +93,11 @@ async function check(lang) {
     assert.equal(await root.locator('.rsi-scores').count(),1);
     assert.equal(await root.locator('select').count(),0);
     if(process.env.SUPERA_CAPTURE) await page.screenshot({path:'rsi-'+lang+'.png'});
-    await root.locator('.rsi-group summary').first().click();
-    await root.locator('.rsi-sub summary').first().click();
-    await root.getByText('codebase mr get').first().waitFor();
+    assert.match(await root.locator('[data-trend=down] .rsi-advice').innerText(),/Review state/);
+    assert.match(await root.locator('.rsi-delta.loss').first().innerText(),/2\.5/);
+    await root.locator('.rsi-queue .rsi-group summary').first().click();
+    await root.locator('.rsi-queue .rsi-sub summary').first().click();
+    await root.locator('.rsi-queue').getByText('codebase mr get').first().waitFor();
     await click('.pm-close');
     await click('#open-settings');
     await click('#general-tab');
@@ -123,10 +128,25 @@ async function check(lang) {
     assert.deepEqual(actions,['retry']);
     if(await page.locator('#chat-tab').isVisible()) await click('#chat-tab');
     await page.locator('.rsi-stream button').waitFor();
+    Object.assign(control.runs[0],{phase:'completed',checkpoint:144,completed:24,decision:'pending',
+      evaluation:example.evaluation,dailyScore:example.dailyScore});
+    await page.locator('.rsi-stream[data-trend=down] .rsi-report').waitFor();
+    await click('.session-row[data-session-id="t1"]');
+    await click('#rsi-last-chat');
+    await page.locator('.rsi-stream .rsi-report').waitFor();
+    assert.match(await page.locator('.rsi-stream').innerText(),/Review state/);
+    await page.locator('.rsi-intent').selectOption({index:1});
     if(process.env.SUPERA_CAPTURE) await page.screenshot({path:'stream-'+lang+'.png'});
     assert.equal(await draft.inputValue(),'');
     await click('.rsi-stream button');
     await page.waitForFunction(()=>document.getElementById('route-draft').value.includes('Demo · 4 bit'));
+    assert.match(await draft.inputValue(),/Review state/);
+    assert.match(await draft.inputValue(),/学习率|learning rate/);
+    assert.match(await draft.inputValue(),/35\/40/);
+    const edited='Unsaved changes';
+    await draft.fill(edited);
+    await click('.rsi-stream button');
+    assert.equal(await draft.inputValue(),edited);
     assert.deepEqual(writes.slice(before),['/api/personal-model/control','/api/sessions']);
     assert.deepEqual(errors,[]);
   } finally {

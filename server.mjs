@@ -304,6 +304,8 @@ function sessionView(terminal) {
     id: terminal.address,
     ...(terminal.link && { revision: terminal.link.info.stamp }),
     title: labels[MANUAL_TITLE] || labels['supera.title'] || terminal.name,
+    ...(labels[MANUAL_TITLE] && labels['supera.title']?.startsWith('RSI · #') &&
+      { trainingTitle: labels['supera.title'] }),
     harness: labels['supera.harness'],
     cwd: terminal.cwd,
     createdAt: terminal.created_ms,

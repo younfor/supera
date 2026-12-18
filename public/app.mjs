@@ -3,7 +3,7 @@ import { renderUsage, replyStamp } from './chat-usage.mjs';
 import { monitorCodex } from './codex-startup.mjs';
 import { agyMessage, agyReadyState, agyVisiblePrompt } from './antigravity-prompt.mjs';
 import { installPersonalModel } from './personal-model.mjs';
-import { trainingChats } from './training.mjs';
+import { trainingChats, trainingTag } from './training.mjs';
 import { sessionTraining } from './rsi.mjs';
 import { installSubscription } from './subscription.mjs';
 import { attachTerminalLinks } from './terminal-links.mjs';
@@ -576,6 +576,16 @@ const paintSessionList = keepPressTarget(list, renderSessionList);
 function renderSessions(force = false) {
   conversation.permissions?.main(selected);
   conversation.paired?.update();
+  if (startupLocal) {
+    const link=byId('rsi-last-chat');
+    const recent=sessions.filter(s=>s.chat && s.state!=='finished' && trainingTag(s))
+      .sort((a,b)=>b.createdAt-a.createdAt)[0];
+    link.hidden=!recent;
+    link.title=recent?.title || '';
+    link.onclick=recent?()=>{
+      if (!openTrainingChat(recent)) showRouteFeedback('请先处理当前草稿，再打开训练会话。','notice');
+    }:null;
+  }
   paintSessionList(force);
 }
 
@@ -5909,6 +5919,21 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
     },
   },
 });
+function openTrainingChat(session, summary) {
+  if (sessionIsArchived(session) || routeBusy || creating || routeComposing || composingNew ||
+      composingTemporary || handoffUI.pending || routeDraftSession || routeInput.value ||
+      routeImages.length || inbox.replyTarget() || routePrefill) return false;
+  personalModel.close();
+  openSession(session, null, {terminal:false});
+  if (selected?.id !== session.id || routeInput.value || routeImages.length) return false;
+  // Explicit report links should reveal the card even with a long chat history.
+  if (activeChat && trainingTag(session)) {
+    chatPositions.delete(session.id);
+    activeChat.follow=false;
+    chatScroll.scrollTop=0;
+  }
+  return !summary || swapEditorDraft(summary, [], draftRecipient(session));
+}
 if (startupLocal) trainingStream = sessionTraining({ request, active:()=>selected, draft(summary) {
   if (routeInput.value || routeImages.length || routeBusy || creating || routeComposing ||
       routeDraftSession || routePrefill || handoffUI.pending || inbox.replyTarget()) return false;
@@ -5931,15 +5956,7 @@ if (startupLocal) personalModel = installPersonalModel({ request, sessions: () =
       renderSessions();
       void refreshSessions();
     },
-    open(session, summary) {
-      if (sessionIsArchived(session) || routeBusy || creating || routeComposing || composingNew ||
-          composingTemporary || handoffUI.pending || routeDraftSession || routeInput.value ||
-          routeImages.length || inbox.replyTarget() || routePrefill) return false;
-      personalModel.close();
-      openSession(session, null);
-      if (selected?.id !== session.id || routeInput.value || routeImages.length) return false;
-      return !summary || swapEditorDraft(summary, [], draftRecipient(session));
-    },
+    open: openTrainingChat,
   }),
   closeDrawer: () => setDrawer(false), onClose: renderRouteControls });
 const updateSubscription = startupLocal ? installSubscription(request) : null;

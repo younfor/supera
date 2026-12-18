@@ -62,9 +62,42 @@ function assessment(x) {
     wrong: integer(x.wrong,n), referenceWrong: integer(x.referenceWrong,n),
     blocked: integer(x.blocked,n), improved: integer(x.improved,n) };
 }
+const gapLimit=5;
+function fixedChecks(x) {
+  return {
+    gapLimit,
+    gapExceeded:(x.reference-x.correct)*100 > gapLimit*x.total,
+    extraWrong:x.wrong>x.referenceWrong,
+    fixedDecline:x.regressions>0 || x.correct<x.parent,
+  };
+}
 export function passesGate(x) {
-  return Boolean(x && x.total > 0 && (x.reference - x.correct) * 100 <= 5 * x.total &&
-    x.wrong <= x.referenceWrong && x.regressions === 0 && x.correct >= x.parent);
+  if (!x || !Number.isSafeInteger(x.total) || x.total<=0 ||
+      ![x.reference,x.correct,x.parent,x.wrong,x.referenceWrong,x.regressions]
+        .every(n=>Number.isSafeInteger(n) && n>=0 && n<=x.total)) return false;
+  const flags=fixedChecks(x);
+  return !flags.gapExceeded && !flags.extraWrong && !flags.fixedDecline;
+}
+
+// Show exactly the checks used to decide if this run can be adopted. A gain
+// on another case must never hide a correct-to-incorrect transition.
+function review(row,spec) {
+  if (row.kind!=='train' || row.phase!=='completed' || row.trigger==='history') return null;
+  const x=row.evaluation,y=row.dailyScore;
+  const complete=row.total>0 && row.total===row.completed && row.checkpoint===row.base+row.total &&
+    x?.total===spec.examSize && (!row.cycle || (y?.total>0 && y.total===row.data?.samples));
+  const probeDecline=Boolean(row.cycle && y && (y.regressions>0 || y.after<y.before ||
+    y.groups.some(g=>g.after<g.before)));
+  return {
+    complete:Boolean(complete), stale:row.base!==spec.base, probeDecline,
+    ...(x?fixedChecks(x):{}),
+  };
+}
+function regressionGroups(groups,evaluation) {
+  if (!evaluation?.regressions || !groups) return [];
+  const result=array(groups,g=>({name:label(g.name,64),count:integer(g.count,evaluation.regressions)}));
+  check(result.every(g=>g.count>0) && result.reduce((sum,g)=>sum+g.count,0)<=evaluation.regressions);
+  return result;
 }
 function assistant(value) {
   const harness=choice(value?.harness ?? 'none',['none','codex','claude']);
@@ -130,6 +163,7 @@ function run(x) {
   const evaluation = assessment(x.evaluation);
   const d=x.dailyScore, h=x.historical;
   return {
+    regressionGroups:regressionGroups(x.regressionGroups,evaluation),
     cycle:x.cycle===true,assistant:assistant(x.assistant),data:batch(x.data),replay:integer(x.replay??0),
     retry:x.retry?identifier(x.retry):null, strategy:x.cycle?identifier(x.policy.strategy):null,
     historical:h?{total:integer(h.total),correct:integer(h.correct,h.total),reference:integer(h.reference,h.total)}:null,
@@ -171,12 +205,9 @@ export function normalizeControl(s) {
   check(new Set(spec.runs.map(r => r.id)).size === spec.runs.length);
   for (const row of spec.runs) {
     row.chatTitle = row.cycle ? 'RSI · #' + row.base + ' · ' + row.id.slice(0,12) : '训练 · ' + row.base + ' → ' + (row.base + row.total) + ' · ' + row.id.slice(0,12);
-    row.eligible = row.phase === 'completed' && row.kind === 'train' && row.decision === 'pending' &&
-      row.base === spec.base && row.total > 0 && row.total === row.completed && row.checkpoint === row.base + row.total &&
-      row.evaluation?.total === spec.examSize && passesGate(row.evaluation) &&
-      (!row.cycle || (row.dailyScore?.total===row.data?.samples && !!row.data && !!row.dailyScore &&
-        row.dailyScore.after>=row.dailyScore.before && !row.dailyScore.regressions &&
-        row.dailyScore.groups.every(g=>g.after>=g.before)));
+    row.review=review(row,spec);
+    row.eligible=Boolean(row.decision==='pending' && row.review?.complete && !row.review.stale &&
+      passesGate(row.evaluation) && !row.review.probeDecline);
   }
   return { ...spec, policy: settings(s.policy,spec) };
 }

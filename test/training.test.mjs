@@ -3,9 +3,48 @@ import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { trainingChats } from '../public/training.mjs';
+import { trainingChats, trainingTag } from '../public/training.mjs';
 import { normalizeControl, controlAction, due, trainingControl } from '../src/workspace/training.mjs';
 import { fixture, cycleFixture } from './training-fixture.mjs';
+
+test('review distinguishes lost cases from an unmet target and incomplete results', () => {
+  const s=cycleFixture(), job=s.runs[0];
+  const row=()=>normalizeControl(s).runs[0];
+  assert.equal(row().eligible,true);
+  assert.equal(row().review.gapExceeded,false);
+  Object.assign(job.evaluation,{correct:37,improved:1});
+  assert.equal(row().review.gapExceeded,true);
+  assert.equal(row().review.fixedDecline,false);
+  Object.assign(job.evaluation,{correct:38,improved:3,regressions:1});
+  job.regressionGroups=[{name:'Review state',count:1,details:'private'}];
+  assert.equal(row().review.fixedDecline,true);
+  assert.equal(row().eligible,false);
+  assert.deepEqual(row().regressionGroups,[{name:'Review state',count:1}]);
+  job.regressionGroups[0].count=2;
+  assert.throws(row);
+  job.evaluation.regressions=0;
+  job.dailyScore.regressions=1;
+  assert.equal(row().review.probeDecline,true);
+  assert.equal(row().eligible,false);
+  job.dailyScore=null;
+  assert.equal(row().review.complete,false);
+  assert.equal(row().eligible,false);
+  s.base++;
+  assert.equal(row().review.stale,true);
+  job.trigger='history';
+  assert.equal(row().review,null);
+});
+
+test('a renamed training chat stays linked and archived ones are skipped',async()=>{
+  const row=normalizeControl(cycleFixture()).runs[0];
+  const chat={id:'x',trainingTitle:row.chatTitle,title:'Custom',harness:'codex'};
+  const chats=trainingChats({sessions:()=>[chat]});
+  assert.equal(trainingTag(chat),row.chatTitle);
+  assert.equal(await chats.prepare(row),chat);
+  chat.archived=true;
+  assert.equal(trainingTag(chat),'');
+  assert.equal(chats.find(row),undefined);
+});
 
 test('manual adoption requires a complete matched exam, current parent and no regressions', () => {
   const s = fixture();
