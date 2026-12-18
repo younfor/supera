@@ -1,3 +1,4 @@
+import { createChatImages } from '../src/native/chat-images.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
@@ -213,4 +214,43 @@ test('Pi model errors do not expose credentials and clear after recovery', async
   assert.ok(!JSON.stringify(error).includes('private'));
   await appendFile(f.args[1], lines({ id: 'a', type: 'message', message: { role: 'assistant', content: 'Hello!' } }));
   assert.equal((await f.history()).status, 'ready');
+});
+
+test('Antigravity resolves only verified user uploads inside this exact thread', async t => {
+  const f = await fixture(t, 'antigravity');
+  const root = join(f.cwd, '.gemini', 'antigravity-cli'), id = randomUUID();
+  const brain = join(root, 'brain', id);
+  const log = join(brain, '.system_generated', 'logs', 'transcript.jsonl');
+  const dir = join(brain, '.user_uploaded');
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, 'uploaded_media_1797580260000.jpg');
+  const second = join(dir, 'uploaded_media_1_1797580260000.jpg');
+  const bytes = Buffer.from([255, 216, 255, 217]);
+  await writeFile(file, bytes);
+  await symlink(file, second);
+  const row = (step_index, uri) => ({ step_index, type: 'USER_INPUT', source: 'USER_EXPLICIT',
+    created_at: start, content: '<USER_REQUEST>［图片 1］看看这个问题</USER_REQUEST>',
+    media: [{ uri, mime_type: 'image/jpeg' }] });
+  await save(log, row(0, file), row(1, second), row(2, file.replace(id, randomUUID())), row(3, '/private/pic.jpg'));
+  f.open.push(join(root, 'conversations', id + '.db'), join(root, 'presence', id + '.lock'));
+  const images = createChatImages(f.env);
+  const snapshot = await f.history();
+  const view = images.history(f.terminal, snapshot);
+  const [first, alias, foreign, arbitrary] = view.messages;
+  assert.equal(first.text, '[图片 ×1] ［图片 1］看看这个问题');
+  assert.ok(!JSON.stringify(view).includes(file));
+  assert.equal(snapshot.messages[0].images, undefined);
+  const [key] = first.images;
+  assert.match(key, /^[a-f0-9]{64}$/);
+  assert.deepEqual((await images.read(f.terminal, snapshot, key)).bytes, bytes);
+  assert.equal(images.history(f.terminal, await f.history({ inbox: true })).timeline[0].messages[0].images[0], key);
+  assert.equal(await images.read(f.terminal, snapshot, alias.images[0]), undefined);
+  assert.deepEqual(foreign.images, [null]);
+  assert.deepEqual(arbitrary.images, [null]);
+  assert.equal(await images.read({ ...f.terminal, created_ms: 5 }, snapshot, key), undefined);
+  assert.equal(await images.read(f.terminal, { ...snapshot, threadId: randomUUID() }, key), undefined);
+  await writeFile(file, 'wrong type');
+  assert.equal(await images.read(f.terminal, snapshot, key), undefined);
+  await rm(file);
+  assert.equal(await images.read(f.terminal, snapshot, key), undefined);
 });

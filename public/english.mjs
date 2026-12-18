@@ -699,6 +699,7 @@ export const english = {
   "协作任务": "Delegate task",
   "搜索网页": "Search web",
   "查看图片": "View image",
+  "图片不可用": "Image unavailable",
   "生成图片": "Generate image",
   "打开网页": "Open web page",
   "页内查找": "Find on page",

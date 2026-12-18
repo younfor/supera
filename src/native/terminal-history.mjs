@@ -1,3 +1,4 @@
+import { uploadedImages, userImages } from './chat-images.mjs';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -165,7 +166,7 @@ function message(harness, row) {
       const match = /^\s*<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(row.content);
       if (!match) return;
       const count = Array.isArray(row.media) ? row.media.length : 0;
-      return { ...base, role: 'user', text: (count ? '[图片 ×' + count + '] ' : '') + match[1].trim() };
+      return { ...base, role: 'user', media: row.media, text: (count ? '[图片 ×' + count + '] ' : '') + match[1].trim() };
     }
     if (row.type === 'PLANNER_RESPONSE' && row.source === 'MODEL') {
       return { ...base, role: 'assistant', text: row.content };
@@ -173,14 +174,14 @@ function message(harness, row) {
   }
   if (harness === 'pi' && row.type === 'message' && ['user', 'assistant'].includes(row.message?.role)) {
     return { id: row.id, timestamp: row.timestamp, role: row.message.role,
-      text: textBlocks(row.message.content, ['text']) };
+      parts: row.message.content, text: textBlocks(row.message.content, ['text']) };
   }
   if (harness === 'trae' && row.type === 'event_msg') {
     const event = row.payload;
     const item = event?.item;
     if (event?.type === 'item_completed' && ['UserMessage', 'AgentMessage'].includes(item?.type)) {
       return { id: item.id, timestamp: row.timestamp, role: item.type === 'UserMessage' ? 'user' : 'assistant',
-        text: textBlocks(item.content, ['text', 'Text']) };
+        parts: item.content, text: textBlocks(item.content, ['text', 'Text']) };
     }
   }
 }
@@ -192,14 +193,17 @@ function matchesHeader(harness, header, id, cwd) {
   return harness === 'antigravity';
 }
 
-export function terminalTurns(harness, rows) {
+export function terminalTurns(harness, rows, readImage = false) {
   const turns = [], seen = new Set();
   for (const row of rows) {
     if (!row) continue;
     const item = message(harness, row);
-    if (!item?.text.trim() || typeof item.id !== 'string' || !item.id || seen.has(item.id)) continue;
-    seen.add(item.id);
+    if (!item || typeof item.id !== 'string' || !item.id || seen.has(item.id)) continue;
     const { id, role, text } = item;
+    const visible = userImages({ id, role, text }, item.parts, readImage);
+    if (!visible.text.trim()) continue;
+    if (item.media) uploadedImages(visible, item.media);
+    seen.add(id);
     const time = Date.parse(item.timestamp) || null;
     if (role === 'user') {
       turns.push({ id, startedAt: time, status: 'completed', messages: [], steps: [], files: [] });
@@ -207,7 +211,7 @@ export function terminalTurns(harness, rows) {
     }
     const turn = turns.at(-1);
     if (!turn) continue;
-    turn.messages.push({ id, role, text });
+    turn.messages.push(visible);
     if (role === 'assistant' && time && turn.startedAt && time >= turn.startedAt) {
       turn.completedAt = time;
       turn.durationMs = time - turn.startedAt;
@@ -226,7 +230,7 @@ async function readBytes(file, position, size) {
   return bytes.toString('utf8', 0, bytesRead);
 }
 
-async function readLog({ root, path, id, legacy }, { labels, cwd, created_ms }, cache) {
+async function readLog({ root, path, id, legacy }, { labels, cwd, created_ms }, cache, readImage = false) {
   if (!path) return;
   const resolved = await realpath(path), base = await realpath(root);
   if (!resolved.startsWith(base + sep)) return;
@@ -238,7 +242,7 @@ async function readLog({ root, path, id, legacy }, { labels, cwd, created_ms }, 
     if (!stat.isFile() || !stat.size || stat.nlink !== 1 || (process.getuid && stat.uid !== process.getuid())) return;
     const harness = labels['supera.harness'];
     const stamp = JSON.stringify([harness, path, id, cwd, legacy && created_ms, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]);
-    if (cache.has(stamp)) return cache.get(stamp);
+    if (!readImage && cache.has(stamp)) return cache.get(stamp);
     const start = Math.max(0, stat.size - maxBytes);
     const lines = (await readBytes(file, start, stat.size - start)).split('\n');
     const first = start ? (await readBytes(file, 0, 1024 * 1024)).split('\n', 1)[0] : lines[0];
@@ -254,10 +258,11 @@ async function readLog({ root, path, id, legacy }, { labels, cwd, created_ms }, 
     if (!matchesHeader(harness, header, id, cwd)) return;
     if (start) lines.shift();
     const rows = lines.map(parse);
-    const turns = terminalTurns(harness, rows);
+    const turns = terminalTurns(harness, rows, readImage);
     const last = harness === 'pi' && rows.findLast(row => row?.type === 'message')?.message;
     const failed = last?.role === 'assistant' && last.stopReason === 'error';
     const record = { id, turns, failed };
+    if (readImage) return record;
     if (cache.size >= 12) cache.delete(cache.keys().next().value);
     cache.set(stamp, record);
     return record;
@@ -269,7 +274,7 @@ async function readLog({ root, path, id, legacy }, { labels, cwd, created_ms }, 
 export function createTerminalHistory({ env = process.env, descriptors = openFiles, readScreen } = {}) {
   const cache = new Map();
   const verified = new Map();
-  return async function read(terminal, recheck, { inbox = false, detail = false } = {}) {
+  return async function read(terminal, recheck, { inbox = false, detail = false, readImage = false } = {}) {
     const waiting = { status: 'starting', message: '等待终端写入对话记录。', ...(inbox ? { timeline: [] } : { messages: [] }) };
     if (terminal.state !== 'live' || !hasTerminalHistory(terminal.labels)) return waiting;
     const harness = terminal.labels['supera.harness'];
@@ -281,7 +286,7 @@ export function createTerminalHistory({ env = process.env, descriptors = openFil
     const source = legacy
       ? verified.get(key) || await legacyPiSource(terminal, env, cache, screen).catch(() => null)
       : await locate(terminal, env, descriptors).catch(() => null);
-    const record = source?.path && await readLog(source, terminal, cache).catch(() => null);
+    const record = source?.path && await readLog(source, terminal, cache, readImage && harness !== 'antigravity').catch(() => null);
     const turns = record?.turns;
     // New Pi and TRAE launches can have an empty editor before the first log entry.
     const prompt = !legacy && !turns?.length && ['pi', 'trae'].includes(harness) ? await screen() : null;
