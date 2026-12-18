@@ -51,6 +51,7 @@ Ask Codex why checkout is slow. Ask Claude Code to fix dark mode. Then say **“
 - **Native terminals** share a session with chat. Codex uses App Server events. Claude Code uses hooks and local transcripts. Antigravity CLI, Pi and TRAE CLI show messages from the matching native session in Chat. Shell is terminal-only.
 - **Handoff** lets you review the context before switching agents. Keep the original session and continue in the new one.
 - **Conversation references** let you bring one recent exchange into another Codex chat in the same folder. Review the excerpt and destination before sending. [Enable in Settings](docs/extensions.md#conversation-references)
+- **[Personal model](docs/personal-model.md)** next to Settings shows local activity, tools, sanitized examples and evaluation comparisons from any compatible source.
 - **Remote workspaces** open in your browser through an [SSH alias](docs/ssh.md) or a [local pairing link](devices/README.md).
 - **[Standard features](docs/guide.md#standard-features)** include image previews, code controls and quotes. They work by default without individual switches.
 - **Optional extensions** add local retrieval, approval cards, subtask views and more. [Extension guide](docs/extensions.md)

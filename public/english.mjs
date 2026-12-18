@@ -1,5 +1,6 @@
 // Interface strings only. The Chinese source labels are the fallback.
 export const english = {
+  "私有模型": "Personal model",
   "会话摘要": "Session summary",
   "回看需求": "View request",
   "查看最新回复": "View latest reply",
