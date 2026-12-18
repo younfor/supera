@@ -20,8 +20,9 @@ private extension SuperA {
         let html = try String(contentsOfFile: "../public/index.html", encoding: .utf8)
         let footer = html[html.range(of: #"<footer class="rail-footer">[\s\S]*?</footer>"#, options: .regularExpression)!]
         let inbox = try String(contentsOfFile: "../public/inbox.css", encoding: .utf8)
+        let personal = try String(contentsOfFile: "../public/personal-model.css", encoding: .utf8)
         web.loadHTMLString("""
-            <!doctype html><style>\(inbox)</style><body style="margin:0">
+            <!doctype html><style>\(inbox)\(personal)</style><body style="margin:0">
             <aside class="rail"><header class="sidebar-brand">
               <div class="brand">SuperA</div><button class="drawer-close"></button>
             </header>\(footer)</aside>
@@ -41,11 +42,14 @@ private extension SuperA {
                     const bounds = selector => document.querySelector(selector).getBoundingClientRect()
                     const close = bounds('.drawer-close')
                     const phone = bounds('#mac-phone')
-                    const settings = bounds('#mac-phone + #open-settings')
+                    // The local renderer makes the personal view available after startup.
+                    document.querySelector('#open-personal-model').hidden = false
+                    const personal = bounds('#mac-phone + #open-personal-model')
+                    const settings = bounds('#open-personal-model + #open-settings')
                     const footer = document.querySelector('.rail-footer')
                     const edge = footer.getBoundingClientRect().right - parseFloat(getComputedStyle(footer).paddingRight)
                     return [bounds('.title-row').height, bounds('.sidebar-brand').height, close.y + close.height / 2,
-                            settings.left - phone.right, edge - settings.right]
+                            personal.left - phone.right, settings.left - personal.right, edge - settings.right]
                 })()
                 """) { result, error in
                     precondition(error == nil)
@@ -53,7 +57,7 @@ private extension SuperA {
                 }
             wait { values != nil }
             // Page zoom rounds rectangles to fractional CSS pixels.
-            let target = [expected, expected + 50, expected / 2, 4, 0]
+            let target = [expected, expected + 50, expected / 2, 4, 4, 0]
             precondition(values!.count == target.count && zip(values!, target).allSatisfy { abs($0 - $1) < 0.1 },
                          "Unexpected header \(values!)")
         }
