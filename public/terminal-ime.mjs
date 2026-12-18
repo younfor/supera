@@ -11,7 +11,8 @@ export function attachTerminalIme(terminal) {
   const controller = new AbortController();
   let composing = false;
   let imeKey = false;
-  let shiftedLetter = false;
+  let shiftedLetter = null;
+  let deadKey = false;
   let render;
   const listen = (type, handle) => root.addEventListener(type, event => {
     if (event.target === field && field.ownerDocument.documentElement.dataset.superaMac === 'true' &&
@@ -39,23 +40,40 @@ export function attachTerminalIme(terminal) {
     }
   }
 
-  // Suppress xterm's delayed key handler without cancelling the WebKit edit.
   listen('keydown', event => {
     imeKey = composing || event.isComposing || event.keyCode === 229;
-    // xterm 6 defers A-Z to keypress and ignores a composed insertText
-    // after keydown. WebKit can deliver the edit without that keypress.
-    shiftedLetter = !imeKey && event.shiftKey && !event.metaKey && !event.ctrlKey &&
-      !event.altKey && /^[A-Z]$/.test(event.key);
+    const afterDeadKey = deadKey;
+    if (event.key === 'Dead') deadKey = true;
+    else if (imeKey || event.key?.length === 1 || event.key === 'Escape') deadKey = false;
+
+    // xterm defers A-Z to keypress. For an explicit Shift+letter, use
+    // the resolved key immediately even when no character events follow.
+    // Leave Caps Lock, dead keys and marked text to the input method.
+    shiftedLetter = null;
+    if (!imeKey && !event.defaultPrevented && event.shiftKey && !event.metaKey &&
+        !event.ctrlKey && !event.altKey && /^[A-Z]$/.test(event.key)) {
+      const direct = event.cancelable && !afterDeadKey && !event.getModifierState?.('CapsLock');
+      shiftedLetter = { key: event.key, direct };
+      if (direct) {
+        event.preventDefault();
+        event.stopPropagation();
+        commit(event.key);
+      }
+    }
     if (imeKey) event.stopPropagation();
   });
   listen('keypress', event => {
-    if (event.charCode) shiftedLetter = false; // xterm handles the character.
-    if (composing || imeKey || event.isComposing) event.stopPropagation();
+    if (composing || imeKey || event.isComposing || shiftedLetter?.direct) event.stopPropagation();
+    else if (event.charCode) shiftedLetter = null; // xterm handles the character.
   });
-  listen('keyup', () => { imeKey = shiftedLetter = false; });
+  listen('keyup', () => {
+    imeKey = false;
+    shiftedLetter = null;
+  });
   listen('compositionstart', event => {
     event.stopPropagation();
-    shiftedLetter = false;
+    shiftedLetter = null;
+    deadKey = false;
     clearPreview();
     composing = true;
     preview.classList.add('active');
@@ -79,8 +97,13 @@ export function attachTerminalIme(terminal) {
       event.stopPropagation();
       return;
     }
+    if (shiftedLetter?.direct) {
+      // Ignore only a duplicate edit for the key already sent.
+      if (event.inputType === 'insertText' && event.data === shiftedLetter.key) event.stopPropagation();
+      return;
+    }
     if ((imeKey || shiftedLetter) && event.inputType === 'insertText') {
-      shiftedLetter = false;
+      shiftedLetter = null;
       event.stopPropagation();
       commit(event.data);
     } else if (imeKey && event.inputType === 'deleteContentBackward') {
@@ -89,7 +112,8 @@ export function attachTerminalIme(terminal) {
     }
   });
   listen('blur', () => {
-    imeKey = shiftedLetter = false;
+    imeKey = deadKey = false;
+    shiftedLetter = null;
     clearPreview();
   });
   return () => {
