@@ -131,6 +131,7 @@ const assets = new Map([
   ['/vendor/marked.mjs', [fileURLToPath(import.meta.resolve('marked')), 'text/javascript; charset=utf-8']],
   ['/activity-view.mjs', ['public/activity-view.mjs', 'text/javascript; charset=utf-8']],
   ['/chat-usage.mjs', ['public/chat-usage.mjs', 'text/javascript; charset=utf-8']],
+  ['/session-brief.mjs', ['public/session-brief.mjs', 'text/javascript; charset=utf-8']],
   ['/controls.mjs', ['public/controls.mjs', 'text/javascript; charset=utf-8']],
   ['/choice-folders.mjs', ['public/choice-folders.mjs', 'text/javascript; charset=utf-8']],
   ['/inbox.mjs', ['public/inbox.mjs', 'text/javascript; charset=utf-8']],

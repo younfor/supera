@@ -1687,7 +1687,7 @@ export function recentChats(limit = 12, maxBytes = 8 * 1024 * 1024) {
   }
   function get(session) {
     const entry = entries.get(session.id);
-    return entry && entry.key === sessionKey(session) ? entry.snapshot : undefined;
+    return entry && entry.key === draftKeyFor(session) ? entry.snapshot : undefined;
   }
   return {
     get, delete: remove,
@@ -1697,7 +1697,7 @@ export function recentChats(limit = 12, maxBytes = 8 * 1024 * 1024) {
         (snapshot.messages || []).reduce((size, m) => size + (m.text?.length || 0) * 2, 256);
       if (bytes > maxBytes) return;
       total += bytes;
-      entries.set(session.id, { key: sessionKey(session), bytes, snapshot });
+      entries.set(session.id, { key: draftKeyFor(session), bytes, snapshot });
       while (entries.size > limit || total > maxBytes) remove(entries.keys().next().value);
     },
     retain(sessions) {

@@ -539,6 +539,35 @@ html[data-theme="dsh"] .rail {
 .session-identity h1 { margin: 0; font-size: 14px; line-height: 22px; font-weight: 530; }
 #active-symbol { font: 14px/1 var(--mono); }
 .session-actions { margin-left: auto; gap: 5px; }
+#session-brief { gap: 5px; height: 30px; padding: 0 7px; font-size: 13px; }
+#session-brief[aria-expanded="true"] { color: var(--accent-ink); background: var(--accent-surface); }
+@container main-area (max-width: 600px) {
+  #session-brief { padding: 0; width: 30px; }
+  #session-brief span { display: none; }
+}
+#brief-panel {
+  position: fixed; inset: auto; margin: 0; padding: 16px 18px 0;
+  width: min(356px, 100vw - 16px); overflow: auto; overscroll-behavior: contain;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line-strong);
+  border-radius: 15px; box-shadow: 0 12px 36px #0003, 0 3px 8px #0001;
+  text-align: left; white-space: normal; overflow-wrap: anywhere;
+}
+.brief-heading, #brief-links { display: flex; align-items: center; gap: 10px; }
+#brief-title { margin: 0; font-size: 14px; font-weight: 600; }
+#brief-time { margin-left: auto; color: var(--muted); font-size: 12px; }
+#brief-close { margin: -5px -7px -5px 0; }
+#brief-panel p { margin: 5px 0 16px; font-size: 14px; line-height: 1.6; user-select: text; }
+#brief-panel #brief-goal { margin-top: 16px; font-size: 16px; font-weight: 550; line-height: 1.5; }
+#brief-panel #brief-notice { margin-top: 14px; color: var(--muted); }
+#brief-panel h3 { margin: 0; font-weight: 500; font-size: 12px; color: var(--secondary); }
+#brief-panel h3::before { content: ""; display: inline-block; vertical-align: 2px; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--accent); }
+#brief-progress[data-done] h3::before { background: var(--success); }
+#brief-pending h3::before, #brief-progress[data-error] h3::before { background: var(--warn); }
+#brief-links { justify-content: space-between; border-top: 1px solid var(--line); }
+#brief-links button { border: 0; padding: 13px 0; background: none; color: var(--accent-ink); font-size: 13px; }
+#brief-links button::after { content: " ↗"; }
+#brief-links button:hover { text-decoration: underline; }
+.chat-message-body.brief-source { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
 #session-menu > summary { display: grid; place-items: center; width: 32px; height: 30px; cursor: pointer; border-radius: 7px; color: var(--secondary); }
 #session-menu[open] > summary, #session-menu > summary:hover { background: var(--hover); }
 .session-options {
