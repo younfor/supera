@@ -85,7 +85,48 @@ function matched(x) {
   check(total>0);
   return {total,before:integer(x.before,total),after:integer(x.after,total)};
 }
+function shadowReport(x, archived) {
+  const total=integer(x.total);
+  check(total>0 && x.arms.length===3);
+  const arms=array(x.arms,(a,i)=>({
+    label:label(a.label), correct:integer(a.correct,total), wrong:integer(a.wrong,total),
+    local:integer(a.local), remote:integer(a.remote), medianMs:integer(a.medianMs),
+    history:choice(a.history,[archived || i===2]),
+  }));
+  const gained=integer(x.gained,total-arms[0].correct);
+  const lost=integer(x.lost,arms[0].correct);
+  check(arms[0].correct+gained-lost===arms[1].correct);
+  check(archived || arms.slice(0,2).every(a=>!a.remote));
+  return {total,arms,gained,lost};
+}
+function shadowPolicy(p) {
+  return { enabled:choice(p.enabled,[true,false]), left:identifier(p.left),
+    right:identifier(p.right), reference:identifier(p.reference) };
+}
+function integrations(x) {
+  if (!x) return null;
+  const agents=array(x.agents,a=>({agent:label(a.agent,64),
+    enabled:choice(a.enabled,[true,false]),editable:choice(a.editable,[true,false])}));
+  const models=array(x.models,m=>({id:identifier(m.id),alias:identifier(m.actual??m.id),
+    step:integer(m.step),label:label(m.label)}));
+  const references=array(x.references,m=>({id:identifier(m.id),label:label(m.label)}));
+  distinct(agents.map(a=>a.agent));
+  if (models.length) distinct(models.map(m=>m.id));
+  distinct(references.map(m=>m.id));
+  return {name:identifier(x.name),agents,models,references,policy:shadowPolicy(x.policy),
+    archive:x.archive?shadowReport(x.archive,true):null};
+}
+function validatePair(p,s) {
+  const left=s.models.find(m=>m.id===p.left);
+  const right=s.models.find(m=>m.id===p.right);
+  check(left && right && left.alias!==right.alias && s.references.some(m=>m.id===p.reference));
+}
 function run(x) {
+  const shadow=x.kind==='shadow';
+  if (shadow) {
+    check(!x.cycle && x.decision==='none' && !x.evaluation && (x.phase==='completed')===Boolean(x.report));
+    check(!x.report || (x.report.total*2===x.total && x.completed===x.total));
+  }
   const evaluation = assessment(x.evaluation);
   const d=x.dailyScore, h=x.historical;
   return {
@@ -94,7 +135,8 @@ function run(x) {
     historical:h?{total:integer(h.total),correct:integer(h.correct,h.total),reference:integer(h.reference,h.total)}:null,
     dailyScore:d?{...matched(d),regressions:integer(d.regressions,d.total),
       groups:array(d.groups,g=>({name:label(g.name),...matched(g)}))}:null,
-    id: identifier(x.id), kind: choice(x.kind, ['train','collect']),
+    id: identifier(x.id), kind: choice(x.kind, ['train','collect','shadow']),
+    report:shadow && x.report ? shadowReport(x.report,false) : null,
     phase: choice(x.phase, [...active,'completed','failed','stopped','blocked']),
     decision: choice(x.decision, ['pending','adopted','rejected','superseded','reverted','none']),
     trigger: choice(x.trigger, ['manual','scheduled','history']),
@@ -109,7 +151,7 @@ export function normalizeControl(s) {
   check(s.version === 1);
   const positive = v => { check(integer(v) > 0); return v; };
   const spec = {
-    rsi:s.rsi===true,assistant:assistant(s.assistant),pendingData:batch(s.pendingData),
+    rsi:s.rsi===true,integrations:integrations(s.integrations),assistant:assistant(s.assistant),pendingData:batch(s.pendingData),
     examSize: positive(s.examSize), reference: label(s.reference),
     model: label(s.model), base: integer(s.base), batch: positive(s.batch), revision: identifier(s.revision),
     steps: distinct(array(s.steps, positive)), intervals: distinct(array(s.intervals, positive)),
@@ -140,7 +182,7 @@ export function normalizeControl(s) {
 }
 
 export function controlAction(body, state) {
-  const action = choice(body.action, ['save','train','collect','stop','adopt','reject','rollback','cycle','retry','schedule']);
+  const action = choice(body.action, ['save','train','collect','stop','adopt','reject','rollback','cycle','retry','schedule','skill','shadow-settings','shadow']);
   check(body.revision === state.revision);
   const request = { action, revision: state.revision };
   const job = state.runs.find(r => active.includes(r.phase));
@@ -149,6 +191,19 @@ export function controlAction(body, state) {
     request.id = job.id;
   } else {
     check(!job);
+    if (['skill','shadow-settings','shadow'].includes(action)) {
+      const data=state.integrations;
+      check(state.rsi && data);
+      if (action==='skill') {
+        const entry=data.agents.find(a=>a.agent===body.agent);
+        check(entry?.editable && entry.enabled!==body.enabled);
+        request.agent=entry.agent;
+        request.enabled=choice(body.enabled,[true,false]);
+      } else if (action==='shadow-settings') {
+        request.settings=shadowPolicy(body.settings);
+        validatePair(request.settings,data);
+      } else validatePair(data.policy,data);
+    }
     if (['cycle','retry','schedule'].includes(action)) {
       check(state.rsi);
       Object.assign(request,assistant(body));
