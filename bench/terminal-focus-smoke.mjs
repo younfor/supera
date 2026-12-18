@@ -101,6 +101,15 @@ async function rapidIme(field) {
 
 // Simulate WebKit committing text without the legacy printable keypress.
 function shiftedEdit(field) {
+  // A shifted key can also reach the terminal with no text events at all.
+  const s = { key: 'S', code: 'KeyS', keyCode: 83, shiftKey: true, bubbles: true, cancelable: true };
+  field.dispatchEvent(new KeyboardEvent('keydown', s));
+  field.dispatchEvent(new KeyboardEvent('keyup', s));
+  // Late character notifications for a consumed key must not duplicate S.
+  field.dispatchEvent(new KeyboardEvent('keydown', s));
+  field.dispatchEvent(new KeyboardEvent('keypress', { ...s, charCode: 83 }));
+  field.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: 'S', composed: true, bubbles: true }));
+  field.dispatchEvent(new KeyboardEvent('keyup', s));
   for (const key of 'SO') {
     const props = { key, code: 'Key' + key, keyCode: key.charCodeAt(0), shiftKey: true, bubbles: true };
     field.dispatchEvent(new KeyboardEvent('keydown', props));
@@ -233,7 +242,7 @@ async function check(browser, url, touch) {
     });
     await page.keyboard.press('Enter');
     await page.locator('.xterm-rows').getByText('received').waitFor();
-    assert.equal(input, 'superawo你a\x7f'.repeat(12) + 'SsSOsample\r');
+    assert.equal(input, 'superawo你a\x7f'.repeat(12) + 'SsSSSOsample\r');
     await activate('#chat-tab');
     await page.locator('#chat-history .chat-message.user').getByText('prompt ' + session.id).waitFor();
     assert.equal(await editor.evaluate(el => el === document.activeElement), true);

@@ -19,7 +19,7 @@ function fixture() {
       return { dispose() { renders--; } };
     },
   });
-  const emit = (type, props) => field.dispatchEvent(Object.assign(new Event(type), props));
+  const emit = (type, props, init) => field.dispatchEvent(Object.assign(new Event(type, init), props));
   function type(data, keyCode = 229) {
     emit('keydown', { keyCode });
     emit('input', { inputType: 'insertText', data });
@@ -45,7 +45,43 @@ test('Mac IME emits each direct or marked commit once in event order', () => {
   t.detach();
 });
 
-test('Shift+letter uses the committed text only if xterm missed its printable keypress', () => {
+test('Shift+S delivers a single capital S on keydown without waiting for text events', () => {
+  const t = fixture();
+  const down = { key: 'S', code: 'KeyS', keyCode: 83, shiftKey: true };
+  const press = props => t.emit('keydown', { ...down, ...props }, { cancelable: true });
+  assert.equal(press(), true); // Browser
+  t.dataset.superaMac = 'true';
+  t.options.screenReaderMode = true;
+  assert.equal(press(), true);
+  t.options.screenReaderMode = false;
+  for (const props of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: false },
+    { keyCode: 229 }, { isComposing: true }, { getModifierState: key => key === 'CapsLock' }]) {
+    assert.equal(press(props), true);
+  }
+  t.emit('compositionstart');
+  assert.equal(press(), true);
+  t.emit('compositionend', { data: '' });
+  assert.deepEqual(t.writes, []);
+  assert.equal(press(), false); // Cancel the browser's duplicate edit.
+  assert.deepEqual(t.writes, ['S']);
+  assert.equal(press({ repeat: true }), false);
+  t.emit('keyup', down);
+  assert.deepEqual(t.writes, ['S', 'S']);
+  t.detach();
+});
+
+test('a dead key followed by Shift+letter keeps the accented edit', () => {
+  const t = fixture();
+  t.dataset.superaMac = 'true';
+  t.emit('keydown', { key: 'Dead' });
+  t.emit('keydown', { key: 'Shift', shiftKey: true });
+  assert.equal(t.emit('keydown', { key: 'E', shiftKey: true }, { cancelable: true }), true);
+  t.emit('input', { inputType: 'insertText', data: 'É' });
+  assert.deepEqual(t.writes, ['É']);
+  t.detach();
+});
+
+test('non-cancelable Shift+letter uses the committed text only if xterm missed its printable keypress', () => {
   const t = fixture();
   t.dataset.superaMac = 'true';
   const down = { key: 'S', keyCode: 83, shiftKey: true };
