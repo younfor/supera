@@ -23,6 +23,7 @@ import { chatSocket, createChat } from './src/native/chat.mjs';
 import { createTerminalHistory, hasTerminalHistory, historyArgs } from './src/native/terminal-history.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { claudeDefaultLabel, claudeDirectory, codexDiscovery } from './src/native/model-directory.mjs';
+import { readPersonalModel } from './src/workspace/personal-model.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
 import { agyCatalog, agyForeground, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
 import { imageCaptionAllowed, imagePlan, submitNativeInput } from './src/native/image-submit.mjs';
@@ -140,6 +141,8 @@ const assets = new Map([
   ['/inbox.css', ['public/inbox.css', 'text/css; charset=utf-8']],
   ['/app.mjs', ['public/app.mjs', 'text/javascript; charset=utf-8']],
   ['/antigravity-prompt.mjs', ['public/antigravity-prompt.mjs', 'text/javascript; charset=utf-8']],
+  ['/personal-model.mjs', ['public/personal-model.mjs', 'text/javascript; charset=utf-8']],
+  ['/personal-model.css', ['public/personal-model.css', 'text/css; charset=utf-8']],
   ['/subscription.mjs', ['public/subscription.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-links.mjs', ['public/terminal-links.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-ime.mjs', ['public/terminal-ime.mjs', 'text/javascript; charset=utf-8']],
@@ -1740,6 +1743,14 @@ export async function createSuperA({
       response.writeHead(200, { 'Content-Type': type });
       response.end(content);
       return;
+    }
+    if (request.method === 'GET' && pathname === '/api/personal-model') {
+      if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
+      if (searchParams.size) throw new RequestError(400, '不接受查询参数。');
+      const summary = await readPersonalModel(home).catch(() => {
+        throw new RequestError(422, '本机汇总不可用，请检查数据格式和文件权限。');
+      });
+      return sendJson(response, 200, { summary });
     }
     if (request.method === 'GET' && pathname === '/api/subscription') {
       if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');

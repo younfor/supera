@@ -2,6 +2,7 @@ import { imageCaption, messageGallery } from './extensions/images.mjs';
 import { renderUsage, replyStamp } from './chat-usage.mjs';
 import { monitorCodex } from './codex-startup.mjs';
 import { agyMessage, agyReadyState, agyVisiblePrompt } from './antigravity-prompt.mjs';
+import { installPersonalModel } from './personal-model.mjs';
 import { installSubscription } from './subscription.mjs';
 import { attachTerminalLinks } from './terminal-links.mjs';
 import { attachTerminalIme } from './terminal-ime.mjs';
@@ -225,6 +226,7 @@ try {
 } catch { /* Model history still works when storage is unavailable. */ }
 
 let sessions = [];
+let personalModel;
 let selected = null;
 let activeModelState = null;
 // Presentation only. Never pass fallback labels to the picker or its actions.
@@ -454,6 +456,7 @@ function sessionRow(session) {
     status.setAttribute('aria-hidden', 'true');
     row.append(status);
     row.addEventListener('click', onCurrent(current => {
+      personalModel?.close();
       if (resuming.has(current.id)) return;
       const selection = ++resumeSelection;
       if (current.resumable) return void resumeSession(current, selection);
@@ -2229,6 +2232,7 @@ function playSwitchMotion() {
 }
 
 function showLatestTask(animate = true) {
+  if (personalModel?.visible()) return;
   const available = sessions.filter(ordinaryTask);
   const prior = isTemporary() && available.find(s => sameRecipient(temporaryReturn, s));
   const latest = prior || available.find(s => s.id === recentTask) || tabs.last(available) ||
@@ -2264,6 +2268,7 @@ function clearSessionSelection() {
 
 function openSession(session, source, { animate = true, flight, created = false, terminal, adoptLaunch } = {}) {
   if (sessionIsArchived(session)) return;
+  if (source || created) personalModel?.close();
   if (switchTemporaryDraft(session.temporary ? session : false, created) === false) return;
   if (!session.temporary) temporaryReturn = null;
   else if (selected && !selected.temporary) temporaryReturn = selected;
@@ -2779,7 +2784,7 @@ function renderRouteControls() {
 }
 
 function cannotSubmitDraft() {
-  return routeBusy || creating || Boolean(handoffUI.pending && !handoffUI.pending.token) ||
+  return personalModel?.visible() || routeBusy || creating || Boolean(handoffUI.pending && !handoffUI.pending.token) ||
     routeInput.readOnly || routeComposing || Boolean(routePrefill?.sent) ||
     routeImages.some(image => !image.url) || (!routeInput.value.trim() && routeImages.length === 0);
 }
@@ -5077,6 +5082,7 @@ function newSessionOptions() {
 }
 
 function showCreate(harness, category = '') {
+  personalModel?.close();
   if (routeBusy || creating) return;
   if (composingTemporary) toggleTemporary();
   if (composingTemporary || (!composingNew && switchTemporaryDraft(false) === false)) return;
@@ -5900,6 +5906,8 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
     },
   },
 });
+if (startupLocal) personalModel = installPersonalModel({ request, sessions: () => sessions,
+  closeDrawer: () => setDrawer(false), onClose: renderRouteControls });
 const updateSubscription = startupLocal ? installSubscription(request) : null;
 // Finish the original launch, without planning again or sending terminal keys.
 // The server only accepts this route once, against the same empty Codex thread.

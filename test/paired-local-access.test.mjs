@@ -43,6 +43,8 @@ for (const ssh of [false, true]) test((ssh ? 'SSH' : 'LAN') + ' pairing grants n
     assert.equal(inventory.status, 403);
     const devices = await fetch(origin + '/api/devices', { headers: { Cookie: cookie, 'X-SuperA-Local': '1' } });
     assert.equal(devices.status, 403);
+    const personal = await fetch(origin + '/api/personal-model', { headers: { Cookie: cookie, 'X-SuperA-Local': '1' } });
+    assert.equal(personal.status, 403);
     const limits = await fetch(origin + '/api/subscription?refresh=1', { headers: { Cookie: cookie, 'X-SuperA-Local': '1' } });
     assert.equal(limits.status, 403);
     const google = await fetch(origin + '/api/subscription?source=gemini', { headers: { Cookie: cookie, 'X-SuperA-Local': '1' } });

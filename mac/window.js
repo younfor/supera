@@ -78,5 +78,5 @@
   link.title = '连接手机  ⇧⌘M';
   link.setAttribute('aria-label', '连接手机');
   link.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="5.5" y="2" width="13" height="20" rx="3.2"/><path d="M10 18.5h4"/></svg>';
-  document.getElementById('open-settings')?.before(link);
+  (document.getElementById('open-personal-model') || document.getElementById('open-settings'))?.before(link);
 })();

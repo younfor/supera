@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="/vendor/xterm.css">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/inbox.css">
+  <link rel="stylesheet" href="/personal-model.css">
   <link rel="stylesheet" href="/handoff.css">
   <link rel="stylesheet" href="/extensions.css">
   <link rel="stylesheet" href="/extensions/temporary.css">
@@ -93,6 +94,9 @@
         </span>
         <span>本地工作区</span>
         <div class="rail-actions">
+          <button id="open-personal-model" class="button subtle icon-button" type="button" aria-label="私有模型" aria-controls="personal-model" aria-pressed="false" title="私有模型" hidden>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5-9 5-9-5 9-5Zm-9 9.8 9 5 9-5M3 16.6l9 5 9-5"/></svg>
+          </button>
           <button id="open-settings" class="button subtle icon-button" type="button" aria-label="设置" aria-haspopup="dialog" aria-controls="settings-dialog" title="设置">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.7 2.5 2 .9 2.3-1.2 2 3.5-1.9 1.8v2.3l1.9 1.8-2 3.5-2.3-1.2-2 .9L14 21h-4l-.7-2.5-2-.9-2.3 1.2-2-3.5 1.9-1.8v-2.3L3 8.7l2-3.5 2.3 1.2 2-.9z"/><circle cx="12" cy="12" r="3"/></svg>
           </button>
@@ -390,6 +394,7 @@
         </div>
       </section>
     </main>
+    <section id="personal-model" tabindex="-1" aria-label="私有模型" hidden></section>
     <aside id="hub-side" aria-label="任务面板" hidden>
       <header>
         <button type="button" id="hub-detail-tab" aria-controls="hub-detail" aria-pressed="true">对话</button>
