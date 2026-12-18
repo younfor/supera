@@ -1,6 +1,6 @@
 // A training job and an assistant session have independent lifetimes. Only the
 // explicit follow-up action may open the composer. No message is submitted here.
-export function trainingChats({request, sessions, harness, register, open}) {
+export function trainingChats({request, sessions, harness, choices, models, register, open}) {
   const pending = new Map();
   const heading = row => row.chatTitle;
   const find = row => sessions().find(s => !s.temporary && !s.archived && s.state !== 'finished' &&
@@ -9,16 +9,17 @@ export function trainingChats({request, sessions, harness, register, open}) {
     const found = find(row);
     if (found) return found;
     if (pending.has(row.id)) return pending.get(row.id);
-    const tool = harness();
+    const tool = row.cycle && row.assistant?.harness!=='none' ? row.assistant.harness : harness();
+    const model = row.cycle && row.assistant?.model;
     if (!tool || !row.chatTitle) throw new Error('No agent');
     const promise = request('/api/sessions', {method:'POST',headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({harness:tool, title:heading(row), category:'训练'})})
+      body: JSON.stringify({harness:tool, title:heading(row), category:'训练',...(model?{initialModel:model}:{})})})
       .then(({session}) => { register(session); return session; })
       .finally(() => pending.delete(row.id));
     pending.set(row.id, promise);
     return promise;
   }
-  return { find, prepare, harness, open };
+  return { find, prepare, harness, open, choices, models };
 }
 
 const phases = {

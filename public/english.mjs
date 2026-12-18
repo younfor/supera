@@ -1,5 +1,8 @@
 // Interface strings only. The Chinese source labels are the fallback.
 export const english = {
+  "RSI 训练": "RSI training",
+  "显示 RSI 训练入口": "Show RSI training",
+  "训练": "Training",
   "私有模型": "Personal model",
   "会话摘要": "Session summary",
   "回看需求": "View request",

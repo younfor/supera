@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { trainingChats } from '../public/training.mjs';
 import { normalizeControl, controlAction, due, trainingControl } from '../src/workspace/training.mjs';
-import { fixture } from './training-fixture.mjs';
+import { fixture, cycleFixture } from './training-fixture.mjs';
 
 test('manual adoption requires a complete matched exam, current parent and no regressions', () => {
   const s = fixture();
@@ -114,3 +114,21 @@ test('scheduled chat is opt-in, gets no prompt, and only follows an accepted new
     }
     assert.deepEqual(calls,[{harness:'claude',title:'训练 · 120 → 132 · scheduled1',category:'训练'}]);
   });
+
+test('RSI only accepts a known plan, existing dataset and matching test results',()=>{
+  const s=cycleFixture();
+  const apply=(action,fields={})=>controlAction({revision:s.revision,action,harness:'codex',model:'demo',...fields},normalizeControl(s));
+  assert.equal(apply('adopt',{id:'sample'}).id,'sample');
+  assert.equal(apply('retry',{id:'sample',strategy:'gentle'}).strategy,'gentle');
+  assert.equal(apply('cycle',{strategy:'sft',path:'unknown'}).path,undefined);
+  assert.equal(apply('schedule',{enabled:true}).model,'demo');
+  for (const fields of [{id:'missing'},{model:'--flag'},{harness:'shell'},{strategy:'other'}]) {
+    assert.throws(()=>apply('retry',{id:'sample',strategy:'sft',...fields}));
+  }
+  s.runs[0].dailyScore.regressions=1;
+  assert.throws(()=>apply('adopt',{id:'sample'}));
+  s.runs[0].dailyScore=null;
+  assert.throws(()=>apply('adopt',{id:'sample'}));
+  s.rsi=false;
+  assert.throws(()=>apply('cycle',{strategy:'sft'}));
+});

@@ -1,4 +1,5 @@
 import { trainingPanel } from './training.mjs';
+import { rsiPanel } from './rsi.mjs';
 
 // Only aggregate labels reach the DOM. No HTML fragments, file paths or commands
 // are evaluated. The workspace and terminal stay mounted underneath this view.
@@ -316,7 +317,7 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose, 
   const workspace=root.parentElement;
   const siblings=[workspace.querySelector('.main-area'),document.getElementById('hub-side')];
   let current,selectedDate,previousFocus,controller,previousInert;
-  let section = 'overview', disposeTraining, collectionChanged=false;
+  let section, disposeTraining, collectionChanged=false, connected=false;
   const closeButton=button('×',()=>close(true),'pm-close');
   function close(restore=false) {
     if(root.hidden)return;
@@ -340,8 +341,11 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose, 
     disposeTraining?.();
     disposeTraining=null;
     const {days,results,local,error,handoffs=[],skills=[]}=current;
-    const pages = [['overview',text('每日概览','Daily overview')],
-      ['training',text('训练中心','Training')],['collection',text('数据与采集','Data & collection')]];
+    const pages = connected ? [['rsi',text('训练记录','Training runs')]] : [];
+    if (!section) section=connected?'rsi':'overview';
+    pages.push(['overview',text('每日概览','Daily overview')]);
+    if (!connected) pages.push(['training',text('训练中心','Training')]);
+    pages.push(['collection',text('数据与采集','Data & collection')]);
     if (handoffs.length) pages.push(['impact',text('分工与收益','Delegation & impact')]);
     if (skills.length) pages.push(['skills',text('Skill 状态','Skill status')]);
     if (!pages.some(([key]) => section === key)) section = 'overview';
@@ -355,7 +359,7 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose, 
     closeButton.setAttribute('aria-label',closeButton.title);
     actions.append(closeButton);
     const heading = div('pm-name',el('h2','',text('私有模型','Personal model')));
-    if(current.updated) heading.append(note(text('更新于 ','Updated ') + current.updated.replace(/(\d)T(\d)/,'$1 $2')));
+    if(current.updated && section!=='rsi') heading.append(note(text('更新于 ','Updated ') + current.updated.replace(/(\d)T(\d)/,'$1 $2')));
     const head=div('pm-head pm-top',heading,actions);
     if (pages.length > 1) {
       const nav = div('pm-controls pm-navigation');
@@ -372,10 +376,11 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose, 
       content.append(nav);
     }
     if (section !== 'overview') {
-      if (section === 'training' || section === 'collection') {
+      if (section === 'rsi' || section === 'training' || section === 'collection') {
         const box = div('pm-training');
         content.append(box);
-        disposeTraining = trainingPanel(box, section, {
+        const view = section==='rsi' ? rsiPanel : trainingPanel;
+        disposeTraining = view(box, section, {
           request,chats,el,div,note,title,badge,button,text,number,meter,
           onCollection: () => { collectionChanged=true; },
         });
@@ -440,10 +445,14 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose, 
     const {signal}=controller;
     root.setAttribute('aria-busy','true');
     let summary,error=false;
+    const capabilities=request('/api/personal-model/control',{headers:{'X-SuperA-Local':'1'},signal})
+      .then(v=>v.control?.rsi===true).catch(()=>false);
     try {
       ({ summary }=await request('/api/personal-model',{headers:{'X-SuperA-Local':'1'},signal}));
     }catch{error=true;}
+    const ready=await capabilities;
     if(signal.aborted)return;
+    connected=ready;
     collectionChanged=false;
     current=summary||{days:sessionDays(sessions()),results:[],local:true,error};
     const ds=current.days;
@@ -451,9 +460,26 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose, 
     root.removeAttribute('aria-busy');
     draw();
   }
-  toggle.hidden=false;
+  const enabled=document.getElementById('rsi-enabled');
+  document.getElementById('rsi-visibility').hidden=false;
+  function setVisible(value) {
+    enabled.checked=value;
+    toggle.hidden=!value;
+    if (!value) close();
+  }
+  const preference='supera.showRSI';
+  try { setVisible(localStorage.getItem(preference)!=='false'); } catch { setVisible(true); }
+  enabled.addEventListener('change',()=>{
+    setVisible(enabled.checked);
+    try { localStorage.setItem(preference,String(enabled.checked)); } catch {}
+  });
+  window.addEventListener('storage',event=>{
+    if(event.key===preference) setVisible(event.newValue!=='false');
+  });
   toggle.addEventListener('click',()=>{
+    if(toggle.hidden)return;
     if(!root.hidden){close(true);return;}
+    if(connected)section=undefined;
     previousFocus=document.activeElement;
     previousInert=siblings.map(s=>s.inert);
     siblings.forEach(s=>{s.inert=true;});

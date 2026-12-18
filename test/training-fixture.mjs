@@ -15,3 +15,17 @@ export function fixture() {
     datasets:[{id:'general',name:'Demo mix',train:100,valid:30,replay:50}],
     collection:{updated,schedule:'00:15',available:['Codex'],retained:0,skipped:2}};
 }
+
+export function cycleFixture() {
+  const s=fixture();
+  s.rsi=true;
+  s.assistant={harness:'codex',model:''};
+  s.strategies.push({id:'gentle',name:'Conservative',enabled:true,detail:'Lower rate'});
+  s.pendingData={start:'2026-06-10',end:'2026-06-12',days:3,samples:12,calls:123,skipped:3,remaining:0,
+    hash:'abcdef012345',groups:[{name:'bytedcli',items:[{name:'codebase mr get',count:3},{name:'bits log',count:2}]},
+      {name:'lark-cli',items:[{name:'docs +fetch',count:7}]}]};
+  Object.assign(s.runs[0],{cycle:true,policy:s.policy,data:s.pendingData,replay:12,assistant:s.assistant,
+    dailyScore:{before:8,after:10,total:12,regressions:0,groups:[{name:'bytedcli',before:3,after:4,total:5},
+      {name:'lark-cli',before:5,after:6,total:7}]}});
+  return s;
+}
