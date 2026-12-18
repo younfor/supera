@@ -4721,7 +4721,7 @@ function renderRenameAction() {
   ui(renameGenerate.querySelector('span'), generating ? '生成中…' : category ? '智能生成分类名' : '智能生成标题');
   if (!model) ui(renameGenerate, '请在智能路由设置中选择分类模型。', 'title');
   else {
-    const hint = category ? '仅使用组内会话标题' : '仅使用已保存的标题和近期任务摘要';
+    const hint = category ? '仅使用组内会话标题' : '优先使用最近 4 轮问答，缺少记录时使用已保存的标题和任务摘要';
     ui(renameGenerate, model.name + ' · ' + hint, 'title', model.name + ' · ' + translateLabel(hint));
   }
 }

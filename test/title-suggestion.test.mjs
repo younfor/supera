@@ -20,7 +20,7 @@ function terminal(address = 't1', title = '修改侧边栏', labels = {}) {
 const session = { id: 't1', createdAt: 7, title: '修改侧边栏' };
 const folder = { category: '设计' };
 
-function fixture(result = { title: '优化侧栏搜索' }, terminals = [terminal()]) {
+function fixture(result = { title: '优化侧栏搜索' }, terminals = [terminal()], readHistory) {
   const calls = [];
   const router = createRouter({
     environment: { SUPERA_ROUTE_PROVIDER: 'codex', SUPERA_ROUTE_MODEL: 'luna' },
@@ -30,9 +30,56 @@ function fixture(result = { title: '优化侧栏搜索' }, terminals = [terminal
     alternatives: new Map([['codex:luna', router]]) };
   const controller = new AbortController();
   const run = input => suggestRename({ provider: 'codex:luna', model: 'luna', ...input }, controller.signal,
-    { routes, list: () => terminals, defaultTitle: () => 'Codex · project' });
+    { routes, list: () => terminals, defaultTitle: () => 'Codex · project', readHistory });
   return { run, router, calls, controller };
 }
+
+test('session suggestions use the four most recent exchanges, including replies and pending questions', async () => {
+  const t = terminal('t1', session.title, { 'supera.harness': 'antigravity' });
+  const messages = [
+    { role: 'user', text: 'earlier topic' }, { role: 'assistant', text: 'earlier reply' },
+    { role: 'user', id: 'private', text: '[图片 ×1] [图片 1] 看看这个问题 /tmp/supera-501-fc1335/1.png' },
+    { role: 'assistant', text: '检查中' }, { role: 'tool', text: 'raw log' },
+    { role: 'assistant', text: '日历周末高亮错位\n~~~\ncode\n~~~\nAuthorization: private\n/Users/demo/file' },
+    { role: 'user', text: '修一下' }, { role: 'assistant', text: '已修复 https://example.com/log' },
+    { role: 'user', text: '测一下' }, { role: 'assistant', text: '测试通过' },
+    { role: 'user', text: '再做一个月视图' },
+  ];
+  const f = fixture({ title: '日历月视图' }, [t, terminal('t2')], async target => {
+    assert.equal(target, t);
+    return { threadId: 'private', messages, trace: [{ summary: 'thoughts' }] };
+  });
+  await f.run({ ...session, turns: [{ question: 'forged' }] });
+  assert.deepEqual(f.calls[0].data, { kind: 'session', turns: [
+    { question: '看看这个问题', reply: '日历周末高亮错位' },
+    { question: '修一下', reply: '已修复' },
+    { question: '测一下', reply: '测试通过' },
+    { question: '再做一个月视图', reply: '' },
+  ] });
+  assert.equal(f.calls.length, 1);
+});
+
+test('unverified history falls back to saved hints and never expands the read window', async () => {
+  const messages = [{ role: 'user', text: 'older than four' },
+    ...Array.from({ length: 4 }, () => ({ role: 'user', text: 'Authorization: private' }))];
+  for (const snapshot of [null, { messages }, { threadId: 'id', messages },
+    { threadId: 'id', status: 'unavailable', messages: messages.slice(0, 1) }]) {
+    const f = fixture(undefined, undefined, () => snapshot);
+    await f.run(session);
+    assert.deepEqual(f.calls[0].data, { kind: 'session', context: '修改侧边栏\n调整搜索框' });
+  }
+});
+
+test('only a valid individual session can read history, and cancellation stops the model request', async () => {
+  let reads = 0;
+  const f = fixture(undefined, undefined, () => { reads++; f.controller.abort(); });
+  await f.run(folder);
+  await assert.rejects(f.run({ ...session, revision: 'changed' }), { status: 409 });
+  assert.equal(reads, 0);
+  await assert.rejects(f.run(session), { name: 'AbortError' });
+  assert.equal(reads, 1);
+  assert.equal(f.calls.length, 1);
+});
 
 test('manual suggestions use a bounded saved title and task excerpt even for a manually named folder', async () => {
   const t = terminal('t1', 'old', { 'supera.manualTitle': session.title, 'supera.manualCategory': '分组' });

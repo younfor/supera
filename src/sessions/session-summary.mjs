@@ -1,42 +1,10 @@
 import { createHash } from 'node:crypto';
-import { safeReferenceText } from '../../public/extensions/context-excerpt.mjs';
+import { exchanges, excerpt } from './conversation-excerpts.mjs';
 import { replyTime } from '../../public/chat-usage.mjs';
 import { selectedCategoryModel } from './category-review.mjs';
 
 const lifetime = 30 * 60_000;
 const maxEntries = 32;
-
-function excerpt(text, max) {
-  if (typeof text !== 'string') return '';
-  const clean = text.slice(0, 16000)
-    .replace(/(?:^|\n)[ \t]*(\x60{3,}|~{3,})[\s\S]*?(?:\n[ \t]*\1|$)/g, '\n')
-    .replace(/!\[[^\]\n]*\]\([^)\n]*\)|\[(?:图片|Image)\s*[×#]?\d+\]/gi, '')
-    .replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, '$1')
-    .replace(/https?:\/\/[^\s，。！？]+/gi, '')
-    .replace(/\*\*|__|\x60/g, '')
-    .split('\n').filter(line => !/^\s*(?:\||\$ )/.test(line) && safeReferenceText(line))
-    .join(' ').trim().replace(/\s+/g, ' ');
-  const chars = Array.from(clean);
-  return chars.length <= max ? clean : chars.slice(0, max - 1).join('') + '…';
-}
-
-// Keep the task's origin as well as recent follow-ups. Only the compact
-// question and reply go to the model. Source IDs stay on this machine.
-function exchanges(messages) {
-  const turns = [];
-  let turn;
-  for (const message of messages) {
-    if (message.role === 'user') {
-      turn = { id: message.id, question: excerpt(message.text, 240), reply: '' };
-      turns.push(turn);
-    } else if (turn && message.role === 'assistant') {
-      const text = excerpt(message.text, 400);
-      if (text) turn.reply = text;
-    }
-  }
-  const visible = turns.filter(t => t.question || t.reply);
-  return visible.length <= 24 ? visible : [...visible.slice(0, 4), ...visible.slice(-20)];
-}
 
 function valid(result, count) {
   return result && Number.isInteger(result.source) && result.source >= 1 && result.source <= count &&
@@ -71,7 +39,9 @@ export function createSessionSummaries({ routes, lookup, read, now = Date.now })
     await current();
     if (!snapshot?.threadId || snapshot.status === 'unavailable') return { status: 'unavailable' };
     const messages = snapshot.messages || [];
-    const source = exchanges(messages);
+    // Keep the task's origin as well as recent follow-ups.
+    const turns = exchanges(messages);
+    const source = turns.length <= 24 ? turns : [...turns.slice(0, 4), ...turns.slice(-20)];
     if (!source.length) return { status: 'empty' };
     const last = snapshot.trace?.at(-1);
     const status = ['failed', 'interrupted'].includes(last?.status) ? last.status : snapshot.status;
