@@ -41,9 +41,9 @@ private extension SuperA {
                 (() => {
                     const bounds = selector => document.querySelector(selector).getBoundingClientRect()
                     const close = bounds('.drawer-close')
-                    const phone = bounds('#mac-phone')
-                    // The local renderer makes the personal view available after startup.
+                    // Reveal before measuring either neighbor so both rectangles reflect the same layout.
                     document.querySelector('#open-personal-model').hidden = false
+                    const phone = bounds('#mac-phone')
                     const personal = bounds('#mac-phone + #open-personal-model')
                     const settings = bounds('#open-personal-model + #open-settings')
                     const footer = document.querySelector('.rail-footer')
