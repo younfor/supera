@@ -1139,6 +1139,7 @@ export async function createSuperA({
       return terminal;
     },
     unavailable: id => archiving.has(id) || renamingCategory || handoff.busy(id),
+    readScreen: terminal => query('terminal.read', { terminal, lines: 0 }, 1000),
     discard: terminal => query('terminal.kill', { terminal }),
     label: (terminal, labels) => query('terminal.label', { terminal, labels }),
     launch: (source, nativeId) => launch({ harness: source.labels['supera.harness'], cwd: source.cwd },

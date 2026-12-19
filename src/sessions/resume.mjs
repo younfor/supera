@@ -41,7 +41,17 @@ function reject(message = '会话已变化，请重新查看。') {
   throw Object.assign(new Error(message), { status: 409 });
 }
 
-export function createResume({ list, get, label, launch, probe, discard, unavailable, find = findResumeId }) {
+// A locked Codex TUI can show old messages without loading a writable
+// thread. Only use its current footer to explain a failure, never as an ID.
+function codexLocked(screen) {
+  if (screen?.how !== 'screen' || !screen.complete || typeof screen.text !== 'string') return false;
+  const lines = screen.text.trimEnd().split('\n').slice(-4).map(line => line.trim()).filter(Boolean);
+  if (/^r retry +f fork +.*\bexit\b/.test(lines.at(-1))) lines.pop();
+  return /^🔒\uFE0F? +This conversation is open in another app +r to retry$/u.test(lines.at(-2)) &&
+    lines.at(-1) === 'Close it there and press R to continue here.';
+}
+
+export function createResume({ list, get, label, launch, probe, readScreen, discard, unavailable, find = findResumeId }) {
   const pending = new Map();
   const opening = new Set();
   const saving = new Set();
@@ -75,6 +85,7 @@ export function createResume({ list, get, label, launch, probe, discard, unavail
       if (original.turn === 0 && !original.labels['supera.lastDelivered'] && !original.labels['supera.nativeId']) {
         reject('这条会话没有可恢复的对话记录，原条目已保留。');
       }
+      if (harness === 'codex') reject('未找到唯一匹配的 Codex 历史。请检查会话是否已归档，原条目已保留。');
       reject('未找到唯一匹配的原生历史，原会话已保留。');
     }
     if (opening.has(nativeId)) reject('会话正在恢复，请稍后重试。');
@@ -118,6 +129,7 @@ export function createResume({ list, get, label, launch, probe, discard, unavail
       reject(message);
     }
     const deadline = Date.now() + 16_000;
+    let nextScreen = Date.now() + 1000;
     do {
       const now = await get(target.address);
       if (!matches(now)) reject('原生工具未能恢复，原会话已保留。');
@@ -126,6 +138,12 @@ export function createResume({ list, get, label, launch, probe, discard, unavail
         if (active !== nativeId || !valid(await get(original.address))) return cancel();
         if (!matches(await get(target.address))) reject();
         return label(now.address, { 'supera.resumeVerified': '1' });
+      }
+      if (harness === 'codex' && Date.now() >= nextScreen) {
+        nextScreen = Date.now() + 1000;
+        if (codexLocked(await readScreen(now.address).catch(() => null))) {
+          return cancel('其他应用正在使用这条 Codex 会话。请先在那里关闭该会话，再点恢复。');
+        }
       }
       await delay(250);
     } while (Date.now() < deadline);
