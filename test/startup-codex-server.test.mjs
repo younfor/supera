@@ -54,6 +54,10 @@ async function fixture(t, { available = true } = {}) {
     else if (method === 'thread/turns/list') {
       if (state.listError) return client.send(JSON.stringify({ id, error: { code: state.listError, message: 'unsupported' } }));
       result = { data: state.data };
+    } else if (method === 'turn/steer') {
+      turns.push(params);
+      if (state.loseReceipt) return client.terminate();
+      result = { turnId: 'turn-1' };
     } else if (method === 'turn/start') {
       turns.push(params);
       if (state.loseReceipt) return client.terminate();
@@ -414,6 +418,33 @@ test('explicit new chats do not adopt a reserved CLI, direct routing consumes it
   assert.equal(turns.length, 1);
   assert.equal((await request('sessions')).startupCodex, null);
 });
+
+for (const loseReceipt of [false, true]) {
+  test('busy Codex dispatch never replays a follow-up · ' + (loseReceipt ? 'lost receipt' : 'accepted'), async t => {
+    const { request, warm, connect, plan, send, terminals, state, thread, turns, calls } = await fixture(t);
+    const { session } = await warm();
+    await connect();
+    await send(await plan(directRoute(session)));
+    assert.equal(turns.length, 1);
+    terminals[0].status = { state: 'working' };
+    thread.status = { type: 'active', activeFlags: [] };
+    state.data = [{ id: 'turn-1', status: 'inProgress', items: [] }];
+    state.loseReceipt = loseReceipt;
+    const follow = await plan({ ...directRoute(session), text: 'follow up' });
+    const [result, duplicate] = await Promise.all([send(follow), send(follow)]);
+    assert.deepEqual(duplicate, result);
+    thread.status.type = 'idle';
+    assert.deepEqual(await send(follow), result);
+    assert.equal(result.delivery, loseReceipt ? 'unknown' : 'sent');
+    if (!loseReceipt) {
+      assert.equal(result.turnId, 'turn-1');
+      assert.equal(result.steered, true);
+    }
+    assert.deepEqual(turns.slice(1), [{ threadId: thread.id, expectedTurnId: 'turn-1', input: [{ type: 'text', text: 'follow up' }] }]);
+    assert.equal(calls.includes('terminal.send'), false);
+    assert.equal((await request('sessions')).sessions.length, 1);
+  });
+}
 
 test('external native use releases the reservation on inventory or chat observation', async t => {
   const { request, warm, connect, state } = await fixture(t);

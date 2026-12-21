@@ -344,6 +344,64 @@ test('oversized chat history retries the latest turn on a new connection and pre
   assert.equal(interrupted.closed, 1);
 });
 
+test('Codex steers text and images into the verified running turn without starting or resuming', async () => {
+  const f = fixture({ status: { type: 'active', activeFlags: [] },
+    turns: [{ id: 'running', status: 'inProgress' }],
+    override: method => method === 'turn/steer' ? { turnId: 'running' } : undefined });
+  assert.deepEqual(await f.chat.sendCurrent('/managed.sock', 'follow up', [image], true, threadId),
+    { accepted: true, turnId: 'running', steered: true });
+  assert.deepEqual(f.calls.find(c => c.method === 'thread/turns/list').params,
+    { threadId, limit: 1, itemsView: 'notLoaded', sortDirection: 'desc' });
+  assert.deepEqual(f.calls.at(-1), { method: 'turn/steer', params: { threadId, expectedTurnId: 'running',
+    input: [{ type: 'text', text: 'follow up' }, { type: 'image', url: 'data:image/png;base64,' + image.data }] } });
+  await f.chat.send('/managed.sock', threadId, 'again');
+  await f.chat.sendReference('/managed.sock', 'compare', [], { threadId, block: 'context' });
+  assert.equal(f.calls.at(-1).params.input[0].text, 'compare\n\ncontext');
+  assert.deepEqual(f.calls.filter(c => c.method.startsWith('turn/')).map(c => c.method), Array(3).fill('turn/steer'));
+  assert.equal(f.closed, 3);
+});
+
+test('busy Codex never steers setup, handoff, stale, ambiguous or approval-bound input', async () => {
+  for (const scenario of ['setup', 'handoff', 'wrong thread', 'approval', 'input', 'switched', 'ambiguous', 'missing', 'finished']) {
+    const status = { type: 'active', activeFlags: [] };
+    const threads = [threadId];
+    const f = fixture({ threads, status, override(method) {
+      if (method !== 'thread/turns/list') return;
+      if (scenario === 'approval') status.activeFlags.push('waitingOnApproval');
+      if (scenario === 'input') status.activeFlags.push('waitingOnUserInput');
+      if (scenario === 'switched') threads[0] = otherId;
+      if (scenario === 'ambiguous') threads.push(otherId);
+      return { data: [{ id: scenario === 'missing' ? '' : 'run', status: scenario === 'finished' ? 'completed' : 'inProgress' }] };
+    } });
+    const send = scenario === 'setup' ? f.chat.sendStartup('/managed.sock', 'x', [], { threadId })
+      : scenario === 'handoff' ? f.chat.sendHandoff('/managed.sock', threadId, 'x')
+      : f.chat.sendCurrent('/managed.sock', 'x', [], true, scenario === 'wrong thread' ? otherId : threadId);
+    await assert.rejects(send, { status: 409 }, scenario);
+    assert.equal(f.calls.some(c => c.method.startsWith('turn/')), false, scenario);
+  }
+});
+
+test('Codex can start after becoming idle during preflight but never retries an attempted steer', async () => {
+  for (const scenario of ['idle', 'lost', 'invalid', 'mismatched']) {
+    const status = { type: 'active' };
+    const f = fixture({ status, override(method) {
+      if (method === 'thread/turns/list') {
+        if (scenario === 'idle') status.type = 'idle';
+        return { data: [{ id: 'running', status: 'inProgress' }] };
+      }
+      if (method === 'turn/steer') {
+        if (scenario === 'lost') throw Object.assign(new Error('disconnected'), { code: 'CODEX_SOCKET_UNAVAILABLE' });
+        return scenario === 'invalid' ? {} : { turnId: 'other' };
+      }
+    } });
+    const result = f.chat.sendCurrent('/managed.sock', 'follow up', [], true);
+    if (scenario === 'idle') assert.deepEqual(await result, { accepted: true, turnId: 'turn' });
+    else await assert.rejects(result, { turnRequestStarted: true });
+    assert.deepEqual(f.calls.filter(c => c.method.startsWith('turn/')).map(c => c.method),
+      [scenario === 'idle' ? 'turn/start' : 'turn/steer']);
+  }
+});
+
 test('raw, starting, ambiguous and approval states cannot dispatch a turn', async () => {
   assert.equal((await fixture().chat.read(null)).status, 'unavailable');
   const situations = [

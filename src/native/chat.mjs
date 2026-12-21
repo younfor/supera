@@ -48,6 +48,27 @@ export async function identifyThread(rpc) {
   return { thread, hasActiveSubagent: activeChildren.length > 0, activeChildren, view: { status: 'ready', messages: [] } };
 }
 
+// A busy thread can still accept a follow-up. Read only the turn header,
+// then recheck ownership and approval state before attempting any write.
+async function followUpTurn(rpc, thread) {
+  const changed = () => Object.assign(new Error('会话已变化，请重新选择。草稿已保留。'), { status: 409 });
+  if (thread.status.activeFlags?.length) throw changed();
+  const { data } = await rpc.request('thread/turns/list', {
+    threadId: thread.id, limit: 1, itemsView: 'notLoaded', sortDirection: 'desc',
+  });
+  const current = await identifyThread(rpc);
+  if (current.thread?.id !== thread.id) throw changed();
+  if (current.view.status === 'approval') throw Object.assign(new Error(current.view.message), { status: 409 });
+  if (current.thread.status?.activeFlags?.length) throw changed();
+  // It may have finished during the read. Starting a new turn is safe only
+  // before we have tried to steer, never after a missing receipt.
+  if (current.view.status === 'ready') return null;
+  const turn = Array.isArray(data) && data.length === 1 && data[0];
+  if (current.view.status !== 'busy' || turn?.status !== 'inProgress' ||
+      typeof turn.id !== 'string' || !turn.id.trim()) throw changed();
+  return turn.id;
+}
+
 // A prestarted TUI may have been used outside SuperA. Check the raw turn
 // count, including tool-only turns which don't appear in a rendered history.
 async function unusedThread(rpc, current, cwd) {
@@ -361,7 +382,7 @@ export function createChat({ open = openCodex } = {}) {
       close();
     }
   }
-  async function submit(socket, threadId, text, images = [], receipt = false, startup) {
+  async function submit(socket, threadId, text, images = [], { receipt = false, startup, followUp = false } = {}) {
     if ((threadId !== null && !uuid.test(threadId || '')) || typeof text !== 'string' || text.length > 60_000 || (!text.trim() && images.length === 0)) {
       throw Object.assign(new Error('聊天内容或会话标识无效。'), { status: 400 });
     }
@@ -378,14 +399,24 @@ export function createChat({ open = openCodex } = {}) {
       if (startup && (thread?.id !== startup.threadId || !await unusedThread(rpc, current, startup.cwd))) {
         throw Object.assign(new Error('会话已变化，请重新选择。草稿已保留。'), { status: 409 });
       }
-      if (!thread || (threadId !== null && thread.id !== threadId) || view.status !== 'ready') {
+      const busy = followUp && view.status === 'busy';
+      if (thread && threadId !== null && thread.id !== threadId) {
+        throw Object.assign(new Error('会话已变化，请重新选择。草稿已保留。'), { status: 409 });
+      }
+      if (!thread || (!busy && view.status !== 'ready')) {
         const error = Object.assign(new Error(view.message || 'Codex 已切换会话，请检查当前会话再发送。'), { status: 409 });
         if (view.status === 'starting') error.starting = true;
         throw error;
       }
       const input = text.trim() ? [{ type: 'text', text }] : [];
       for (const { type, data } of images) input.push({ type: 'image', url: `data:${type};base64,${data}` });
+      const expectedTurnId = busy && await followUpTurn(rpc, thread);
       turnRequestStarted = true;
+      if (expectedTurnId) {
+        const result = await rpc.request('turn/steer', { threadId: thread.id, expectedTurnId, input });
+        if (result?.turnId !== expectedTurnId) throw new Error('Codex 未确认投递结果。请检查目标会话，原文已保留。');
+        return { accepted: true, ...(receipt && { turnId: expectedTurnId, steered: true }) };
+      }
       const { turn } = await rpc.request('turn/start', { threadId: thread.id, input, ...(receipt && { summary: 'auto' }) });
       return { accepted: true, ...(receipt && turn?.id && { turnId: turn.id }) };
     } catch (error) {
@@ -821,10 +852,10 @@ export function createChat({ open = openCodex } = {}) {
         rpc?.close();
       }
     },
-    sendStartup: (socket, text, images, startup) => submit(socket, startup.threadId, text, images, true, startup),
-    send: (socket, threadId, text) => submit(socket, threadId ?? '', text),
-    sendHandoff: (socket, threadId, text) => submit(socket, threadId, text, [], true),
-    sendReference: (socket, text, images, { threadId, block }) => submit(socket, threadId, text + '\n\n' + block, images, true),
-    sendCurrent: (socket, text, images = [], receipt) => submit(socket, null, text, images, receipt),
+    sendStartup: (socket, text, images, startup) => submit(socket, startup.threadId, text, images, { receipt: true, startup }),
+    send: (socket, threadId, text) => submit(socket, threadId ?? '', text, [], { followUp: true }),
+    sendHandoff: (socket, threadId, text) => submit(socket, threadId, text, [], { receipt: true }),
+    sendReference: (socket, text, images, { threadId, block }) => submit(socket, threadId, text + '\n\n' + block, images, { receipt: true, followUp: true }),
+    sendCurrent: (socket, text, images = [], receipt, threadId = null) => submit(socket, threadId, text, images, { receipt, followUp: true }),
   };
 }
