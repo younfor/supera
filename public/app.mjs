@@ -760,9 +760,9 @@ function paintSessionModel() {
   const { model, recent, effort } = state;
   const cached = !model && recentModelLabels.get(state.key);
   const last = cached && Date.now() - cached.at < 5 * 60_000 ? cached.label : '';
-  const hint = !model && (last || state.configuredLabel);
+  const hint = !model && (last || state.launchLabel || state.configuredLabel);
   const text = (model && modelLabel(state)) || hint || (model === undefined ? '—' : '选择模型');
-  const source = hint ? (last ? '最近使用' : '配置默认')
+  const source = hint ? (last ? '最近使用' : state.launchLabel ? '启动模型' : '配置默认')
     : model && recent ? '最近使用' : (effortLabels.get(effort) || effort || '');
   const label = model ? (recent ? '终端最近使用的模型 ' : '当前会话模型 ') + model
     : hint ? source + ' · ' + hint + ' · 当前模型尚未确认'
@@ -818,10 +818,11 @@ async function refreshActiveModel() {
       (!state.controlsChecked || Date.now() - state.controlsChecked >= 60000);
     const path = '/api/sessions/' + encodeURIComponent(id) + '/model' + (controls ? '?controls=1' : '');
     const headers = startupLocal && selected.harness === 'claude' ? { 'X-SuperA-Local': '1' } : {};
-    const { model, source, effort, display, fast, efforts, configuredLabel } =
+    const { model, source, effort, display, fast, efforts, launchLabel, configuredLabel } =
       await request(path, { signal: pending.signal, headers }, 6000);
     if (state.pending !== pending || state !== activeModelState) return;
     const next = typeof model === 'string' ? model.trim() : '';
+    state.launchLabel = validModelValue(launchLabel) ? launchLabel.split(' · ')[0] : null;
     state.configuredLabel = validModelValue(configuredLabel) ? configuredLabel.split(' · ')[0] : null;
     if (!validModelValue(next) || /^(unknown|none|no-model|synthetic)$/i.test(next)) return;
     if (selected?.harness === 'claude') {

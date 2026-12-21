@@ -52,6 +52,16 @@ export function claudeModelDisplay(model, choices) {
   if (choice) return { id: choice.id, label: choice.label };
 }
 
+// Core retains the original launch argv even when Claude changes its process
+// title. Only read SuperA's trailing model option on the same foreground process.
+export function claudeLaunchModel({ argv, pid, foreground }) {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || foreground?.pid !== pid || !Array.isArray(argv)) return null;
+  const index = argv.indexOf('--model');
+  if (index < 1 || index !== argv.length - 2 || argv.includes('--')) return null;
+  const id = argv[index + 1];
+  return validId(id) && !/^(unknown|none|no-model|synthetic|null)$|\.\./i.test(id) ? id : null;
+}
+
 function picker(screen, cols) {
   if (screen?.complete !== true || screen.how !== 'screen' || typeof screen.text !== 'string') return null;
   const lines = screen.text.trimEnd().split(/\r?\n/).map(line => line.trim());
