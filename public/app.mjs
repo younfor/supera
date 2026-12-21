@@ -5592,6 +5592,18 @@ const setNotifications = lifecycle({
 });
 
 function renderNotificationSetting() {
+  if (document.documentElement.dataset.superaMac === 'true') {
+    const state = document.documentElement.dataset.macNotifications;
+    void setNotifications(state === 'on');
+    notificationButton.disabled = !state || state === 'requesting';
+    ui(notificationButton, state === 'blocked' ? '打开系统设置' : state === 'on' ? '关闭提醒'
+      : state === 'failed' ? '重试' : '启用');
+    ui(notificationNote, state === 'blocked' ? '请在「系统设置 → 通知 → SuperA」中允许通知。'
+      : state === 'failed' ? '暂时无法开启通知，请重试或检查系统设置。'
+      : state === 'requesting' ? '请在系统提示中允许通知。'
+      : '切到其他 App 或最小化窗口后，任务完成或需要你确认时会提醒你。');
+    return;
+  }
   const supported = typeof Notification === 'function';
   const permission = supported ? Notification.permission : 'unsupported';
   const enabled = supported && permission === 'granted' && wantsNotifications;
@@ -5605,6 +5617,7 @@ function renderNotificationSetting() {
 }
 
 notificationButton.addEventListener('click', async () => {
+  if (document.documentElement.dataset.superaMac === 'true') return;
   if (typeof Notification !== 'function') return;
   if (wantsNotifications && Notification.permission === 'granted') {
     wantsNotifications = false;
@@ -5618,8 +5631,9 @@ notificationButton.addEventListener('click', async () => {
   try { localStorage.setItem(notificationKey, wantsNotifications ? 'on' : 'off'); } catch { /* Current tab only. */ }
   renderNotificationSetting();
 });
+document.addEventListener('supera:notifications', renderNotificationSetting);
 window.addEventListener('storage', event => {
-  if (event.key === notificationKey || event.key === null) {
+  if (document.documentElement.dataset.superaMac !== 'true' && (event.key === notificationKey || event.key === null)) {
     wantsNotifications = event.newValue === 'on';
     renderNotificationSetting();
   }

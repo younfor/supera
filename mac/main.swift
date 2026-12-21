@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import UniformTypeIdentifiers
+import UserNotifications
 
 // Keep the normal path free of startup views. Only a slow launch or a
 // failed navigation needs a native surface before WebKit can show the app.
@@ -100,6 +101,29 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     private var noticeView: NSStackView?
     private var headerLayout: NSKeyValueObservation?
     private var appliedHeader: NSSize?
+    @MainActor private lazy var taskNotifications = TaskNotifications(window: window)
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = taskNotifications
+        bindTaskNotifications()
+    }
+
+    @MainActor private func bindTaskNotifications() {
+        let initialPolicy = web.configuration.preferences.inactiveSchedulingPolicy
+        taskNotifications.changed = { [weak self] state in
+            guard let self, !self.quitting, !self.failed, self.origin != nil else { return }
+            self.web.configuration.preferences.inactiveSchedulingPolicy = state == .on ? .throttle : initialPolicy
+            self.web.callAsyncJavaScript("""
+                document.documentElement.dataset.macNotifications = state
+                document.dispatchEvent(new Event('supera:notifications'))
+                """, arguments: ["state": state.rawValue], in: nil, in: .defaultClient, completionHandler: nil)
+        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard origin != nil else { return }
+        Task { await taskNotifications.refresh() }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenu()
@@ -134,6 +158,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             controller.add(self, contentWorld: .defaultClient, name: "dragWindow")
             controller.add(self, contentWorld: .defaultClient, name: "terminalLink")
             controller.add(self, contentWorld: .defaultClient, name: "runPreview")
+            controller.add(self, contentWorld: .defaultClient, name: "taskNotifications")
             if !sharedWorkspace {
                 controller.add(self, contentWorld: .defaultClient, name: "sessionWindow")
                 controller.addUserScript(WKUserScript(source: SessionWindow.bridge, injectionTime: .atDocumentEnd,
@@ -165,6 +190,10 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     @MainActor func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard WorkspaceBridge.allows(message, web: web, origin: origin) else { return }
         switch message.name {
+        case "taskNotifications":
+            guard !quitting, !failed, let action = message.body as? String else { return }
+            if action == "toggle" { Task { await taskNotifications.toggle() } }
+            else { taskNotifications.post(action, language: language) }
         case "sessionWindow":
             guard !sharedWorkspace, !quitting, !failed, !web.isLoading, process.isRunning else { return }
             if reader == nil && !(message.body is NSNull) { reader = SessionWindow(source: web, language: language) }
@@ -242,7 +271,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         waiting?.cancel()
         preview?.window.close()
         reader?.close()
-        for name in ["dragWindow", "language", "runPreview", "sessionWindow", "terminalLink"] {
+        for name in ["dragWindow", "language", "runPreview", "sessionWindow", "terminalLink", "taskNotifications"] {
             web.configuration.userContentController.removeScriptMessageHandler(forName: name, contentWorld: .defaultClient)
         }
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -486,6 +515,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             guard let opening, navigation === opening else { return }
         }
         finishOpening(nil)
+        Task { await taskNotifications.refresh() }
         if sharedWorkspace {
             webView.evaluateJavaScript("document.getElementById('mac-phone')?.remove()")
         } else { updatePhone(phoneState, force: true) }
