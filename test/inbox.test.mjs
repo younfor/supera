@@ -4,7 +4,7 @@ import {
   detailSelection, directRoute, includesHistory, inboxRows, latestDelivery, nextHistoryReads, sameSession, sameTurnMessages,
   deliveryNotice, explainRoute, routeIdentity, routingModel, turnPresentation, visibleRouteProfiles,
 } from '../public/inbox.mjs';
-import { inlinePanelSize, modelChoices } from '../public/controls.mjs';
+import { inlinePanelSize, modelChoices, panelWidthBounds } from '../public/controls.mjs';
 import { createRouteControl } from '../src/routing/route-control.mjs';
 import { sameTrace } from '../public/activity-view.mjs';
 import { conversation } from '../public/extensions.mjs';
@@ -343,6 +343,16 @@ test('one-shot replies require an active target and never fall through to a diff
   const plan = await api.plan({ ...input, currentSessionId: 't2' });
   session.state = 'finished';
   await assert.rejects(api.dispatch(plan), { status: 409 });
+});
+
+test('desktop splitters spend only the room left by the main pane and the other sidebar', () => {
+  assert.deepEqual(panelWidthBounds(1366, 260, false), { min: 250, max: 626 });
+  assert.deepEqual(panelWidthBounds(1366, 396, true), { min: 196, max: 490 });
+  assert.equal(panelWidthBounds(1920, 0, false).max, 1440);
+  assert.equal(panelWidthBounds(1920, 0, true).max, 1440);
+  assert.equal(panelWidthBounds(1000, 250, true).max, 350);
+  assert.equal(panelWidthBounds(769, 196, false).max, 253);
+  assert.equal(panelWidthBounds(769, 250, true).max, 199);
 });
 
 test('stacked task pane keeps its share of the space above the composer', () => {

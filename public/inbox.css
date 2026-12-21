@@ -32,10 +32,11 @@ html[data-theme="dsh"] {
 }
 html[data-theme="dsh"] .rail { background: var(--rail); }
 .workspace[data-panel="true"] {
-  --detail-size: clamp(250px, var(--activity-width, clamp(250px, 29vw, 432px)), min(35vw, 540px));
-  grid-template-columns: clamp(196px, var(--task-width, clamp(196px, 19vw, 282px)), min(30vw, 440px)) minmax(0, 1fr) var(--detail-size);
+  --rail-default: clamp(196px, 19vw, 282px);
+  --detail-min: 250px;
+  --detail-size: clamp(var(--detail-min), var(--activity-width, clamp(250px, 29vw, 432px)), calc(var(--side-space) - var(--rail-size)));
+  grid-template-columns: var(--rail-size) minmax(0, 1fr) var(--detail-size);
 }
-.workspace[data-panel="true"][data-collapsed="true"] { grid-template-columns: 0 minmax(0, 1fr) var(--detail-size); }
 .sidebar-brand { padding: 22px 10px 24px; }
 .sidebar-brand .drawer-close { top: 19px; right: 0; }
 .brand-mark { width: 29px; height: 25px; flex: none; }
@@ -334,7 +335,8 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
   #hub-side:not([hidden]) { animation: reveal-side .22s var(--ease-out); }
   .turn-enter, #follow-status:not([hidden]), .task-stream:not([hidden]) { animation: hub-send .2s var(--ease-out); }
   .hub-stage[data-busy="true"]::before, #follow-status::before { animation: reply-pulse 1.15s ease-in-out infinite; }
-  @keyframes reveal-side { from { transform: translateX(10px); opacity: .3; } }
+  /* Keep the visible edge on its drag target from the first frame. */
+  @keyframes reveal-side { from { opacity: .3; } }
 }
 .hub-side-content { overflow: auto; padding: 21px 20px; scrollbar-width: thin; }
 .hub-side-content section + section { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 17px; }
@@ -463,13 +465,13 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
 
 /* The separators occupy the grid edge without taking space from either panel. */
 .pane-split {
-  position: absolute; z-index: 4; inset-block: 0; width: 11px; cursor: col-resize; touch-action: none;
-  user-select: none; outline: none;
+  position: absolute; z-index: 4; inset-block: 0; width: 14px; cursor: col-resize; touch-action: none;
+  -webkit-user-select: none; user-select: none; outline: none;
 }
-.pane-split.left { grid-area: 1 / 1 / 2 / 2; right: -5px; }
-.pane-split.right { grid-area: 1 / 3 / 2 / 4; left: -5px; }
+.pane-split.left { left: var(--rail-size); transform: translateX(-50%); }
+.pane-split.right { right: var(--detail-size); transform: translateX(50%); }
 .pane-split::before {
-  content: ''; position: absolute; inset: 0 4px; background: var(--hub-accent); opacity: 0;
+  content: ''; position: absolute; inset: 0 6px; background: var(--hub-accent); opacity: 0;
   transition: opacity .14s;
 }
 .pane-split:hover::before, .pane-split:focus-visible::before { opacity: .48; }
@@ -485,7 +487,7 @@ html[data-theme="gallery"] .hub-navigation:has(#hub-home[aria-current="page"]) {
 }
 .pane-split.bottom:is(:hover, :focus-visible, :active)::before { background: var(--hub-accent); opacity: 1; }
 .workspace[data-inline="true"] { --pane-cursor: row-resize; }
-.workspace.resizing, .workspace.resizing * { cursor: var(--pane-cursor, col-resize) !important; user-select: none; }
+.workspace.resizing, .workspace.resizing * { cursor: var(--pane-cursor, col-resize) !important; -webkit-user-select: none; user-select: none; }
 .workspace:not([data-panel="true"]) .pane-split.right, .workspace[data-collapsed="true"] .pane-split.left { display: none; }
 
 .route-toolbar { gap: 7px; }
