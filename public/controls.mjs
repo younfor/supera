@@ -577,11 +577,20 @@ export function inlinePanelSize(total, ratio) {
   return { min, max, size: Math.max(min, Math.min(max, Math.round(total * preferred))) };
 }
 
+// Match --side-space in styles.css. A drag spends only the space left by
+// the other visible pane, including when its preference is temporarily clamped.
+export function panelWidthBounds(total, opposite, left) {
+  const min = left ? 196 : 250;
+  const main = Math.max(320, Math.min(480, total * .4));
+  return { min, max: Math.max(min, Math.floor(total - opposite - main)) };
+}
+
 export function resizablePanels(workspace) {
   for (const edge of ['left', 'right', 'bottom']) {
     const left = edge === 'left';
     const stacked = edge === 'bottom';
     const panel = byId(left ? 'session-rail' : 'hub-side');
+    const opposite = byId(left ? 'hub-side' : 'session-rail');
     let container = stacked ? byId('empty') : workspace;
     const key = (stacked ? 'supera.height.' : 'supera.width.') + panel.id;
     const prop = stacked ? '--activity-height' : left ? '--task-width' : '--activity-width';
@@ -603,7 +612,7 @@ export function resizablePanels(workspace) {
     let drag;
     try {
       const saved = localStorage.getItem(key);
-      if (stacked ? Number(saved) > 0 && Number(saved) < 1 : /^[0-9]{3}px$/.test(saved)) preference = saved;
+      if (stacked ? Number(saved) > 0 && Number(saved) < 1 : /^[0-9]{3,5}px$/.test(saved)) preference = saved;
     } catch { /* Use the responsive default. */ }
     function persist() {
       try {
@@ -617,8 +626,8 @@ export function resizablePanels(workspace) {
     }
     function bounds() {
       if (stacked) return inlinePanelSize(availableHeight(), Number(preference));
-      const fraction = left ? workspace.dataset.panel === 'true' ? .30 : .4 : .35;
-      return { min: left ? 196 : 250, max: Math.min(left ? 440 : 540, Math.floor(innerWidth * fraction)) };
+      const visible = left ? workspace.dataset.panel === 'true' : workspace.dataset.collapsed !== 'true';
+      return panelWidthBounds(workspace.clientWidth, visible ? opposite.getBoundingClientRect().width : 0, left);
     }
     function apply() {
       if (stacked) {
@@ -656,9 +665,10 @@ export function resizablePanels(workspace) {
     });
     observer.observe(panel);
     observer.observe(container);
+    if (!stacked) observer.observe(opposite);
     handle.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || !event.isPrimary) return;
-      if (stacked) event.preventDefault(); // Keep the composer and software keyboard in place.
+      if (event.button !== 0 || !event.isPrimary || drag) return;
+      event.preventDefault(); // Don't select terminal text or blur the composer.
       drag = { id: event.pointerId, start: coordinate(event), size: measure(), before: preference };
       handle.setPointerCapture(drag.id);
       workspace.classList.add('resizing');
@@ -668,19 +678,20 @@ export function resizablePanels(workspace) {
       const delta = coordinate(event) - drag.start;
       if (delta || preference !== drag.before) set(drag.size + (left ? delta : -delta));
     }
-    handle.addEventListener('pointermove', resize);
-    handle.addEventListener('pointerup', resize);
-    handle.addEventListener('lostpointercapture', event => {
+    function finish(event) {
       if (!drag || event.pointerId !== drag.id) return;
-      persist();
+      if (event.type === 'pointercancel') {
+        preference = drag.before;
+        apply();
+      } else {
+        if (event.type === 'pointerup') resize(event);
+        persist();
+      }
       drag = null;
       workspace.classList.remove('resizing');
-    });
-    handle.addEventListener('pointercancel', event => {
-      if (!drag || event.pointerId !== drag.id) return;
-      preference = drag.before;
-      apply();
-    });
+    }
+    handle.addEventListener('pointermove', resize);
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) handle.addEventListener(type, finish);
     handle.addEventListener('dblclick', () => { set(null); persist(); });
     handle.addEventListener('keydown', event => {
       if (![decrease, increase, 'Home', 'End', 'Enter'].includes(event.key)) return;

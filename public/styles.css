@@ -289,7 +289,11 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   position: relative;
   isolation: isolate;
   display: grid;
-  grid-template-columns: clamp(196px, var(--task-width, clamp(232px, 28vw, 275px)), min(40vw, 440px)) minmax(0, 1fr);
+  /* Constrain the layout, never the saved widths, when the window shrinks. */
+  --side-space: calc(100% - clamp(320px, 40%, 480px));
+  --rail-default: clamp(232px, 28vw, 275px);
+  --rail-size: clamp(196px, var(--task-width, var(--rail-default)), calc(var(--side-space) - var(--detail-min, 0px)));
+  grid-template-columns: var(--rail-size) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   width: 100%;
   min-height: 0;
@@ -302,7 +306,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 
 /* Workspace rail */
 #drawer-open, .mobile-brand, .drawer-backdrop { display: none; }
-.workspace[data-collapsed="true"] { grid-template-columns: 0 minmax(0, 1fr); }
+.workspace[data-collapsed="true"] { --rail-size: 0px; }
 .workspace[data-collapsed="true"] .rail { visibility: hidden; }
 .workspace[data-collapsed="true"] #drawer-open { display: inline-flex; }
 .rail {

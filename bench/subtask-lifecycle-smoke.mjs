@@ -8,6 +8,42 @@ const { chromium } = createRequire(import.meta.url)('playwright-core');
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 const now = Date.now();
 
+async function checkSplitters(page) {
+  const width = async selector => Math.round((await page.locator(selector).boundingBox()).width);
+  const resize = w => page.setViewportSize({ width: w, height: 840 });
+  async function drag(selector, edge, dx) {
+    const box = await page.locator(selector).boundingBox();
+    const x = edge === 'left' ? box.x + box.width : box.x;
+    const y = box.y + box.height / 2;
+    assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).className, [x, y]), 'pane-split ' + edge);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y, { steps: 8 });
+    await page.mouse.up();
+  }
+  await resize(2000);
+  await drag('#session-rail', 'left', 200);
+  await drag('#hub-side', 'right', -600);
+  assert.equal(await width('#session-rail'), 482);
+  assert.equal(await width('#hub-side'), 1032);
+  assert.deepEqual(await page.evaluate(() => ['session-rail', 'hub-side'].map(id =>
+    localStorage.getItem('supera.width.' + id))), ['482px', '1032px']);
+  await resize(1000);
+  assert.ok(await width('.main-area') >= 400);
+  assert.ok(await width('#hub-side') >= 250);
+  await resize(2000);
+  assert.equal(await width('#hub-side'), 1032);
+  await page.locator('.pane-split.left').dblclick();
+  assert.equal(await width('#session-rail'), 282);
+  assert.equal(await width('#hub-side'), 1032);
+  await page.locator('.pane-split.right').press('End');
+  assert.equal(await width('.main-area'), 480);
+  await page.locator('.pane-split.right').dblclick();
+  assert.equal(await width('#hub-side'), 432);
+  assert.equal(await page.evaluate(() => localStorage.getItem('supera.width.hub-side')), null);
+  await resize(1300);
+}
+
 async function check(browser, url, language) {
   const page = await browser.newPage({ reducedMotion: 'reduce', serviceWorkers: 'block', viewport: { width: 1300, height: 840 } });
   page.setDefaultTimeout(4500);
@@ -95,8 +131,14 @@ async function check(browser, url, language) {
   const latest = page.locator('.child-row').first();
   await latest.waitFor();
   assert.deepEqual((await rows()).slice(0, 2), ['Run', 'Result 24']);
+  if (!en) {
+    // Exercise the very first frame, including when WebKit pauses a background window.
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.addStyleTag({ content: '#hub-side { animation-play-state: paused !important; }' });
+  }
   await latest.click();
   await page.locator('#subtasks').getByText('Finished task output').waitFor();
+  if (!en) await checkSplitters(page);
   await page.locator('.child-picker').click();
   await page.locator('.child-menu-status').first().waitFor();
   assert.equal(await page.locator('.child-menu-status').first().innerText(), en ? 'Idle' : '空闲');
