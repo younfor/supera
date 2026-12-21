@@ -254,6 +254,7 @@ let routeDraftNativeInput = '';
 let routeDraftFillUnknown = false;
 let routeDraftReason = '';
 let trustDraft = null;
+let agyWait = null;
 let routePrefill = null;
 let routePrefillActivity = 0;
 let routeEditorRevision = 0;
@@ -710,6 +711,13 @@ async function refreshSessions() {
     renderRouteTarget();
     renderSessions();
     noteSessionActivity();
+    // Only a fresh inventory can release a deferred send. Consume it before
+    // planRoute renders again, and pin the original session instead of routing.
+    if (agyWait && agyReadyState(sessions.find(s => sameRecipient(routeDraftSession, s))?.state) &&
+        !cannotSubmitDraft() && !document.hidden && !document.querySelector('dialog[open]')) {
+      stopAgyWait();
+      void planRoute(true);
+    }
   } catch (error) {
     if (requestId !== listRequest) return;
     engineIndicator.dataset.ready = 'false';
@@ -2120,7 +2128,13 @@ function canUseTerminal(view) {
 
 function input(view, data, binary = false) {
   if (!canUseTerminal(view)) return;
-  if (document.activeElement === view.terminal.textarea) noteRoutePrefillActivity();
+  if (document.activeElement === view.terminal.textarea) {
+    noteRoutePrefillActivity();
+    if (agyWait && view.sessionId === routeDraftSession.id) {
+      stopAgyWait();
+      renderDraftActions();
+    }
+  }
   const bytes = binary ? Uint8Array.from(data, character => character.charCodeAt(0)) : encoder.encode(data);
   // Keep each websocket message small while preserving the input byte stream.
   for (let start = 0; start < bytes.length; start += 16 * 1024) {
@@ -2961,7 +2975,20 @@ async function routeRequest(endpoint, body, signal, timeout = 28000) {
   }, timeout);
 }
 
-function saveRouteOriginal(text, session, images, nativeInput, reason, recipient, fillUnknown, waitingFor) {
+function stopAgyWait() {
+  if (agyWait) clearInterval(agyWait.timer);
+  agyWait = null;
+}
+
+function saveRouteOriginal(text, session, images, nativeInput, reason, recipient, fillUnknown, waitingFor, editorRevision) {
+  stopAgyWait();
+  // A pre-write deferral is valid only in this window for this unedited
+  // submission. Never re-arm an automatic attempt or restore one on reload.
+  if (!routeDraftSession && !fillUnknown && session.harness === 'antigravity' && waitingFor === 'antigravity-idle') {
+    agyWait = { editorRevision, timer: setInterval(() => {
+      if (!pendingReads && !routeBusy && !document.hidden) void refreshSessions();
+    }, 1200) };
+  }
   routeOriginal.textContent = text;
   ui(byId('route-copy-status'), '');
   routeDraftReason = reason;
@@ -2989,6 +3016,7 @@ function clearRouteOriginal(text, sessionId, images = []) {
   routeDraftNativeInput = '';
   routeDraftFillUnknown = false;
   trustDraft = null;
+  stopAgyWait();
   routeDraftReason = '';
   routeOriginal.textContent = '';
   routeHandoff.hidden = true;
@@ -3176,8 +3204,12 @@ function renderDraftActions() {
     (terminalOnly ? (agy && !nativeImages ? '请在终端中发送命令或特殊字符。' : '请在终端中发送多行消息或命令。') : '');
   const blocked = ['blocked', 'waiting'].includes(session?.state) ||
     (here && activeChat?.verified && activeChat.snapshot?.status === 'approval');
+  if (agyWait && (!available || !unchanged || blocked || !canResume || routeComposing ||
+      agyWait.editorRevision !== routeEditorRevision || terminalOnly ||
+      (session.state !== 'working' && !agyReady))) stopAgyWait();
   const canFill = Boolean(pasteTarget());
   const { phase, title, hint } = pendingDraftState({
+    awaitingIdle: Boolean(agyWait),
     starting: target.harness === 'codex' && startup.awaiting(target, routeEditorRevision),
     writing: routePrefill?.sent, unknown: routeDraftFillUnknown, sending: routeBusy, available, unchanged,
     ready, blocked, canFill, inTerminal, reason, claudeIdle, retryImages,
@@ -3202,7 +3234,7 @@ function renderDraftActions() {
   routeResume.disabled = cannotSubmitDraft();
   routeSend.disabled = routeResume.hidden || routeResume.disabled;
   ui(routeSend, routeResume.hidden ? '发送' : '发送到此会话', 'title');
-  routeCopy.hidden = ['writing', 'unknown', 'sending'].includes(phase) ||
+  routeCopy.hidden = ['writing', 'unknown', 'sending', 'deferred'].includes(phase) ||
     (!routeDraftNativeInput && (!original || (unchanged && !inTerminal)));
   ui(routeCopy, routeDraftNativeInput
     ? (original && !['antigravity', 'trae'].includes(target.harness) ? '复制原文和图片路径' : '复制图片路径')
@@ -3501,7 +3533,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
       restorePendingText(text, editorRevision, recipient);
       const reason = result.starting ? '目标 Codex 尚未启动完成，原文已保留。'
         : !images.length && !session.chat && !['codex', 'antigravity', 'claude'].includes(session.harness) && plan.action === 'create' ? '' : result.message;
-      saveRouteOriginal(text, session, images, result.nativeInput, reason, recipient, result.fillUnknown, result.waitingFor);
+      saveRouteOriginal(text, session, images, result.nativeInput, reason, recipient, result.fillUnknown, result.waitingFor, editorRevision);
     }
     renderSessions();
     const needsSetup = delivery === 'draft' && session.harness === 'codex' && session.chat &&

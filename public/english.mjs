@@ -1151,6 +1151,8 @@ export const english = {
   "启动前检查 Codex 配置，跳过 WebSocket 重试。": "Check the Codex configuration on launch and skip WebSocket retries.",
   "读取会话失败": "Couldn’t load sessions",
   "等待 Claude 处理。": "Waiting for Claude.",
+  "等待发送": "Waiting to send",
+  "Antigravity 正在处理，空闲后自动发送。": "Antigravity is busy. Your message will be sent automatically when idle.",
   "未发送": "Not sent",
   "正在投递": "Sending",
   "正在匹配": "Matching",

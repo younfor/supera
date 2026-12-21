@@ -26,7 +26,7 @@ import { claudeDefaultLabel, claudeDirectory, codexDiscovery } from './src/nativ
 import { trainingControl } from './src/workspace/training.mjs';
 import { readPersonalModel } from './src/workspace/personal-model.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
-import { agyCatalog, agyForeground, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
+import { agyCatalog, agyForeground, agyIdleDraft, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
 import { imageCaptionAllowed, imagePlan, submitNativeInput } from './src/native/image-submit.mjs';
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
@@ -686,8 +686,9 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
   const claudeText = harness === 'claude' && newClient && (created || state === 'done' || state === 'working');
   // Core cannot guard terminal.send on 'done'. Verify the framed paste and
   // wait for a new turn on that path, and for multiline text in either state.
-  const agyText = !files && harness === 'antigravity' && newClient && agyReadyState(state) &&
-    (state === 'done' || (typeof text === 'string' && text.includes('\n')));
+  const agyWorking = harness === 'antigravity' && !created && state === 'working';
+  const agyText = !files && (agyWorking || (harness === 'antigravity' && newClient && agyReadyState(state) &&
+    (state === 'done' || (typeof text === 'string' && text.includes('\n')))));
   const nativeText = !files && newClient && ['pi', 'trae'].includes(harness);
   if (!files && !claudeText && !agyText && !nativeText) return deliverText(terminal, text, query, nativeSubmitting, available);
   if (!owned(terminal)) return { delivery: 'draft', message: '目标终端状态已变化。原文已保留。' };
@@ -701,6 +702,12 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
   }
   if (state === 'blocked') return draft('目标终端在等待确认。原文已保留。');
   if (nativeSubmitting.has(id)) return draft('目标终端已有消息正在提交。原文已保留。');
+  if (agyWorking && (!agyForeground(terminal) || !available(terminal))) {
+    return draft('目标终端状态已变化。原文已保留。');
+  }
+  // Only an untouched submission may be deferred. An attachment count
+  // alone cannot identify a queued image, so wait for the normal prompt.
+  if (agyWorking && (files || !newClient)) return agyIdleDraft();
   let result;
   if (!newClient && files && harness === 'claude' && state === 'working' && !created) {
     // A request-only caller cannot attach. Never use this as a retry.
@@ -708,7 +715,9 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
   } else {
     nativeSubmitting.add(id);
     try {
-      result = await submitNativeInput(terminal, plan, { newClient, available, created, claudeHook: options.claudeHook });
+      result = await submitNativeInput(terminal, plan, {
+        newClient, available, created, claudeHook: options.claudeHook, agyHistory: options.agyHistory,
+      });
     } finally {
       nativeSubmitting.delete(id);
     }
@@ -1583,6 +1592,7 @@ export async function createSuperA({
       if (!socket) {
         const native = {
           newClient, created,
+          agyHistory: readTerminalHistory,
           claudeHook: hookFile(env.XDG_RUNTIME_DIR, terminal.labels),
           // Raw core snapshots omit the projected handoff revision. Check
           // the pinned mapping and physical member before using that revision.

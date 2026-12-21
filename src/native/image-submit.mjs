@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { basename } from 'node:path';
-import { agyForeground, agyRedrawing, agyTrustChoice, agyTrustDraft, matchesAgyPrompt } from './antigravity.mjs';
+import { agyForeground, agyIdleDraft, agyQueueHint, agyQueueReceipt, agyRedrawing, agyTrustChoice, agyTrustDraft, matchesAgyPrompt } from './antigravity.mjs';
 import { readPiModel } from './native-model.mjs';
 import { claudeQueueReceipt } from './claude-hook.mjs';
 import { claudeEditor, claudeRedrawing, isClaudeProcess, hasClaudeImageFooter } from './native-submit.mjs';
@@ -143,7 +143,7 @@ export function matchesImagePrompt(t, screen, step) {
 
 // Check the process, current session generation and prompt again at every
 // transition. A partial paste or unconfirmed Enter is never retried.
-export async function submitNativeInput(terminal, plan, { newClient, available, created = false, claudeHook }) {
+export async function submitNativeInput(terminal, plan, { newClient, available, created = false, claudeHook, agyHistory }) {
   const harness = terminal.labels['supera.harness'];
   const target = { terminal: terminal.address };
   const client = newClient();
@@ -152,7 +152,10 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
   const same = t => t?.address === terminal.address && t.state === 'live' && t.pid === terminal.pid &&
     t.created_ms === terminal.created_ms && t.cwd === terminal.cwd && available(t);
   const queueing = !created && harness === 'claude' && terminal.status?.state === 'working';
-  const writable = t => queueing ? t.status?.state === 'working' :
+  const agyBusy = !created && harness === 'antigravity' && !plan.nativeInput && terminal.status?.state === 'working';
+  const canDefer = t => agyBusy && same(t) && agyForeground(t) && t.turn === terminal.turn &&
+    ['idle', 'done', 'working'].includes(t.status.state);
+  const writable = t => (queueing || agyBusy) ? t.status?.state === 'working' :
     !t.status?.state || ['idle', 'done'].includes(t.status.state);
   const unchanged = t => same(t) && t.turn === terminal.turn && foreground(t, harness) && writable(t);
   let writing = false, submitted = false;
@@ -164,17 +167,20 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
     for (;;) {
       const screen = await read();
       const t = await current();
+      if (canDefer(t) && (t.status.state !== 'working' || t.status_ms !== terminal.status_ms)) return agyIdleDraft();
       if (!same(t) || t.turn !== terminal.turn ||
           (!created && (t.status_ms !== terminal.status_ms || t.status?.state !== terminal.status?.state))) return draft(changed);
       if (harness === 'antigravity' && agyForeground(t) && agyTrustChoice(screen)) return agyTrustDraft();
       if (t.status?.state === 'blocked') return draft('目标终端在等待确认。原文已保留。');
       if (!writable(t)) return draft(changed);
       const setup = setupPrompt.test(screen?.text || '');
+      if (agyBusy && !agyForeground(t)) return draft(changed);
       if (created && harness === 'claude' && setup) return draft(waitForPrompt);
       if (unchanged(t) && matchesImagePrompt(t, screen)) {
         ready = t;
         break;
       }
+      if (agyBusy) return setup ? draft(waitForPrompt) : agyIdleDraft();
       if (queueing && (!claudeRedrawing(t, screen) || Date.now() >= startup)) {
         return draft(unconfirmedClaude);
       }
@@ -209,7 +215,14 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
     }
     const expected = plan.steps.at(-1).echo;
     const receipt = queueing && await claudeQueueReceipt(ready, claudeHook, expected);
-    if (!await check()) return draft(changed);
+    const agyReceipt = agyBusy && await agyQueueReceipt(ready, agyHistory, current, expected);
+    let nextHistoryRead = 0;
+    // The CLI can finish, resize or repaint while the stream is attaching.
+    // Recheck the destination before deferring, and only before the first byte.
+    if ((agyBusy && !agyReceipt) || !await check()) {
+      if (agyBusy && canDefer(await current())) return agyIdleDraft();
+      return draft(changed);
+    }
     for (const step of plan.steps) {
       writing = true;
       stream.send(Buffer.from('\x1b[200~' + step.paste + '\x1b[201~'));
@@ -223,6 +236,16 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       await delay(100);
       const t = await current();
       if (!same(t) || !foreground(t, harness)) break;
+      if (agyBusy) {
+        if (t.cols === ready.cols && t.rows === ready.rows && agyQueueHint(t, await read())) {
+          return { delivery: 'sent', queued: true };
+        }
+        if (agyReceipt && Date.now() >= nextHistoryRead) {
+          if (await agyReceipt(t)) return { delivery: 'sent', queued: true };
+          nextHistoryRead = Date.now() + 500;
+        }
+        continue;
+      }
       if (queueing) {
         // 'working' alone describes the old turn. Claude can absorb a
         // follow-up before the transient queue is ever visible to us.

@@ -100,6 +100,34 @@ export function agyTrustDraft() {
   return { delivery: 'draft', waitingFor: 'workspace-trust', message: '请在 Antigravity 终端确认是否信任工作目录。' };
 }
 
+export function agyIdleDraft() {
+  return { delivery: 'draft', waitingFor: 'antigravity-idle', message: '请检查终端输入框，再重试。' };
+}
+
+// The previous turn is already working. Look for a new explicit user
+// message in this exact native thread, never the last text in the workspace.
+export async function agyQueueReceipt(terminal, history, current, text) {
+  if (!history) return;
+  const before = await history(terminal, current);
+  const last = before?.messages?.findLast(m => m.role === 'user');
+  if (!before?.threadId || !last || !Number.isSafeInteger(Number(last.id))) return;
+  return async t => {
+    const after = await history(t, current);
+    return after?.threadId === before.threadId && after.messages.some(m =>
+      m.role === 'user' && Number(m.id) > Number(last.id) && m.text === text.trim());
+  };
+}
+
+// A queued message may not yet be in the transcript. This hint must replace
+// the exact echoed text inside the editor, never appear in a past reply.
+export function agyQueueHint(terminal, screen) {
+  if (!agyFooter(screen, false, false, true)) return false;
+  const rows = screen.text.trimEnd().split('\n');
+  const rule = '─'.repeat(terminal.cols);
+  return rows.at(-4)?.trimEnd() === rule && rows.at(-2)?.trimEnd() === rule &&
+    /^> Press (?:↑|up|Up) to edit queued messages$/.test(rows.at(-3)?.trimEnd());
+}
+
 export function readAgyModel(screen) {
   const match = agyFooter(screen, true);
   return match ? { model: match[2].trim(), effort: match[3].toLowerCase() } : null;
