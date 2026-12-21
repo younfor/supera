@@ -239,7 +239,7 @@ test('Antigravity verifies explicit newlines, blank lines, indentation and soft 
   assert.equal(matchesAgyPrompt(terminal, agyTextFrame(rows)), false);
 });
 
-function agyFollowup(state, read, after = t => t) {
+function agyFollowup(state, read, after = t => t, history) {
   const writes = [], lock = new Set();
   const target = { ...terminal, turn: 1, status: { ...terminal.status, state } };
   const client = {
@@ -256,8 +256,86 @@ function agyFollowup(state, read, after = t => t) {
     },
   };
   return { writes, lock, send: text => deliverNative(target, text, () => assert.fail('no fallback send'),
-    lock, { newClient: () => client, available: () => true }) };
+    lock, { newClient: () => client, available: () => true, agyHistory: history && (() => history(writes)) }) };
 }
+
+const working = (prompt = '>') => screen(prompt, 'esc to cancel     auto · Gemini 4 Neon · high');
+
+test('Antigravity submits one busy follow-up only with a literal echo and a fresh native receipt', async () => {
+  const text = '继续';
+  const queued = working('> Press ↑ to edit queued messages');
+  for (const viaLog of [false, true]) {
+    const f = agyFollowup('working', writes => {
+      if (!writes.length) return working();
+      if (writes.length === 1) return working('> ' + text);
+      return viaLog ? working() : queued;
+    }, undefined, writes => ({ threadId: 'same', messages: [
+      { role: 'user', id: '1', text },
+      ...(viaLog && writes.length === 2 ? [{ role: 'user', id: '3', text }] : []),
+    ] }));
+    assert.deepEqual(await f.send(text), { delivery: 'sent', queued: true });
+    assert.deepEqual(f.writes, ['\x1b[200~继续\x1b[201~', '\r']);
+    assert.equal(f.lock.size, 0);
+  }
+});
+
+test('Antigravity defers before writing, never pasting into unrelated frames, media, or commands', async () => {
+  for (const view of [screen(), { ...working(), complete: false }, working('> unsent'),
+    { ...working(), how: 'tail' }, { ...working(), text: '  ▸ 📎 1 media attached\n' + working().text },
+    working('> Press ↑ to edit queued messages'), screen('>', 'esc to cancel     unknown')]) {
+    const f = agyFollowup('working', () => view);
+    const result = await f.send('继续');
+    assert.equal(result.delivery, 'draft');
+    assert.equal(result.waitingFor, 'antigravity-idle');
+    assert.deepEqual(f.writes, []);
+  }
+  for (const text of ['!pwd', '/help', 'hello\n /model', 'a\x1bb', '   ']) {
+    const f = agyFollowup('working', () => assert.fail('command'));
+    assert.equal((await f.send(text)).waitingFor, undefined);
+    assert.deepEqual(f.writes, []);
+  }
+  for (const scenario of ['no verified history', 'finished during attach', 'editor changed']) {
+    let attached = false;
+    const f = agyFollowup('working', () => attached && scenario === 'editor changed' ? working('> other') : working(),
+      t => attached && scenario === 'finished during attach' ? { ...t, status: { ...t.status, state: 'done' } } : t,
+      () => {
+        attached = true;
+        if (scenario !== 'no verified history') return { threadId: 'same', messages: [{ role: 'user', id: '1' }] };
+      });
+    assert.equal((await f.send('继续')).waitingFor, 'antigravity-idle');
+    assert.deepEqual(f.writes, []);
+  }
+  for (const change of [{ pid: 99 }, { foreground: { name: 'bash', pid: 42 } },
+    { status: { app: 'antigravity', state: 'blocked' } }]) {
+    const f = agyFollowup('working', () => working(), t => ({ ...t, ...change }));
+    const result = await f.send('继续');
+    assert.equal(result.delivery, 'draft');
+    assert.equal(result.waitingFor, undefined);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
+test('Antigravity never retries a partial busy write or treats the old working state as a receipt', async () => {
+  for (const scenario of ['partial', 'stale', 'other thread', 'wrong message', 'assistant']) {
+    let checks = 0;
+    const f = agyFollowup('working', writes => {
+      if (writes.length === 1) return working('> hello');
+      if (writes.length === 2 && ++checks > 1) throw Error('lost');
+      return { ...working(), text: '> Press ↑ to edit queued messages\n' + working().text };
+    }, (t, writes) => writes.length && scenario === 'partial' ? { ...t, pid: 2 } : t, writes => ({
+      threadId: writes.length && scenario === 'other thread' ? 'different' : 'same',
+      messages: [{ role: writes.length && scenario === 'assistant' ? 'assistant' : 'user',
+        id: writes.length && scenario !== 'stale' ? '3' : '1',
+        text: scenario === 'wrong message' ? 'hello again' : 'hello' }],
+    }));
+    const result = await f.send('hello');
+    assert.equal(result.delivery, 'draft');
+    assert.equal(result.fillUnknown, true);
+    assert.equal(result.waitingFor, undefined);
+    assert.deepEqual(f.writes, ['\x1b[200~hello\x1b[201~', '\r'].slice(0, scenario === 'partial' ? 1 : 2));
+    assert.equal(f.lock.size, 0);
+  }
+});
 
 test('Antigravity delivers completed follow-ups and multiline text once, after a literal echo and a new turn', async () => {
   for (const [state, text] of [['done', '继续'], ['done', '第一行\n\n第二行'], ['idle', 'first\nsecond']]) {
@@ -488,4 +566,22 @@ test('SuperA launches agy with a Gemini model even after retiring the Gemini CLI
     assert.deepEqual(writes, [paths.join(' '), text].filter(Boolean).map(s => '\x1b[200~' + s + '\x1b[201~').concat('\r'));
   }
   assert.deepEqual(sends, ['看一下测试', 'asi 和 rsi 的区别']);
+
+  // The first route has made no writes. The same route remains a cached
+  // deferral even if retried later. Only a new pinned plan may submit.
+  const pinned = { text: '下一步', currentOnly: true, currentSessionId: 't1',
+    currentCreatedAt: 1, currentRevision: '', currentHarness: 'antigravity', inbox: true, cwd: home };
+  active = { ...active, status: { ...active.status, state: 'working' } };
+  view = { ...working(), complete: false };
+  writes.length = 0;
+  const busyPlan = await api('route/plan', pinned);
+  const busyBody = { routeId: busyPlan.routeId };
+  assert.equal((await api('route/dispatch', busyBody)).waitingFor, 'antigravity-idle');
+  active = { ...active, status: { ...active.status, state: 'idle' } };
+  view = screen();
+  assert.equal((await api('route/dispatch', busyBody)).waitingFor, 'antigravity-idle');
+  const idlePlan = await api('route/plan', pinned);
+  for (let n = 0; n < 2; n++) assert.equal((await api('route/dispatch', { routeId: idlePlan.routeId })).delivery, 'sent');
+  assert.deepEqual(writes, []);
+  assert.deepEqual(sends, ['看一下测试', 'asi 和 rsi 的区别', '下一步']);
 });

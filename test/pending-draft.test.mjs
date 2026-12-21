@@ -5,6 +5,17 @@ import { translateLabel } from '../public/i18n.mjs';
 
 const eligible = { available: true, unchanged: true, ready: true, canFill: true };
 
+test('Antigravity deferred sends never override a changed draft, blocked prompt or uncertain write', () => {
+  const draft = { ...eligible, awaitingIdle: true };
+  const state = pendingDraftState(draft);
+  assert.equal(state.phase, 'deferred');
+  assert.match(state.hint, /空闲后自动发送/);
+  assert.doesNotMatch(translateLabel(state.title) + translateLabel(state.hint), /\p{Script=Han}/u);
+  for (const change of [{ unknown: true }, { available: false }, { unchanged: false }, { blocked: true }, { sending: true }]) {
+    assert.notEqual(pendingDraftState({ ...draft, ...change }).phase, 'deferred');
+  }
+});
+
 test('a pending first send shows the automatic action until cancelled, changed or uncertain', () => {
   const draft = { ...eligible, starting: true };
   const state = pendingDraftState(draft);

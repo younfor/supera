@@ -14,13 +14,19 @@ export function agyTrustChoice(screen) {
 
 // The shortcut hint disappears while composing. Only relax that check
 // when matching a known caption and its attachment row, or the trust UI.
-export function agyFooter(screen, allowTrust = false, composing = false) {
+export function agyFooter(screen, allowTrust = false, composing = false, working = false) {
   if (screen?.how !== 'screen' || screen.complete !== true || typeof screen.text !== 'string') return null;
   const rows = screen.text.trimEnd().split('\n');
-  const footer = rows.at(-1);
+  let footer = rows.at(-1);
+  if (working) {
+    // Only the live, bordered editor may receive input during generation.
+    // Like the shortcuts hint, the cancel hint can vanish during a paste.
+    if (footer.startsWith('esc to cancel  ')) footer = footer.slice('esc to cancel'.length);
+    else if (!composing || !footer.startsWith('  ')) return null;
+  }
   const trust = allowTrust && rows.at(-2)?.trim() === '↑/↓ Navigate · enter Confirm' &&
     rows.some(line => line.trim() === 'Do you trust the contents of this project?');
-  if (!trust && !composing && !footer.startsWith('? for shortcuts  ')) return null;
+  if (!working && !trust && !composing && !footer.startsWith('? for shortcuts  ')) return null;
   return /^(?:\? for shortcuts)? {2,}(auto · )?((?:Gemini|Claude|GPT)[\w .+()-]{1,64}?) · (none|low|medium|high|xhigh|max)$/i.exec(footer);
 }
 
@@ -62,7 +68,8 @@ function matchesPastedText(rows, text) {
 // The media row is outside the prompt border. An empty text field alone
 // must never authorize sending an attachment the user already staged.
 export function matchesAgyPrompt(terminal, screen, count = 0, text = '') {
-  const footer = agyFooter(screen, false, Boolean(text));
+  const working = terminal.status?.state === 'working';
+  const footer = agyFooter(screen, false, Boolean(text), working);
   if (!footer || !Number.isSafeInteger(terminal.cols) || terminal.cols < 20) return false;
   const rows = screen.text.trimEnd().split('\n');
   if (rows.length < 4) return false;
@@ -83,6 +90,7 @@ export function matchesAgyPrompt(terminal, screen, count = 0, text = '') {
   if (text && !count) return matchesPastedText(rows.slice(top + 1, -2), text);
   const prompt = rows[top + 1].trimEnd();
   if (text) return prompt === '> ' + text.trimEnd();
+  if (working) return prompt === '>';
   return prompt === '>' || Boolean(footer[1] &&
     prompt === '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)');
 }
