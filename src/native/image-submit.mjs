@@ -143,7 +143,7 @@ export function matchesImagePrompt(t, screen, step) {
 
 // Check the process, current session generation and prompt again at every
 // transition. A partial paste or unconfirmed Enter is never retried.
-export async function submitNativeInput(terminal, plan, { newClient, available, created = false, claudeHook, agyHistory }) {
+export async function submitNativeInput(terminal, plan, { newClient, available, created = false, claudeHook, agyHistory, matchUploads }) {
   const harness = terminal.labels['supera.harness'];
   const target = { terminal: terminal.address };
   const client = newClient();
@@ -152,7 +152,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
   const same = t => t?.address === terminal.address && t.state === 'live' && t.pid === terminal.pid &&
     t.created_ms === terminal.created_ms && t.cwd === terminal.cwd && available(t);
   const queueing = !created && harness === 'claude' && terminal.status?.state === 'working';
-  const agyBusy = !created && harness === 'antigravity' && !plan.nativeInput && terminal.status?.state === 'working';
+  const agyBusy = !created && harness === 'antigravity' && terminal.status?.state === 'working';
   const canDefer = t => agyBusy && same(t) && agyForeground(t) && t.turn === terminal.turn &&
     ['idle', 'done', 'working'].includes(t.status.state);
   const writable = t => (queueing || agyBusy) ? t.status?.state === 'working' :
@@ -213,9 +213,9 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       } while (Date.now() < deadline);
       return false;
     }
-    const expected = plan.steps.at(-1).echo;
+    const { echo: expected, count } = plan.steps.at(-1);
     const receipt = queueing && await claudeQueueReceipt(ready, claudeHook, expected);
-    const agyReceipt = agyBusy && await agyQueueReceipt(ready, agyHistory, current, expected);
+    const agyReceipt = agyBusy && await agyQueueReceipt(ready, agyHistory, current, expected, count, matchUploads);
     let nextHistoryRead = 0;
     // The CLI can finish, resize or repaint while the stream is attaching.
     // Recheck the destination before deferring, and only before the first byte.
@@ -237,11 +237,10 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       const t = await current();
       if (!same(t) || !foreground(t, harness)) break;
       if (agyBusy) {
-        if (t.cols === ready.cols && t.rows === ready.rows && agyQueueHint(t, await read())) {
-          return { delivery: 'sent', queued: true };
-        }
-        if (agyReceipt && Date.now() >= nextHistoryRead) {
-          if (await agyReceipt(t)) return { delivery: 'sent', queued: true };
+        const hint = t.cols === ready.cols && t.rows === ready.rows && agyQueueHint(t, await read());
+        if (hint && !count) return { delivery: 'sent', queued: true };
+        if (Date.now() >= nextHistoryRead) {
+          if (await agyReceipt(t, hint)) return { delivery: 'sent', queued: true };
           nextHistoryRead = Date.now() + 500;
         }
         continue;

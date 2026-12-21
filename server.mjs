@@ -706,9 +706,8 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
   if (agyWorking && (!agyForeground(terminal) || !available(terminal))) {
     return draft('目标终端状态已变化。原文已保留。');
   }
-  // Only an untouched submission may be deferred. An attachment count
-  // alone cannot identify a queued image, so wait for the normal prompt.
-  if (agyWorking && (files || !newClient)) return agyIdleDraft();
+  // Only an attached stream can verify the busy editor between pastes.
+  if (agyWorking && !newClient) return agyIdleDraft();
   let result;
   if (!newClient && files && harness === 'claude' && state === 'working' && !created) {
     // A request-only caller cannot attach. Never use this as a retry.
@@ -718,6 +717,7 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
     try {
       result = await submitNativeInput(terminal, plan, {
         newClient, available, created, claudeHook: options.claudeHook, agyHistory: options.agyHistory,
+        matchUploads: options.matchUploads,
       });
     } finally {
       nativeSubmitting.delete(id);
@@ -1616,7 +1616,9 @@ export async function createSuperA({
           if (error instanceof RequestError) throw notSent(error.status, error.message);
           throw notSent(502, '暂时无法准备图片，原文和图片已保留。');
         }
-        return deliverNative(terminal, text, query, nativeSubmitting, { ...native, files });
+        return deliverNative(terminal, text, query, nativeSubmitting, {
+          ...native, files, matchUploads: (thread, message) => chatImages.matchesUploads(thread, message, images),
+        });
       }
       const prepared = startup && terminal.labels['supera.chat'] === startup.token && startup;
       if (prepared) releaseStartup(terminal);

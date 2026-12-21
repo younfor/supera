@@ -12,8 +12,10 @@ export function agyTrustChoice(screen) {
   return null;
 }
 
-// The shortcut hint disappears while composing. Only relax that check
-// when matching a known caption and its attachment row, or the trust UI.
+const modelFooter = /^(?:\? for shortcuts)? {2,}(auto · )?((?:Gemini|Claude|GPT)[\w .+()-]{1,64}?) · (none|low|medium|high|xhigh|max)$/i;
+
+// The shortcut hint disappears while composing. During generation the
+// full-width editor can also outlive the cancel hint while tools are busy.
 export function agyFooter(screen, allowTrust = false, composing = false, working = false) {
   if (screen?.how !== 'screen' || screen.complete !== true || typeof screen.text !== 'string') return null;
   const rows = screen.text.trimEnd().split('\n');
@@ -27,7 +29,7 @@ export function agyFooter(screen, allowTrust = false, composing = false, working
   const trust = allowTrust && rows.at(-2)?.trim() === '↑/↓ Navigate · enter Confirm' &&
     rows.some(line => line.trim() === 'Do you trust the contents of this project?');
   if (!working && !trust && !composing && !footer.startsWith('? for shortcuts  ')) return null;
-  return /^(?:\? for shortcuts)? {2,}(auto · )?((?:Gemini|Claude|GPT)[\w .+()-]{1,64}?) · (none|low|medium|high|xhigh|max)$/i.exec(footer);
+  return modelFooter.exec(footer);
 }
 
 // Only a bracketed paste may carry newlines. Reject control sequences
@@ -65,33 +67,57 @@ function matchesPastedText(rows, text) {
   return index === rows.length;
 }
 
+function editorFrame(terminal, screen) {
+  if (screen?.how !== 'screen' || screen.complete !== true || typeof screen.text !== 'string' ||
+      !Number.isSafeInteger(terminal.cols) || terminal.cols < 20) return;
+  const rows = screen.text.trimEnd().split('\n');
+  if (rows.length < 4) return;
+  const rule = rows.at(-2).trimEnd();
+  if (rule.length !== terminal.cols || !/^─+$/.test(rule)) return;
+  const top = rows.findLastIndex((row, i) => i < rows.length - 2 && row.trimEnd() === rule);
+  if (top < 0) return;
+  const media = rows[top - 1]?.trim() || '';
+  // Ignore mentions in past answers, but not an expanded attachment list.
+  const attached = /📎|media attached|ctrl\+o to (?:expand|collapse)/i.test(media) ||
+    rows.some(row => /^\s*▾\s*📎/.test(row));
+  return { rows, top, media, attached };
+}
+
+// A queue hint replaces either the cancel hint below an empty editor or
+// the prompt itself. Never treat it as an empty editor for the next send.
+export function agyQueueHint(terminal, screen) {
+  if (terminal.status?.state !== 'working') return false;
+  const frame = editorFrame(terminal, screen);
+  if (!frame || frame.attached || frame.top !== frame.rows.length - 4) return false;
+  const prompt = frame.rows.at(-3).trimEnd();
+  const footer = frame.rows.at(-1);
+  const hint = /^Press (?:↑|up|Up) to edit queued messages$/;
+  if (prompt === '>') {
+    const end = footer.indexOf('  ');
+    return end > 0 && hint.test(footer.slice(0, end)) && modelFooter.test(footer.slice(end));
+  }
+  return prompt.startsWith('> ') && hint.test(prompt.slice(2)) &&
+    Boolean(agyFooter(screen, false, false, true));
+}
+
 // The media row is outside the prompt border. An empty text field alone
 // must never authorize sending an attachment the user already staged.
 export function matchesAgyPrompt(terminal, screen, count = 0, text = '') {
   const working = terminal.status?.state === 'working';
-  const footer = agyFooter(screen, false, Boolean(text), working);
-  if (!footer || !Number.isSafeInteger(terminal.cols) || terminal.cols < 20) return false;
-  const rows = screen.text.trimEnd().split('\n');
-  if (rows.length < 4) return false;
-  const rule = rows.at(-2).trimEnd();
-  if (rule.length !== terminal.cols || !/^─+$/.test(rule)) return false;
-  const top = rows.findLastIndex((row, i) => i < rows.length - 2 && row.trimEnd() === rule);
-  if (top < 0 || ((!text || count) && top !== rows.length - 4)) return false;
-  const media = rows[top - 1]?.trim() || '';
+  const footer = agyFooter(screen, false, Boolean(text || working), working);
+  const frame = footer && editorFrame(terminal, screen);
+  if (!frame) return false;
+  const { rows, top, media, attached } = frame;
+  if (!text && top !== rows.length - 4) return false;
   if (count) {
     const match = /^▸ 📎 (\d+) media attached(?: \(file, [^()]+, image\/(?:png|jpeg|webp)\))? +\(ctrl\+o to expand\)$/.exec(media);
     if (Number(match?.[1]) !== count) return false;
-  } else {
-    // A past answer can mention attachments. Check the row directly
-    // above the frame and also account for an expanded media list.
-    if (/📎|media attached|ctrl\+o to (?:expand|collapse)/i.test(media) ||
-        rows.some(row => /^\s*▾\s*📎/.test(row))) return false;
-  }
-  if (text && !count) return matchesPastedText(rows.slice(top + 1, -2), text);
+  } else if (attached) return false;
+  if (text) return matchesPastedText(rows.slice(top + 1, -2), text);
   const prompt = rows[top + 1].trimEnd();
-  if (text) return prompt === '> ' + text.trimEnd();
-  if (working) return prompt === '>';
-  return prompt === '>' || Boolean(footer[1] &&
+  // The auto-mode placeholder can remain visible during generation. Only
+  // accept it with the corresponding shortcut/cancel hint, never typed text.
+  return prompt === '>' || Boolean(footer[1] && (!working || rows.at(-1).startsWith('esc to cancel  ')) &&
     prompt === '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)');
 }
 

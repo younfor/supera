@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { coreEnvironment, createSuperA, deliverNative } from '../server.mjs';
 import { HerdrClient } from '../src/native/herdr.mjs';
 import { agyCatalog, matchesAgyPrompt, parseAgyModels, readAgyModel } from '../src/native/antigravity.mjs';
-import { agyTrustChoice, agyVisiblePrompt } from '../public/antigravity-prompt.mjs';
+import { agyQueueHint, agyTrustChoice, agyVisiblePrompt } from '../public/antigravity-prompt.mjs';
+import { createChatImages } from '../src/native/chat-images.mjs';
+import { terminalTurns } from '../src/native/terminal-history.mjs';
 
 const terminal = {
   address: 't1', state: 'live', cwd: '/example', created_ms: 1, pid: 42, cols: 115, rows: 35,
@@ -255,11 +257,29 @@ function agyFollowup(state, read, after = t => t, history) {
       return { send: bytes => writes.push(bytes.toString()) };
     },
   };
-  return { writes, lock, send: text => deliverNative(target, text, () => assert.fail('no fallback send'),
-    lock, { newClient: () => client, available: () => true, agyHistory: history && (() => history(writes)) }) };
+  return { writes, lock, send: (text, options) => deliverNative(target, text, () => assert.fail('no fallback send'),
+    lock, { newClient: () => client, available: () => true, agyHistory: history && (() => history(writes)), ...options }) };
 }
 
 const working = (prompt = '>') => screen(prompt, 'esc to cancel     auto · Gemini 4 Neon · high');
+const autoPrompt = '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)';
+const queuedFooter = 'Press up to edit queued messages   auto · Gemini Neon · high';
+
+test('Antigravity distinguishes a working auto-mode placeholder, an actual draft and the queue footer', () => {
+  const t = { ...terminal, status: { ...terminal.status, state: 'working' } };
+  assert.ok(matchesAgyPrompt(t, working(autoPrompt)));
+  assert.ok(matchesAgyPrompt(t, screen('>', '     auto · Gemini Neon · high')));
+  assert.equal(matchesAgyPrompt(t, screen(autoPrompt, '     auto · Gemini Neon · high')), false);
+  assert.equal(matchesAgyPrompt(t, working(autoPrompt + 'x')), false);
+  const queued = screen('>', queuedFooter);
+  assert.ok(agyQueueHint(t, queued));
+  assert.equal(matchesAgyPrompt(t, queued), false);
+  assert.equal(agyQueueHint(terminal, queued), false);
+  for (const invalid of [screen('> unsent', queuedFooter), screen('>', queuedFooter + ' extra'),
+    { ...queued, complete: false }, { ...queued, how: 'tail' }, { ...queued, text: queued.text.slice(1) },
+    { ...queued, text: '  ▸ 📎 1 media attached  (ctrl+o to expand)\n' + queued.text },
+    { ...working(), text: queued.text + working().text }]) assert.equal(agyQueueHint(t, invalid), false);
+});
 
 test('Antigravity submits one busy follow-up only with a literal echo and a fresh native receipt', async () => {
   const text = '继续';
@@ -279,10 +299,93 @@ test('Antigravity submits one busy follow-up only with a literal echo and a fres
   }
 });
 
+function workingMedia(count, caption = '') {
+  const view = imageScreen(count, caption);
+  view.text = view.text.replace(footer, '     auto · Gemini 4 Neon · high');
+  return view;
+}
+
+test('Antigravity queues busy images with or without a caption after verifying both pastes', async () => {
+  for (const caption of ['', '请核对截图']) {
+    const files = caption ? ['/tmp/a.png', '/tmp/b.png'] : ['/tmp/a.png'];
+    const f = agyFollowup('working', writes => {
+      if (!writes.length) return working(autoPrompt);
+      if (writes.at(-1) === '\r') return caption ? screen('>', queuedFooter) : working('> Press ↑ to edit queued messages');
+      if (writes.length === 1 && caption) return { ...working(autoPrompt),
+        text: '  ▸ 📎 2 media attached  (ctrl+o to expand)\n' + working(autoPrompt).text };
+      return workingMedia(files.length, writes.length === 1 ? '' : '请核对\n  截图');
+    }, undefined, () => ({ threadId: 'same', messages: [{ role: 'user', id: '1', text: 'first' }] }));
+    assert.deepEqual(await f.send(caption, { files }), { delivery: 'sent', queued: true });
+    const steps = [files.join(' '), caption].filter(Boolean).map(s => '\x1b[200~' + s + '\x1b[201~');
+    assert.deepEqual(f.writes, [...steps, '\r']);
+    assert.equal(f.lock.size, 0);
+  }
+});
+
+test('busy Antigravity image receipts require a new queue or the same thread, caption and uploaded bytes', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'supera-agy-upload-'));
+  t.after(() => rm(home, { recursive: true }));
+  const threadId = '12345678-1234-1234-1234-123456789abc';
+  const folder = join(home, '.gemini', 'antigravity-cli', 'brain', threadId, '.user_uploaded');
+  await mkdir(folder, { recursive: true });
+  const uri = join(folder, 'uploaded_media_1.png');
+  const images = [{ type: 'image/png', data: 'iVBORw0KGgo=' }];
+  await writeFile(uri, Buffer.from(images[0].data, 'base64'));
+  const previews = createChatImages({ HOME: home });
+  const files = ['/tmp/a.png'];
+  const caption = '看这个';
+  for (const scenario of ['match', 'other thread', 'different image', 'no media', 'stale hint', 'wrong caption']) {
+    let checks = 0;
+    const f = agyFollowup('working', writes => {
+      if (!writes.length) return working();
+      if (writes.length < 3) return workingMedia(1, writes.length === 1 ? '' : caption);
+      if (++checks > 1) throw Error('disconnected');
+      if (scenario === 'match') return working();
+      const hint = working('> Press ↑ to edit queued messages');
+      if (scenario === 'stale hint') hint.text = '  ▸ 📎 1 media attached  (ctrl+o to expand)\n' + hint.text;
+      return hint;
+    }, undefined, writes => {
+      const sent = writes.length === 3;
+      const messages = [{ role: 'user', id: '1', text: caption }];
+      if (sent && scenario !== 'stale hint') {
+        const row = { step_index: 2, type: 'USER_INPUT', source: 'USER_EXPLICIT',
+          content: '<USER_REQUEST>' + (scenario === 'wrong caption' ? 'other' : caption) + '</USER_REQUEST>',
+          media: scenario === 'no media' ? [] : [{ uri, mime_type: 'image/png' }] };
+        messages.push(...terminalTurns('antigravity', [row])[0].messages);
+      }
+      return { threadId: sent && scenario === 'other thread' ? 'other' : threadId, messages };
+    });
+    const expected = scenario === 'different image' ? [{ ...images[0], data: 'iVBORw0KGgoA' }] : images;
+    const result = await f.send(caption, { files, matchUploads: (thread, m) => previews.matchesUploads(thread, m, expected) });
+    if (scenario === 'match') assert.deepEqual(result, { delivery: 'sent', queued: true });
+    else assert.equal(result.fillUnknown, true, scenario);
+    assert.equal(result.waitingFor, undefined);
+    assert.deepEqual(f.writes, ['\x1b[200~/tmp/a.png\x1b[201~', '\x1b[200~看这个\x1b[201~', '\r']);
+  }
+});
+
+test('busy image sends defer only before writing and never retry a partial paste', async () => {
+  const files = ['/tmp/x.png'];
+  for (const scenario of ['no thread', 'pending', 'partial', 'lost caption']) {
+    const f = agyFollowup('working', writes => {
+      if (!writes.length) return scenario === 'pending' ? workingMedia(1) : working();
+      if (scenario === 'partial' || writes.length === 2) throw Error('lost');
+      return workingMedia(1);
+    }, undefined, () => scenario === 'no thread' ? {} : { threadId: 'same', messages: [{ role: 'user', id: '1' }] });
+    const result = await f.send('test', { files });
+    const count = scenario === 'partial' ? 1 : scenario === 'lost caption' ? 2 : 0;
+    assert.equal(f.writes.length, count);
+    assert.equal(result.delivery, 'draft');
+    assert.equal(result.waitingFor, count ? undefined : 'antigravity-idle');
+    assert.equal(!!result.fillUnknown, !!count);
+    assert.equal(f.lock.size, 0);
+  }
+});
+
 test('Antigravity defers before writing, never pasting into unrelated frames, media, or commands', async () => {
   for (const view of [screen(), { ...working(), complete: false }, working('> unsent'),
     { ...working(), how: 'tail' }, { ...working(), text: '  ▸ 📎 1 media attached\n' + working().text },
-    working('> Press ↑ to edit queued messages'), screen('>', 'esc to cancel     unknown')]) {
+    working('> Press ↑ to edit queued messages'), screen('>', queuedFooter), screen('>', 'esc to cancel     unknown')]) {
     const f = agyFollowup('working', () => view);
     const result = await f.send('继续');
     assert.equal(result.delivery, 'draft');
