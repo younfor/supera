@@ -4,7 +4,7 @@ import { rename, rm, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { readBounded } from './native-model.mjs';
 import { agyFooter, agyMessage } from '../../public/antigravity-prompt.mjs';
-export { matchesAgyPrompt, agyTrustChoice, agyMessage, agyReadyState } from '../../public/antigravity-prompt.mjs';
+export { matchesAgyPrompt, agyQueueHint, agyTrustChoice, agyMessage, agyReadyState } from '../../public/antigravity-prompt.mjs';
 
 const execute = promisify(execFile);
 const modelId = /^[a-z0-9][a-z0-9_.:/+-]{0,119}$/i;
@@ -106,26 +106,24 @@ export function agyIdleDraft() {
 
 // The previous turn is already working. Look for a new explicit user
 // message in this exact native thread, never the last text in the workspace.
-export async function agyQueueReceipt(terminal, history, current, text) {
+export async function agyQueueReceipt(terminal, history, current, text, count = 0, matchUploads) {
   if (!history) return;
   const before = await history(terminal, current);
   const last = before?.messages?.findLast(m => m.role === 'user');
   if (!before?.threadId || !last || !Number.isSafeInteger(Number(last.id))) return;
-  return async t => {
+  const expected = ((count ? '[图片 ×' + count + '] ' : '') + text.trim()).trimEnd();
+  return async (t, queueHint = false) => {
     const after = await history(t, current);
-    return after?.threadId === before.threadId && after.messages.some(m =>
-      m.role === 'user' && Number(m.id) > Number(last.id) && m.text === text.trim());
+    if (after?.threadId !== before.threadId) return false;
+    const fresh = after.messages.filter(m => m.role === 'user' && Number(m.id) > Number(last.id));
+    // A new queue hint can precede the transcript. Once a new prompt is
+    // recorded, don't let a generic hint mask a dropped or different image.
+    if (!fresh.length) return queueHint;
+    for (const m of fresh) {
+      if (m.text.trimEnd() === expected && (!count || await matchUploads?.(after.threadId, m))) return true;
+    }
+    return false;
   };
-}
-
-// A queued message may not yet be in the transcript. This hint must replace
-// the exact echoed text inside the editor, never appear in a past reply.
-export function agyQueueHint(terminal, screen) {
-  if (!agyFooter(screen, false, false, true)) return false;
-  const rows = screen.text.trimEnd().split('\n');
-  const rule = '─'.repeat(terminal.cols);
-  return rows.at(-4)?.trimEnd() === rule && rows.at(-2)?.trimEnd() === rule &&
-    /^> Press (?:↑|up|Up) to edit queued messages$/.test(rows.at(-3)?.trimEnd());
 }
 
 export function readAgyModel(screen) {

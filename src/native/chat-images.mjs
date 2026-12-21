@@ -120,6 +120,19 @@ export function createChatImages(env) {
 
   return {
     remember,
+    // A caption and attachment count can recur. Only compare files from
+    // this thread's validated upload directory, in their original order.
+    async matchesUploads(thread, message, images) {
+      const items = sources.get(message);
+      if (!items?.length || items.length !== images.length) return false;
+      for (const [i, item] of items.entries()) {
+        const ref = upload(root, thread, item);
+        if (!ref || ref.type !== images[i].type) return false;
+        const bytes = await fileBytes(ref).catch(() => null);
+        if (!bytes?.equals(Buffer.from(images[i].data, 'base64'))) return false;
+      }
+      return true;
+    },
     // Several thumbnails can enter the viewport together. Share only an
     // in-flight native read, never reuse a previous thread's image bytes.
     async load(terminal, token, readHistory) {

@@ -10,7 +10,7 @@ const server = await serve();
 let browser;
 try {
   browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-background-networking'] });
-  for (const scenario of ['done', 'idle', 'queued', 'cancel', 'edit', 'blocked', 'replaced', 'uncertain']) {
+  for (const scenario of ['done', 'idle', 'queued', 'image', 'cancel', 'edit', 'blocked', 'replaced', 'uncertain']) {
     const page = await browser.newPage({ serviceWorkers: 'block', reducedMotion: 'reduce' });
     try { await check(page, scenario); }
     finally { await page.close(); }
@@ -22,6 +22,7 @@ try {
 }
 
 async function check(page, scenario) {
+  const queued = scenario === 'queued' || scenario === 'image';
   const target = { id: 't1', title: 'Follow-up', harness: 'antigravity', state: 'working', chat: true,
     cwd: '/demo', updatedAt: Date.now(), createdAt: Date.now() - 60000 };
   const plans = [], errors = [], writes = [];
@@ -54,7 +55,8 @@ async function check(page, scenario) {
     }
     if (path === '/api/route/dispatch') {
       writes.push(req.postDataJSON().routeId);
-      if (scenario === 'queued' || writes.length > 1) return ok({ delivery: 'sent', queued: scenario === 'queued', session: target });
+      if (scenario === 'image' && req.postDataJSON().images?.length !== 1) errors.push('missing attachment');
+      if (queued || writes.length > 1) return ok({ delivery: 'sent', queued, session: target });
       return ok({ delivery: 'draft', session: target, fillUnknown: scenario === 'uncertain', waitingFor: 'antigravity-idle' });
     }
     if (req.method() !== 'GET') errors.push(path);
@@ -62,7 +64,7 @@ async function check(page, scenario) {
   });
   await page.goto(server.url);
   await page.locator('#terminal-tab').waitFor();
-  if (scenario !== 'idle') await page.locator('#terminal-tab').click();
+  if (scenario !== 'idle' && scenario !== 'image') await page.locator('#terminal-tab').click();
   const editor = page.locator('#route-draft');
   const handoff = page.locator('#route-handoff');
   const refresh = async state => {
@@ -74,12 +76,22 @@ async function check(page, scenario) {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
   await editor.fill('second');
-  await editor.press('Enter');
+  if (scenario === 'image') {
+    const png = await readFile(new URL('../public/icon-180.png', import.meta.url), 'base64');
+    await editor.evaluate((field, data) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], 'test.png', { type: 'image/png' }));
+      field.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+    }, png);
+    await page.locator('#route-images img').waitFor();
+    await page.keyboard.press('Enter');
+  } else await editor.press('Enter');
   await page.waitForFunction(() => !document.querySelector('#new-session').disabled);
   assert.deepEqual(errors, []);
   assert.equal(writes.length, 1);
-  if (scenario === 'queued') {
+  if (queued) {
     assert.ok(await handoff.isHidden());
+    assert.equal(await page.locator('#route-images img').count(), 0);
     assert.equal(await editor.inputValue(), '');
   } else if (scenario === 'uncertain') {
     await page.locator('#route-handoff[data-phase="unknown"]').waitFor();
@@ -105,7 +117,7 @@ async function check(page, scenario) {
     assert.equal(plans[1].currentSessionId, target.id);
     assert.equal(plans[1].currentCreatedAt, target.createdAt);
     assert.equal(plans[1].text, 'second');
-  } else if (scenario !== 'queued') assert.equal(await editor.inputValue(), 'second');
+  } else if (!queued) assert.equal(await editor.inputValue(), 'second');
   await refresh('done');
   assert.deepEqual(writes, sent ? ['plan-1', 'plan-2'] : ['plan-1']);
   assert.deepEqual(errors, []);
