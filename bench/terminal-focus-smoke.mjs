@@ -229,6 +229,21 @@ async function check(browser, url, touch) {
     await editor.focus();
     await activate('#terminal-tab');
     assert.equal(await page.locator(terminal + ':focus').count(), 1);
+    const target = page.locator('#route-harness-button');
+    assert.equal(await target.textContent(), '终端直发');
+    assert.equal(await page.locator('#route-harness').inputValue(), '');
+    if (session.harness === 'antigravity') {
+      await click('#route-fold');
+      await page.locator(terminal).focus();
+      assert.ok(await editor.isHidden());
+      await target.click();
+      await click('#route-harness-menu [data-value=""]');
+      assert.equal(await target.textContent(), '自动路由');
+      assert.equal(await page.locator('#route-draft:focus').count(), 1);
+      assert.equal(await editor.inputValue(), 'keep draft');
+      await activate('#terminal-tab');
+      assert.equal(await target.textContent(), '终端直发');
+    }
     input = '';
     await page.locator(terminal).evaluate(rapidIme);
     await page.keyboard.press('Shift+KeyS');

@@ -1,6 +1,7 @@
 import { MAX_ROUTE_IMAGES, MAX_IMAGE_BYTES, MAX_ROUTE_IMAGE_BYTES, matchesImageType } from '../native/image-format.mjs';
 import { acknowledges, bypassWorkspaceShortcut, continuation, imageDetail, offlineFollowup } from './continuation.mjs';
 import { rankTopics } from './bm25.mjs';
+import { unrelatedDeliverable } from './recent-routes.mjs';
 import { categoryLabel } from './router.mjs';
 import { checkTemporaryCreation, checkTemporaryReference, routeVisible, TEMPORARY_TITLE } from '../sessions/temporary.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -226,7 +227,8 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
           timing.model = classifier.model;
           timing.provider = provider ?? primaryProvider;
           if (same === true) {
-            followup = { id: foreground.id, source: 'continuity' };
+            if (!imageCount && unrelatedDeliverable(text, current)) otherTask = true;
+            else followup = { id: foreground.id, source: 'continuity' };
           } else if (same === false) {
             otherTask = true;
           } else if ((same === 'missing' || same === 'unavailable') && !imageCount && offlineFollowup(text, context)) {
