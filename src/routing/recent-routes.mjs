@@ -28,6 +28,26 @@ function terms(text) {
   return out;
 }
 
+// A bare positive classification can confuse "write another ..." with
+// continuing the current task. Only challenge self-contained requests for
+// a new deliverable. Short answers and edits can depend entirely on context.
+const request = /^(?:我(?:想|要|打算|希望)|(?:请|麻烦)?你?(?:帮我|给我)|请|(?:please |can you |could you |i (?:want|need) (?:to )?)?(?=(?:write|create|draft|design|make|build)\b))/iu;
+const deliverable = /(?:再|另)?(?:写|做|出|建|生成|准备|起草|设计|制作|创建)一?(?:篇|个|份|套|段|封|张|支|本)|\b(?:write|create|draft|design|make|build) (?:a|an|another|new)\b/iu;
+const refersBack = /这[次个些份段套里轮版]|刚才|刚刚|上述|上面|上轮|前面|基于此|在此基础|接着|继续|\b(?:this|these|it|above|our|that|those|previous)\b/iu;
+
+export function unrelatedDeliverable(text, current) {
+  if (current.mentionsReply || text.length > 512) return false;
+  const line = text.normalize('NFKC').trim();
+  if (line.length < 16 || refersBack.test(line) || !request.test(line) || !deliverable.test(line)) return false;
+  // Shared boilerplate like "帮我写一个" is not a shared topic.
+  const subject = value => value.replace(request, '').replace(deliverable, ' ');
+  const prior = [current.title, current.summary, ...(current.turns || []).map(turn => turn.text)];
+  const existing = terms(prior.filter(Boolean).map(subject).join(' '));
+  if (!existing.size) return false;
+  const query = terms(subject(line));
+  return query.size >= 4 && ![...query].some(term => existing.has(term));
+}
+
 function identity(terminal) {
   const token = terminal.labels?.['supera.chat'] || terminal.labels?.['supera.claude'];
   if (!token || !terminal.address || terminal.link) return;

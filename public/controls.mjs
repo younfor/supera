@@ -349,10 +349,13 @@ export function choiceControl(select, kind, openPicker) {
     const model = option?.value && openPicker && !option.disabled;
     return model ? text : translateLabel(text);
   }
-  function sync() {
+  function sync({ terminalInput = false } = {}) {
     const option = select.selectedOptions[0];
-    const text = option?.textContent ?? '选择模型';
-    const english = englishOption(option);
+    // Native input goes directly to the attached PTY. Don't change the
+    // composer's saved selection when focus moves between the two editors.
+    const native = kind === 'target' && terminalInput;
+    const text = native ? '终端直发' : option?.textContent ?? '选择模型';
+    const english = native ? translateLabel(text) : englishOption(option);
     ui(trigger, label + '，' + text, 'aria-label', translateLabel(label) + ', ' + english);
     trigger.disabled = select.disabled;
     if (kind === 'view') ui(name, text.slice(0, 2));
@@ -360,7 +363,7 @@ export function choiceControl(select, kind, openPicker) {
       const prefix = kind === 'router' ? '路由' : '';
       ui(name, prefix ? prefix + ' · ' + text : text, '', prefix ? translateLabel(prefix) + ' · ' + english : english);
     }
-    trigger.replaceChildren(...(kind === 'settings' || kind === 'category' || kind === 'view' ? [] : [icon(select.value.split(':')[0])]), name, icon('down'));
+    trigger.replaceChildren(...(kind === 'settings' || kind === 'category' || kind === 'view' ? [] : [icon(native ? 'shell' : select.value.split(':')[0])]), name, icon('down'));
   }
   select.addEventListener('change', sync);
   sync();

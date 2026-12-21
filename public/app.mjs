@@ -2476,6 +2476,7 @@ function attachTerminal(session) {
   });
   terminal.textarea?.addEventListener('focus', () => {
     if (!canUseTerminal(view)) return;
+    renderSendTarget();
     ++viewRevision;
     control(view, { type: 'focus' });
   });
@@ -2539,6 +2540,7 @@ function attachTerminal(session) {
 
 function renderMode() {
   renderSessionTool();
+  renderSendTarget();
   for (const [name, tab] of modes) {
     const active = mode === name;
     const panel = byId(tab.getAttribute('aria-controls'));
@@ -2657,7 +2659,33 @@ routeHarness.addEventListener('change', () => {
   if (pinnedDraft && (!sameSession(pinnedDraft, selected) || !availableTarget(pinnedDraft))) showRouteFeedback('');
   trackPinnedDraft(true);
   renderDirectRouteInput();
+  // Choosing auto-routing from Terminal also works when it was already
+  // selected. The menu returns focus to its trigger before this runs.
+  if (!direct && mode === 'terminal' && selected) {
+    const owner = selected;
+    queueMicrotask(() => {
+      if (selected === owner && mode === 'terminal' && !routeHarness.value && !handoffUI.pending) {
+        focusSessionInput(false);
+      }
+    });
+  }
 });
+
+// Keep the trigger stable between pointerdown and click when moving from
+// xterm into the routing menu. Restore its label on composer focus instead.
+routeForm.addEventListener('focusin', event => {
+  if (event.target === inlineDraft.field()) renderSendTarget();
+});
+
+function renderSendTarget() {
+  const terminalInput = mode === 'terminal' && !detailTerminal &&
+    document.activeElement === attachment?.terminal.textarea;
+  const direct = routeHarness.value === 'current' && selected;
+  syncHarness({ terminalInput });
+  routeHarness.parentElement.dataset.direct = String(Boolean(direct || terminalInput));
+  ui(routeHarness.parentElement, terminalInput ? '终端输入只发到当前会话。选择自动路由可使用下方输入框。'
+    : direct ? '跳过归线，直接发送到 ' + selected.title : '自动匹配任务或仅发给当前会话', 'title');
+}
 
 function renderDirectRouteInput() {
   const option = routeHarness.querySelector('option[value="current"]');
@@ -2674,9 +2702,7 @@ function renderDirectRouteInput() {
   renderModelTrigger();
   routeHarness.value = direct ? 'current' : '';
   routeHarness.parentElement.hidden = composingNew || (!canSend && !direct);
-  syncHarness();
-  routeHarness.parentElement.dataset.direct = String(Boolean(direct));
-  ui(routeHarness.parentElement, direct ? '跳过归线，直接发送到 ' + selected.title : '自动匹配任务或仅发给当前会话', 'title');
+  renderSendTarget();
   ui(routeInput, composingNew ? (createHarness === 'shell' ? '打开终端后输入命令' : '描述你想做的事…') : direct ? '发送到当前会话' : '说说你想做的事，或直接追问…', 'placeholder');
   if (handoffUI.pending) ui(routeInput, '交给 ' + toolLabel(handoffUI.pending.to) + ' 继续…', 'placeholder');
   const terminalOnly = selected?.harness === 'shell';

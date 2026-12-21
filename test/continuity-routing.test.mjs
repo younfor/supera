@@ -161,6 +161,56 @@ test('same words can answer a screenshot question or switch tasks, without leaki
   assert.deepEqual(writes.at(-1), ['b', text]);
 });
 
+test('a standalone deliverable cannot ride a bare follow-up verdict back into an unrelated task', async t => {
+  const { api, plan, send, next, requests, sessions, writes, events } = fixture(t);
+  sessions[0].title = '云端构建复测';
+  await send('帮我写一个部署验证方案');
+  await send('完成了');
+  const text = '我想在科普专栏里再写一个视频脚本，讲从之前的静态图片到互动网页，主题是大模型的演进';
+  next.destination = { action: 'create', title: '科普视频脚本' };
+  const fresh = await plan(text);
+  assert.equal(fresh.action, 'create');
+  assert.deepEqual(events, ['check', 'directory', 'retrieve', 'choose']);
+  assert.equal(requests[1].currentSessionId, null);
+  assert.doesNotMatch(JSON.stringify(requests[1]), /云端构建|部署验证/);
+  assert.equal(writes.length, 2);
+
+  sessions[2].title = '科普专栏视频脚本';
+  next.destination = { action: 'continue', sessionId: 'c', match: 'topic', evidence: '科普专栏' };
+  const resume = await plan(text);
+  assert.equal(resume.sessionId, 'c');
+  await Promise.all([api.dispatch(resume), api.dispatch(resume)]);
+  assert.deepEqual(writes.slice(2), [['c', text]]);
+
+  next.destination = { action: 'continue', sessionId: 'a', match: 'followup' };
+  assert.equal((await plan('帮我写一份天文观测手册，介绍南半球冬季星空和行星摄影')).mode, 'manual');
+  assert.equal(writes.length, 3);
+});
+
+test('keep grounded edits, short answers and explicit targets in place without extra model calls', async t => {
+  const { plan, send, next, sessions, events, reply } = fixture(t);
+  sessions[0].title = '云端构建复测';
+  await send('确认网关恢复状态');
+  for (const line of [
+    '帮我写一篇文章，把这次的结果整理成可交互的图文教程',
+    '我想写一份网关恢复手册，列出操作步骤和回滚条件',
+    '帮我写一份云端构建的复测报告，包括过程和建议',
+    'Write an article about the above in accessible language',
+    '好了没',
+  ]) assert.equal((await plan(line)).sessionId, 'a', line);
+  reply('后续可以检查星空摄影指南。');
+  assert.equal((await plan('帮我写一篇星空摄影指南，介绍镜头选取和曝光时间')).sessionId, 'a');
+  assert.equal((await plan('继续')).sessionId, 'a');
+  const text = 'Please write a travel guide to historic gardens in Kyoto';
+  assert.equal((await plan(text, { currentOnly: true })).sessionId, 'a');
+  assert.equal((await plan(text, { imageCount: 1 })).sessionId, 'a');
+  assert.deepEqual(events, Array(7).fill('check'));
+  next.destination = { action: 'create', title: 'Kyoto gardens' };
+  assert.equal((await plan(text)).action, 'create');
+  next.error = Object.assign(new Error(), { status: 503 });
+  assert.equal((await plan(text)).mode, 'manual');
+});
+
 test('a topic change retrieves before model selection, rejects the original session and allows independent work', async t => {
   const { plan, requests, next, writes, events } = fixture(t);
   next.followup = false;

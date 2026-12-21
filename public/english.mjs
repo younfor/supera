@@ -223,6 +223,8 @@ export const english = {
   "跨工具接续": "Switch tools",
   "当前浏览器": "This browser",
   "自动路由": "Auto-routing",
+  "终端直发": "Direct terminal",
+  "终端输入只发到当前会话。选择自动路由可使用下方输入框。": "Terminal input goes to this session only. Choose Auto-routing to use the composer below.",
   "试试自动匹配": "Try matching",
   "测试路由模型": "Test router",
   "用示例消息从咖啡接回西湖日落，不会创建任务。": "Test a follow-up across two sample topics without creating a task.",
