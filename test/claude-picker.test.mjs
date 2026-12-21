@@ -3,7 +3,7 @@ import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { chooseClaudeModel, claudeModelDisplay, claudePickerReceipt, readClaudeChoices } from '../src/native/claude-picker.mjs';
+import { chooseClaudeModel, claudeLaunchModel, claudeModelDisplay, claudePickerReceipt, readClaudeChoices } from '../src/native/claude-picker.mjs';
 
 const cols = 104;
 const rule = '─'.repeat(cols);
@@ -18,6 +18,22 @@ const filtered = menu(option.id, '↓ to navigate · esc to clear');
 const sessionOnly = 's to use this session only · / to search · enter to save · esc to cancel';
 const focused = menu(option.id, sessionOnly, option.label + ' ✔');
 const confirmed = screen(receipt, '', '● high · /effort', ...prompt);
+
+test('Claude launch hints use the original trailing model flag only for the same foreground process', () => {
+  const terminal = { pid: 42, foreground: { pid: 42, argv: ['claude', '--model', 'other'] },
+    argv: ['/bin/claude', '--settings', '{"note":"--model other"}', '--model', option.id] };
+  assert.equal(claudeLaunchModel(terminal), option.id);
+  assert.equal(claudeLaunchModel({ ...terminal, argv: ['claude', '--model', 'sonnet'] }), 'sonnet');
+  assert.equal(claudeLaunchModel({ ...terminal, foreground: { pid: 43 } }), null);
+  assert.equal(claudeLaunchModel({ ...terminal, pid: undefined, foreground: {} }), null);
+  for (const argv of [null, [], ['claude'], ['claude', '--settings', '--model other'],
+    ['claude', '--', '--model', 'other'], ['claude', '--model', 'first', '--model', 'second'],
+    ['claude', '--model', 'first', 'other'], ['claude', '--model'],
+    ...['sk-private', 'https://example.org', '../other', 'unknown', 'bad key', 'a\nb', {}]
+      .map(id => ['claude', '--model', id])]) {
+    assert.equal(claudeLaunchModel({ ...terminal, argv }), null);
+  }
+});
 
 test('Claude shows a unique context-window alias without changing the model or provider', () => {
   const id = 'remote/claude/claude-opus-5-5';

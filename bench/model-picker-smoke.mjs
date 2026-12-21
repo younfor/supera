@@ -141,6 +141,11 @@ async function check(browser, url, lang, labelsOnly = false) {
       await name.filter({ hasText: 'Claude Opus' }).waitFor();
       await source.filter({ hasText: '配置默认' }).waitFor();
       await capture('configured');
+      modelRead = (route, ok) => ok({ model: null, launchLabel: 'Claude Opus 5.5 · Remote' });
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await source.filter({ hasText: '启动模型' }).waitFor();
+      assert.equal(await name.textContent(), 'Claude Opus 5.5');
+      await capture('launch-model');
       await click('#active-model-toggle');
       await page.locator('#quick-options [role=option]').first().waitFor();
       assert.equal(await page.locator('#quick-options [aria-selected=true]').count(), 0);
@@ -160,7 +165,7 @@ async function check(browser, url, lang, labelsOnly = false) {
       assert.equal(await page.locator('#model-effort').isVisible(), false);
       await name.filter({ hasText: 'GPT-6.1 Sol' }).waitFor();
       assert.equal(reads, 2);
-      modelRead = (route, ok) => ok({ model: null, configuredLabel: 'Claude Opus' });
+      modelRead = (route, ok) => ok({ model: null, launchLabel: 'Claude Opus 5.5 · Remote' });
       await switchTo('t1');
       await source.filter({ hasText: '最近使用' }).waitFor();
       assert.equal(await name.textContent(), 'Claude Sonnet 5.5');

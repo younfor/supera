@@ -381,6 +381,7 @@ export const english = {
   "无法读取路由配置": "Couldn’t load routing settings",
   "暂时无法读取会话": "Sessions unavailable",
   "配置默认": "Configured default",
+  "启动模型": "Launch model",
   "终端最近使用的模型": "Last model used in terminal",
   "当前会话模型": "Current session model",
   "正在读取当前会话模型": "Reading session model",

@@ -33,7 +33,7 @@ import { createRouteProfiles } from './src/routing/route-profiles.mjs';
 import { createRecentIndex, retrieveRecent } from './src/routing/recent-routes.mjs';
 import { createRouteControl, validInitialModel } from './src/routing/route-control.mjs';
 import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from './src/native/native-model.mjs';
-import { chooseClaudeModel, claudeModelDisplay, claudePickerReceipt, readClaudeChoices } from './src/native/claude-picker.mjs';
+import { chooseClaudeModel, claudeLaunchModel, claudeModelDisplay, claudePickerReceipt, readClaudeChoices } from './src/native/claude-picker.mjs';
 import { filterPiPicker, readPiChoices } from './src/native/pi-picker.mjs';
 import { isClaudeProcess, claudeMessage, canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './src/native/native-submit.mjs';
 import { createProjectReader } from './src/workspace/project-context.mjs';
@@ -1258,7 +1258,15 @@ export async function createSuperA({
               await readClaudeModel(foreground.pid, terminal.cwd, { history: readClaudeHistory }));
             if (!current) source = 'recent';
             if (model) return { model, source, display: claudeModelDisplay(model, await readClaudeChoices()) };
-            if (local) return { model: null, configuredLabel: await claudeDefaultLabel(terminal.cwd, env) };
+            if (local) {
+              // Launch is a display hint, never a receipt or a new picker selection.
+              const initial = claudeLaunchModel(terminal);
+              if (initial) {
+                const display = claudeModelDisplay(initial, await readClaudeChoices());
+                return { model: null, launchLabel: display?.label ?? initial };
+              }
+              return { model: null, configuredLabel: await claudeDefaultLabel(terminal.cwd, env) };
+            }
           }
           break;
         }

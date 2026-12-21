@@ -49,7 +49,7 @@ async function fixture(t) {
   t.mock.method(HerdrClient.prototype, 'request', async (method, params) => {
     state.calls.push([method, params.terminal]);
     if (method === 'terminal.list') return { terminals: [structuredClone(state.terminal)] };
-    if (method === 'terminal.read') return { complete: true, how: 'screen', text: '' };
+    if (method === 'terminal.read') return { complete: true, how: 'screen', text: state.screen ?? '' };
     assert.equal(method, 'terminal.get');
     assert.equal(params.terminal, 't1');
     await state.beforeGet?.();
@@ -272,6 +272,27 @@ test('only open and manual refresh read, and late responses cannot repopulate a 
     await read;
     assert.deepEqual(messages(), []);
   }
+});
+
+test('Claude prefers a switch receipt, reply and local launch hint in that order over a different default', async t => {
+  const f = await fixture(t);
+  const local = { 'X-SuperA-Local': '1' };
+  const model = 'remote/claude/claude-opus-5-5[1m]', label = 'Claude Opus 5.5 · Remote';
+  await writeFile(join(process.env.CLAUDE_CONFIG_DIR, 'settings.json'), JSON.stringify({
+    model: 'lab/default', modelPicker: { options: [{ model, label }, { model: 'lab/default', label: 'DeepSeek' }] },
+  }));
+  f.terminal = { ...terminal, cols: 80, labels: { ...labels, 'supera.claude': sessionId },
+    argv: ['claude', '--settings', 'private', '--model', model] };
+  const read = async () => (await f.get('model', local)).json();
+  assert.deepEqual(await read(), { model: null, launchLabel: label });
+  assert.deepEqual(await (await f.get('model')).json(), { model: null });
+  await f.register(registration);
+  await writeFile(f.log, pair(1));
+  assert.deepEqual(await read(), { model: 'fixture-model', source: 'recent' });
+  const border = '─'.repeat(80);
+  f.screen = ['∷ Model set to lab/other for this session only', '', border, '❯', border, '? for shortcuts'].join('\n');
+  assert.deepEqual(await read(), { model: 'lab/other', source: 'current' });
+  assert.ok(f.calls.every(([method]) => ['terminal.get', 'terminal.read'].includes(method)));
 });
 
 test('a hookless Claude model read can show a local default but cannot claim it or use transcript history', async t => {
