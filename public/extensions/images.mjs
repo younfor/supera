@@ -164,9 +164,9 @@ export function activate({ signal, imageInput }) {
 
   let dialog;
   function decorate() {
-    dialog?.close();
-    dialog = null;
+    if (list.hidden) dialog?.close();
     for (const img of list.querySelectorAll('img')) {
+      if (img.nextElementSibling?.classList.contains('image-preview')) continue;
       const trigger = button('预览' + original(img, 'alt'), 'image-preview');
       trigger.setAttribute('aria-haspopup', 'dialog');
       trigger.onclick = () => { dialog = preview(img, list); };
@@ -174,7 +174,7 @@ export function activate({ signal, imageInput }) {
     }
   }
   const changes = new MutationObserver(decorate);
-  changes.observe(list, { childList: true });
+  changes.observe(list, { childList: true, subtree: true });
   decorate();
   signal.addEventListener('abort', () => {
     changes.disconnect();

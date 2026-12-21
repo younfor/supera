@@ -154,6 +154,7 @@ const assets = new Map([
   ['/i18n.mjs', ['public/i18n.mjs', 'text/javascript; charset=utf-8']],
   ['/english.mjs', ['public/english.mjs', 'text/javascript; charset=utf-8']],
   ['/workspace.mjs', ['public/workspace.mjs', 'text/javascript; charset=utf-8']],
+  ['/image-composer.mjs', ['public/image-composer.mjs', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['public/manifest.webmanifest', 'application/manifest+json; charset=utf-8']],
   ...[180, 192, 512].map(size => ['/icon-' + size + '.png', ['public/icon-' + size + '.png', 'image/png']]),
   ['/styles.css', ['public/styles.css', 'text/css; charset=utf-8']],

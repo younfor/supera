@@ -348,9 +348,9 @@
                 <span id="route-feedback-text"></span>
                 <span id="route-preview" class="route-preview" hidden></span>
               </p>
-              <label for="route-draft" class="sr-only">智能归线消息</label>
+              <label id="route-input-label" for="route-draft" class="sr-only">智能归线消息</label>
               <textarea id="route-draft" name="text" rows="1" maxlength="60000" placeholder="发消息或创建任务" aria-describedby="route-model"></textarea>
-              <ul id="route-images" class="route-images" aria-label="待发送图片" hidden></ul>
+              <div id="route-images" class="route-images" role="textbox" aria-multiline="true" aria-labelledby="route-input-label" aria-describedby="route-model" contenteditable="plaintext-only" hidden></div>
               <p id="route-image-status" class="route-image-status" role="status" hidden></p>
             </div>
             <div id="route-toolbar" class="route-toolbar">
