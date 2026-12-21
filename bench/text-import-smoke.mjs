@@ -52,7 +52,9 @@ async function check(language) {
     inventory.sessions.at(-1).temporary = true;
     window.fetch = (url, init) => {
       if (url === '/api/sessions') return Promise.resolve(Response.json(inventory));
-      if (url === '/api/sessions/t8/model') return Promise.resolve(Response.json({ model: 'fixture' }));
+      if (url === '/api/sessions/t8/model' || url === '/api/sessions/t8/model?controls=1') {
+        return Promise.resolve(Response.json({ model: 'fixture' }));
+      }
       return fetchFixture(url, init);
     };
     const state = window.fixture = { unexpected, reads: [] };
@@ -69,7 +71,7 @@ async function check(language) {
   const pin = id => page.locator('#hub-log [data-key="' + id + '/turn10"] .hub-ask').first().click();
   const client = await page.context().newCDPSession(page);
   async function drop(payload, mimeType = 'text/plain') {
-    const rect = await editor.boundingBox();
+    const rect = await page.locator('#route-draft:visible, #route-images:visible').boundingBox();
     const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
     const contents = Array.isArray(payload) ? { items: [], files: payload } : { items: [{ mimeType, data: payload }] };
     for (const type of ['dragEnter', 'dragOver', 'drop']) {
@@ -83,6 +85,8 @@ async function check(language) {
   await pin('t1');
   const draft = '请整理变更';
   await editor.fill(draft);
+  await page.evaluate(() => document.fonts.ready);
+  await page.locator('#hub-log [data-key="t1/turn10"] .chat-message-body.markdown strong').first().scrollIntoViewIfNeeded();
   // Dragging a word starts on a text node. Hold briefly for native selection drag.
   const point = await page.evaluate(() => {
     const word = document.querySelector('#hub-log [data-key="t1/turn10"] .chat-message-body.markdown strong');
@@ -99,6 +103,7 @@ async function check(language) {
   await page.mouse.down();
   await page.waitForTimeout(250);
   await page.mouse.move(end.x + 10, end.y + 10, { steps: 20 });
+  await page.mouse.move(end.x + 12, end.y + 12);
   await page.mouse.up();
   await preview.waitFor();
   assert.equal(await preview.locator('pre').textContent(), '> 检索索引');

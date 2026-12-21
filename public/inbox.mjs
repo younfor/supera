@@ -301,9 +301,10 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
   }
   replyChip.querySelector('button').addEventListener('click', () => {
     reply();
-    composer.focus({ preventScroll: true });
+    (composer.hidden ? byId('route-images') : composer).focus({ preventScroll: true });
   });
-  composer.addEventListener('keydown', event => {
+  composer.parentElement.addEventListener('keydown', event => {
+    if (event.target !== composer && event.target.id !== 'route-images') return;
     if (event.key === 'Escape' && replyTo && !event.isComposing && !event.defaultPrevented) {
       event.preventDefault();
       reply();

@@ -10,10 +10,11 @@ import { attachTerminalLinks } from './terminal-links.mjs';
 import { attachTerminalIme } from './terminal-ime.mjs';
 import { installLanguage, ui, original, t, translateLabel } from './i18n.mjs';
 import {
-  compactWorkspaceQuery, planImageInsert, pendingDraftState, chatReadDelay, visualFrame, drawerAction, atChatEnd,
+  compactWorkspaceQuery, pendingDraftState, chatReadDelay, visualFrame, drawerAction, atChatEnd,
   cancelLatestJump, jumpToLatest, sessionTabs,
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
 } from './workspace.mjs';
+import { imageComposer, imageMarker, withoutImages } from './image-composer.mjs';
 
 import { conversation, lifecycle, mountExtensions, needsSetup, suggestions } from './extensions.mjs';
 import { choiceFolders, workspaceFolders } from './choice-folders.mjs';
@@ -200,7 +201,6 @@ const maxRecentModels = 12;
 const effortLabels = new Map([
   ['none', '无'], ['minimal', '最低'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '极高'], ['max', '最高'], ['ultra', '超高'],
 ]);
-const routeImageMarker = /［图片 ([1-9]\d*)］/gu;
 const folderStates = new Map();
 let showArchives = false;
 let preferredRouteHeight = null;
@@ -260,6 +260,15 @@ let routePrefillActivity = 0;
 let routeEditorRevision = 0;
 let submittedRevision;
 let routeImages = [];
+const inlineDraft = imageComposer(routeInput, routeImageList, {
+  getImages: () => routeImages,
+  onImages(images) {
+    if (routeDraftImages.some(image => !images.includes(image))) routeDraftNativeInput = '';
+    routeImages = images;
+  },
+  onRemove: () => showRouteImageStatus(''),
+  onLimit: () => showRouteImageStatus('输入框空间不足，请先缩短文字再添加图片。'),
+});
 const routeImageRemovals = new Set();
 let activeChat = null;
 let launchPreview = null;
@@ -2115,7 +2124,7 @@ function showApproval(open) {
     renderTerminalInput();
   } else {
     // Stop forwarding keystrokes immediately after the native prompt closes.
-    if (panel.contains(document.activeElement)) routeInput.focus({ preventScroll: true });
+    if (panel.contains(document.activeElement)) inlineDraft.field().focus({ preventScroll: true });
     stopTerminal();
   }
 }
@@ -2307,7 +2316,7 @@ function openSession(session, source, { animate = true, flight, created = false,
   const launch = adoptLaunch ? launchPreview : undefined;
   if (launch) clearLaunchPreview(true);
   if (composingNew) setNewView(false);
-  const departure = flight && conversation.flight?.departure(activeChat?.pendingPrompt?.body, routeInput);
+  const departure = flight && conversation.flight?.departure(activeChat?.pendingPrompt?.body, inlineDraft.field());
   sessionOpenRevision = ++viewRevision;
   closeModelPicker(false);
   if (!launch) stopChat();
@@ -2332,7 +2341,7 @@ function openSession(session, source, { animate = true, flight, created = false,
   else attachTerminal(session);
   const flying = flight && conversation.flight?.play({
     text: flight, title: session.title, departure, color: categoryColor(session.category || ''),
-    input: routeInput, row: findSessionRow(session.id),
+    input: inlineDraft.field(), row: findSessionRow(session.id),
     list, panel: mode === 'chat' ? chatPanel : surface,
   });
   if (animate && !flying) playSwitchMotion();
@@ -2342,7 +2351,7 @@ function openSession(session, source, { animate = true, flight, created = false,
 function focusSessionInput(terminal = selected?.harness === 'shell') {
   if (!terminal) {
     setComposerFolded(false);
-    return routeInput.focus({ preventScroll: true });
+    return inlineDraft.field().focus({ preventScroll: true });
   }
   // The attachment handshake transfers focus from the surface to xterm.
   // Never capture command text in a pending chat draft.
@@ -2704,11 +2713,11 @@ function routeSessionTitle(session) {
 }
 
 function routeResizeBounds() {
-  const minimum = Math.ceil(parseFloat(getComputedStyle(routeInput).minHeight));
+  const minimum = Math.ceil(parseFloat(getComputedStyle(inlineDraft.field()).minHeight));
   const panelLimit = Math.floor(parseFloat(getComputedStyle(routePanel).maxHeight));
   const panelChrome = routePanel.offsetHeight - routeForm.offsetHeight;
   const entryChrome = routeEditor.parentElement.offsetHeight - routeEditor.offsetHeight;
-  const editorChrome = routeEditor.scrollHeight - routeInput.offsetHeight;
+  const editorChrome = routeEditor.scrollHeight - inlineDraft.field().offsetHeight;
   const assistChrome = routeAssist.scrollHeight
     ? Math.min(routeAssist.scrollHeight, Math.floor(parseFloat(getComputedStyle(routeAssist).maxHeight))) +
       parseFloat(getComputedStyle(routeForm).rowGap)
@@ -2723,7 +2732,7 @@ function renderRouteResize({ minimum, maximum } = routeResizeBounds()) {
   else routePanel.style.setProperty('--route-editor-height', preferredRouteHeight + 'px');
   routeResize.setAttribute('aria-valuemin', String(minimum));
   routeResize.setAttribute('aria-valuemax', String(maximum));
-  routeResize.setAttribute('aria-valuenow', String(routeInput.offsetHeight));
+  routeResize.setAttribute('aria-valuenow', String(inlineDraft.field().offsetHeight));
 }
 
 function setComposerFolded(folded) {
@@ -2798,6 +2807,8 @@ function renderRouteControls() {
     ui(byId('new-intro').querySelector('h2'), shell ? '选择终端工作区' : '今天想做什么？');
   }
   routeInput.readOnly = shell || selected?.harness === 'shell';
+  const editable = routeInput.readOnly ? 'false' : 'plaintext-only';
+  if (routeImageList.contentEditable !== editable) routeImageList.contentEditable = editable;
   byId('launch').disabled = busy;
   ui(byId('launch').querySelector('span'), creating ? '正在打开…' : '打开终端');
   byId('launch').classList.toggle('standalone', shell || creating);
@@ -2822,13 +2833,9 @@ function showRouteImageStatus(message) {
   routeImageStatus.hidden = !message;
 }
 
-function routeImageLabel(index) {
-  return '图片 ' + (index + 1);
-}
-
 function textWithoutImages(text, imageCount) {
   if (!imageCount) return text;
-  return text.replace(routeImageMarker, (marker, number) => Number(number) <= imageCount ? '' : marker);
+  return text.replace(imageMarker, (marker, number) => Number(number) <= imageCount ? '' : marker);
 }
 
 function routeMessageText(text, imageCount) {
@@ -2842,27 +2849,13 @@ function removeRouteImages(removed) {
     for (const image of removed) routeImageRemovals.add(image);
     return;
   }
-  const previous = routeImages;
-  routeImages = previous.filter(image => !removed.includes(image));
-  if (routeImages.length === previous.length) return;
-
-  const { value, selectionStart, selectionEnd, selectionDirection } = routeInput;
-  let start = selectionStart;
-  let end = selectionEnd;
-  const text = value.replace(routeImageMarker, (marker, number, offset) => {
-    const image = previous[Number(number) - 1];
-    if (!image) return marker;
-    const index = routeImages.indexOf(image);
-    const replacement = index < 0 ? '' : '［' + routeImageLabel(index) + '］';
-    const shift = position => Math.max(0, Math.min(position - offset, replacement.length)) -
-      Math.max(0, Math.min(position - offset, marker.length));
-    start += shift(selectionStart);
-    end += shift(selectionEnd);
-    return replacement;
-  });
-  if (text !== value) {
-    routeInput.value = text;
-    routeInput.setSelectionRange(start, end, selectionDirection);
+  const { value, selectionStart: start, selectionEnd: end, selectionDirection } = routeInput;
+  const next = withoutImages({ value, start, end, images: routeImages }, removed);
+  if (next.images.length === routeImages.length) return;
+  routeImages = next.images;
+  if (next.value !== value) {
+    routeInput.value = next.value;
+    routeInput.setSelectionRange(next.start, next.end, selectionDirection);
     ++routeEditorRevision;
   }
   trackPinnedDraft();
@@ -2870,35 +2863,7 @@ function removeRouteImages(removed) {
 }
 
 function renderRouteImages() {
-  routeImageList.hidden = routeImages.length === 0;
-  routeImageList.replaceChildren(...routeImages.map((image, index) => {
-    const item = element('li', 'route-image');
-    const label = routeImageLabel(index);
-    if (image.url) {
-      const thumbnail = element('img');
-      thumbnail.src = image.url;
-      ui(thumbnail, '待发送' + label, 'alt');
-      item.append(thumbnail);
-    } else {
-      item.append(ui(element('span', 'route-image-loading'), '读取中…'));
-    }
-    const caption = ui(element('span', 'route-image-label'), label);
-    if (image.url) caption.setAttribute('aria-hidden', 'true');
-    const remove = element('button', 'route-image-remove', '×');
-    remove.type = 'button';
-    ui(remove, '移除' + label, 'aria-label');
-    remove.addEventListener('click', () => {
-      removeRouteImages([image]);
-      if (routeDraftImages.includes(image)) {
-        routeDraftNativeInput = '';
-        renderDraftActions();
-      }
-      showRouteImageStatus('');
-      routeInput.focus({ preventScroll: true });
-    });
-    item.append(caption, remove);
-    return item;
-  }));
+  inlineDraft.reset();
   renderRouteControls();
 }
 
@@ -2919,7 +2884,8 @@ function readRouteImage(file, image) {
     }
     image.url = reader.result;
     image.data = reader.result.slice(prefix.length);
-    renderRouteImages();
+    inlineDraft.ready(image);
+    renderRouteControls();
   });
   reader.readAsDataURL(file);
 }
@@ -2934,18 +2900,10 @@ function addImages(files, pastedText) {
     showRouteImageStatus('现在无法添加图片，请稍后再试。');
     return false;
   }
-  const { added, start, end, text, warning } = planImageInsert(files, routeImages, routeInput, pastedText);
+  const { added, draft, warning } = inlineDraft.add(files, pastedText);
   showRouteImageStatus(warning);
-  if (!added.length) return false;
-  routeInput.setRangeText(text, start, end, 'end');
-  for (const file of added) {
-    const image = { type: file.type, size: file.size, url: '', data: '' };
-    routeImages.push(image);
-    readRouteImage(file, image);
-  }
-  renderRouteImages();
-  routeInput.dispatchEvent(new Event('input', { bubbles: true }));
-  routeInput.focus({ preventScroll: true });
+  if (!draft) return false;
+  added.forEach((file, index) => readRouteImage(file, draft.images.at(index - added.length)));
   return true;
 }
 
@@ -2959,7 +2917,8 @@ function pasteRouteImages(event) {
   if (!files.length) files.push(...Array.from(clipboard.files).filter(file => file.type.startsWith('image/')));
   if (!files.length) return;
   const plain = clipboard.getData('text/plain').replace(/\r\n?/g, '\n');
-  if (addImages(files, plain) || !plain) event.preventDefault();
+  event.preventDefault();
+  addImages(files, plain);
 }
 
 async function routeRequest(endpoint, body, signal, timeout = 28000) {
@@ -3067,7 +3026,7 @@ function swapEditorDraft(text, images, recipient, label = '上次草稿', warnin
   draftWarning(warning, label);
   renderRouteImages();
   routeInput.dispatchEvent(new Event('input', { bubbles: true }));
-  routeInput.focus({ preventScroll: true });
+  inlineDraft.field().focus({ preventScroll: true });
   return true;
 }
 
@@ -3115,7 +3074,7 @@ function dismissRouteDraft() {
   const recipient = routeDraftRecipient;
   clearRouteOriginal(text, routeDraftSession.id, images);
   keepDraft(text, images, recipient);
-  routeInput.focus({ preventScroll: true });
+  inlineDraft.field().focus({ preventScroll: true });
 }
 
 function availableTarget(target) {
@@ -3303,7 +3262,7 @@ function receiveRoutePrefill(view, message) {
     const unedited = pending.editorRevision === routeEditorRevision && !routeComposing &&
       sameRecipient(routeDraftRecipient, editorRecipient());
     const safeFocus = unedited && pending.activity === routePrefillActivity && pending.revision === viewRevision &&
-      document.activeElement === routeInput && canUseTerminal(view);
+      document.activeElement === inlineDraft.field() && canUseTerminal(view);
     completeRouteFill(pending.text, pending.images, unedited);
     if (safeFocus) view.terminal.focus();
   } else if (message.status === 'unknown') {
@@ -3641,7 +3600,7 @@ function routeChoices(targets, choose, pending, text = '', reason = '', options 
     button.addEventListener('click', () => {
       if (!waitOptions.contains(button)) return;
       chooseVisible(target);
-      routeInput.focus({ preventScroll: true });
+      inlineDraft.field().focus({ preventScroll: true });
     });
     waitOptions.append(button);
   }
@@ -3785,6 +3744,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
     return;
   }
   const images = routeImages.slice();
+  inlineDraft.clearHistory();
   if (conversation.deliveryReview?.blocked(text, target, images)) return;
   const revision = viewRevision;
   const activity = routePrefillActivity;
@@ -3805,7 +3765,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
   submittedRevision = editorRevision;
   routeBusy = true;
   renderRouteControls();
-  routeInput.focus({ preventScroll: true });
+  inlineDraft.field().focus({ preventScroll: true });
   const direct = fresh || Boolean(target);
   showRouteFeedback('');
   const follow = !fresh && !unified && followsTask() && selected;
@@ -4600,7 +4560,7 @@ async function browseDirectory(path, { confirm = false, preserve = false } = {})
     if (confirm) {
       setWorkingDirectory(view.path);
       directoryDialog.close();
-      routeInput.focus({ preventScroll: true });
+      inlineDraft.field().focus({ preventScroll: true });
       return;
     }
     directoryBase = view.path;
@@ -4849,14 +4809,14 @@ renameDialog.addEventListener('close', () => {
       !renameDialog.contains(focused) && !sessionMenu.contains(focused)) return;
   if (target.category) {
     const folder = [...list.querySelectorAll('[data-folder]')].find(el => el.dataset.folder === 'category:' + target.category);
-    (folder?.querySelector('summary') || routeInput).focus({ preventScroll: true });
+    (folder?.querySelector('summary') || inlineDraft.field()).focus({ preventScroll: true });
     return;
   }
   const row = findSessionRow(target.id);
   const folder = row?.closest('details');
   const trigger = target.headerTrigger ??
     (folder?.open ? row.parentElement.querySelector('.session-rename') : folder?.querySelector('summary'));
-  (trigger ?? routeInput).focus({ preventScroll: true });
+  (trigger ?? inlineDraft.field()).focus({ preventScroll: true });
 });
 byId('rename-form').addEventListener('submit', async event => {
   event.preventDefault();
@@ -5163,13 +5123,13 @@ function showCreate(harness, category = '') {
   }
   setDrawer(false);
   if (createHarness === 'shell') chooseDirectory.focus({ preventScroll: true });
-  else routeInput.focus({ preventScroll: true });
+  else inlineDraft.field().focus({ preventScroll: true });
 }
 
 byId('session-title').addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.isComposing) {
     if (createHarness === 'shell') chooseDirectory.focus();
-    else routeInput.focus();
+    else inlineDraft.field().focus();
   }
 });
 byId('launch').addEventListener('click', () => {
@@ -5230,10 +5190,16 @@ routeInput.addEventListener('input', () => {
   noteRoutePrefillActivity();
   renderRouteControls();
 });
-routeInput.addEventListener('paste', pasteRouteImages);
+function onDraft(type, listener) {
+  routeInput.addEventListener(type, listener);
+  routeImageList.addEventListener(type, event => {
+    if (event.target === routeImageList) listener(event);
+  });
+}
+onDraft('paste', pasteRouteImages);
 routeFold.addEventListener('click', () => {
   setComposerFolded(!routeForm.hidden);
-  (routeForm.hidden ? routeFold : routeInput).focus({ preventScroll: true });
+  (routeForm.hidden ? routeFold : inlineDraft.field()).focus({ preventScroll: true });
 });
 routeInput.addEventListener('draft-context', () => {
   if (!byId('hub-reply').hidden) setComposerFolded(false);
@@ -5244,7 +5210,7 @@ routeResize.addEventListener('pointerdown', event => {
   routeResize.focus({ preventScroll: true });
   routeResize.setPointerCapture(event.pointerId);
   routeResizeDrag = {
-    pointerId: event.pointerId, startY: event.clientY, height: routeInput.offsetHeight,
+    pointerId: event.pointerId, startY: event.clientY, height: inlineDraft.field().offsetHeight,
     previous: preferredRouteHeight, moved: false,
   };
   routeResize.classList.add('resizing');
@@ -5268,8 +5234,8 @@ routeResize.addEventListener('keydown', event => {
   const bounds = routeResizeBounds();
   let height;
   switch (event.key) {
-    case 'ArrowUp': height = routeInput.offsetHeight + 20; break;
-    case 'ArrowDown': height = routeInput.offsetHeight - 20; break;
+    case 'ArrowUp': height = inlineDraft.field().offsetHeight + 20; break;
+    case 'ArrowDown': height = inlineDraft.field().offsetHeight - 20; break;
     case 'Home': height = bounds.minimum; break;
     case 'End': height = bounds.maximum; break;
     case 'Enter': height = null; break;
@@ -5284,13 +5250,13 @@ for (const element of [byId('handoff-preview'), routePanel.parentElement, sessio
   routeResizeObserver.observe(element);
 }
 refreshRouteResize();
-routeInput.addEventListener('compositionstart', () => {
+onDraft('compositionstart', () => {
   ++routeEditorRevision;
   noteRoutePrefillActivity();
   routeComposing = true;
   renderRouteControls();
 });
-routeInput.addEventListener('compositionend', () => {
+onDraft('compositionend', () => {
   routeComposing = false;
   if (routeImageRemovals.size) {
     removeRouteImages([...routeImageRemovals]);
@@ -5298,14 +5264,14 @@ routeInput.addEventListener('compositionend', () => {
   }
   renderRouteControls();
 });
-routeInput.addEventListener('keydown', event => {
+onDraft('keydown', event => {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing || routeComposing || event.keyCode === 229) return;
   event.preventDefault();
   routeForm.requestSubmit();
 });
 routeResume.addEventListener('click', () => void planRoute(true));
 routeDismiss.addEventListener('click', dismissRouteDraft);
-routeInput.addEventListener('keydown', event => {
+onDraft('keydown', event => {
   if (event.key !== 'Escape' || event.isComposing) return;
   if (planning) {
     event.preventDefault();
@@ -5318,7 +5284,7 @@ routeInput.addEventListener('keydown', event => {
 });
 routeCancel.addEventListener('click', () => {
   planning?.abort();
-  routeInput.focus({ preventScroll: true });
+  inlineDraft.field().focus({ preventScroll: true });
 });
 routeForm.addEventListener('submit', event => {
   event.preventDefault();
@@ -6093,7 +6059,7 @@ const inbox = createInbox({
     else if (selected || composingNew) clearSessionSelection();
     else inbox.inspect(inbox.context());
     setSessionFilter('');
-    if (!compactQuery.matches) routeInput.focus({ preventScroll: true });
+    if (!compactQuery.matches) inlineDraft.field().focus({ preventScroll: true });
   },
   open(id, terminal = false) {
     const target = sessions.find(s => s.id === id && !s.archived);

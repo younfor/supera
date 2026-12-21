@@ -27,7 +27,8 @@ export function activate({ signal }) {
     if (!body || body.classList.contains('hub-stream') || root.closest('.code-tools') ||
         body.closest('.thinking-summary, .live-content') || !selection.toString().trim()) return hide();
     const input = document.getElementById(body.closest('#hub-thread') ? 'hub-draft' : 'route-draft');
-    if (input.disabled || input.readOnly || !input.getClientRects().length) return hide();
+    const field = input.id === 'route-draft' && input.hidden ? document.getElementById('route-images') : input;
+    if (input.disabled || input.readOnly || !field.getClientRects().length) return hide();
     const rect = range.getBoundingClientRect();
     if (!rect.height) return hide();
     source = { input, body, text: selection.toString(), range, top: rect.top };
@@ -62,9 +63,9 @@ export function activate({ signal }) {
     input.value = next;
     hide();
     document.getSelection().removeAllRanges();
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.focus({ preventScroll: true });
     input.setSelectionRange(next.length, next.length);
+    (input.id === 'route-draft' && input.hidden ? document.getElementById('route-images') : input).focus({ preventScroll: true });
+    input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   signal.addEventListener('abort', () => {
     cancelAnimationFrame(frame);

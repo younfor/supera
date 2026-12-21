@@ -216,7 +216,7 @@ async function check(browser, url, touch) {
       if (touch) await click('#route-fold');
       else await fold.press('Enter');
       assert.equal(await fold.getAttribute('aria-expanded'), 'true');
-      assert.equal(await editor.evaluate(el => el === document.activeElement), true);
+      assert.equal(await page.locator('#route-images:focus').count(), 1);
       assert.deepEqual(await state(), before);
       assert.ok(await thumb.isVisible());
       assert.equal(await thumb.getAttribute('src'), original);

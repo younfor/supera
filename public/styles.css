@@ -887,7 +887,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   overflow: auto;
   scrollbar-width: thin;
 }
-.route-entry textarea {
+.route-entry :is(textarea, .route-images) {
   width: 100%;
   min-height: var(--route-editor-min, 36px);
   height: var(--route-editor-height, var(--route-content-height, auto));
@@ -903,15 +903,29 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   scrollbar-width: thin;
 }
 
-.route-entry textarea:focus-visible { outline: none; }
+.route-entry :is(textarea, .route-images):focus-visible { outline: none; }
 .route-entry textarea::placeholder { color: color-mix(in srgb, var(--muted) 66%, var(--composer)); }
-.route-composer:has(textarea:focus-visible) { box-shadow: 0 0 0 1px var(--hover); }
-.route-images { display: flex; flex-wrap: wrap; gap: 7px; margin: 0; padding: 3px 4px; list-style: none; }
+.route-composer:has(:is(textarea, .route-images):focus-visible) { box-shadow: 0 0 0 1px var(--hover); }
+.route-images {
+  min-width: 0;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
+  outline: none;
+}
 .route-image {
   position: relative;
-  display: grid;
-  width: 58px;
-  height: 52px;
+  display: inline-grid;
+  width: 60px;
+  height: 44px;
+  margin: 2px 4px;
+  vertical-align: middle;
+  user-select: none;
+  -webkit-user-select: none;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   overflow: hidden;
   place-items: center;
   border: 1px solid var(--line);
@@ -926,22 +940,6 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 }
 @keyframes attachment-in { from { opacity: .6; } to { opacity: 1; } }
 .route-image-loading, .route-image-status { color: var(--muted); font-size: 11px; }
-.route-image-label {
-  position: absolute;
-  inset-inline-start: 3px;
-  inset-block-end: 3px;
-  padding: 2px 4px;
-  border: 1px solid var(--line-strong);
-  border-radius: 4px;
-  background: var(--panel);
-  color: var(--ink);
-  font-size: 10px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-  white-space: nowrap;
-  pointer-events: none;
-}
 .route-image-remove {
   position: absolute;
   inset-block-start: 3px;
@@ -956,6 +954,10 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   background: var(--panel);
   color: var(--ink);
   line-height: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .route-image-remove { opacity: 0; }
+  .route-image:is(:hover, :focus-within) .route-image-remove { opacity: 1; }
 }
 .route-image-remove:hover { background: var(--accent-surface); }
 .route-image-remove:focus-visible { outline-offset: 1px; }
@@ -1705,12 +1707,12 @@ label.settings-option { cursor: pointer; }
   #route-fold { height: 30px; width: 44px; margin-inline-end: 0; }
   #route-fold[aria-expanded="false"] { min-height: 36px; }
   .route-entry { gap: 4px; padding: 6px; }
-  .route-entry textarea { --route-editor-min: 42px; padding: 10px 8px; font-size: 16px; line-height: 22px; }
+  .route-entry :is(textarea, .route-images) { --route-editor-min: 42px; padding: 10px 8px; font-size: 16px; line-height: 22px; }
   .route-entry textarea::placeholder { font-size: 14px; }
   .session-model { line-height: var(--touch); }
   .route-handoff-buttons { flex-wrap: wrap; }
   .drawer-search, .dialog-fields input, .dialog-fields select, .model-picker-search input, .model-picker-effort select, .terminal-search input { font-size: 16px; }
-  .route-image { width: 68px; height: 61px; }
+  .route-image { width: 92px; height: 61px; }
   .route-image-remove { inset-block-start: 0; inset-inline-end: 0; }
   .route-reason summary { min-height: var(--touch); align-content: center; }
   .session-dialog, .model-picker {

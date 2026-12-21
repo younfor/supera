@@ -79,9 +79,9 @@ export function drawerAction(open, dx, dy) {
 export function planImageInsert(files, images, input, pastedText) {
   const { value, maxLength } = input;
   const paste = pastedText !== undefined;
-  const start = paste ? input.selectionStart : value.length;
-  const end = paste ? input.selectionEnd : value.length;
-  let text = paste ? pastedText : value && !/(?:\s|［图片 \d+］)$/u.test(value) ? ' ' : '';
+  const end = input.selectionEnd ?? value.length;
+  const start = paste ? input.selectionStart : end;
+  let text = paste ? pastedText : end === value.length && value && !/(?:\s|［图片 \d+］)$/u.test(value) ? ' ' : '';
   let total = images.reduce((sum, image) => sum + image.size, 0);
   const added = [];
   let warning = '';

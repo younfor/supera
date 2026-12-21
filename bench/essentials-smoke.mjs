@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
 import { serve } from './serve.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
@@ -63,7 +64,10 @@ async function check(browser, url, legacy) {
   const restore = page.locator('#restore-interactions');
   assert.equal(await restore.isVisible(), legacy);
   if (legacy) {
-    assert.deepEqual(essentials.filter(name => loaded.has(name)), []);
+    // Chat bubbles statically import the gallery. The draft preview controls
+    // should still be inactive until the user restores built-in interactions.
+    assert.deepEqual(essentials.filter(name => loaded.has(name)), ['images']);
+    assert.equal(await page.locator('link[href="/extensions/images.css"]').count(), 0);
     assert.equal(await page.locator('.code-tools, .quote-selection, #session-path').count(), 0);
     assert.ok(await turn.locator('.task-directory').isHidden());
     await restore.click();
@@ -98,6 +102,47 @@ async function check(browser, url, legacy) {
   await page.keyboard.press('Escape');
   await click('#route-images .route-image-remove');
   assert.equal((await editor.inputValue()).trimEnd(), draft);
+  const mixed = page.locator('#route-images');
+  const png = (await readFile(image)).toString('base64');
+  const paste = target => target.evaluate((field, encoded) => {
+    const data = new DataTransfer();
+    const file = new File([Uint8Array.from(atob(encoded), c => c.charCodeAt(0))], 'shot.png', { type: 'image/png' });
+    data.items.add(file);
+    field.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
+  }, png);
+  await editor.fill('前后');
+  await editor.evaluate(input => input.setSelectionRange(1, 1));
+  await paste(editor);
+  await mixed.locator('img').waitFor();
+  assert.ok(await editor.isHidden());
+  assert.equal(await mixed.evaluate(el => el === document.activeElement), true);
+  assert.equal(await editor.inputValue(), '前［图片 1］后');
+  await page.keyboard.insertText('中');
+  await paste(mixed);
+  await mixed.locator('img').nth(1).waitFor();
+  assert.equal(await mixed.locator('.image-preview').count(), 2);
+  assert.deepEqual(await mixed.evaluate(el => Array.from(el.childNodes, n =>
+    n.nodeType === 3 ? n.data : n.querySelector('img') ? 'thumb' : 'other').filter(Boolean)),
+    ['前', 'thumb', '中', 'thumb', '后']);
+  assert.doesNotMatch(await mixed.innerText(), /图片|Image/);
+  if (process.env.SUPERA_CAPTURE) {
+    await page.mouse.move(0, 0);
+    await page.locator('.route-entry').screenshot({ path: 'inline-' + legacy + '.png' });
+  }
+  await page.keyboard.press('Backspace');
+  assert.equal(await editor.inputValue(), '前［图片 1］中后');
+  await page.keyboard.press('Control+z');
+  assert.equal(await editor.inputValue(), '前［图片 1］中［图片 2］后');
+  await mixed.locator('.route-image-remove').first().click();
+  assert.equal(await editor.inputValue(), '前中［图片 1］后');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.insertText('继续');
+  assert.equal(await editor.inputValue(), '前中［图片 1］\n继续后');
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Backspace');
+  assert.equal(await editor.inputValue(), '');
+  assert.ok(await editor.isVisible());
+  assert.equal(await mixed.locator('img').count(), 0);
   assert.equal(await page.locator(switches).count(), 0);
   assert.deepEqual(await page.evaluate(() => window.unexpected), []);
   assert.deepEqual(errors, []);
