@@ -3340,7 +3340,7 @@ function previewPrompt(view, text, localImages, launch = false) {
   view.follow = true;
   // Keep the local echo ahead of streaming output and live progress, just
   // like the confirmed message, without adding it to the transcript yet.
-  chatHistory.after(row);
+  (view.followUps?.at(-1)?.row || chatHistory).after(row);
   let timer;
   const prompt = {
     row, body, text: text.trim(), imageCount: localImages?.length || 0, launch,
@@ -3348,6 +3348,14 @@ function previewPrompt(view, text, localImages, launch = false) {
       prompt.dispatched = here;
       prompt.creating = !here;
       if (!here) renderChatStatus(view);
+    },
+    // Codex can acknowledge several inputs before the active turn's history
+    // catches up. A new submit must not remove an acknowledged bubble.
+    steered() {
+      if (view.pendingPrompt !== prompt || prompt.echoed || !prompt.dispatched) return;
+      view.pendingPrompt = null;
+      (view.followUps ??= []).push(prompt);
+      timer = setTimeout(prompt.remove, 60000);
     },
     finish(sent) {
       if (view.pendingPrompt !== prompt) return;
@@ -3358,6 +3366,7 @@ function previewPrompt(view, text, localImages, launch = false) {
     release() {
       clearTimeout(timer);
       if (view.pendingPrompt === prompt) view.pendingPrompt = null;
+      if (view.followUps) view.followUps = view.followUps.filter(item => item !== prompt);
     },
     remove() {
       if (!prompt.echoed) row.remove();
@@ -3467,6 +3476,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     const session = deliveredSession;
     sessions = existing ? sessions.map(item => item.id === session.id ? session : item) : [session, ...sessions];
     if (delivery === 'sent') {
+      if (result.steered && preview) preview.steered();
       // A new send supersedes the old reading position, even on a cold read.
       if (!unified) chatPositions.delete(session.id);
       if (!session.temporary) recentTask = session.id;
@@ -3989,6 +3999,7 @@ function stopChat() {
   chatUsage.hidden = true;
   if (!view) return;
   view.pendingPrompt?.remove();
+  view.followUps?.forEach(prompt => prompt.remove());
   clearInterval(view.clock);
   clearTimeout(view.timer);
   view.read?.abort();
@@ -4008,7 +4019,9 @@ function paintPartial(view) {
 }
 
 async function followReply(view, turnId) {
+  if (view.streamingTurn === turnId) return;
   view.stream?.abort();
+  view.streamingTurn = turnId;
   view.partial?.remove();
   view.summary = '';
   view.latestProgress = null;
@@ -4030,7 +4043,10 @@ async function followReply(view, turnId) {
   }, update => {
     if (view === activeChat && view.stream === controller) view.latestProgress = update;
   });
-  if (view === activeChat && view.stream === controller) refreshChat();
+  if (view === activeChat && view.stream === controller) {
+    view.streamingTurn = null;
+    refreshChat();
+  }
 }
 
 function refreshChat() {
@@ -4059,6 +4075,7 @@ async function readChat(view) {
       return;
     }
     if (view.snapshot && snapshot.threadId !== view.snapshot.threadId) {
+      view.followUps?.forEach(prompt => prompt.remove());
       cancelLatestJump(chatScroll);
       view.follow = true;
       conversation.replies?.clear(chatScroll);
@@ -4275,12 +4292,14 @@ function renderChat(view) {
     let row = view.messages.get(message.id);
     // Reuse the actual bubble in the same render, even if the transcript
     // arrived before dispatch returned. Never match a previously painted row.
-    const pending = view.pendingPrompt;
-    if (!row && user && pending?.dispatched && !pending.echoed &&
-        (message.text.trim() === pending.text || (pending.imageCount && pending.imageCount === message.images?.length &&
-          imageCaption(message.text, pending.imageCount) === imageCaption(pending.text, pending.imageCount)))) {
+    const pending = !row && user && [...(view.followUps || []), view.pendingPrompt].find(item =>
+      item?.dispatched && !item.echoed &&
+      (message.text.trim() === item.text || (item.imageCount && item.imageCount === message.images?.length &&
+        imageCaption(message.text, item.imageCount) === imageCaption(item.text, item.imageCount))));
+    if (pending) {
       row = pending.row;
       pending.echoed = message.id;
+      if (pending !== view.pendingPrompt) pending.release();
       row.classList.remove('pending-prompt');
     }
     if (!row) {

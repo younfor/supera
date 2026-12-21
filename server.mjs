@@ -1649,11 +1649,11 @@ export async function createSuperA({
           first.cwd = terminal.cwd;
         }
         if (first?.starting) return pause(false);
-        const { turnId } = first
+        const { turnId, steered } = first
           ? await chat.sendStartup(socket, reference ? text + '\n\n' + reference.block : text, images, first)
           : reference ? await chat.sendReference(socket, text, images, reference)
-          : await chat.sendCurrent(socket, text, images, true);
-        return { delivery: 'sent', ...(turnId && { turnId }) };
+          : await chat.sendCurrent(socket, text, images, true, terminal.labels['supera.nativeId']);
+        return { delivery: 'sent', ...(turnId && { turnId }), ...(steered && { steered }) };
       } catch (error) {
         if (!error.turnRequestStarted && (created || prepared) && error.starting) return pause(false, first?.threadId);
         if (!error.turnRequestStarted && (error.status === 409 || error.code === 'CODEX_SOCKET_UNAVAILABLE')) {
