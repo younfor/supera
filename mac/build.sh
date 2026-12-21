@@ -102,7 +102,7 @@ for size in 16 32 128 256 512; do
 done
 iconFile=$(plutil -extract CFBundleIconFile raw "$contents/Info.plist")
 iconutil -c icns "$work/SuperA.iconset" -o "$resources/$iconFile"
-xcrun swiftc -O -target "$arch-apple-macosx14.0" mac/main.swift mac/WorkspaceWindow.swift mac/Pairing.swift mac/Updater.swift mac/UpdateFeed.swift mac/UpdateInstaller.swift mac/Language.swift mac/RunPreview.swift mac/SessionWindow.swift -o "$contents/MacOS/SuperA"
+xcrun swiftc -O -target "$arch-apple-macosx14.0" mac/main.swift mac/WorkspaceWindow.swift mac/Pairing.swift mac/Updater.swift mac/UpdateFeed.swift mac/UpdateInstaller.swift mac/Language.swift mac/RunPreview.swift mac/SessionWindow.swift mac/TaskNotifications.swift -o "$contents/MacOS/SuperA"
 codesign --force --sign - "$work/SuperA.app"
 codesign --verify --deep --strict "$work/SuperA.app"
 # Keep symlinks and mode bits without adding account IDs to the preview.

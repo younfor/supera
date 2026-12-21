@@ -172,15 +172,61 @@ private extension SuperA {
     }
 }
 @main struct WindowTest {
-    @MainActor static func main() throws {
+    @MainActor static func checkTaskNotifications(_ window: NSWindow) async {
+        let name = "SuperA.NotificationTest." + UUID().uuidString
+        let preferences = UserDefaults(suiteName: name)!
+        defer { preferences.removePersistentDomain(forName: name) }
+        let notices = TaskNotifications(window: window, defaults: preferences)
+        var permission = UNAuthorizationStatus.notDetermined
+        var prompts = 0, settings = 0
+        var delivered: [String] = []
+        notices.authorization = { permission }
+        notices.requestAccess = {
+            prompts += 1
+            permission = .denied
+            return false
+        }
+        notices.openSettings = { settings += 1; return true }
+        notices.deliver = { delivered.append($0.content.title) }
+        await notices.refresh()
+        precondition(prompts == 0 && notices.state == .off)
+        await notices.toggle()
+        precondition(prompts == 1 && notices.state == .blocked)
+        await notices.toggle()
+        notices.post("done", language: .english)
+        precondition(prompts == 1 && settings == 1 && delivered.isEmpty)
+        permission = .authorized
+        await notices.refresh()
+        precondition(notices.state == .on)
+        precondition(!TaskNotifications.shouldNotify(active: true, visible: true, minimized: false))
+        precondition(TaskNotifications.shouldNotify(active: false, visible: true, minimized: false))
+        precondition(TaskNotifications.shouldNotify(active: true, visible: true, minimized: true))
+        notices.post("done", language: .english)
+        notices.post("waiting", language: .chinese)
+        notices.post("invalid", language: .english)
+        precondition(delivered == ["Task completed", "任务需要你确认"])
+        await notices.toggle()
+        await notices.refresh()
+        notices.post("done", language: .english)
+        precondition(notices.state == .off && delivered.count == 2)
+        await notices.toggle()
+        precondition(notices.state == .on && prompts == 1)
+        permission = .denied
+        await notices.refresh()
+        precondition(notices.state == .blocked)
+        print("Notification checks passed · opt-in, denial, settings, foreground, delivery and revocation")
+    }
+
+    @MainActor static func main() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         try SuperA().checkHeader()
         let owner = SuperA()
         owner.checkWindows()
+        await checkTaskNotifications(owner.window)
     }
 }
 SWIFT
 xcrun swiftc -parse-as-library -target "$(uname -m)-apple-macosx14.0" \
-    "$tmp/main.swift" WorkspaceWindow.swift Language.swift Pairing.swift Updater.swift UpdateFeed.swift UpdateInstaller.swift RunPreview.swift SessionWindow.swift -o "$tmp/window-check"
+    "$tmp/main.swift" WorkspaceWindow.swift Language.swift Pairing.swift Updater.swift UpdateFeed.swift UpdateInstaller.swift RunPreview.swift SessionWindow.swift TaskNotifications.swift -o "$tmp/window-check"
 ulimit -c 0
 "$tmp/window-check"

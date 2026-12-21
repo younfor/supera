@@ -2,6 +2,19 @@
 (() => {
   if (!document.querySelector('.rail-footer')) return;
   document.documentElement.dataset.superaMac = 'true';
+  // Only a real click on the settings button can request system permission
+  // or open System Settings. Task events cannot supply an action or a URL.
+  const notifications = window.webkit?.messageHandlers?.taskNotifications;
+  const toggle = document.getElementById('enable-notifications');
+  if (notifications && toggle) {
+    toggle.addEventListener('click', event => {
+      if (event.isTrusted && !event.defaultPrevented && !toggle.disabled) notifications.postMessage('toggle');
+    });
+    for (const kind of ['done', 'waiting']) {
+      document.addEventListener('supera:notify-' + kind, () => notifications.postMessage(kind));
+    }
+    document.dispatchEvent(new Event('supera:notifications'));
+  }
   // Only consume an address set by xterm during this trusted mouseup.
   const terminalFor = event => event.target.closest?.('.terminal-surface > .xterm');
   document.addEventListener('mouseup', event => {

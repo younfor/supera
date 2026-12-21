@@ -45,6 +45,9 @@ export function activityTracker() {
 }
 
 export function activate({ signal, request, currentSessions, subscribe }) {
+  const native = document.documentElement.dataset.superaMac === 'true';
+  const allowed = () => native ? document.documentElement.dataset.macNotifications === 'on'
+    : Notification.permission === 'granted';
   const tracker = activityTracker();
   tracker.update(currentSessions());
   const lockName = 'supera.desktop-notifications';
@@ -63,6 +66,10 @@ export function activate({ signal, request, currentSessions, subscribe }) {
     for (const kind of ['waiting', 'done']) {
       const batch = changes.filter(change => change.kind === kind);
       if (!batch.length) continue;
+      if (native) {
+        document.dispatchEvent(new Event('supera:notify-' + kind));
+        continue;
+      }
       const { id } = batch[0].session;
       const title = currentSessions().find(s => s.id === id)?.title || t('任务');
       const extra = batch.length > 1 ? t(' 等 ' + batch.length + ' 个任务') : '';
@@ -76,14 +83,14 @@ export function activate({ signal, request, currentSessions, subscribe }) {
     }
   }
   async function poll() {
-    if (!document.hidden || signal.aborted || read || Notification.permission !== 'granted') return;
+    if (!document.hidden || signal.aborted || read || !allowed()) return;
     const controller = read = new AbortController();
     let delay = 15000;
     async function check() {
       if (read !== controller || !document.hidden) return;
       const result = await request('/api/sessions?view=activity', { signal: controller.signal }, 5000);
       if (read !== controller || !document.hidden) return;
-      if (Notification.permission !== 'granted') { delay = 0; return; }
+      if (!allowed()) { delay = 0; return; }
       const { changes, watching } = tracker.update(result.sessions);
       notify(changes);
       delay = watching ? 7500 : 0;
@@ -118,7 +125,11 @@ export function activate({ signal, request, currentSessions, subscribe }) {
   }
   subscribe({
     observe(sessions) {
-      if (!document.hidden) tracker.update(sessions);
+      if (document.hidden) return;
+      const { changes } = tracker.update(sessions);
+      // Switching applications doesn't necessarily hide WKWebView. AppKit
+      // checks foreground status again just before delivering the alert.
+      if (native && allowed()) notify(changes);
     },
     sent(session) {
       tracker.sent(session);
