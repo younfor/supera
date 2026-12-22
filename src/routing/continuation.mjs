@@ -97,6 +97,18 @@ export function acknowledges(text) {
   return acknowledgement.test(compact) || /^(?:嗯|好[的吧]?)?(?:接着弄|再试(?:一次)?)$/u.test(compact);
 }
 
+// Is the user changing the means without specifying an end? Match the whole
+// question. A named goal after "做到", a switch or another request must still
+// reach the regular classifier. This is independent of any model/tool name.
+export function asksAboutSameGoal(text) {
+  if (text.length > 160 || /[\r\n]/.test(text)) return false;
+  const line = text.normalize('NFKC').trim().replace(/[?.!。…]+$/u, '').trimEnd();
+  if (sensitive.test(line) || pivot.test(line) || closing.test(line) || secondRequest.test(line)) return false;
+  const constraint = /^(?:就是|那|我的意思是|我指的是)?\s*(?:如果|假如|假设|在)?\s*(?:不(?:使用|用|靠|依赖|借助|通过)|没有|只(?:使用|用|靠))\s*(.+?)\s*,?\s*(?:那|还|又)?(?:怎么|咋|如何|能不能|还能不能)(?:样|才能|能|才)?(?:尽可能|尽量|也)?(?:做到|实现|办到|达成|达到)(?:这点|这一点|这个|同样的效果|这种效果)?[呢啊呀吗]?$/u.exec(line)
+    ?? /^without\s+(.+?),?\s+how (?:can|could|do|would) (?:we|i|you) (?:still )?(?:do|achieve|implement) (?:it|this|that|the same (?:thing|result))$/iu.exec(line);
+  return Boolean(constraint && !/[,，;:/\\@#]|回到|切回|接回|话题|另开|改聊|新开|再问|帮我|请你|\b(?:switch|instead|another|back to)\b/iu.test(constraint[1]));
+}
+
 // After a transport failure, only complete, subject-less follow-ups with
 // recent evidence may stay in place. Never use this to pick another task.
 export function offlineFollowup(text, context) {

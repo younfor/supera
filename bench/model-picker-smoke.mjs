@@ -63,7 +63,7 @@ async function check(browser, url, lang, labelsOnly = false) {
     }
     if (path === '/api/sessions') return ok({
       sessions, harnesses, router,
-      extensions: { subtasks: false, approvals: false, changes: false, permissions: false },
+      extensions: { retrieval: true, subtasks: false, approvals: false, changes: false, permissions: false },
     });
     if (path.endsWith('/chat')) return ok({ threadId: 'fixture', status: 'ready', messages: [], timeline: [] });
     if (req.method() === 'PATCH') {
@@ -208,6 +208,9 @@ async function check(browser, url, lang, labelsOnly = false) {
     await capture('toolbar');
     await page.locator('#route-draft').fill('draft');
     await click('#open-settings');
+    const replies = page.locator('#route-replies');
+    assert.equal(await replies.isChecked(), false);
+    await replies.check();
     await click('#settings-provider-button');
     const routeSearch = page.locator('#quick-search');
     const routeRows = page.locator('#quick-options [role=option]');
@@ -233,6 +236,8 @@ async function check(browser, url, lang, labelsOnly = false) {
     assert.deepEqual(await saved(), ['magpie:lab/alpha', null]);
     assert.equal(await page.locator('#hub-provider').inputValue(), 'magpie:lab/alpha');
     assert.equal(await page.locator('#settings-provider-button:focus').count(), 1);
+    assert.equal(await replies.isChecked(), false, 'changing the router must not inherit consent');
+    await replies.check();
     assert.match(await page.locator('#category-provider-button').textContent(), /Alpha/);
     await click('#category-provider-button');
     assert.equal(await page.locator('#model-scope-note').innerText(), lang === 'en' ? 'Category model' : '自动分类模型');
@@ -308,6 +313,7 @@ async function check(browser, url, lang, labelsOnly = false) {
     await page.locator('#route-send:enabled').waitFor();
     assert.equal(plans.length, 1);
     assert.equal(plans[0].currentSessionId, 't1');
+    assert.deepEqual(plans[0].replyContext, { provider: 'magpie:lab/alpha', model: 'lab/alpha' });
     assert.equal(plans[0].defaultHarness, 'codex');
     assert.equal(plans[0].cwd, undefined);
     assert.deepEqual(plans[0].newTaskModel, { cwd: '/demo', id: 'codex-second', effort: 'xhigh', fast: true });

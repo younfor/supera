@@ -1534,14 +1534,27 @@ export async function createSuperA({
           terminal.labels?.['supera.lastDelivered']].filter(Boolean).join(' · ');
         return { ...session, summary };
       });
-      let retrieve, currentContext;
+      let retrieve, currentContext, readCurrent;
       if (extensions.preferences().retrieval) {
         const byId = new Map(terminals.map(t => [t.address, t]));
         currentContext = (session, text) => recentIndex.context(session, byId.get(session.id), text);
+        readCurrent = async (session, signal) => {
+          const terminal = byId.get(session.id);
+          if (!terminal || terminal.link || session.temporary || !extensions.preferences().retrieval) return;
+          // Never wait for the current turn to finish. Fall back to confirmed
+          // composer questions if verified public history is not ready.
+          const timeout = AbortSignal.timeout(450);
+          const bound = signal ? AbortSignal.any([signal, timeout]) : timeout;
+          const snapshot = await Promise.race([
+            verifiedHistory(terminal, bound, { inbox: true }).catch(() => null),
+            new Promise(resolve => bound.addEventListener('abort', () => resolve(null), { once: true })),
+          ]);
+          if (!bound.aborted && extensions.preferences().retrieval) return snapshot;
+        };
         retrieve = (text, eligible) => retrieveRecent(text, eligible, s => recentIndex.lookup(byId.get(s.id)));
       }
-      if (!includeRecaps || !router.canGenerateTitle) return { sessions, retrieve, currentContext };
-      return { sessions, retrieve, currentContext, loadRecaps(ids) {
+      if (!includeRecaps || !router.canGenerateTitle) return { sessions, retrieve, currentContext, readCurrent };
+      return { sessions, retrieve, currentContext, readCurrent, loadRecaps(ids) {
         const candidates = terminals.filter(t => ids.has(t.address) && !isTemporary(t) && !archiving.has(t.address) && claudeRecapCandidate(t));
         if (candidates.length) return withCore(check => readClaudeRoutingRecaps(candidates, currentSessionId, check));
       } };
@@ -1737,7 +1750,7 @@ export async function createSuperA({
     read: session => sessionHistory(session.terminal),
   });
 
-  async function titleHistory(target, signal) {
+  async function verifiedHistory(target, signal, options) {
     if (!sessionView(target).chat) return;
     async function current() {
       signal.throwIfAborted();
@@ -1749,7 +1762,7 @@ export async function createSuperA({
       return session.terminal;
     }
     const terminal = await current();
-    const snapshot = await sessionHistory(terminal).catch(() => null);
+    const snapshot = await sessionHistory(terminal, options).catch(() => null);
     await current();
     return snapshot;
   }
@@ -1968,7 +1981,7 @@ export async function createSuperA({
       const body = await readJson(request, 8192);
       const { suggestRename } = await import('./src/sessions/title-suggestion.mjs');
       const suggestion = await suggestRename(body, controller.signal, {
-        routes, list: ownedTerminals, defaultTitle, readHistory: titleHistory,
+        routes, list: ownedTerminals, defaultTitle, readHistory: verifiedHistory,
       });
       if (!response.destroyed) sendJson(response, 200, suggestion);
       return;

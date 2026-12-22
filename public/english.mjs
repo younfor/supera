@@ -775,6 +775,8 @@ export const english = {
   "本机比对项目名，唯一命中时跳过路由模型。": "Matches project names locally and skips the router for a single match.",
   "工作区匹配": "Workspace match",
   "仅在本机匹配": "Local matching only",
+  "续聊参考最近问答": "Use recent replies for follow-ups",
+  "开启近期会话检索后，仅向所选路由模型发送当前会话最近 3 轮提问和公开回复的短摘，用于判断是否续聊。": "With Recent sessions enabled, only the selected routing model receives excerpts of the last three questions and visible replies in this session to check for follow-ups.",
   "说出项目名，接回已有会话。匹配不明确时由你选择。": "Mention a project to resume a session. If the match is unclear, you choose.",
   "项目名与一个会话的分类和标题都匹配。": "One session matched both the project folder and title.",
   "本机匹配未能确定目标，请选择会话": "No clear local match. Choose a session.",
