@@ -322,6 +322,47 @@ test('Antigravity queues busy images with or without a caption after verifying b
   }
 });
 
+test('a pure image can queue with the auto placeholder still visible, including between history polls', async () => {
+  const queued = screen(autoPrompt, queuedFooter);
+  const t = { ...terminal, status: { ...terminal.status, state: 'working' } };
+  assert.equal(matchesAgyPrompt(t, queued), false);
+  assert.equal(agyQueueHint(t, queued), false);
+  for (const invalid of [screen(autoPrompt + 'x', queuedFooter), screen(autoPrompt, queuedFooter.replace('auto · ', '')),
+    working(autoPrompt), { ...queued, text: '  ▸ 📎 1 media attached  (ctrl+o to expand)\n' + queued.text }]) {
+    assert.equal(agyQueueHint(t, invalid, true), false);
+  }
+  for (const delayed of [false, true]) {
+    let frames = 0;
+    const f = agyFollowup('working', writes => {
+      if (!writes.length) return working(autoPrompt);
+      if (writes.length === 1) return workingMedia(1);
+      frames++;
+      if (delayed && frames === 1) return working(autoPrompt);
+      if (frames > (delayed ? 2 : 1)) throw Error('queue consumed');
+      return queued;
+    }, undefined, () => ({ threadId: 'same', messages: [{ role: 'user', id: '1', text: 'first' }] }));
+    assert.deepEqual(await f.send('', { files: ['/tmp/a.png'] }), { delivery: 'sent', queued: true });
+    assert.deepEqual(f.writes, ['\x1b[200~/tmp/a.png\x1b[201~', '\r']);
+  }
+});
+
+test('a new auto-mode queue footer cannot override a conflicting pure image receipt', async () => {
+  let checked = false;
+  const f = agyFollowup('working', writes => {
+    if (!writes.length) return working(autoPrompt);
+    if (writes.length === 1) return workingMedia(1);
+    if (checked) throw Error('disconnected');
+    return screen(autoPrompt, queuedFooter);
+  }, undefined, writes => ({ threadId: 'same', messages: [
+    { role: 'user', id: '1', text: 'first' },
+    ...(writes.length === 2 ? [{ role: 'user', id: '2', text: '[图片 ×1]' }] : []),
+  ] }));
+  const result = await f.send('', { files: ['/tmp/a.png'], matchUploads() { checked = true; return false; } });
+  assert.equal(checked, true);
+  assert.equal(result.fillUnknown, true);
+  assert.deepEqual(f.writes, ['\x1b[200~/tmp/a.png\x1b[201~', '\r']);
+});
+
 test('busy Antigravity image receipts require a new queue or the same thread, caption and uploaded bytes', async t => {
   const home = await mkdtemp(join(tmpdir(), 'supera-agy-upload-'));
   t.after(() => rm(home, { recursive: true }));
