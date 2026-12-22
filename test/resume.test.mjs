@@ -67,6 +67,10 @@ function setup() {
   const api = createResume({
     find: async () => native, list: async () => all, get: async address => all.find(t => t.address === address),
     unavailable: () => false, probe: async target => state.probe ? state.probe(target) : state.active,
+    readScreen: async address => {
+      assert.equal(address, all.at(-1).address);
+      return state.screen;
+    },
     discard: async address => { all.find(item => item.address === address).state = 'finished'; },
     label: async (address, labels) => {
       const t = all.find(item => item.address === address);
@@ -150,6 +154,41 @@ test('a timeout preserves the original and never stops a terminal with a turn in
   await assert.rejects(resume(old), /尚未就绪/);
   assert.equal(all[1].state, 'live');
   assert.deepEqual(projectResumes(all), [old]);
+});
+
+test('a live Codex lock preserves the original and allows a fresh resume after release', async t => {
+  const { old, state, all, resume } = setup();
+  old.labels['supera.harness'] = 'codex';
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const footer = ' 🔒  This conversation is open in another app        r to retry\n Close it there and press R to continue here.';
+  const shortcuts = '   r retry   f fork   ←/esc command center   ⌃c/q exit   ⌃t transcript';
+  state.probe = () => { now += 1100; return null; };
+  for (const suffix of ['', shortcuts]) {
+    state.screen = { how: 'screen', complete: true, text: 'private history\n' + footer + '\n\n' + suffix };
+    await assert.rejects(resume(old), { status: 409, message: '其他应用正在使用这条 Codex 会话。请先在那里关闭该会话，再点恢复。' });
+    assert.equal(all.at(-1).state, 'finished');
+    assert.deepEqual(projectResumes(all), [old]);
+  }
+  state.probe = () => native;
+  const replacement = await resume(old);
+  assert.equal(replacement.labels['supera.resumeVerified'], '1');
+  assert.deepEqual(projectResumes(all), [replacement]);
+});
+
+test('stale Codex lock text cannot replace thread verification or cancel a normal startup', async t => {
+  const { old, state, resume } = setup();
+  old.labels['supera.harness'] = 'codex';
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const text = '🔒 This conversation is open in another app   r to retry\nClose it there and press R to continue here.';
+  const screens = [
+    { text, complete: true, how: 'history' },
+    { text, complete: false, how: 'screen' },
+    { text: text + '\n› ', complete: true, how: 'screen' },
+  ];
+  state.probe = () => { now += 1100; state.screen = screens.shift(); return state.screen ? null : native; };
+  assert.equal((await resume(old)).labels['supera.resumeVerified'], '1');
 });
 
 test('remember binds only an observed live thread from the same terminal incarnation', async () => {

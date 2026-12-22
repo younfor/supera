@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -134,7 +134,8 @@ test('a system restart retains the category and opens one verified Codex thread 
   const two = n => String(n).padStart(2, '0');
   const directory = join(home, '.codex', 'sessions', String(date.getFullYear()), two(date.getMonth() + 1), two(date.getDate()));
   await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, 'rollout-test-' + thread.id + '.jsonl'), JSON.stringify({
+  const rollout = join(directory, 'rollout-test-' + thread.id + '.jsonl');
+  await writeFile(rollout, JSON.stringify({
     type: 'session_meta', payload: { id: thread.id, cwd: home, source: 'cli', originator: 'supera', timestamp: date.toISOString() },
   }));
   const source = { address: 't1', created_ms: createdAt, state: 'finished', reason: 'stopped_by_restart',
@@ -151,6 +152,15 @@ test('a system restart retains the category and opens one verified Codex thread 
   assert.equal((await request(endpoint, { createdAt, nativeId: thread.id })).status, 400);
   assert.equal((await request(endpoint, { createdAt: createdAt + 1 })).status, 409);
   assert.equal(terminals.length, 1);
+  const archived = join(home, '.codex', 'archived_sessions');
+  await mkdir(archived);
+  const elsewhere = join(archived, 'rollout-test-' + thread.id + '.jsonl');
+  await rename(rollout, elsewhere);
+  const missing = await request(endpoint, { createdAt });
+  assert.equal(missing.status, 409);
+  assert.match(missing.error, /是否已归档/);
+  assert.equal(terminals.length, 1);
+  await rename(elsewhere, rollout);
   state.onRun = connect;
   const results = await Promise.all([request(endpoint, { createdAt }), request(endpoint, { createdAt })]);
   for (const r of results) {
@@ -295,12 +305,10 @@ test('a stalled readiness check returns a draft and never replays a cached dispa
   assert.equal(turns.length, 0);
 });
 
-test('Codex launch settings reach the private app server and the remote TUI gets the model', async t => {
+test('Codex skips update prompts only in the remote TUI on new sessions and resume', async t => {
   const home = await mkdtemp(join(tmpdir(), 'sa-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const executable = join(home, 'codex');
-  const socket = join(home, 'sock');
-  const endpoint = 'unix://' + socket;
   await writeFile(executable, [
     '#!' + process.execPath,
     'const args = process.argv.slice(2);',
@@ -309,11 +317,20 @@ test('Codex launch settings reach the private app server and the remote TUI gets
   ].join('\n'), { mode: 0o700 });
   const wrapper = fileURLToPath(new URL('../src/native/codex-native.mjs', import.meta.url));
   const settings = ['-c', 'model_reasoning_effort="xhigh"', '-c', 'service_tier="priority"'];
-  await promisify(execFile)(process.execPath, [wrapper, executable, socket, '--auto-review', ...settings, '--model', 'demo'],
-    { cwd: home, env: { HOME: home }, timeout: 10000 });
   const args = async name => JSON.parse(await readFile(join(home, name), 'utf8'));
-  assert.deepEqual(await args('app-server'), ['app-server', '--listen', endpoint, ...settings, '-c', 'approvals_reviewer="auto_review"']);
-  assert.deepEqual(await args('--remote'), ['--remote', endpoint, '--model', 'demo']);
+  const id = '01901234-1234-789a-8cde-123456789abc';
+  for (const [name, options, server, tui] of [
+    ['default', [], [], []],
+    ['model', ['--auto-review', ...settings, '--model', 'demo'], [...settings, '-c', 'approvals_reviewer="auto_review"'], ['--model', 'demo']],
+    ['resume', ['--auto-review', '--resume', id], ['-c', 'approvals_reviewer="auto_review"'], ['resume', id]],
+  ]) {
+    const socket = join(home, name);
+    const endpoint = 'unix://' + socket;
+    await promisify(execFile)(process.execPath, [wrapper, executable, socket, ...options],
+      { cwd: home, env: { HOME: home }, timeout: 10000 });
+    assert.deepEqual(await args('app-server'), ['app-server', '--listen', endpoint, ...server]);
+    assert.deepEqual(await args('--remote'), ['--remote', endpoint, '-c', 'check_for_update_on_startup=false', ...tui]);
+  }
 });
 
 test('an explicit cold launch finishes the original route exactly once with its text and images', async t => {
