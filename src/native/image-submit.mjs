@@ -216,7 +216,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
     const { echo: expected, count } = plan.steps.at(-1);
     const receipt = queueing && await claudeQueueReceipt(ready, claudeHook, expected);
     const agyReceipt = agyBusy && await agyQueueReceipt(ready, agyHistory, current, expected, count, matchUploads);
-    let nextHistoryRead = 0;
+    let nextHistoryRead = 0, checkedQueueHint = false;
     // The CLI can finish, resize or repaint while the stream is attaching.
     // Recheck the destination before deferring, and only before the first byte.
     if ((agyBusy && !agyReceipt) || !await check()) {
@@ -237,9 +237,12 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       const t = await current();
       if (!same(t) || !foreground(t, harness)) break;
       if (agyBusy) {
-        const hint = t.cols === ready.cols && t.rows === ready.rows && agyQueueHint(t, await read());
+        const hint = t.cols === ready.cols && t.rows === ready.rows && agyQueueHint(t, await read(), count > 0 && !expected);
         if (hint && !count) return { delivery: 'sent', queued: true };
-        if (Date.now() >= nextHistoryRead) {
+        // A short-lived queue hint may appear entirely between transcript
+        // polls. Check it once immediately, still rejecting conflicting turns.
+        if ((hint && !checkedQueueHint) || Date.now() >= nextHistoryRead) {
+          if (hint) checkedQueueHint = true;
           if (await agyReceipt(t, hint)) return { delivery: 'sent', queued: true };
           nextHistoryRead = Date.now() + 500;
         }

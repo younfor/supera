@@ -10,7 +10,7 @@ const server = await serve();
 let browser;
 try {
   browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-background-networking'] });
-  for (const scenario of ['done', 'idle', 'queued', 'image', 'cancel', 'edit', 'blocked', 'replaced', 'uncertain']) {
+  for (const scenario of ['done', 'idle', 'queued', 'image', 'image-only', 'cancel', 'edit', 'blocked', 'replaced', 'uncertain']) {
     const page = await browser.newPage({ serviceWorkers: 'block', reducedMotion: 'reduce' });
     try { await check(page, scenario); }
     finally { await page.close(); }
@@ -22,7 +22,8 @@ try {
 }
 
 async function check(page, scenario) {
-  const queued = scenario === 'queued' || scenario === 'image';
+  const image = scenario === 'image' || scenario === 'image-only';
+  const queued = scenario === 'queued' || image;
   const target = { id: 't1', title: 'Follow-up', harness: 'antigravity', state: 'working', chat: true,
     cwd: '/demo', updatedAt: Date.now(), createdAt: Date.now() - 60000 };
   const plans = [], errors = [], writes = [];
@@ -55,7 +56,7 @@ async function check(page, scenario) {
     }
     if (path === '/api/route/dispatch') {
       writes.push(req.postDataJSON().routeId);
-      if (scenario === 'image' && req.postDataJSON().images?.length !== 1) errors.push('missing attachment');
+      if (image && req.postDataJSON().images?.length !== 1) errors.push('missing attachment');
       if (queued || writes.length > 1) return ok({ delivery: 'sent', queued, session: target });
       return ok({ delivery: 'draft', session: target, fillUnknown: scenario === 'uncertain', waitingFor: 'antigravity-idle' });
     }
@@ -64,7 +65,7 @@ async function check(page, scenario) {
   });
   await page.goto(server.url);
   await page.locator('#terminal-tab').waitFor();
-  if (scenario !== 'idle' && scenario !== 'image') await page.locator('#terminal-tab').click();
+  if (scenario !== 'idle' && !image) await page.locator('#terminal-tab').click();
   const editor = page.locator('#route-draft');
   const handoff = page.locator('#route-handoff');
   const refresh = async state => {
@@ -75,8 +76,9 @@ async function check(page, scenario) {
     await received;
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
-  await editor.fill('second');
-  if (scenario === 'image') {
+  if (scenario === 'image-only') await editor.focus();
+  else await editor.fill('second');
+  if (image) {
     const png = await readFile(new URL('../public/icon-180.png', import.meta.url), 'base64');
     await editor.evaluate((field, data) => {
       const clipboardData = new DataTransfer();
@@ -89,6 +91,11 @@ async function check(page, scenario) {
   await page.waitForFunction(() => !document.querySelector('#new-session').disabled);
   assert.deepEqual(errors, []);
   assert.equal(writes.length, 1);
+  if (scenario === 'image-only') {
+    assert.equal(plans[0].text, '');
+    assert.equal(plans[0].imageCount, 1);
+    assert.equal(plans[0].currentSessionId, target.id);
+  }
   if (queued) {
     assert.ok(await handoff.isHidden());
     assert.equal(await page.locator('#route-images img').count(), 0);

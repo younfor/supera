@@ -83,18 +83,24 @@ function editorFrame(terminal, screen) {
   return { rows, top, media, attached };
 }
 
+const autoPrompt = '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)';
+
 // A queue hint replaces either the cancel hint below an empty editor or
 // the prompt itself. Never treat it as an empty editor for the next send.
-export function agyQueueHint(terminal, screen) {
+export function agyQueueHint(terminal, screen, imageOnly = false) {
   if (terminal.status?.state !== 'working') return false;
   const frame = editorFrame(terminal, screen);
   if (!frame || frame.attached || frame.top !== frame.rows.length - 4) return false;
   const prompt = frame.rows.at(-3).trimEnd();
   const footer = frame.rows.at(-1);
   const hint = /^Press (?:↑|up|Up) to edit queued messages$/;
-  if (prompt === '>') {
+  // Pasting only a file never types into the text field, so the placeholder
+  // can survive Enter. Require both the new queue footer and its auto badge.
+  if (prompt === '>' || (imageOnly && prompt === autoPrompt)) {
     const end = footer.indexOf('  ');
-    return end > 0 && hint.test(footer.slice(0, end)) && modelFooter.test(footer.slice(end));
+    if (end < 1 || !hint.test(footer.slice(0, end))) return false;
+    const model = modelFooter.exec(footer.slice(end));
+    return Boolean(model && (prompt === '>' || model[1]));
   }
   return prompt.startsWith('> ') && hint.test(prompt.slice(2)) &&
     Boolean(agyFooter(screen, false, false, true));
@@ -118,7 +124,7 @@ export function matchesAgyPrompt(terminal, screen, count = 0, text = '') {
   // The auto-mode placeholder can remain visible during generation. Only
   // accept it with the corresponding shortcut/cancel hint, never typed text.
   return prompt === '>' || Boolean(footer[1] && (!working || rows.at(-1).startsWith('esc to cancel  ')) &&
-    prompt === '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)');
+    prompt === autoPrompt);
 }
 
 // Read the live buffer, never the user's scrollback. Only called for a
