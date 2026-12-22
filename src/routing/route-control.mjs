@@ -1,7 +1,7 @@
 import { MAX_ROUTE_IMAGES, MAX_IMAGE_BYTES, MAX_ROUTE_IMAGE_BYTES, matchesImageType } from '../native/image-format.mjs';
-import { acknowledges, bypassWorkspaceShortcut, continuation, imageDetail, offlineFollowup } from './continuation.mjs';
+import { acknowledges, asksAboutSameGoal, bypassWorkspaceShortcut, continuation, imageDetail, offlineFollowup } from './continuation.mjs';
 import { rankTopics } from './bm25.mjs';
-import { unrelatedDeliverable } from './recent-routes.mjs';
+import { unrelatedDeliverable, withRecentReplies } from './recent-routes.mjs';
 import { categoryLabel } from './router.mjs';
 import { checkTemporaryCreation, checkTemporaryReference, routeVisible, TEMPORARY_TITLE } from '../sessions/temporary.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -115,7 +115,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
 
   const liveAgent = s => !s.archived && s.state !== 'finished' && allowedHarnesses.some(h => h.id === s.harness);
 
-  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, newTaskModel, initialModel, initialEffort, initialFast, antigravityModel, createOnly = false, temporary = false, reference, title, category, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, localOnly = false }, signal) {
+  async function plan({ text, currentSessionId, currentRevision, currentCreatedAt, currentHarness, cwd, defaultHarness, newTaskModel, initialModel, initialEffort, initialFast, antigravityModel, createOnly = false, temporary = false, reference, title, category, categoryProvider, skipCategory = false, imageCount = 0, currentOnly = false, inbox = false, provider, replyContext, localOnly = false }, signal) {
     const start = Date.now();
     signal?.throwIfAborted();
     const classifier = resolveRouter(provider);
@@ -200,38 +200,57 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
       const twoStage = automatic && !localOnly && typeof classifier?.isFollowup === 'function';
       let decision, followup, otherTask = false, uncertain = false, failure;
       let routeSignal = signal;
+      const constraint = automatic && !imageCount && asksAboutSameGoal(text);
+      const hasGoal = context => context?.turns?.some(turn => turn.text && !acknowledges(turn.text)) ||
+        context?.lastOutcome || context?.mentionsReply || context?.awaitingReply;
       if (twoStage) {
         // Decide continuity before even matching a directory. The first call
         // never sees candidates, a working directory, or a raw chat snapshot.
         if (!imageCount && acknowledges(text)) {
           followup = { id: foreground.id, source: 'context' };
         } else {
-          const context = source.currentContext?.(foreground, text);
+          const began = Date.now();
+          // Include the bounded local read in the same budget as both calls.
+          const deadline = AbortSignal.timeout(22_000);
+          routeSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+          // A provider can be reconfigured while the settings page is open.
+          // Consent is scoped to both its ID and exact model, never a fallback.
+          let context = source.currentContext?.(foreground, text);
+          if (source.readCurrent && !foreground.revision && classifier.configured &&
+              replyContext?.provider && replyContext.provider === (provider ?? primaryProvider) &&
+              replyContext.model && replyContext.model === classifier.model) {
+            const snapshot = await source.readCurrent(foreground, routeSignal);
+            routeSignal.throwIfAborted();
+            if (replyContext.model === classifier.model) context = withRecentReplies(context, snapshot);
+          }
           const current = {
             title: foreground.title,
+            ...(context?.turns?.length && ['working', 'running'].includes(foreground.state) && { inProgress: true }),
             ...(context?.turns?.length ? { turns: context.turns } : { summary: foreground.summary?.slice(-240) }),
             ...(context?.awaitingReply && { awaitingReply: true }),
             ...(context?.lastOutcome && { lastOutcome: context.lastOutcome }),
             ...(context?.mentionsReply && { mentionsReply: true }),
             ...(recentImage && { recentImage: true }),
           };
-          // Keep both calls inside the composer's single request deadline.
-          const deadline = AbortSignal.timeout(22_000);
-          routeSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
-          const began = Date.now();
           const same = classifier.configured ? await classifier.isFollowup({
-            text, image: imageCount > 0, current, signal: routeSignal,
+            text, image: imageCount > 0, current, signal: routeSignal, pinModel: Boolean(replyContext),
           }) : 'unavailable';
           routeSignal.throwIfAborted();
           timing.continuityMs = Date.now() - began;
           timing.model = classifier.model;
           timing.provider = provider ?? primaryProvider;
-          if (same === true) {
+          // Resolve a conflict here, before a negative verdict would remove
+          // the only session that can supply the missing goal from retrieval.
+          if (constraint && !hasGoal(context)) {
+            uncertain = true;
+          } else if (constraint && same === false) {
+            followup = { id: foreground.id, source: 'context' };
+          } else if (same === true) {
             if (!imageCount && unrelatedDeliverable(text, current)) otherTask = true;
             else followup = { id: foreground.id, source: 'continuity' };
           } else if (same === false) {
             otherTask = true;
-          } else if ((same === 'missing' || same === 'unavailable') && !imageCount && offlineFollowup(text, context)) {
+          } else if ((same === 'missing' || same === 'unavailable') && !imageCount && (constraint || offlineFollowup(text, context))) {
             followup = { id: foreground.id, source: 'context' };
           } else {
             if (same === 'missing') failure = 'Magpie 找不到所选模型，请在智能路由中重新选择。原文已保留。';
@@ -241,8 +260,10 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
         }
       } else if (recentImage && typed && imageDetail(text, eligible)) {
         followup = { id: foreground.id, source: 'context' };
-      } else if (automatic && localOnly && !imageCount && offlineFollowup(text, source.currentContext?.(foreground, text))) {
-        followup = { id: foreground.id, source: 'context' };
+      } else if (automatic && localOnly && !imageCount) {
+        const context = source.currentContext?.(foreground, text);
+        if (constraint && !hasGoal(context)) uncertain = true;
+        else if (constraint || offlineFollowup(text, context)) followup = { id: foreground.id, source: 'context' };
       }
       const needsTarget = !uncertain && !followup;
       // Validate the original foreground first. An explicit project can then

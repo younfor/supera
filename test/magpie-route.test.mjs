@@ -234,6 +234,16 @@ test('a stale default refreshes on 404 and retries only the same classification 
   }
 });
 
+test('a consented context check cannot retry against a replacement default model', async t => {
+  const { profiles, service, logs, plan } = await setup(t);
+  await profiles.refresh();
+  service.models = [{ id: id + '-1214' }];
+  service.check = () => new Response('', { status: 404 });
+  const result = await plan({ replyContext: { provider: 'magpie', model: id } });
+  assert.equal(result.mode, 'manual');
+  assert.deepEqual(logs.map(l => l.url.slice(endpoint.length)), ['models', 'messages']);
+});
+
 test('404 cannot silently change a pinned model, repeat the old request or loop', async t => {
   const { profiles, service, logs, plan } = await setup(t, { SUPERA_ROUTE_ALTERNATES: 'magpie' });
   const dated = { id: id + '-1214' };

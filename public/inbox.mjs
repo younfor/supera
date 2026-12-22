@@ -1255,6 +1255,19 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
 
   const preference = 'supera.route-provider';
   const settings = byId('settings-provider');
+  const replies = byId('route-replies');
+  const replyPreference = 'supera.route-replies';
+  let approvedModel;
+  try { approvedModel = localStorage.getItem(replyPreference); } catch { /* Session only. */ }
+  function replyModel() {
+    const id = selector.value;
+    const profile = router.provider === id ? router : router.alternatives?.find(item => item.provider === id);
+    return id && profile?.model ? { provider: id, model: profile.model } : null;
+  }
+  replies.addEventListener('change', () => {
+    approvedModel = replies.checked ? JSON.stringify(replyModel()) : '';
+    try { localStorage.setItem(replyPreference, approvedModel); } catch { /* Session only. */ }
+  });
   const categorySelect = byId('category-provider');
   const categoryPreference = 'supera.category-provider';
   let categoryChoice = '';
@@ -1347,10 +1360,12 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
       }
     }
   });
-  function routeProfile() {
+  function routeProfile(includeReplies = false) {
     if (!selector.value) return null;
+    const context = includeReplies && byId('extension-retrieval')?.checked && replyModel();
     return {
       ...(selector.value !== router.provider && { provider: selector.value }),
+      ...(context && approvedModel === JSON.stringify(context) && { replyContext: context }),
       ...categoryProfile(),
     };
   }
@@ -1375,6 +1390,9 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
     const chosen = router.alternatives?.find(item => item.provider === selector.value) || router;
     const label = byId('hub-status');
     settings.value = selector.value;
+    const target = replyModel();
+    replies.disabled = !target;
+    replies.checked = Boolean(target && approvedModel === JSON.stringify(target));
     if (!configured && !choice && selector.disabled && selector.options[0]) {
       selector.options[0].textContent = localOnly ? '本机匹配' : '未配置';
     }

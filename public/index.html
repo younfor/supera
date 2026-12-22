@@ -561,6 +561,10 @@
           </div>
         </div>
         <div class="setting-block">
+          <label class="settings-option"><span>续聊参考最近问答</span><input id="route-replies" type="checkbox" role="switch" aria-describedby="route-replies-note" disabled></label>
+          <p id="route-replies-note" class="archive-description">开启近期会话检索后，仅向所选路由模型发送当前会话最近 3 轮提问和公开回复的短摘，用于判断是否续聊。</p>
+        </div>
+        <div class="setting-block">
           <div class="settings-option"><span>自动分类</span><select id="category-provider" aria-label="自动分类模型" aria-describedby="category-note"></select></div>
           <p id="category-note" class="archive-description"></p>
           <details class="category-guide">

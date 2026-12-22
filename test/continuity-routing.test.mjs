@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createRecentIndex, retrieveRecent } from '../src/routing/recent-routes.mjs';
+import { createRecentIndex, retrieveRecent, withRecentReplies } from '../src/routing/recent-routes.mjs';
 import { createRouteControl } from '../src/routing/route-control.mjs';
 import { createRouter } from '../src/routing/router.mjs';
 import { explainRoute } from '../public/inbox.mjs';
@@ -42,6 +42,11 @@ function fixture(t) {
       sessions, loadRecaps: assert.fail,
       ...(next.retrieval && {
         currentContext: (s, query) => index.context(s, terminal, query),
+        readCurrent: async session => {
+          assert.equal(session.id, 'a');
+          events.push('history');
+          return next.snapshot;
+        },
         retrieve(query, candidates) {
           events.push('retrieve');
           assert.ok(!candidates.some(s => s.id === 'a'));
@@ -62,6 +67,133 @@ function fixture(t) {
 }
 
 const align = '和 upstream 对齐吧，顺便测一下';
+
+test('a new constraint can depend on the last question before the first answer arrives', async t => {
+  const { api, plan, send, next, requests, sessions, writes, events } = fixture(t);
+  sessions[0].title = '最近的咨询';
+  const question = '业界是怎么实现实时语音交互的？';
+  await send(question);
+  sessions[0].state = 'working';
+  next.followup = false;
+  next.destination = { action: 'create', title: '新任务' };
+  const line = '就是不使用 GPU 那种专用硬件的情况下，怎么尽可能做到';
+  const stay = await plan(line);
+  assert.equal(stay.sessionId, 'a');
+  assert.deepEqual(requests[0], { text: line, current: {
+    title: sessions[0].title, turns: [{ text: question }], inProgress: true,
+  } });
+  assert.deepEqual(events, ['check']);
+  assert.equal(writes.length, 1);
+  for (const follow of ['只靠本地算力，如何实现？', '如果没有网络还能不能做到', 'Without a GPU, how can we do that?']) {
+    assert.equal((await plan(follow)).sessionId, 'a', follow);
+  }
+  assert.equal((await plan(line, { localOnly: true })).sessionId, 'a');
+  assert.deepEqual(events, Array(4).fill('check'));
+  for (const other of ['不使用云服务的情况下，怎么实现家庭相册？', '换个话题，不用网络怎么做到',
+    '不使用 GPU，怎么做到？顺便查一下账单', 'Without a GPU, how can I implement a search engine?']) {
+    assert.equal((await plan(other)).action, 'create', other);
+  }
+  assert.equal((await plan(line, { imageCount: 1 })).action, 'create');
+  await Promise.all([api.dispatch(stay), api.dispatch(stay)]);
+  assert.deepEqual(writes, [['a', question], ['a', line]]);
+});
+
+test('an unavailable router can only keep a constraint when the goal has recent evidence', async t => {
+  const { plan, send, next, writes } = fixture(t);
+  next.error = Object.assign(new Error(), { status: 503 });
+  const line = '不用外部服务，怎么做到？';
+  assert.equal((await plan(line)).mode, 'manual');
+  await send('如何实现实时字幕？');
+  assert.equal((await plan(line)).sessionId, 'a');
+  assert.equal((await plan('不用外部服务，怎么搭建相册？')).mode, 'manual');
+  assert.equal(writes.length, 1);
+});
+
+test('a missing goal without recent evidence cannot silently open an empty session', async t => {
+  const { plan, send, next, sessions, events, writes } = fixture(t);
+  next.followup = false;
+  sessions[0].state = 'working';
+  const line = '那不用外部服务，怎么才能做到？';
+  assert.equal((await plan(line)).mode, 'manual');
+  next.followup = true;
+  assert.equal((await plan(line)).mode, 'manual');
+  next.followup = false;
+  next.delivery = 'draft';
+  await send('这条没发出去');
+  assert.equal((await plan(line)).mode, 'manual');
+  next.delivery = 'sent';
+  await send('怎么实现实时语音交互');
+  next.retrieval = false;
+  assert.equal((await plan(line)).mode, 'manual');
+  next.retrieval = true;
+  sessions[0].revision = 'different';
+  assert.equal((await plan(line)).mode, 'manual');
+  assert.deepEqual(events, Array(5).fill('check'));
+  assert.equal(writes.length, 2);
+});
+
+const consent = { replyContext: { provider: 'magpie', model: 'fixture' } };
+function visibleTurn(question, answer, startedAt = Date.now()) {
+  return { status: answer ? 'completed' : 'inProgress', startedAt, messages: [
+    { role: 'user', text: question }, { role: 'tool', text: 'TOOLRESULT' },
+    ...(answer ? [{ role: 'assistant', text: answer }] : []),
+  ], steps: [{ detail: 'PRIVATEOUTPUT' }], summary: 'PRIVATETHOUGHT', progress: ['PRIVATEPROGRESS'] };
+}
+
+test('opted-in recent replies go only to the exact continuity model, even with a pending question', async t => {
+  const { plan, send, next, requests, events, sessions } = fixture(t);
+  const question = '怎么实现实时字幕？';
+  const pending = '有开源的办法吗？';
+  await send(question);
+  await send(pending);
+  sessions[0].state = 'working';
+  next.snapshot = { status: 'busy', threadId: 'private-thread', timeline: [
+    visibleTurn('先前的问题', '早期的答案'), visibleTurn(question, '建议用时间标记。'), visibleTurn(pending),
+  ] };
+  await plan('继续', consent);
+  assert.deepEqual(events, []);
+  await plan('时间标记是什么意思？', consent);
+  assert.deepEqual(events, ['history', 'check']);
+  assert.deepEqual(requests[0].current.turns, [
+    { text: '先前的问题', reply: '早期的答案' }, { text: question, reply: '建议用时间标记。' }, { text: pending },
+  ]);
+  assert.equal(requests[0].current.inProgress, true);
+  assert.doesNotMatch(JSON.stringify(requests), /PRIVATE|TOOLRESULT|private-thread/);
+  next.followup = false;
+  await plan('回到 SuperA 登录排查', consent);
+  assert.doesNotMatch(JSON.stringify(requests[2]), /字幕|时间标记|开源|早期/);
+  for (const opts of [{}, { replyContext: { provider: 'magpie', model: 'changed' } },
+    { replyContext: { provider: 'other', model: 'fixture' } }]) {
+    next.followup = true;
+    await plan('继续介绍时间同步', opts);
+    assert.doesNotMatch(JSON.stringify(requests.at(-1)), /时间标记|早期/);
+  }
+  next.retrieval = false;
+  await plan('继续介绍时间同步', consent);
+  assert.equal(events.filter(e => e === 'history').length, 2);
+});
+
+test('recent context is bounded, excludes private material and preserves a queued question', () => {
+  const now = Date.now();
+  const snapshot = { status: 'ready', threadId: 'one', timeline: [
+    visibleTurn('outside window', 'not shown'),
+    visibleTurn('expired', 'stale', now - 1800001),
+    visibleTurn('字幕同步', '建议先测量。\n密码 hidden\n```js\nsecretCode()\n```\n`inlineCode` 延迟补偿。\nhttps://private.invalid'),
+    visibleTurn('下一步', '文'.repeat(400)),
+  ] };
+  const context = { turns: [{ text: '下一步' }, { text: '刚入队' }] };
+  const view = withRecentReplies(context, snapshot, now + 100);
+  assert.deepEqual(view.turns, [
+    { text: '字幕同步', reply: '建议先测量。 延迟补偿。' },
+    { text: '下一步', reply: '文'.repeat(240) }, { text: '刚入队' },
+  ]);
+  assert.equal(context.turns.length, 2);
+  for (const change of [{ status: 'unavailable' }, { threadId: '' }, { timeline: [visibleTurn('unrelated', 'foreign')] }]) {
+    assert.equal(withRecentReplies(context, { ...snapshot, ...change }), context);
+  }
+  assert.deepEqual(withRecentReplies({}, { ...snapshot, timeline: [visibleTurn('实时字幕', '先做时间同步')] }).turns,
+    [{ text: '实时字幕', reply: '先做时间同步' }]);
+});
 
 test('a follow-up uses the previous answer locally without copying it into either model call', async t => {
   const { reply, plan, send, next, requests, events } = fixture(t);

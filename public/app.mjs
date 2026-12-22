@@ -3809,7 +3809,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
   // Follow the sending tab even when motion is disabled or Codex needs setup.
   const autoView = follow && !direct ? mode : null;
   if (!fresh && !unified && !chat && !autoView) showProgress(direct ? '正在投递…' : '正在匹配 · ' + (text.trim().slice(0, 80) || '图片'));
-  const profile = isTemporary() || (fresh && composingCategory) ? null : inbox.routeProfile();
+  const profile = isTemporary() || (fresh && composingCategory) ? null : inbox.routeProfile(!direct);
   // The very first task has no competing destinations. A router isn't
   // required just to start the selected local agent.
   const firstTool = !direct && !selected && !inbox.context() &&

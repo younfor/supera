@@ -1,3 +1,5 @@
+import { excerpt } from '../sessions/conversation-excerpts.mjs';
+
 // A bounded local retrieval index. No additional disk reads or model calls.
 // Interrogatives, tool/platform names and boilerplate strings are common even
 // across unrelated tasks. Strip them from both sides before creating n-grams.
@@ -41,7 +43,7 @@ export function unrelatedDeliverable(text, current) {
   if (line.length < 16 || refersBack.test(line) || !request.test(line) || !deliverable.test(line)) return false;
   // Shared boilerplate like "帮我写一个" is not a shared topic.
   const subject = value => value.replace(request, '').replace(deliverable, ' ');
-  const prior = [current.title, current.summary, ...(current.turns || []).map(turn => turn.text)];
+  const prior = [current.title, current.summary, ...(current.turns || []).flatMap(turn => [turn.text, turn.reply])];
   const existing = terms(prior.filter(Boolean).map(subject).join(' '));
   if (!existing.size) return false;
   const query = terms(subject(line));
@@ -87,6 +89,43 @@ function snippets(snapshot) {
 }
 
 const lifetime = 30 * 60_000;
+
+function routingExcerpt(text, max) {
+  if (typeof text !== 'string') return '';
+  const prose = text.slice(0, 16000)
+    .replace(/(?:\x60{3,}|~{3,})[\s\S]*?(?:\x60{3,}|~{3,}|$)/g, ' ')
+    .replace(/\x60[^\x60\n]*(?:\x60|$)/gm, ' ');
+  return Array.from(excerpt(prose, max + 1)).slice(0, max).join('');
+}
+
+// One decision only. Never write reply excerpts to the receipt cache or the
+// cross-session search index. The history adapter verifies the native thread.
+export function withRecentReplies(context, snapshot, now = Date.now()) {
+  if (!snapshot?.threadId || !['ready', 'busy'].includes(snapshot.status) || !Array.isArray(snapshot.timeline)) return context;
+  const turns = [];
+  for (const turn of snapshot.timeline.slice(-3)) {
+    if (!['completed', 'inProgress'].includes(turn.status) || !Array.isArray(turn.messages)) continue;
+    const at = turn.startedAt || turn.completedAt;
+    if (!Number.isFinite(at) || at > now || now - at >= lifetime) continue;
+    let pair;
+    for (const message of turn.messages) {
+      if (message.role !== 'user' && message.role !== 'assistant') continue;
+      const clean = message.referenced ? '' : routingExcerpt(message.text, message.role === 'user' ? 80 : 240);
+      if (message.role === 'user') {
+        pair = clean ? { text: clean } : null;
+        if (pair) turns.push(pair);
+      } else if (pair && clean) pair.reply = clean;
+    }
+  }
+  if (!turns.length) return context;
+  // A confirmed input (including a queued follow-up) may be newer than
+  // native history. Never pair an older answer with that new question.
+  const sent = context?.turns || [];
+  const last = sent.findLastIndex(t => turns.some(pair => pair.text === t.text));
+  if (sent.length && last < 0) return context;
+  return { ...context, turns: [...turns, ...sent.slice(last + 1)].slice(-3) };
+}
+
 function turnKey({ id, createdAt, cwd, harness, revision }) {
   return JSON.stringify([id, createdAt, cwd, harness, revision]);
 }
@@ -134,8 +173,7 @@ export function createRecentIndex(now = Date.now) {
     const key = turnKey(session);
     const old = sent.get(session.id);
     const turns = old?.key === key ? old.turns.slice(-2) : [];
-    const excerpt = Array.from(text.replace(/\s+/gu, ' ').trim()).slice(0, 80).join('');
-    turns.push({ text: excerpt, ...(image && { image: true }), until: now() + lifetime });
+    turns.push({ text: routingExcerpt(text, 80), ...(image && { image: true }), until: now() + lifetime });
     sent.delete(session.id);
     sent.set(session.id, { key, turns });
     if (sent.size > 64) sent.delete(sent.keys().next().value);
