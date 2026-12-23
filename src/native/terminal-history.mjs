@@ -138,6 +138,8 @@ async function locate(terminal, env, descriptors) {
   const databases = join(root, 'conversations');
   const brains = join(root, 'brain');
   const brain = join(brains, key);
+  const log = single(files.filter(file => dirname(file) === join(root, 'log') &&
+    /^cli-.*\.log$/.test(basename(file))));
   const directoryOnly = !files.includes(join(databases, key + '.db'));
   if (directoryOnly) {
     // agy can close SQLite after a turn while retaining its presence lock
@@ -146,7 +148,8 @@ async function locate(terminal, env, descriptors) {
     if (files.some(file => dirname(file) === databases && file.endsWith('.db'))) return;
     if (files.some(file => dirname(file) === brains && uuid.test(basename(file)) && file !== brain)) return;
   }
-  return { id: key, root, directoryOnly, path: join(brain, '.system_generated', 'logs', 'transcript.jsonl') };
+  return { id: key, root, directoryOnly, path: join(brain, '.system_generated', 'logs', 'transcript.jsonl'),
+    ...(log && { log }) };
 }
 
 // Only visible text blocks are eligible. Logs also contain private reasoning,
@@ -340,5 +343,36 @@ export function createTerminalHistory({ env = process.env, descriptors = openFil
       steps, startedAt, completedAt, durationMs, status,
     }));
     return { ...view, messages: timeline.flatMap(turn => turn.messages), trace };
+  };
+}
+
+// Antigravity writes this line as soon as Enter accepts text, even while the
+// input is still queued behind the active turn. The transcript is written only
+// when that queue is flushed later, so use the CLI log as the immediate receipt.
+export function createAgyInputReceipt({ env = process.env, descriptors = openFiles } = {}) {
+  return async function receipt(terminal, text) {
+    if (typeof text !== 'string' || !text) return null;
+    const source = await locate(terminal, env, descriptors).catch(() => null);
+    if (!source?.log) return null;
+    const file = await open(source.log, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const before = await file.stat();
+    if (!before.isFile() || before.nlink !== 1 || (process.getuid && before.uid !== process.getuid())) {
+      await file.close();
+      return null;
+    }
+    return {
+      async check() {
+        const after = await file.stat();
+        if (after.ino !== before.ino || after.size <= before.size) return false;
+        const size = Math.min(after.size - before.size, 64 * 1024);
+        const data = await readBytes(file, before.size, size);
+        return data.split('\n').some(line => {
+          const match = /HandleUserInput called with text: (.*)$/.exec(line);
+          if (!match) return false;
+          try { return JSON.parse(match[1]) === text; } catch { return false; }
+        });
+      },
+      close: () => file.close(),
+    };
   };
 }

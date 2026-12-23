@@ -20,7 +20,7 @@ import { terminalListReader } from './src/native/terminal-list.mjs';
 import { hookArgs, hookFile, readClaudeChat, readClaudeHistory, readLegacyClaudeHistory } from './src/native/claude-hook.mjs';
 import { createChatImages } from './src/native/chat-images.mjs';
 import { chatSocket, createChat } from './src/native/chat.mjs';
-import { createTerminalHistory, hasTerminalHistory, historyArgs } from './src/native/terminal-history.mjs';
+import { createAgyInputReceipt, createTerminalHistory, hasTerminalHistory, historyArgs } from './src/native/terminal-history.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { claudeDefaultLabel, claudeDirectory, codexDiscovery } from './src/native/model-directory.mjs';
 import { trainingControl } from './src/workspace/training.mjs';
@@ -717,7 +717,7 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
     try {
       result = await submitNativeInput(terminal, plan, {
         newClient, available, created, claudeHook: options.claudeHook, agyHistory: options.agyHistory,
-        matchUploads: options.matchUploads,
+        agyInputReceipt: options.agyInputReceipt, matchUploads: options.matchUploads,
       });
     } finally {
       nativeSubmitting.delete(id);
@@ -917,6 +917,7 @@ export async function createSuperA({
   const readTerminalHistory = createTerminalHistory({
     readScreen: t => query('terminal.read', { terminal: t.address, lines: 0 }, 1000),
   });
+  const agyInputReceipt = createAgyInputReceipt();
   const agy = harnesses.find(item => item.id === 'antigravity').executable;
   const agyModels = agyCatalog(agy, home, { cacheFile: join(home, 'state', 'antigravity-models.json') });
   const codex = harnesses.find(item => item.id === 'codex').executable;
@@ -1607,6 +1608,7 @@ export async function createSuperA({
         const native = {
           newClient, created,
           agyHistory: readTerminalHistory,
+          agyInputReceipt,
           claudeHook: hookFile(env.XDG_RUNTIME_DIR, terminal.labels),
           // Raw core snapshots omit the projected handoff revision. Check
           // the pinned mapping and physical member before using that revision.

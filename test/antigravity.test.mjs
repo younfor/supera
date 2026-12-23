@@ -241,7 +241,7 @@ test('Antigravity verifies explicit newlines, blank lines, indentation and soft 
   assert.equal(matchesAgyPrompt(terminal, agyTextFrame(rows)), false);
 });
 
-function agyFollowup(state, read, after = t => t, history) {
+function agyFollowup(state, read, after = t => t, history, inputReceipt) {
   const writes = [], lock = new Set();
   const target = { ...terminal, turn: 1, status: { ...terminal.status, state } };
   const client = {
@@ -258,7 +258,8 @@ function agyFollowup(state, read, after = t => t, history) {
     },
   };
   return { writes, lock, send: (text, options) => deliverNative(target, text, () => assert.fail('no fallback send'),
-    lock, { newClient: () => client, available: () => true, agyHistory: history && (() => history(writes)), ...options }) };
+    lock, { newClient: () => client, available: () => true, agyHistory: history && (() => history(writes)),
+      ...(inputReceipt && { agyInputReceipt: inputReceipt }), ...options }) };
 }
 
 const working = (prompt = '>') => screen(prompt, 'esc to cancel     auto · Gemini 4 Neon · high');
@@ -296,6 +297,23 @@ test('Antigravity submits one busy follow-up only with a literal echo and a fres
     assert.deepEqual(await f.send(text), { delivery: 'sent', queued: true });
     assert.deepEqual(f.writes, ['\x1b[200~继续\x1b[201~', '\r']);
     assert.equal(f.lock.size, 0);
+  }
+});
+
+test('Antigravity accepts queued text from the CLI log before the transcript changes', async () => {
+  for (const state of ['done', 'working']) {
+    let checks = 0, closed = false;
+    const f = agyFollowup(state, writes => {
+      if (!writes.length) return state === 'working' ? working() : screen();
+      if (writes.at(-1) === '\r') return state === 'working' ? working() : screen();
+      return state === 'working' ? working('> 新方案是啥') : screen('> 新方案是啥');
+    }, undefined, () => ({ threadId: 'same', messages: [{ role: 'user', id: '1', text: 'first' }] }),
+    async () => ({ check: async () => ++checks === 1, close() { closed = true; } }));
+    const result = await f.send('新方案是啥');
+    assert.deepEqual(result, { delivery: 'sent', queued: true });
+    assert.equal(checks, 1);
+    assert.equal(closed, true);
+    assert.deepEqual(f.writes, ['\x1b[200~新方案是啥\x1b[201~', '\r']);
   }
 });
 

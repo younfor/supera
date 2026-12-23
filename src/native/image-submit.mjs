@@ -143,7 +143,7 @@ export function matchesImagePrompt(t, screen, step) {
 
 // Check the process, current session generation and prompt again at every
 // transition. A partial paste or unconfirmed Enter is never retried.
-export async function submitNativeInput(terminal, plan, { newClient, available, created = false, claudeHook, agyHistory, matchUploads }) {
+export async function submitNativeInput(terminal, plan, { newClient, available, created = false, claudeHook, agyHistory, agyInputReceipt, matchUploads }) {
   const harness = terminal.labels['supera.harness'];
   const target = { terminal: terminal.address };
   const client = newClient();
@@ -158,7 +158,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
   const writable = t => (queueing || agyBusy) ? t.status?.state === 'working' :
     !t.status?.state || ['idle', 'done'].includes(t.status.state);
   const unchanged = t => same(t) && t.turn === terminal.turn && foreground(t, harness) && writable(t);
-  let writing = false, submitted = false;
+  let writing = false, submitted = false, agyInput;
   try {
     await client.connect();
     // Core may report a running process well before its first input frame.
@@ -216,6 +216,8 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
     const { echo: expected, count } = plan.steps.at(-1);
     const receipt = queueing && await claudeQueueReceipt(ready, claudeHook, expected);
     const agyReceipt = agyBusy && await agyQueueReceipt(ready, agyHistory, current, expected, count, matchUploads);
+    agyInput = harness === 'antigravity' && !count && agyInputReceipt
+      ? await agyInputReceipt(ready, expected).catch(() => null) : null;
     let nextHistoryRead = 0, checkedQueueHint = false;
     // The CLI can finish, resize or repaint while the stream is attaching.
     // Recheck the destination before deferring, and only before the first byte.
@@ -236,6 +238,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       await delay(100);
       const t = await current();
       if (!same(t) || !foreground(t, harness)) break;
+      if (agyInput && await agyInput.check().catch(() => false)) return { delivery: 'sent', queued: true };
       if (agyBusy) {
         const hint = t.cols === ready.cols && t.rows === ready.rows && agyQueueHint(t, await read(), count > 0 && !expected);
         if (hint && !count) return { delivery: 'sent', queued: true };
@@ -272,6 +275,9 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
   } catch {
     if (!submitted) return writing ? draft(review, true) : draft(changed);
   } finally {
+    if (agyInput) {
+      try { await agyInput.close(); } catch {}
+    }
     client.close();
   }
   if (harness === 'antigravity' && !plan.nativeInput) {
