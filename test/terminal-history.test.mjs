@@ -5,7 +5,7 @@ import { appendFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'no
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { createTerminalHistory, hasTerminalHistory, historyArgs } from '../src/native/terminal-history.mjs';
+import { createAgyInputReceipt, createTerminalHistory, hasTerminalHistory, historyArgs } from '../src/native/terminal-history.mjs';
 
 const start = '2026-12-17T01:00:00Z', end = '2026-12-17T01:00:05Z';
 const lines = (...rows) => rows.map(r => JSON.stringify(r)).join('\n') + '\n';
@@ -96,6 +96,29 @@ test('a cold Antigravity reader can verify a completed chat after agy closes its
   await symlink(brain, join(root, 'brain', alias));
   f.open.splice(0, f.open.length, join(root, 'presence', alias + '.lock'), join(root, 'brain', alias));
   assert.equal((await f.history()).status, 'unavailable');
+});
+
+test('Antigravity input receipts read only new CLI log lines for the exact text', async t => {
+  const f = await fixture(t, 'antigravity');
+  const root = join(f.cwd, '.gemini', 'antigravity-cli'), id = randomUUID();
+  const log = join(root, 'log', 'cli-test.log');
+  await mkdir(dirname(log), { recursive: true });
+  await writeFile(log, 'I1223 15:32:36.000000 1 input_loop.go:225] HandleUserInput called with text: "新方案是啥"\n');
+  f.open.push(join(root, 'conversations', id + '.db'), join(root, 'presence', id + '.lock'), log);
+  const receipt = createAgyInputReceipt({ env: f.env, descriptors: async () => f.open });
+  const pending = await receipt(f.terminal, '新方案是啥');
+  assert.ok(pending);
+  assert.equal(await pending.check(), false);
+  await appendFile(log, 'I1223 15:32:36.100000 1 input_loop.go:225] HandleUserInput called with text: "other"\n');
+  assert.equal(await pending.check(), false);
+  await appendFile(log, 'I1223 15:32:36.617128 17944 input_loop.go:225] HandleUserInput called with text: "新方案是啥"\n');
+  assert.equal(await pending.check(), true);
+  await appendFile(log, 'x'.repeat(70 * 1024) + '\n');
+  assert.equal(await pending.check(), true);
+  await pending.close();
+  assert.equal(await receipt(f.terminal, ''), null);
+  f.open.splice(f.open.indexOf(log), 1);
+  assert.equal(await receipt(f.terminal, '新方案是啥'), null);
 });
 
 test('Pi follows its own named file, including consecutive questions and partial JSONL writes', async t => {
