@@ -1,6 +1,6 @@
 # Personal model · 私有模型
 
-Open **RSI training** below **Smart chat** in the local sidebar. Its visibility switch is on by default in Appearance & Preferences. An RSI controller opens on training runs. Daily overview shows the latest day in a local report. Use the date selector or a bar to pick another day. Search by source, operation or field, expand a row for its breakdown and examples, or compare methods within one evaluation suite. **Esc** or the close button returns to the current conversation. Refresh rereads the file.
+Open **RSI training** below **Smart chat** in the local sidebar. Its visibility switch is off by default; turn on **Show RSI training** in Appearance & Preferences to show the entry. An RSI controller opens on training runs. Daily overview shows the latest day in a local report. Use the date selector or a bar to pick another day. Search by source, operation or field, expand a row for its breakdown and examples, or compare methods within one evaluation suite. **Esc** or the close button returns to the current conversation. Refresh rereads the file.
 
 Without a report, SuperA groups the current unarchived, non-temporary sessions by local last activity date and agent. Session counts can move between dates as you work. They do not measure historical tool usage. No additional software is required for this view.
 
@@ -45,7 +45,7 @@ SuperA reads the report on demand. A report alone cannot enable training, scan h
 
 ## 接入说明
 
-点击侧栏「智能对话」下方的「RSI 训练」。入口默认显示，可在「设置 → 外观与偏好」隐藏。此开关只控制入口，训练计划单独设置。没有汇总文件时，仅按最后活跃日期统计现有会话。接入时由任意本地程序按上面的格式生成汇总，统一日期时区、去重口径和操作名称。来源和模型名都可以自定义。请在生成端先脱敏，只保留字段名和合成示例。刷新仅重新读取文件。评测不随日期切换，同一套题可横向比较不同方法。
+点击侧栏「智能对话」下方的「RSI 训练」。入口默认隐藏，在「设置 → 外观与偏好」勾选「显示 RSI 训练入口」后显示。此开关只控制入口，训练计划单独设置。没有汇总文件时，仅按最后活跃日期统计现有会话。接入时由任意本地程序按上面的格式生成汇总，统一日期时区、去重口径和操作名称。来源和模型名都可以自定义。请在生成端先脱敏，只保留字段名和合成示例。刷新仅重新读取文件。评测不随日期切换，同一套题可横向比较不同方法。
 
 ## Delegation and impact · 分工与收益
 
