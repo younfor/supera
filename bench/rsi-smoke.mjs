@@ -24,6 +24,8 @@ async function check(lang) {
   const actions=[];
   const item = { id: 't1', title: 'Demo', state: 'done', chat: true, harness: 'codex', cwd: '/demo', createdAt: 7, updatedAt: Date.now() };
   await page.addInitScript(locale => localStorage.setItem('supera.language', locale), lang);
+  // The RSI entry stays hidden until its switch is on.
+  await page.addInitScript(() => { if (localStorage.getItem('supera.showRSI') === null) localStorage.setItem('supera.showRSI', 'true'); });
   page.on('pageerror', e => errors.push(e.message));
   await page.routeWebSocket('**/*', socket => socket.close());
   await page.route('**/*', async route => {

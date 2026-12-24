@@ -25,6 +25,7 @@ All notable changes to SuperA are documented here. The format follows [Keep a Ch
 
 ### Changed
 
+- The RSI training entry in the sidebar is hidden by default. Turn on **Show RSI training** in Settings to show it again.
 - On desktop, paste or drop images into the composer. Touch devices keep the image picker.
 - Reading history keeps the visible paragraph and text selection when older turns leave the live chat window. Workspace selection resolves typed paths on click as well as Return.
 - Local routing now defers ambiguous and stale matches, and checks the destination again before delivery.
