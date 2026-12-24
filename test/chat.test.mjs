@@ -458,6 +458,16 @@ test('busy, ambiguous, and queued Codex threads are not archived', async () => {
   }
 });
 
+test('a Codex thread that can neither take nor finish a turn is archived in the workspace only', async () => {
+  const metadata = { [threadId]: { path: rollout } };
+  for (const status of [{}, { type: 'notLoaded' }]) {
+    const state = fixture({ metadata, status });
+    assert.equal(await state.chat.archive('/managed.sock', () => assert.fail('unexpected native binding')), false);
+    assert.equal(state.calls.some(call => call.method === 'thread/archive'), false);
+    assert.equal(state.closed, 1);
+  }
+});
+
 test('archive distinguishes unavailable support from an uncertain native outcome', async () => {
   const missing = fixture({ metadata: { [threadId]: { path: null } } });
   assert.equal(await missing.chat.archive('/managed.sock', () => assert.fail('unexpected native binding')), false);

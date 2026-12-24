@@ -445,6 +445,11 @@ export function createChat({ open = openCodex } = {}) {
       }
       const { thread, hasActiveSubagent, view } = identified;
       if (!thread && view.status === 'starting') return false;
+      // One identified thread that is neither running a turn nor idle (for
+      // example a turn that ended on a usage limit) cannot be archived natively.
+      // Hide it in the workspace and leave the terminal untouched, so a later
+      // restore finds the same live session.
+      if (thread && view.status === 'unavailable') return false;
       if (view.status !== 'ready') {
         throw Object.assign(new Error(view.message || '当前 Codex 会话无法归档。'), { status: 409 });
       }
