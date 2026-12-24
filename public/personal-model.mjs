@@ -509,13 +509,14 @@ export function installPersonalModel({ request, sessions, closeDrawer, onClose, 
     if (!value) close();
   }
   const preference='supera.showRSI';
-  try { setVisible(localStorage.getItem(preference)!=='false'); } catch { setVisible(true); }
+  // Hidden until the owner turns the entry on in Settings.
+  try { setVisible(localStorage.getItem(preference)==='true'); } catch { setVisible(false); }
   enabled.addEventListener('change',()=>{
     setVisible(enabled.checked);
     try { localStorage.setItem(preference,String(enabled.checked)); } catch {}
   });
   window.addEventListener('storage',event=>{
-    if(event.key===preference) setVisible(event.newValue!=='false');
+    if(event.key===preference) setVisible(event.newValue==='true');
   });
   toggle.addEventListener('click',()=>{
     if(toggle.hidden)return;
