@@ -1792,3 +1792,6 @@ label.settings-option { cursor: pointer; }
 @media (forced-colors: active) {
   .mode-tabs button[aria-selected="true"], .session-row[aria-current="true"] { outline: 1px solid Highlight; outline-offset: -1px; }
 }
+
+/* Keep IME composition on the compositor while the terminal repaints. */
+.terminal-surface .xterm .composition-view { left: 0; top: 0; will-change: transform; }
