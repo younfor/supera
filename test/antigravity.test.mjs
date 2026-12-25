@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { coreEnvironment, createSuperA, deliverNative } from '../server.mjs';
 import { HerdrClient } from '../src/native/herdr.mjs';
-import { agyCatalog, matchesAgyPrompt, parseAgyModels, readAgyModel } from '../src/native/antigravity.mjs';
-import { agyQueueHint, agyTrustChoice, agyVisiblePrompt } from '../public/antigravity-prompt.mjs';
+import { agyCatalog, chooseAgyModel, matchesAgyPrompt, parseAgyModels, readAgyModel } from '../src/native/antigravity.mjs';
+import { agyModelCommand, agyModelMatches, agyQueueHint, agyTrustChoice, agyVisiblePrompt } from '../public/antigravity-prompt.mjs';
 import { createChatImages } from '../src/native/chat-images.mjs';
 import { terminalTurns } from '../src/native/terminal-history.mjs';
 
@@ -315,6 +315,75 @@ test('Antigravity accepts queued text from the CLI log before the transcript cha
     assert.equal(closed, true);
     assert.deepEqual(f.writes, ['\x1b[200~新方案是啥\x1b[201~', '\r']);
   }
+});
+
+test('Antigravity model receipts accept the footer name or the catalog ID', () => {
+  const option = { id: 'gemini-4-neon-high', label: 'Gemini Neon (High)' };
+  assert.equal(agyModelMatches(option, { model: 'Gemini Neon', effort: 'high' }), true);
+  assert.equal(agyModelMatches(option, { model: 'gemini-4-neon-high', effort: 'high' }), true);
+  assert.equal(agyModelMatches(option, { model: 'Gemini Neon', effort: 'low' }), false);
+  assert.equal(agyModelMatches(option, { model: 'Claude Opus 5.5', effort: 'high' }), false);
+  // Without a reported effort, an effort-specific catalog row stays unconfirmed.
+  assert.equal(agyModelMatches(option, { model: 'Gemini Neon' }), false);
+  assert.equal(agyModelMatches({ id: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)' },
+    { model: 'Orchestrator (Carbon)', effort: 'high' }), true);
+  assert.equal(agyModelCommand('gemini-4-neon-high'), '/model gemini-4-neon-high');
+  assert.equal(agyModelCommand('neon; rm -rf /'), null);
+});
+
+test('Antigravity switches models through /model and confirms the new footer', async () => {
+  const writes = [];
+  let current = screen('>', '? for shortcuts     Gemini Neon · high');
+  const result = await chooseAgyModel({
+    terminal: { ...terminal, status: { ...terminal.status, state: 'idle' } },
+    option: { id: 'gemini-4-carbon-high', label: 'Gemini Carbon (High)' },
+    read: async () => current,
+    send: async params => {
+      writes.push(params);
+      current = screen('>', '? for shortcuts     Gemini Carbon · high');
+    },
+    keys: async () => assert.fail('no keys expected'),
+  });
+  assert.deepEqual(result, { status: 'switched', model: 'gemini-4-carbon-high' });
+  assert.deepEqual(writes, [{ text: '/model gemini-4-carbon-high', if: 'idle', force: false, wait: false }]);
+});
+
+test('Antigravity never sends /model into a draft or an unconfirmed editor', async () => {
+  for (const view of [screen('> unsent'), working(), { ...screen(), complete: false }]) {
+    let sent = 0;
+    const result = await chooseAgyModel({
+      terminal: { ...terminal, status: { ...terminal.status, state: 'idle' } },
+      option: { id: 'gemini-4-neon-high', label: 'Gemini Neon (High)' },
+      read: async () => view, send: async () => { sent++; }, keys: async () => {},
+    });
+    assert.equal(result.status, 'unavailable');
+    assert.equal(sent, 0);
+  }
+});
+
+test('Antigravity backs out of an unconfirmed picker without retrying', async () => {
+  const writes = [], keys = [];
+  let reads = 0;
+  const result = await chooseAgyModel({
+    terminal: { ...terminal, status: { ...terminal.status, state: 'idle' } },
+    option: { id: 'gemini-4-neon-high', label: 'Gemini Neon (High)' },
+    read: async () => ++reads === 1 ? screen() : screen('Select model'),
+    send: async params => writes.push(params), keys: async sequence => keys.push(sequence),
+    timeout: 0, interval: 1,
+  });
+  assert.equal(result.status, 'unconfirmed');
+  assert.deepEqual(writes, [{ text: '/model gemini-4-neon-high', if: 'idle', force: false, wait: false }]);
+  assert.deepEqual(keys, [['esc']]);
+});
+
+test('Antigravity opens its own picker when no model is chosen', async () => {
+  const writes = [];
+  const result = await chooseAgyModel({
+    terminal: { ...terminal, status: { ...terminal.status, state: 'done' } },
+    read: async () => screen(), send: async params => writes.push(params), keys: async () => {},
+  });
+  assert.deepEqual(result, { status: 'requested' });
+  assert.deepEqual(writes, [{ text: '/model', force: false, wait: false }]);
 });
 
 function workingMedia(count, caption = '') {

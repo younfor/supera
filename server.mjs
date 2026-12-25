@@ -26,7 +26,7 @@ import { claudeDefaultLabel, claudeDirectory, codexDiscovery } from './src/nativ
 import { trainingControl } from './src/workspace/training.mjs';
 import { readPersonalModel } from './src/workspace/personal-model.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
-import { agyCatalog, agyForeground, agyIdleDraft, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
+import { agyCatalog, agyForeground, agyIdleDraft, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, chooseAgyModel, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
 import { imageCaptionAllowed, imagePlan, submitNativeInput } from './src/native/image-submit.mjs';
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
@@ -388,6 +388,7 @@ function nativeModelShortcut(terminal) {
       (!status || (status.app === 'claude-code' && ['idle', 'done'].includes(status.state)))) return 'alt+p';
   if (harness === 'pi' && ['pi', 'node', 'node.exe'].includes(foreground.name) &&
       (!status || ['idle', 'done'].includes(status.state))) return 'ctrl+l';
+  if (harness === 'antigravity' && agyForeground(terminal) && agyReadyState(status?.state)) return 'agy-model';
   return null;
 }
 
@@ -1310,6 +1311,7 @@ export async function createSuperA({
       throw new RequestError(409, '请等原生终端回到输入界面后再切换模型。');
     }
     const catalog = harness === 'pi' ? { models: await readPiChoices() }
+      : harness === 'antigravity' ? await agyModels({ browse: true })
       : browse ? await claudeDirectory(terminal.cwd) : { models: await readClaudeChoices() };
     const { models } = catalog;
     const revision = createHash('sha256').update(JSON.stringify([
@@ -1338,11 +1340,29 @@ export async function createSuperA({
           option = models.find(item => item.id === choice.model);
           if (!option || revision !== choice.revision) throw new RequestError(409, '模型列表已变化，请重新打开。');
         }
-        if (!await usesNativeModelShortcut(terminal.labels['supera.harness'])) {
+        if (shortcut !== 'agy-model' && !await usesNativeModelShortcut(terminal.labels['supera.harness'])) {
           throw new RequestError(409, '无法确认当前快捷键，请在终端用 /model 打开模型选择器。');
         }
         const target = { terminal: terminal.address };
         const read = () => request('terminal.read', { ...target, lines: 0 }, 1000);
+        if (shortcut === 'agy-model') {
+          const outcome = await chooseAgyModel({
+            terminal, option, read,
+            send: params => request('terminal.send', { ...target, ...params }, 9000).catch(error => {
+              if (error.kind === 'blocked') throw new RequestError(409, '终端已有草稿或正在等待确认，请先处理。');
+              if (['status_mismatch', 'cancelled', 'finished', 'unavailable', 'not_found'].includes(error.kind)) {
+                throw new RequestError(409, '终端状态已变化，请重试。');
+              }
+              throw error;
+            }),
+            keys: sequence => request('terminal.keys', { ...target, keys: sequence }, 3000),
+          });
+          if (outcome.status === 'switched') return { model: outcome.model, source: 'current' };
+          if (outcome.status === 'requested') return { requested: true };
+          if (outcome.status === 'invalid') throw new RequestError(400, '模型 ID 无效，请重新打开模型列表。');
+          if (outcome.status === 'unavailable') throw new RequestError(409, '请等 Antigravity 回到输入界面后再切换模型。');
+          throw new RequestError(409, '未收到 Antigravity 的模型切换回执，请在终端确认。');
+        }
         const screen = await read();
         if (!hasNativeModelPrompt(terminal.labels['supera.harness'], terminal.cols, screen) ||
             (shortcut === 'alt+p' && screen.text.trimEnd().split('\n').slice(-2).some(line => line.includes('esc to interrupt')))) {
@@ -2057,7 +2077,7 @@ export async function createSuperA({
       sendJson(response, 200, { ...result, source: 'current' });
       return;
     }
-    const nativeModels = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/(claude|pi)-models$/i);
+    const nativeModels = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/(claude|pi|antigravity)-models$/i);
     if (request.method === 'GET' && nativeModels) {
       sendJson(response, 200, await nativeCatalog(await ownedSession(nativeModels[1].toLowerCase()), nativeModels[2].toLowerCase(), true));
       return;
