@@ -120,6 +120,9 @@ export function agyQueueHint(terminal, screen, imageOnly = false) {
   // Pasting only a file never types into the text field, so the placeholder
   // can survive Enter. Require both the new queue footer and its auto badge.
   if (prompt === '>' || (imageOnly && prompt === autoPrompt)) {
+    // The queue hint can replace the whole footer, including the model name.
+    // An ordinary empty prompt needs no additional badge in that frame.
+    if (prompt === '>' && hint.test(footer.trimEnd())) return true;
     const end = footer.indexOf('  ');
     if (end < 1 || !hint.test(footer.slice(0, end))) return false;
     const model = modelFooter.exec(footer.slice(end));
