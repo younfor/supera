@@ -136,7 +136,7 @@
               <button id="active-generate" type="button" class="button subtle icon-button" aria-label="智能生成标题" title="智能生成标题 · 使用最近 4 轮问答" aria-haspopup="dialog" aria-controls="rename-dialog" hidden></button>
             </div>
             <div class="route-harness" title="发送方式" hidden>
-              <select id="route-harness" aria-label="发送方式"><option value="">自动路由</option></select>
+              <select id="route-harness" aria-label="发送方式"><option value="">当前会话</option></select>
             </div>
           </div>
           <div class="session-actions">
@@ -295,7 +295,7 @@
           <p id="chat-error" class="chat-error" role="alert" hidden></p>
         </footer>
       </section>
-      <section id="route-panel" class="route-panel" aria-label="智能归线">
+      <section id="route-panel" class="route-panel" aria-label="消息输入">
         <div id="new-intro" hidden><h2>今天想做什么？</h2></div>
         <div id="route-resize" class="route-resize" role="separator" tabindex="0" aria-label="调整输入框高度" aria-orientation="horizontal" aria-controls="route-form" title="拖动调整输入框高度，双击恢复默认"></div>
         <button id="route-fold" type="button" aria-controls="route-form" aria-expanded="true" aria-label="收起输入框" title="收起输入框" aria-describedby="route-fold-status">
@@ -312,7 +312,7 @@
             <div class="route-result">
               <button id="route-target" class="button subtle" type="button" hidden>查看目标会话</button>
               <details id="route-reason" class="route-reason" hidden>
-                <summary>归线依据</summary>
+                <summary>发送详情</summary>
                 <p></p>
               </details>
             </div>
@@ -348,7 +348,7 @@
                 <span id="route-feedback-text"></span>
                 <span id="route-preview" class="route-preview" hidden></span>
               </p>
-              <label id="route-input-label" for="route-draft" class="sr-only">智能归线消息</label>
+              <label id="route-input-label" for="route-draft" class="sr-only">消息</label>
               <textarea id="route-draft" name="text" rows="1" maxlength="60000" placeholder="发消息或创建任务" aria-describedby="route-model"></textarea>
               <div id="route-images" class="route-images" role="textbox" aria-multiline="true" aria-labelledby="route-input-label" aria-describedby="route-model" contenteditable="plaintext-only" hidden></div>
               <p id="route-image-status" class="route-image-status" role="status" hidden></p>
@@ -375,7 +375,7 @@
                 </span>
                 <button type="button" id="model-effort" class="model-setting" aria-haspopup="dialog" aria-controls="model-picker" hidden></button>
               </span>
-              <button id="route-cancel" class="button" type="button" hidden title="取消归线，保留输入" aria-label="取消归线，保留输入">
+              <button id="route-cancel" class="button" type="button" hidden title="取消等待，保留输入" aria-label="取消等待，保留输入">
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2"/></svg>
               </button>
               <button id="route-send" class="button primary" type="submit" aria-label="发送" title="发送" disabled>
