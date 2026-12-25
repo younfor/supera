@@ -108,7 +108,8 @@ function editorFrame(terminal, screen) {
 const autoPrompt = '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)';
 
 // A queue hint replaces either the cancel hint below an empty editor or
-// the prompt itself. Never treat it as an empty editor for the next send.
+// the prompt itself. It may authorize another paste, but an existing hint
+// is not a receipt for the next message.
 export function agyQueueHint(terminal, screen, imageOnly = false) {
   if (terminal.status?.state !== 'working') return false;
   const frame = editorFrame(terminal, screen);
@@ -132,7 +133,8 @@ export function agyQueueHint(terminal, screen, imageOnly = false) {
 // must never authorize sending an attachment the user already staged.
 export function matchesAgyPrompt(terminal, screen, count = 0, text = '') {
   const working = terminal.status?.state === 'working';
-  const footer = agyFooter(screen, false, Boolean(text || working), working);
+  const queued = working && agyQueueHint(terminal, screen, true);
+  const footer = agyFooter(screen, false, Boolean(text || working), working) || (queued ? [] : null);
   const frame = footer && editorFrame(terminal, screen);
   if (!frame) return false;
   const { rows, top, media, attached } = frame;
@@ -143,6 +145,10 @@ export function matchesAgyPrompt(terminal, screen, count = 0, text = '') {
   } else if (attached) return false;
   if (text) return matchesPastedText(rows.slice(top + 1, -2), text);
   const prompt = rows[top + 1].trimEnd();
+  // The native editor accepts another message while earlier messages are
+  // queued. Only its exact empty queue frame is writable; typed drafts,
+  // attachments and dialogs still fail the checks above.
+  if (queued) return true;
   // The auto-mode placeholder can remain visible during generation. Only
   // accept it with the corresponding shortcut/cancel hint, never typed text.
   return prompt === '>' || Boolean(footer[1] && (!working || rows.at(-1).startsWith('esc to cancel  ')) &&

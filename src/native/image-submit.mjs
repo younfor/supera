@@ -162,7 +162,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
   const writable = t => (queueing || agyBusy) ? t.status?.state === 'working' :
     !t.status?.state || ['idle', 'done'].includes(t.status.state);
   const unchanged = t => same(t) && t.turn === terminal.turn && foreground(t, harness) && writable(t);
-  let writing = false, submitted = false, agyInput;
+  let writing = false, submitted = false, agyInput, readyScreen;
   try {
     await client.connect();
     // Core may report a running process well before its first input frame.
@@ -182,6 +182,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       if (created && harness === 'claude' && setup) return draft(waitForPrompt);
       if (unchanged(t) && matchesImagePrompt(t, screen)) {
         ready = t;
+        readyScreen = screen;
         break;
       }
       if (agyBusy) return setup ? draft(waitForPrompt) : agyIdleDraft();
@@ -218,14 +219,15 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       return false;
     }
     const { echo: expected, count } = plan.steps.at(-1);
+    const existingQueue = agyBusy && agyQueueHint(ready, readyScreen, true);
     const receipt = queueing && await claudeQueueReceipt(ready, claudeHook, expected);
     const agyReceipt = agyBusy && await agyQueueReceipt(ready, agyHistory, current, expected, count, matchUploads);
-    agyInput = harness === 'antigravity' && !count && agyInputReceipt
+    agyInput = harness === 'antigravity' && agyInputReceipt
       ? await agyInputReceipt(ready, expected).catch(() => null) : null;
     let nextHistoryRead = 0, checkedQueueHint = false;
     // The CLI can finish, resize or repaint while the stream is attaching.
     // Recheck the destination before deferring, and only before the first byte.
-    if ((agyBusy && !agyReceipt) || !await check()) {
+    if ((agyBusy && !agyReceipt && !agyInput) || !await check()) {
       if (agyBusy && canDefer(await current())) return agyIdleDraft();
       return draft(changed);
     }
@@ -245,12 +247,12 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       if (agyInput && await agyInput.check().catch(() => false)) return { delivery: 'sent', queued: true };
       if (agyBusy) {
         const hint = t.cols === ready.cols && t.rows === ready.rows && agyQueueHint(t, await read(), count > 0 && !expected);
-        if (hint && !count) return { delivery: 'sent', queued: true };
+        if (hint && !count && !existingQueue) return { delivery: 'sent', queued: true };
         // A short-lived queue hint may appear entirely between transcript
         // polls. Check it once immediately, still rejecting conflicting turns.
-        if ((hint && !checkedQueueHint) || Date.now() >= nextHistoryRead) {
-          if (hint) checkedQueueHint = true;
-          if (await agyReceipt(t, hint)) return { delivery: 'sent', queued: true };
+        if ((hint && !checkedQueueHint && !existingQueue) || Date.now() >= nextHistoryRead) {
+          if (hint && !existingQueue) checkedQueueHint = true;
+          if (await agyReceipt?.(t, hint && !existingQueue)) return { delivery: 'sent', queued: true };
           nextHistoryRead = Date.now() + 500;
         }
         continue;
