@@ -86,6 +86,35 @@ for (const harness of ['pi', 'trae']) {
   });
 }
 
+// Pi's editorPaddingX setting (0–3) indents each editor row, wrapped ones included.
+function paddedPi(input, padding) {
+  const indent = ' '.repeat(padding);
+  const rows = input.split('\n').map(row => indent + row);
+  return { how: 'screen', complete: true, text: [rule, ...rows, rule, '~/work', '0.0%/1.0M (auto)   local/qwen • high'].join('\n') + '\n' };
+}
+
+test('Pi chat confirms drafts in an editor with left padding', async () => {
+  const text = '看看结果', t = terminal('pi');
+  for (const padding of [0, 1, 3]) {
+    const echo = { echo: text };
+    assert.equal(matchesImagePrompt(t, paddedPi('', padding)), true, 'empty ' + padding);
+    assert.equal(matchesImagePrompt(t, paddedPi(text, padding), echo), true, 'text ' + padding);
+    assert.equal(matchesImagePrompt(t, paddedPi(text, padding)), false, 'text is not empty ' + padding);
+    assert.equal(matchesImagePrompt(t, paddedPi('already typing', padding), echo), false, 'other draft ' + padding);
+    assert.equal(matchesImagePrompt(t, paddedPi(text + ' 还有', padding), echo), false, 'longer draft ' + padding);
+    // A long message wraps onto a second row, with or without its separating space.
+    const first = '看'.repeat(60), second = '结果' + text;
+    for (const join of ['', ' ']) {
+      assert.equal(matchesImagePrompt(t, paddedPi(first + '\n' + second, padding), { echo: first + join + second }), true, 'wrapped ' + padding);
+    }
+    assert.equal(matchesImagePrompt(t, paddedPi(' 看看结果', padding), echo), true, 'leading blank ' + padding);
+    // Delivery through the indented editor writes the paste and then Enter only.
+    const f = fixture('pi', [], { read: (n, writes) => writes.length && writes.at(-1) !== '\r' ? paddedPi(text, padding) : paddedPi('', padding) });
+    assert.deepEqual(await f.send(text, 0), { delivery: 'sent', terminalSubmitted: true }, 'send ' + padding);
+    assert.deepEqual(f.writes, [paste(text), '\r'], 'writes ' + padding);
+  }
+});
+
 test('TRAE accepts the pinned previous question and done-to-idle only on a verified paste', async () => {
   const ask = 'What were those two options?';
   const pin = ' Previous question ▄';
