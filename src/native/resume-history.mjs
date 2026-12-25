@@ -1,7 +1,8 @@
 import { constants } from 'node:fs';
 import { open, readdir, realpath, lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
+import { piFile } from './terminal-history.mjs';
 
 export const sessionId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const windowMs = 30_000;
@@ -27,13 +28,147 @@ function day(ms) {
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('/');
 }
 
+async function ownedDir(dir) {
+  try {
+    return await realpath(dir) === dir && owned(await lstat(dir));
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
 async function names(dir) {
   try {
-    if (await realpath(dir) !== dir || !owned(await lstat(dir))) return [];
+    if (!await ownedDir(dir)) return [];
     return await readdir(dir);
   } catch (error) {
     if (error.code === 'ENOENT') return [];
     throw error;
+  }
+}
+
+async function inspectPi(t, id, path) {
+  if (!await ownedDir(dirname(path))) return false;
+  let file;
+  try {
+    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+  try {
+    const info = await file.stat();
+    if (!owned(info) || !info.isFile() || !info.size || info.nlink !== 1) return false;
+    const bytes = Buffer.alloc(Math.min(info.size, 256 * 1024));
+    let meta = false;
+    let matched = false;
+    for (const start of new Set([0, info.size - bytes.length])) {
+      if ((await file.read(bytes, 0, bytes.length, start)).bytesRead !== bytes.length) return false;
+      const lines = bytes.toString('utf8').split('\n');
+      if (start) lines.shift();
+      if (start + bytes.length < info.size) lines.pop();
+      for (const [index, line] of lines.entries()) {
+        if (!line) continue;
+        if (!start && index === 0) {
+          let header;
+          try { header = JSON.parse(line); } catch { return false; }
+          if (header?.type !== 'session' || header.cwd !== t.cwd) return false;
+          meta = true;
+          continue;
+        }
+        if (!meta || !line.includes('"user"')) continue;
+        let row;
+        try { row = JSON.parse(line); } catch { continue; }
+        if (row?.type === 'message' && row.message?.role === 'user') {
+          const content = row.message.content;
+          const hasContent = typeof content === 'string' ? content.trim().length > 0
+            : Array.isArray(content) && content.some(part =>
+              (part?.type === 'text' && typeof part.text === 'string' && part.text.trim().length > 0) ||
+              part?.type === 'image');
+          if (hasContent) {
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (matched || !meta) break;
+    }
+    const after = await lstat(path);
+    return matched && info.dev === after.dev && info.ino === after.ino && info.size === after.size;
+  } finally {
+    await file.close();
+  }
+}
+
+async function agyCandidates(t, pinned, root) {
+  const brain = join(root, 'brain');
+  if (pinned) {
+    const path = join(brain, pinned, '.system_generated', 'logs', 'transcript.jsonl');
+    return await ownedDir(dirname(path)) ? [{ id: pinned, path }] : [];
+  }
+  const files = [];
+  for (const id of await names(brain)) {
+    if (!sessionId.test(id)) continue;
+    const path = join(brain, id, '.system_generated', 'logs', 'transcript.jsonl');
+    const info = await lstat(path).catch(error => error.code === 'ENOENT' ? null : Promise.reject(error));
+    if (!info) continue;
+    const created = info.birthtimeMs;
+    if (created > 0 && (created < t.created_ms - 1000 || created > t.created_ms + windowMs)) continue;
+    if (!await ownedDir(dirname(path))) continue;
+    files.push({ id, path });
+  }
+  return files;
+}
+
+async function hasAgyDb(root, id) {
+  const dir = join(root, 'conversations');
+  if (!await ownedDir(dir)) return false;
+  const info = await lstat(join(dir, id + '.db')).catch(error => error.code === 'ENOENT' ? null : Promise.reject(error));
+  return Boolean(info && owned(info) && info.isFile() && info.nlink === 1);
+}
+
+async function inspectAgy({ id, path }, t, pinned, root) {
+  let file;
+  try {
+    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+  try {
+    const info = await file.stat();
+    if (!owned(info) || !info.isFile() || !info.size || info.nlink !== 1) return false;
+    if (!await hasAgyDb(root, id)) return false;
+    const bytes = Buffer.alloc(Math.min(info.size, pinned ? 256 * 1024 : sampleBytes));
+    let meta = false;
+    let matched = false;
+    for (const start of new Set([0, info.size - bytes.length])) {
+      if ((await file.read(bytes, 0, bytes.length, start)).bytesRead !== bytes.length) return false;
+      const lines = bytes.toString('utf8').split('\n');
+      if (start) lines.shift();
+      if (start + bytes.length < info.size) lines.pop();
+      for (const line of lines) {
+        if (!line || !line.includes('USER_INPUT')) continue;
+        let row;
+        try { row = JSON.parse(line); } catch { continue; }
+        if (row?.type !== 'USER_INPUT' || row.source !== 'USER_EXPLICIT' || typeof row.content !== 'string') continue;
+        const request = /^\s*<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(row.content);
+        if (!request) continue;
+        if (!meta) {
+          if (!pinned && !(Math.abs(Date.parse(row.created_at) - t.created_ms) <= windowMs)) return false;
+          meta = true;
+        }
+        if (pinned || matchesTurn(t.labels, request[1].trim())) {
+          matched = true;
+          break;
+        }
+      }
+      if (matched || !meta) break;
+    }
+    const after = await lstat(path);
+    return matched && info.dev === after.dev && info.ino === after.ino && info.size === after.size;
+  } finally {
+    await file.close();
   }
 }
 
@@ -125,15 +260,41 @@ async function inspect({ id, path }, t, codex, pinned) {
 }
 
 export async function findResumeId(t, {
-  codexHome = process.env.CODEX_HOME || join(homedir(), '.codex'),
-  claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
+  env = process.env,
+  codexHome = env.CODEX_HOME || join(env.HOME || homedir(), '.codex'),
+  claudeHome = env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), '.claude'),
+  piHome,
+  agyHome = join(env.HOME || homedir(), '.gemini', 'antigravity-cli'),
 } = {}) {
-  const codex = t.labels['supera.harness'] === 'codex';
+  const harness = t.labels['supera.harness'];
   const pinned = t.labels['supera.nativeId'];
   if (pinned !== undefined && !sessionId.test(pinned)) return null;
-  if (!codex && t.labels['supera.harness'] !== 'claude') return null;
+  if (!isAbsolute(t.cwd)) return null;
+  if (harness === 'pi') {
+    const transcript = t.labels['supera.transcript'];
+    if (!transcript || !sessionId.test(transcript) || (pinned && pinned !== transcript)) return null;
+    if (piHome !== undefined && !isAbsolute(piHome)) return null;
+    const piEnv = piHome ? { ...env, PI_CODING_AGENT_DIR: piHome, PI_CODING_AGENT_SESSION_DIR: undefined } : env;
+    return await inspectPi(t, transcript, piFile(t.cwd, transcript, piEnv)) ? transcript : null;
+  }
+  if (harness === 'antigravity') {
+    if (!isAbsolute(agyHome)) return null;
+    const root = await realpath(agyHome).catch(error => error.code === 'ENOENT' ? null : Promise.reject(error));
+    if (!root) return null;
+    const files = await agyCandidates(t, pinned, root);
+    if (files.length > 32) return null;
+    let found;
+    for (const file of files) {
+      if (!await inspectAgy(file, t, pinned, root)) continue;
+      if (found) return null;
+      found = file.id;
+    }
+    return found || null;
+  }
+  const codex = harness === 'codex';
+  if (!codex && harness !== 'claude') return null;
   const root = codex ? codexHome : claudeHome;
-  if (!isAbsolute(root) || !isAbsolute(t.cwd)) return null;
+  if (!isAbsolute(root)) return null;
   const files = await candidates(t, pinned, codex, await realpath(root));
   if (files.length > 32) return null;
   let found;

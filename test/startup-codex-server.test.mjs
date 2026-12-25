@@ -69,19 +69,24 @@ async function fixture(t, { available = true } = {}) {
     server.listen(target.argv[3]);
     await once(server, 'listening');
   };
-  if (available) await writeFile(join(home, 'codex'), '#!/bin/sh\necho unix://PATH\n', { mode: 0o700 });
+  if (available) {
+    await writeFile(join(home, 'codex'), '#!/bin/sh\necho unix://PATH\n', { mode: 0o700 });
+    await writeFile(join(home, 'pi'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  }
   t.mock.method(HerdrClient.prototype, 'connect', async () => {});
   t.mock.method(HerdrClient.prototype, 'request', async (method, params) => {
     calls.push(method);
     if (method === 'terminal.list') return { terminals: structuredClone(terminals) };
     if (method === 'terminal.run') {
       const index = terminals.length + 1;
-      const terminal = { ...params, state: 'live', pid: index + 10, address: 't' + index, created_ms: index, turn: 0 };
+      const terminal = { ...params, cols: params.size?.cols ?? 100, rows: params.size?.rows ?? 30,
+        state: 'live', pid: index + 10, address: 't' + index, created_ms: index, turn: 0 };
       terminals.push(terminal);
       if (state.onRun) await state.onRun(terminal);
       return structuredClone(terminal);
     }
     const terminal = terminals.find(x => x.address === params.terminal);
+    if (method === 'terminal.read') return state.screen ? state.screen(terminal) : { complete: true, how: 'screen', text: '' };
     if (method === 'terminal.label') {
       if (state.onLabel) state.onLabel();
       Object.assign(terminal.labels, params.labels);
@@ -166,6 +171,44 @@ test('a system restart retains the category and opens one verified Codex thread 
   assert.equal((await request(endpoint, { createdAt })).session.id, 't2');
   assert.equal(terminals.length, 2);
   assert.deepEqual(turns, []);
+});
+
+test('a system restart resumes a verified Pi session reusing its reserved transcript file', async t => {
+  const { request, home, terminals, state } = await fixture(t);
+  const transcript = 'e26ac9b3-71e7-4736-beb3-2297e180233b';
+  const folder = '--' + home.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-') + '--';
+  const sessionDir = join(home, '.pi', 'agent', 'sessions', folder);
+  const sessionFile = join(sessionDir, 'supera-' + transcript + '.jsonl');
+  await mkdir(sessionDir, { recursive: true });
+  await writeFile(sessionFile, JSON.stringify({ type: 'session', version: 3, id: '01a2abdd-3acd-76dd-ae89-420f8f7661d4', cwd: home }) + '\n' +
+    JSON.stringify({ type: 'message', id: 'm1', timestamp: new Date().toISOString(),
+      message: { role: 'user', content: [{ type: 'text', text: '智能路由有用吗' }] } }) + '\n');
+  const createdAt = Date.now() - 60_000;
+  terminals.push({
+    address: 't1', created_ms: createdAt, state: 'finished', reason: 'stopped_by_restart', cwd: home,
+    labels: { 'supera.owner': 'native', 'supera.harness': 'pi', 'supera.transcript': transcript,
+      'supera.title': '智能路由有用吗', 'supera.category': '架构' },
+  });
+  const before = (await request('sessions')).sessions;
+  assert.equal(before[0].resumable, true);
+  let reads = 0;
+  const rule = '─'.repeat(100);
+  state.onRun = target => {
+    target.foreground = { pid: target.pid, name: 'node', argv: ['pi'], cwd: home };
+  };
+  state.screen = () => ({
+    complete: true, how: 'screen',
+    text: ++reads === 1 ? 'booting...' : [rule, '', rule, '~/work', '↑1k ↓1k 1%/256k   demo-model'].join('\n'),
+  });
+  const resumed = await request('sessions/t1/resume', { createdAt });
+  assert.equal(resumed.status, 200, resumed.error);
+  assert.equal(resumed.session.id, 't2');
+  assert.equal(resumed.session.category, '架构');
+  assert.equal(reads, 2);
+  assert.deepEqual(terminals[1].argv.slice(-2), ['--session', sessionFile]);
+  assert.equal(terminals[1].labels['supera.transcript'], transcript);
+  assert.equal(terminals[1].labels['supera.nativeId'], transcript);
+  assert.deepEqual((await request('sessions')).sessions.map(item => item.id), ['t2']);
 });
 
 test('two tabs and a first dispatch share one launch, even before terminal.run returns', async t => {

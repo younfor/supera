@@ -2,10 +2,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { findResumeId, sessionId } from '../native/resume-history.mjs';
 import { isTemporary } from './temporary.mjs';
 
+const RESUMABLE_HARNESSES = ['claude', 'codex', 'pi', 'antigravity'];
+
 function standalone(t) {
   return t?.labels?.['supera.owner'] === 'native' && !t.labels['supera.parent'] &&
     !t.labels['supera.archive'] && !isTemporary(t) && !t.link && !t.parent &&
-    ['claude', 'codex'].includes(t.labels['supera.harness']);
+    RESUMABLE_HARNESSES.includes(t.labels['supera.harness']);
 }
 
 export function interrupted(t) {
@@ -67,7 +69,8 @@ export function createResume({ list, get, label, launch, probe, discard, unavail
     function valid(t) {
       return !unavailable(id) && interrupted(t) && t.address === id && t.created_ms === createdAt &&
         t.cwd === original.cwd && t.labels['supera.harness'] === harness &&
-        t.labels['supera.nativeId'] === original.labels['supera.nativeId'];
+        t.labels['supera.nativeId'] === original.labels['supera.nativeId'] &&
+        t.labels['supera.transcript'] === original.labels['supera.transcript'];
     }
     if (!valid(original)) reject();
     const nativeId = await find(original).catch(() => null);
@@ -95,16 +98,19 @@ export function createResume({ list, get, label, launch, probe, discard, unavail
       replacements.find(t => t.state === 'live');
     if (candidate && (!standalone(candidate) || candidate.cwd !== source.cwd ||
         candidate.labels['supera.harness'] !== harness || candidate.labels['supera.nativeId'] !== nativeId ||
+        (harness === 'pi' && candidate.labels['supera.transcript'] !== nativeId) ||
         candidate.state !== 'live')) reject();
     if (candidate?.labels['supera.resumeVerified'] === '1') return candidate;
-    if (all.some(t => t !== candidate && t.state === 'live' && t.labels['supera.nativeId'] === nativeId)) {
+    if (all.some(t => t !== candidate && t.state === 'live' &&
+        (t.labels['supera.nativeId'] === nativeId || t.labels['supera.transcript'] === nativeId))) {
       reject('这条原生会话已在其他终端打开。');
     }
 
     const target = candidate || await launch(source, nativeId);
     const matches = t => key(t) === key(target) && t.state === 'live' && t.cwd === source.cwd &&
       standalone(t) && t.labels['supera.harness'] === harness && t.labels['supera.resumeOf'] === marker &&
-      t.labels['supera.nativeId'] === nativeId;
+      t.labels['supera.nativeId'] === nativeId &&
+      (harness !== 'pi' || t.labels['supera.transcript'] === nativeId);
     // Only clean up our own unused provisional process. Never stop an adopted
     // terminal, an active turn or a launch whose verification receipt was lost.
     async function cancel(message) {

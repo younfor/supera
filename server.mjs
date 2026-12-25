@@ -27,7 +27,7 @@ import { trainingControl } from './src/workspace/training.mjs';
 import { readPersonalModel } from './src/workspace/personal-model.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
 import { agyCatalog, agyForeground, agyIdleDraft, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, chooseAgyModel, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
-import { imageCaptionAllowed, imagePlan, submitNativeInput } from './src/native/image-submit.mjs';
+import { imageCaptionAllowed, imagePlan, isPiProcess, matchesImagePrompt, submitNativeInput } from './src/native/image-submit.mjs';
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
 import { createRecentIndex, retrieveRecent } from './src/routing/recent-routes.mjs';
@@ -1056,7 +1056,8 @@ export async function createSuperA({
     const socket = chatSocket(env.XDG_RUNTIME_DIR, labels);
     const hook = hookFile(env.XDG_RUNTIME_DIR, labels);
     const argv = socket ? [process.execPath, join(root, 'src/native/codex-native.mjs'), choice.executable, socket]
-      : [choice.executable, ...(hook ? hookArgs(hook) : historyArgs(labels, directory))];
+      : [choice.executable, ...(hook ? hookArgs(hook) : historyArgs(labels, directory, process.env,
+        resume && choice.id === 'pi' ? resume.nativeId : undefined))];
     // Interactive agy accepts display names even when it ignores the corresponding catalog ID.
     if (agyChoice) argv.push('--model', agyChoice.label);
     if (choice.id === 'codex' && extensions.preferences()['codex-http']) {
@@ -1065,8 +1066,9 @@ export async function createSuperA({
     }
     if (socket && extensions.preferences()['codex-auto-review']) argv.push('--auto-review');
     if (resume) {
-      if (!socket && !hook) throw new RequestError(409, '当前工具不支持核对恢复的会话。');
-      argv.push('--resume', resume.nativeId);
+      if (socket || hook) argv.push('--resume', resume.nativeId);
+      else if (choice.id === 'antigravity') argv.push('--conversation', resume.nativeId);
+      else if (choice.id !== 'pi') throw new RequestError(409, '当前工具不支持核对恢复的会话。');
     }
     if (initialEffort !== undefined) argv.push('-c', 'model_reasoning_effort=' + JSON.stringify(initialEffort));
     if (initialFast !== undefined) argv.push('-c', initialFast ? 'service_tier="priority"' : 'service_tier="default"');
@@ -1157,9 +1159,28 @@ export async function createSuperA({
       { verifyDirectory: true, resume: { source, nativeId } }),
     async probe(terminal) {
       const hook = hookFile(env.XDG_RUNTIME_DIR, terminal.labels);
-      const view = hook ? await readClaudeChat(terminal, hook, { inbox: true })
-        : await chat.read(chatSocket(env.XDG_RUNTIME_DIR, terminal.labels), { inbox: true });
-      return view.threadId;
+      if (hook) return (await readClaudeChat(terminal, hook, { inbox: true })).threadId;
+      const socket = chatSocket(env.XDG_RUNTIME_DIR, terminal.labels);
+      if (socket) return (await chat.read(socket, { inbox: true })).threadId;
+      const harness = terminal.labels['supera.harness'];
+      if (harness === 'pi') {
+        if (!isPiProcess(terminal)) return null;
+        const screen = await query('terminal.read', { terminal: terminal.address, lines: 0 }, 1000).catch(() => null);
+        if (!matchesImagePrompt(terminal, screen)) {
+          const cols = terminal.cols;
+          const rows = screen?.how === 'screen' && screen.complete === true && typeof screen.text === 'string'
+            ? screen.text.trimEnd().split('\n').map(row => row.trimEnd()) : null;
+          const rule = Number.isInteger(cols) && cols >= 20 && cols <= 1000 ? '─'.repeat(cols) : '';
+          if (!rows || !rule || rows.length < 5 || rows.at(-3) !== rule ||
+              rows.lastIndexOf(rule, rows.length - 5) < 0 || !/^(?:~|\/|[A-Za-z]:\\)/.test(rows.at(-2) || '')) {
+            return null;
+          }
+        }
+      }
+      if (harness === 'pi' || harness === 'antigravity') {
+        return (await readTerminalHistory(terminal, () => physicalSession(terminal.address), { inbox: true })).threadId;
+      }
+      return null;
     },
   });
 
