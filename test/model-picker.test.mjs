@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { coreEnvironment, createSuperA } from '../server.mjs';
 import { HerdrClient } from '../src/native/herdr.mjs';
-import { alternateModels, catalogRows, matchingModels, modelSource, modelChoices, modelGroups } from '../public/controls.mjs';
+import { alternateModels, catalogRows, matchingModels, modelSource, modelChoices, modelGroups, unavailableConfigured } from '../public/controls.mjs';
 
 const catalog = [
   { id: 'lab/luna-large', label: 'Luna Large' },
@@ -84,6 +84,24 @@ test('third-party catalogs stay searchable alongside plans, routes and unattribu
   assert.equal(modelGroups(models, 'alpha', [], 'plan')[0].models[0].id, 'fourth');
   assert.equal(modelSource({ harness: 'pi' }, { label: 'Alpha', provider: 'local-lab' }).kind, 'third');
   assert.equal(modelSource({ harness: 'pi' }, { label: 'Alpha', provider: 'magpie', magpie: true }).kind, 'configured');
+});
+
+test('the default list omits models that are only named in local settings', () => {
+  const scope = { harness: 'claude' };
+  const discovered = [
+    { id: 'vps2/claude/claude-opus-5-5[1m]', label: 'vps2/claude/claude-opus-5-5[1m]', origin: 'settings', targetId: null },
+    { id: 're-o-48', label: 're-o-48', origin: 'custom', targetId: null },
+  ].map(model => ({ ...model, source: modelSource(scope, model) }));
+  const offered = { id: 'flux/demo', label: 'Demo', targetId: 'flux/demo',
+    source: modelSource(scope, { label: 'Demo · Claude Code', magpie: true }) };
+  const entries = [discovered[0], offered, discovered[1]];
+
+  assert.equal(unavailableConfigured(discovered[0]), true);
+  assert.equal(unavailableConfigured(discovered[1]), false);
+  assert.equal(unavailableConfigured(offered), false);
+  assert.deepEqual(modelGroups(entries, '', []).flatMap(g => g.models.map(m => m.id)), ['flux/demo', 're-o-48']);
+  assert.deepEqual(modelGroups(entries, '', [], 'configured').flatMap(g => g.models.map(m => m.id)), ['vps2/claude/claude-opus-5-5[1m]']);
+  assert.deepEqual(modelChoices(entries, 're-o-48').flatMap(c => c.options).map(m => m.id), ['re-o-48']);
 });
 
 test('directory filtering resolves only the original session IDs, preserving provider, window size and Pi prefix', () => {

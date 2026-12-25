@@ -23,7 +23,7 @@ import { markdown } from './markdown.mjs';
 import { installLegacyHistory } from './legacy-history.mjs';
 import { installSessionBrief } from './session-brief.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
-import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, catalogRows, alternateModels, modelGroups, modelChoices, modelSource, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows } from './controls.mjs';
+import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, catalogRows, alternateModels, modelGroups, modelChoices, modelSource, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows, unavailableConfigured } from './controls.mjs';
 import { createInbox, categoryColor, deliveryNotice, directRoute, draftKeyFor, draftRecipient, explainRoute, readChatSnapshot, readReplyStream, recentChats, routeIdentity, sameRecipient, sameSession, sessionKey } from './inbox.mjs';
 
 installLanguage();
@@ -1241,7 +1241,8 @@ function filterCatalog(view, kind = 'all') {
 function categoryEntries(view, kind = view.filter) {
   if (kind === 'alternate') return view.alternatives;
   if (kind === 'available') return view.entries.filter(m => m.targetId);
-  return kind === 'all' ? view.entries : view.entries.filter(m => m.source.kind === kind);
+  if (kind === 'all') return view.entries.filter(m => !unavailableConfigured(m));
+  return view.entries.filter(m => m.source.kind === kind);
 }
 
 // Sources narrow the selected category within a single harness directory.
