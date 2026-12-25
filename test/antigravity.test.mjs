@@ -389,6 +389,17 @@ test('Antigravity waits through a single-line queue redraw before appending', as
   assert.deepEqual(f.writes, ['\x1b[200~继续排队\x1b[201~', '\r']);
 });
 
+test('Antigravity accepts a working status refresh before an existing-queue append', async () => {
+  const f = agyFollowup('working', writes => {
+    if (!writes.length || writes.at(-1) === '\r') return screen('>', queuedFooter);
+    return working('> 继续排队');
+  }, t => ({ ...t, status: { ...t.status, status_ms: 2 } }),
+  () => ({ threadId: 'same', messages: [{ role: 'user', id: '1', text: 'earlier' }] }),
+  async () => ({ check: async () => true, close() {} }));
+  assert.deepEqual(await f.send('继续排队'), { delivery: 'sent', queued: true });
+  assert.deepEqual(f.writes, ['\x1b[200~继续排队\x1b[201~', '\r']);
+});
+
 test('Antigravity appends images and captions to an existing native queue with fresh input receipts', async () => {
   for (const caption of ['', '配置太多了只保留关键的吧']) {
     const files = caption ? ['/tmp/a.png', '/tmp/b.png'] : ['/tmp/a.png'];
