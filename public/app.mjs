@@ -8,6 +8,7 @@ import { sessionTraining } from './rsi.mjs';
 import { installSubscription } from './subscription.mjs';
 import { attachTerminalLinks } from './terminal-links.mjs';
 import { attachTerminalIme } from './terminal-ime.mjs';
+import { attachTerminalTouch } from './terminal-touch.mjs';
 import { installLanguage, ui, original, t, translateLabel } from './i18n.mjs';
 import {
   compactWorkspaceQuery, pendingDraftState, chatReadDelay, visualFrame, drawerAction, atChatEnd,
@@ -2078,6 +2079,9 @@ function renderSessionHeader() {
   byId('temporary-label').hidden = !selected.temporary || selected.title === '临时会话';
   renderTitle(byId('active-title'), selected);
   activeGenerate.hidden = !canSuggestTitle(selected);
+  byId('menu-generate-title').hidden = activeGenerate.hidden;
+  byId('menu-session-brief').hidden = sessionBrief.hidden;
+  byId('menu-directory').hidden = !selected.cwd;
   renderModelTrigger();
   const location = byId('active-cwd');
   if (location.textContent !== (selected.cwd || '')) {
@@ -2198,6 +2202,7 @@ function stopTerminal() {
   old.ws.close();
   old.detachLinks();
   old.detachIme();
+  old.detachTouch?.();
   old.terminal.dispose();
   surface.replaceChildren();
 }
@@ -2444,6 +2449,7 @@ function attachTerminal(session) {
   terminal.open(surface);
   const detachLinks = attachTerminalLinks(terminal);
   const detachIme = attachTerminalIme(terminal);
+  const detachTouch = attachTerminalTouch(terminal, compactWorkspaceQuery);
   const setup = mode === 'terminal' && selected?.id === session.id && handoffUI.pending?.setup;
   if ((setup ? handoffUI.pending.to : session.harness) === 'codex') codexWheel(terminal);
   fitGrid(terminal, fit);
@@ -2460,7 +2466,7 @@ function attachTerminal(session) {
     ...(createdAt && { createdAt }), ...(setup && { setup }) }).toString();
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
-  const view = { sessionId: session.id, createdAt, setup, terminal, fit, search, detachLinks, detachIme, ws, cols, rows,
+  const view = { sessionId: session.id, createdAt, setup, terminal, fit, search, detachLinks, detachIme, detachTouch, ws, cols, rows,
     attached: false, error: '', resizeFrame: 0, resize: null, folded: routeForm.hidden, foldFrame: null };
   attachment = view;
   renderTerminalInput();
@@ -4718,6 +4724,18 @@ function showRename(session, { headerTrigger, category, saveChild } = {}) {
 activeGenerate.addEventListener('click', () => {
   sessionMenu.open = false;
   if (selected && canSuggestTitle(selected)) showRename(selected, { headerTrigger: activeGenerate });
+});
+byId('menu-generate-title').addEventListener('click', () => {
+  sessionMenu.open = false;
+  activeGenerate.click();
+});
+byId('menu-session-brief').addEventListener('click', () => {
+  sessionMenu.open = false;
+  sessionBrief.open();
+});
+byId('menu-directory').addEventListener('click', () => {
+  sessionMenu.open = false;
+  byId('active-title').closest('.session-identity')?.querySelector('.task-directory')?.click();
 });
 activeRename.addEventListener('click', () => {
   sessionMenu.open = false;
