@@ -171,10 +171,9 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
     for (;;) {
       const screen = await read();
       const t = await current();
-      if (canDefer(t) && t.status.state !== 'working') return agyIdleDraft();
+      if (canDefer(t) && (t.status.state !== 'working' || t.status_ms !== terminal.status_ms)) return agyIdleDraft();
       if (!same(t) || t.turn !== terminal.turn ||
-          (!created && (t.status?.state !== terminal.status?.state ||
-            (!agyBusy && t.status_ms !== terminal.status_ms)))) return draft(changed);
+          (!created && (t.status_ms !== terminal.status_ms || t.status?.state !== terminal.status?.state))) return draft(changed);
       if (harness === 'antigravity' && agyForeground(t) && agyTrustChoice(screen)) return agyTrustDraft();
       if (t.status?.state === 'blocked') return draft('目标终端在等待确认。原文已保留。');
       if (!writable(t)) return draft(changed);
