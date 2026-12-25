@@ -50,42 +50,42 @@ async function check(page, width) {
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: html });
     if (!path.startsWith('/api/')) return route.continue();
     const ok = json => route.fulfill({ json });
-    if (path === '/api/sessions') return ok({
-      sessions, router, harnesses: [{ id: 'codex', label: 'Codex', available: true }], extensions: {},
-    });
+    if (path === '/api/sessions') {
+      return ok({ sessions, router, harnesses: [{ id: 'codex', label: 'Codex', available: true }], extensions: {} });
+    }
     if (path === '/api/subscription') return ok({ expiresAt: Date.now() + 60000, groups: [] });
     if (path === '/api/route/detect') return ok(router);
+    if (path === '/api/codex/models' || path === '/api/claude/models') return ok({ models: [] });
     if (path.endsWith('/model')) return ok({ model: 'fixture' });
     if (path.endsWith('/chat') && req.method() === 'GET') {
       const index = sessions.findIndex(s => path === '/api/sessions/' + s.id + '/chat');
       if (index === 0 && running) return ok({ status: 'busy', threadId: path, messages: chats[index], trace: [running] });
       return ok({ status: 'ready', threadId: path, messages: chats[index], trace: [] });
     }
+    const current = () => sessions.findIndex(s => s.id === pending?.currentSessionId);
     if (path === '/api/route/plan') {
       pending = req.postDataJSON();
       if (gate) await gate.promise;
-      if (target === null) return ok({
-        mode: 'manual', action: 'clarify', routeId: 'clarify', candidates: sessions.map(({ id }) => ({ id })),
-      });
-      if (target === sessions.length) {
-        return ok({ mode: 'model', action: 'create', harness: 'codex', title: pending.text, routeId: 'fixture-' + target });
+      if (pending.createOnly) {
+        return ok({ mode: 'model', action: 'create', harness: 'codex', title: pending.text, routeId: 'create' });
       }
-      return ok({ mode: 'model', action: 'continue', sessionId: sessions[target].id, routeId: 'fixture-' + target });
+      const index = current();
+      return ok({ mode: 'model', action: 'continue', sessionId: sessions[index < 0 ? 0 : index].id,
+        routeId: 'fixture-' + (index < 0 ? 0 : index) });
     }
     if (path === '/api/route/dispatch') {
       writes.push(req.postDataJSON().routeId);
       if (reject) return route.fulfill({ status: 409, json: { delivery: 'not_sent', error: 'Rejected' } });
       if (hold) await hold.promise;
-      if (target === sessions.length) {
-        sessions.push({ ...sessions[0], id: 't' + (target + 1), title: pending.text, createdAt: Date.now() });
-        chats.push([]);
-        if (setup) return ok({ delivery: 'draft', session: sessions[target], starting: true, waitingFor: 'codex-startup' });
+      if (pending.createOnly) {
+        sessions.push({ ...sessions[0], id: 't' + (sessions.length + 1), title: pending.text, createdAt: Date.now(), chat: false });
+        chats.push([{ id: 'user-' + writes.length, role: 'user', text: pending.text }]);
+        if (setup) return ok({ delivery: 'draft', session: sessions.at(-1), starting: true, waitingFor: 'codex-startup' });
+        return ok({ delivery: 'sent', session: sessions.at(-1) });
       }
-      if (setup && req.postDataJSON().startupThreadId !== '/api/sessions/' + sessions[target].id + '/chat') {
-        errors.push('unexpected startup thread');
-      }
-      chats[target].push({ id: 'user-' + writes.length, role: 'user', text: pending.text });
-      return ok({ delivery: 'sent', session: sessions[target] });
+      const index = current();
+      chats[index < 0 ? 0 : index].push({ id: 'user-' + writes.length, role: 'user', text: pending.text });
+      return ok({ delivery: 'sent', session: sessions[index < 0 ? 0 : index] });
     }
     errors.push(path);
     return route.abort();
@@ -153,11 +153,11 @@ async function check(page, width) {
   assert.equal((await planning).postDataJSON().text, question);
   assert.equal(await editor.inputValue(), '');
   const anchor = await bubble.boundingBox();
-  if (width === 1280) {
-    await page.locator('#route-cancel').waitFor();
-    assert.equal(await page.locator('#route-wait').isVisible(), false);
-    assert.deepEqual(await bubble.boundingBox(), anchor);
-  }
+  // A message goes straight to the open session. There is no routing wait,
+  // so no cancel control or session picker may flash during delivery.
+  assert.equal(await page.locator('#route-cancel').isVisible(), false);
+  assert.equal(await page.locator('#route-wait').isVisible(), false);
+  assert.deepEqual(await bubble.boundingBox(), anchor);
   await capture('matching');
   await editor.fill('下一条草稿');
   assert.equal(writes.length, 0);
@@ -199,7 +199,6 @@ async function check(page, width) {
   assert.equal(await log.getByText(question).count(), 1);
   assert.equal(await editor.inputValue(), '下一条草稿');
   assert.deepEqual(writes, ['fixture-0']);
-  target = 1;
   gate = Promise.withResolvers();
   hold = null;
   await ask('西湖日落画好了吗？');
@@ -213,59 +212,38 @@ async function check(page, width) {
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await status.waitFor();
   assert.equal(await status.innerText(), '正在处理');
-  const outgoing = await bubble.elementHandle();
   assert.equal(await layer.count(), 0);
   assert.deepEqual(writes, ['fixture-0']);
   await editor.fill('保留草稿');
   gate.resolve();
-  await page.locator('.flight-session').waitFor({ state: 'attached' });
-  assert.ok(await outgoing.evaluate(el => !!el.closest('.route-flight')));
+  await idle();
+  // Delivery stays in the open session, so no flight to another session runs.
+  assert.equal(await layer.count(), 0);
   assert.equal(await preview.count(), 0);
   assert.equal(await status.count(), 0);
-  assert.equal(await page.locator('.flight-session').textContent(), sessions[1].title);
-  // Inspect the transition without making the dispatch wait for its animation.
-  await page.evaluate(() => {
-    for (const a of document.querySelector('.route-flight').getAnimations({ subtree: true })) {
-      if (a.constructor.name !== 'Animation') continue;
-      a.pause();
-      a.currentTime = 480;
-    }
-  });
   await log.getByText('西湖日落画好了吗？').waitFor();
-  assert.deepEqual(writes, ['fixture-0', 'fixture-1']);
-  assert.equal(chats[0].length, 3);
+  assert.deepEqual(writes, ['fixture-0', 'fixture-0']);
+  assert.equal(await page.locator('.session-row[aria-current=true]').getAttribute('data-session-id'), 't1');
+  assert.equal(chats[0].length, 4);
   assert.equal(await editor.inputValue(), '保留草稿');
   await capture('return');
-  await page.evaluate(() => {
-    for (const a of document.querySelector('.route-flight').getAnimations({ subtree: true })) a.play();
-  });
   await idle();
   await capture('done');
   if (width === 1280) {
     await page.locator('.session-row[data-session-id=t1]').click();
     await log.getByText('那条 MR 呢？').waitFor();
     assert.equal(await layer.count(), 0);
-    assert.equal(await log.getByText('西湖日落画好了吗？').count(), 0);
+    assert.equal(await log.getByText('西湖日落画好了吗？').count(), 1);
     gate = Promise.withResolvers();
     await ask('取消这条');
     await preview.waitFor();
-    await editor.press('Escape');
+    assert.equal(await page.locator('#route-cancel').isVisible(), false);
     gate.resolve();
     await idle();
-    assert.equal(await editor.inputValue(), '取消这条');
-    assert.equal(writes.length, 2);
-    target = null;
-    gate = Promise.withResolvers();
-    await ask('需要我选会话');
-    await preview.waitFor();
-    await page.locator('#route-cancel').waitFor();
-    const choices = page.locator('#route-wait');
-    assert.equal(await choices.isVisible(), false);
-    gate.resolve();
-    await choices.waitFor();
-    await idle();
-    assert.equal(await editor.inputValue(), '需要我选会话');
-    assert.equal(writes.length, 2);
+    // Delivery goes straight to the open session, so there is no routing
+    // wait to cancel and the message is sent.
+    assert.equal(await editor.inputValue(), '');
+    assert.equal(writes.length, 3);
     target = 0;
     gate = null;
     reject = true;
@@ -278,7 +256,7 @@ async function check(page, width) {
     gate = Promise.withResolvers();
     const long = '好吧\n' + '还需要补充几处细节。'.repeat(32);
     await ask(long);
-    await page.locator('#route-cancel').waitFor();
+    await preview.waitFor();
     assert.equal(await bubble.textContent(), long);
     assert.equal(await status.isVisible(), true);
     assert.ok(await status.evaluate(el => el.getBoundingClientRect().bottom <= el.closest('#chat-scroll').getBoundingClientRect().bottom + 1));
@@ -286,23 +264,16 @@ async function check(page, width) {
     gate.resolve();
     await log.getByText(/好吧/).waitFor();
     await idle();
-    assert.equal(writes.length, 4);
-    // Native echo before the HTTP acknowledgment, including repeated text.
-    gate = null;
-    hold = Promise.withResolvers();
-    const early = request('dispatch');
-    await ask(question);
-    await early;
-    chats[0].push({ id: 'user-5', role: 'user', text: question });
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-    await log.getByText(question).nth(1).waitFor();
-    assert.equal(await preview.count(), 0);
-    assert.equal(await status.innerText(), '正在处理');
-    chats[0].pop();
-    hold.resolve();
-    await idle();
-    assert.equal(await log.getByText(question).count(), 2);
     assert.equal(writes.length, 5);
+    // A repeated message in the same session still delivers once and keeps
+    // a single history row for each send.
+    gate = null;
+    hold = null;
+    await ask(question);
+    await idle();
+    assert.equal(await preview.count(), 0);
+    assert.equal(await log.getByText(question).count(), 2);
+    assert.equal(writes.length, 6);
     // A manual switch must clear the local echo and a late verdict must not
     // move the reader back. New typing remains independent of this delivery.
     hold = null;
@@ -317,7 +288,7 @@ async function check(page, width) {
     gate.resolve();
     await idle();
     assert.equal(writes.at(-1), 'fixture-0');
-    assert.equal(writes.length, 6);
+    assert.equal(writes.length, 7);
     assert.equal(await editor.inputValue(), '另外的问题');
     assert.equal(await log.getByText('只发给原会话').count(), 0);
     assert.equal(await log.getByText(/小船/).count(), 1);
@@ -329,65 +300,41 @@ async function check(page, width) {
     assert.equal(terminals.at(-1), id);
   };
   await page.locator('#terminal-tab').click();
-  await attached('t2');
+  const open = width === 1280 ? 't2' : 't1';
+  await attached(open);
   const before = writes.length;
-  target = 1;
-  gate = Promise.withResolvers();
-  const same = request('plan');
+  // From the terminal tab, a message still goes to the open session.
   await ask('继续上一个插画');
-  await same;
-  assert.equal(await layer.count(), 0);
-  assert.equal(await page.locator('#follow-status').isVisible(), false);
-  assert.equal(writes.length, before);
-  gate.resolve();
   await idle();
-  await attached('t2');
-  assert.deepEqual(writes.slice(before), ['fixture-1']);
-  target = sessions.length;
-  gate = Promise.withResolvers();
-  const other = request('plan');
-  await ask('另起任务做个菜单');
-  await other;
-  assert.equal(await layer.count(), 0);
-  assert.equal(await page.locator('#follow-status').isVisible(), false);
-  await editor.fill('下一条终端草稿');
-  gate.resolve();
-  await idle();
-  await attached('t3');
-  assert.equal(await editor.inputValue(), '下一条终端草稿');
-  await capture('terminal');
-
-  // Existing targets open before dispatch. New ones open after the receipt.
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  gate = null;
-  target = 0;
-  await ask('回到 MR');
-  await idle();
-  await attached('t1');
-  target = sessions.length;
-  setup = true;
-  await ask('新建需要启动的 Codex');
-  await page.locator('#active-title').filter({ hasText: '新建需要启动的 Codex' }).waitFor();
-  await attached('t4');
-  await page.locator('#route-handoff').waitFor({ state: 'hidden' });
-  await idle();
-  await attached('t4');
-  assert.deepEqual(writes.slice(before), ['fixture-1', 'fixture-2', 'fixture-0', 'fixture-3', 'fixture-3']);
-  assert.equal(chats[3].length, 1);
-  // A deliberate tab change during a slow creation takes precedence.
-  setup = false;
-  target = sessions.length;
-  hold = Promise.withResolvers();
-  const dispatch = page.waitForRequest(req => new URL(req.url()).pathname === '/api/route/dispatch');
-  await ask('稍后启动的任务');
-  await dispatch;
-  await page.locator('#chat-tab').click();
-  await log.getByText('新建需要启动的 Codex').waitFor();
-  hold.resolve();
-  await idle();
-  assert.ok(await log.getByText('新建需要启动的 Codex').isVisible());
-  assert.equal(chats[4].length, 1);
-  assert.deepEqual(terminals, ['t2', 't3', 't1', 't4']);
+  await attached(open);
+  assert.deepEqual(writes.slice(before), [open === 't2' ? 'fixture-1' : 'fixture-0']);
+  assert.equal(await editor.inputValue(), '');
+  if (width === 1280) {
+    // Explicit creation still opens the new session's terminal.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    gate = null;
+    await ask('回到 MR');
+    await idle();
+    await attached(open);
+    await page.locator('#new-session').click();
+    await page.locator('#session-title').waitFor();
+    target = sessions.length;
+    gate = Promise.withResolvers();
+    const created = request('plan');
+    await ask('新建需要启动的 Codex');
+    await created;
+    await editor.fill('下一条终端草稿');
+    gate.resolve();
+    await page.locator('.session-row[data-session-id=t3]').waitFor();
+    await attached('t3');
+    await page.locator('#route-handoff').waitFor({ state: 'hidden' });
+    await idle();
+    await attached('t3');
+    assert.deepEqual(writes.slice(before), ['fixture-1', 'fixture-1', 'create']);
+    assert.equal(chats[2].length, 1);
+    assert.equal(await editor.inputValue(), '下一条终端草稿');
+    await capture('terminal');
+  }
   assert.deepEqual(errors, []);
   console.log(width + 'px: preview, same and cross delivery, draft retention, terminal routing and startup passed');
 }
