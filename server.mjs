@@ -1290,7 +1290,11 @@ export async function createSuperA({
             model = current || (hookFile('', terminal.labels) &&
               await readClaudeModel(foreground.pid, terminal.cwd, { history: readClaudeHistory }));
             if (!current) source = 'recent';
-            if (model) return { model, source, display: claudeModelDisplay(model, await readClaudeChoices()) };
+            if (model) {
+              const display = claudeModelDisplay(model, await readClaudeChoices()) ||
+                (routes.displayName(model) ? { id: model, label: routes.displayName(model) } : null);
+              return { model, source, display };
+            }
             if (local) {
               // Launch is a display hint, never a receipt or a new picker selection.
               const initial = claudeLaunchModel(terminal);
