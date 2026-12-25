@@ -148,5 +148,7 @@ export function createRouteProfiles({ environment: env, findExecutable, home = h
     request ??= discover().finally(() => { request = null; });
     return request;
   }
-  return { router, alternatives, current: () => snapshot, refresh };
+  return { router, alternatives, current: () => snapshot, refresh,
+    // A session can report a model that is missing from the native picker.
+    displayName: id => gateway.details(id)?.displayName };
 }
