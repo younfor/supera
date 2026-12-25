@@ -40,6 +40,28 @@ export function agyMessage(text) {
     !/(?:^|\n)[^\S\n]*[!/]/u.test(text);
 }
 
+// `/model <id>` is a documented agy command. Only a catalog ID may follow it,
+// so a pasted command can never carry a prompt or a second argument.
+export function agyModelCommand(id) {
+  return typeof id === 'string' && /^[a-z0-9][a-z0-9_.:/+-]{0,119}$/i.test(id) ? '/model ' + id : null;
+}
+
+const modelEfforts = new Set(['none', 'low', 'medium', 'high', 'xhigh', 'max']);
+
+// The footer prints the model name without the catalog's effort suffix, while
+// a confirmed switch reports the catalog ID. Accept either spelling.
+export function agyModelMatches(option, current) {
+  if (!option?.label || !current?.model) return false;
+  const shown = current.model.trim().toLowerCase();
+  if (option.id && shown === option.id.toLowerCase()) return true;
+  const label = option.label.trim().toLowerCase();
+  if (shown === label) return true;
+  const base = value => value.replace(/\s*\([^()]*\)\s*$/, '').trim().toLowerCase();
+  if (base(shown) !== base(label)) return false;
+  const effort = /\(([^()]*)\)\s*$/.exec(label)?.[1];
+  return !modelEfforts.has(effort) || current.effort === effort;
+}
+
 export function agyReadyState(state) {
   return state === 'idle' || state === 'done';
 }

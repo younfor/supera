@@ -45,6 +45,8 @@ async function check(browser, url, lang, labelsOnly = false) {
     id: 't' + (i + 1), title: ['登录流程回归', '优化会话搜索', '工作区整理'][i], cwd: '/demo', harness, state: 'done', chat: true,
     createdAt: Date.now() - 10000, updatedAt: Date.now() - i * 1000,
   }));
+  sessions.push({ id: 't4', title: 'Antigravity 模型切换', cwd: '/demo', harness: 'antigravity', state: 'done', chat: true,
+    createdAt: Date.now() - 4000, updatedAt: Date.now() - 4000 });
   page.on('pageerror', e => errors.push(e.message));
   await page.routeWebSocket('**/*', ws => ws.close());
   await page.route('**/*', async route => {
@@ -81,6 +83,10 @@ async function check(browser, url, lang, labelsOnly = false) {
     if (path === '/api/sessions/t1/model') return ok({
       model: 'remote/claude/claude-sonnet-5-5', source: 'recent', display: models[3],
     });
+    if (path === '/api/sessions/t4/model') return ok({ model: 'Neon', effort: 'high', source: 'current' });
+    if (path === '/api/sessions/t4/antigravity-models') return ok({ models: [
+      { id: 'neon-high', label: 'Neon (High)' }, { id: 'carbon-high', label: 'Carbon (High)' },
+    ], revision: 'agy' });
     if (path.endsWith('/model')) return ok({ model: models[1].id, source: 'recent' });
     if (path === '/api/pi/models') return ok({ models: [
       { ...models[4], id: 'magpie/v/opus' }, { id: 'pi-test', label: 'My default' },
@@ -612,6 +618,21 @@ async function check(browser, url, lang, labelsOnly = false) {
     assert.equal(await page.locator('#active-tool').getAttribute('data-harness'), 'codex');
     assert.equal(await page.locator('#route-draft').inputValue(), 'draft');
     assert.equal(writes.length, 5);
+    // An Antigravity session switches in place through /model and keeps the
+    // footer model marked as current.
+    await page.goto(url);
+    await click('.session-row[data-session-id="t4"]');
+    await page.locator('#active-model-name').filter({ hasText: 'Neon' }).waitFor();
+    await click('#active-model-toggle');
+    await page.locator('#quick-options [role=option]').first().waitFor();
+    assert.equal(await page.locator('#quick-options [aria-disabled=true]').count(), 0);
+    assert.equal(await page.locator('#quick-options [aria-selected=true] .quick-label').textContent(), 'Neon (High)');
+    assert.equal(await page.locator('#model-terminal').isVisible(), false);
+    await capture('agy-switch');
+    await page.locator('#quick-options .quick-row').filter({ hasText: 'Carbon (High)' }).click();
+    await page.locator('#active-model-name').filter({ hasText: 'Carbon (High)' }).waitFor();
+    assert.deepEqual(writes.at(-1), ['/api/sessions/t4/antigravity-models', { model: 'carbon-high', revision: 'agy' }]);
+    assert.equal(writes.length, 6);
     assert.deepEqual(errors, []);
   } catch (error) {
     await capture('failure');

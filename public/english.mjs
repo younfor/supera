@@ -416,6 +416,7 @@ export const english = {
   "当前会话没有匹配此模型和思考强度的 Antigravity 线路": "No Antigravity route matches this model and effort in this session",
   "当前会话未配置对应模型": "No matching model in this session",
   "请在当前终端切换模型": "Switch models in the current terminal",
+  "切换会立即在当前终端生效。": "The switch applies to the current terminal immediately.",
   "未找到可读取的模型配置": "No model configuration found",
   "在终端选择": "Choose in terminal",
   "本机缓存": "Local cache",

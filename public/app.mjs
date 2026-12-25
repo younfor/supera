@@ -1,7 +1,7 @@
 import { imageCaption, messageGallery } from './extensions/images.mjs';
 import { renderUsage, replyStamp } from './chat-usage.mjs';
 import { monitorCodex } from './codex-startup.mjs';
-import { agyMessage, agyReadyState, agyVisiblePrompt } from './antigravity-prompt.mjs';
+import { agyMessage, agyModelMatches, agyReadyState, agyVisiblePrompt } from './antigravity-prompt.mjs';
 import { installPersonalModel } from './personal-model.mjs';
 import { trainingChats, trainingTag } from './training.mjs';
 import { sessionTraining } from './rsi.mjs';
@@ -882,7 +882,7 @@ async function refreshActiveModel() {
 function modelPickerKind() {
   if (!selected || selected.archived || selected.state === 'finished') return '';
   if (selected.harness === 'codex' && selected.chat) return 'managed';
-  if (selected.harness === 'claude' || selected.harness === 'pi') return 'native';
+  if (['claude', 'pi', 'antigravity'].includes(selected.harness)) return 'native';
   return selected.harness === 'shell' ? '' : 'browse';
 }
 
@@ -1343,7 +1343,11 @@ function sourceLabel(source) {
 function catalogOption(view, choice, index, favorites, recent) {
   const { options, title } = choice;
   const multiple = options.length > 1;
-  const selected = options.find(item => (choice.follow || item.targetId) && item.targetId === view.model);
+  // agy reports the model name in its footer and the catalog ID after a switch.
+  const isCurrent = item => view.harness === 'antigravity'
+    ? agyModelMatches(item, { model: view.model, effort: view.effort })
+    : item.targetId === view.model;
+  const selected = options.find(item => (choice.follow || item.targetId) && isCurrent(item));
   const { source, id, targetId, origin, ambiguous } = selected || options[0];
   const option = element('div', 'quick-row');
   option.id = 'quick-option-' + index;
@@ -1932,7 +1936,8 @@ function showModelPicker(view) {
   modelPicker.scrollTop = 0;
   renderModelPicker(view);
   if (kind === 'native') {
-    ui(modelPickerNativeNote, view.harness === 'claude' ? '↑↓ 选择　↵ 切换' : '在终端确认后也会更新 Pi 默认模型。');
+    ui(modelPickerNativeNote, view.harness === 'claude' ? '↑↓ 选择　↵ 切换'
+      : view.harness === 'antigravity' ? '切换会立即在当前终端生效。' : '在终端确认后也会更新 Pi 默认模型。');
     ui(modelPickerNativeOpen, '终端选择器');
   }
   modelPickerSearch.value = '';
@@ -1950,7 +1955,8 @@ function showModelPicker(view) {
 async function applySessionModel(view, body, trigger) {
   if (view.route || view.kind === 'launch' || view.kind === 'browse' || view.harness !== selected?.harness) return;
   const claude = view.harness === 'claude';
-  if (modelAction || !modelPickerOwns(view) || (!claude && view.kind !== 'managed') || view.read) return;
+  const agy = view.harness === 'antigravity';
+  if (modelAction || !modelPickerOwns(view) || (!claude && !agy && view.kind !== 'managed') || view.read) return;
   const state = activeModelState;
   if (!state || state.id !== view.id) return;
   const action = { id: view.id, state };
@@ -1962,12 +1968,12 @@ async function applySessionModel(view, body, trigger) {
   renderModelTrigger();
   let confirmed = false;
   try {
-    const path = claude ? '/claude-models' : '/model';
-    const payload = claude ? { model: body.model, revision: view.catalogRevision } : body;
+    const path = claude ? '/claude-models' : agy ? '/antigravity-models' : '/model';
+    const payload = claude || agy ? { model: body.model, revision: view.catalogRevision } : body;
     const result = await request('/api/sessions/' + encodeURIComponent(view.id) + path, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     }, 15000);
-    if (!validModelValue(result?.model) || result.source !== 'current' || (claude && result.model !== body.model)) {
+    if (!validModelValue(result?.model) || result.source !== 'current' || ((claude || agy) && result.model !== body.model)) {
       throw new Error('未能确认会话模型已切换。');
     }
     const history = modelPickerHistory(view);

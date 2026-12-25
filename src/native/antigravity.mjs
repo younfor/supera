@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { rename, rm, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { readBounded } from './native-model.mjs';
-import { agyFooter, agyMessage } from '../../public/antigravity-prompt.mjs';
-export { matchesAgyPrompt, agyQueueHint, agyTrustChoice, agyMessage, agyReadyState } from '../../public/antigravity-prompt.mjs';
+import { agyFooter, agyMessage, agyModelCommand, agyModelMatches, matchesAgyPrompt } from '../../public/antigravity-prompt.mjs';
+export { matchesAgyPrompt, agyQueueHint, agyTrustChoice, agyMessage, agyModelCommand, agyModelMatches, agyReadyState } from '../../public/antigravity-prompt.mjs';
 
 const execute = promisify(execFile);
 const modelId = /^[a-z0-9][a-z0-9_.:/+-]{0,119}$/i;
@@ -129,6 +130,29 @@ export async function agyQueueReceipt(terminal, history, current, text, count = 
 export function readAgyModel(screen) {
   const match = agyFooter(screen, true);
   return match ? { model: match[2].trim(), effort: match[3].toLowerCase() } : null;
+}
+
+// agy applies `/model <id>` in place, so the switch needs no new session and
+// no interactive picker. Only an empty editor may receive the command, and an
+// unconfirmed result is never retried.
+export async function chooseAgyModel({ terminal, option, read, send, keys, timeout = 3500, interval = 120 }) {
+  const screen = await read();
+  if (!matchesAgyPrompt(terminal, screen)) return { status: 'unavailable' };
+  const command = option ? agyModelCommand(option.id) : '/model';
+  if (!command) return { status: 'invalid' };
+  const state = terminal.status?.state;
+  await send({ text: command, ...(state === 'idle' ? { if: 'idle' } : {}), force: false, wait: false });
+  if (!option) return { status: 'requested' };
+  const deadline = Date.now() + timeout;
+  let view;
+  do {
+    await delay(interval);
+    view = await read().catch(() => null);
+    if (agyModelMatches(option, readAgyModel(view))) return { status: 'switched', model: option.id };
+  } while (Date.now() < deadline);
+  // An unknown argument leaves agy's own picker open instead of a receipt.
+  if (view && !matchesAgyPrompt(terminal, view)) await keys(['esc']).catch(() => {});
+  return { status: 'unconfirmed' };
 }
 
 // On a height change agy briefly paints just the footer. herdr can mark
