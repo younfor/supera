@@ -221,8 +221,16 @@ export function catalogRows(owner, models, directory, entries) {
   });
 }
 
+// A discovered entry only names a model found in local configuration. It
+// is not offered by this session, so the default list leaves it out. The
+// "configured" source tab still shows it, and a search still finds it.
+export function unavailableConfigured(model) {
+  return model.source.origin === 'settings' && !model.targetId;
+}
+
 export function modelGroups(models, query, priority, filter = 'all') {
-  const visible = filter === 'all' ? models : models.filter(model => model.source.kind === filter);
+  const visible = filter === 'all' ? models.filter(model => !unavailableConfigured(model))
+    : models.filter(model => model.source.kind === filter);
   const matches = matchingModels(visible, query, priority);
   const groups = new Map();
   for (const model of matches) {
