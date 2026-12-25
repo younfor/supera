@@ -158,7 +158,13 @@ export async function chooseAgyModel({ terminal, option, read, send, keys, timeo
 // On a height change agy briefly paints just the footer. herdr can mark
 // that one-line frame complete. Never wait out an actual draft or dialog.
 export function agyRedrawing(screen) {
-  return Boolean(agyFooter(screen)) && !screen.text.trimEnd().includes('\n');
+  if (screen?.how !== 'screen' || screen.complete !== true || typeof screen.text !== 'string') return false;
+  const text = screen.text.trimEnd();
+  if (text.includes('\n')) return false;
+  // A queue footer can arrive alone between two complete editor frames. It
+  // is only a reason to keep reading, never evidence that the editor is empty.
+  return /^ {2}Press (?:↑|up|Up) to edit queued messages/.test(text) ||
+    Boolean(agyFooter(screen) || agyFooter(screen, false, true, true));
 }
 
 // Core’s status-guarded send is reserved for single-line idle turns.

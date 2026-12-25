@@ -374,6 +374,21 @@ test('a fresh CLI input receipt permits an existing-queue append without transcr
   assert.deepEqual(f.writes, ['\x1b[200~继续排队\x1b[201~', '\r']);
 });
 
+test('Antigravity waits through a single-line queue redraw before appending', async () => {
+  const redraw = { how: 'screen', complete: true,
+    text: '  Press up to edit queued messages   auto · Gemini Neon · high' };
+  let reads = 0;
+  const f = agyFollowup('working', writes => {
+    if (!writes.length && ++reads === 1) return redraw;
+    if (!writes.length || writes.at(-1) === '\r') return screen('>', queuedFooter);
+    return working('> 继续排队');
+  }, undefined, () => ({ threadId: 'same', messages: [{ role: 'user', id: '1', text: 'earlier' }] }),
+  async () => ({ check: async () => true, close() {} }));
+  assert.deepEqual(await f.send('继续排队'), { delivery: 'sent', queued: true });
+  assert.ok(reads >= 2);
+  assert.deepEqual(f.writes, ['\x1b[200~继续排队\x1b[201~', '\r']);
+});
+
 test('Antigravity appends images and captions to an existing native queue with fresh input receipts', async () => {
   for (const caption of ['', '配置太多了只保留关键的吧']) {
     const files = caption ? ['/tmp/a.png', '/tmp/b.png'] : ['/tmp/a.png'];

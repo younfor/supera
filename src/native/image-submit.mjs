@@ -185,6 +185,10 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
         readyScreen = screen;
         break;
       }
+      if (agyBusy && agyRedrawing(screen) && Date.now() < startup) {
+        await delay(100);
+        continue;
+      }
       if (agyBusy) return setup ? draft(waitForPrompt) : agyIdleDraft();
       if (queueing && (!claudeRedrawing(t, screen) || Date.now() >= startup)) {
         return draft(unconfirmedClaude);
