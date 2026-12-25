@@ -115,7 +115,7 @@ export function agyQueueHint(terminal, screen, imageOnly = false) {
   const frame = editorFrame(terminal, screen);
   if (!frame || frame.attached || frame.top !== frame.rows.length - 4) return false;
   const prompt = frame.rows.at(-3).trimEnd();
-  const footer = frame.rows.at(-1);
+  const footer = frame.rows.at(-1).trimStart();
   const hint = /^Press (?:↑|up|Up) to edit queued messages$/;
   // Pasting only a file never types into the text field, so the placeholder
   // can survive Enter. Require both the new queue footer and its auto badge.

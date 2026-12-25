@@ -278,6 +278,10 @@ test('Antigravity distinguishes a writable native queue from an actual draft', (
   assert.ok(matchesAgyPrompt(t, queued));
   assert.ok(agyQueueHint(t, screen('>', queuedHint)));
   assert.ok(matchesAgyPrompt(t, screen('>', queuedHint)));
+  const native = screen('>', '  ' + queuedFooter);
+  native.text = 'Generating\n  ▸ 第二条测试消息 (alt+m to send immediately)\n' + native.text;
+  assert.ok(agyQueueHint(t, native));
+  assert.ok(matchesAgyPrompt(t, native));
   assert.ok(matchesAgyPrompt(t, working('> Press ↑ to edit queued messages')));
   assert.ok(matchesAgyPrompt(t, screen(autoPrompt, queuedFooter)));
   assert.equal(agyQueueHint(terminal, queued), false);
@@ -324,7 +328,8 @@ test('Antigravity accepts queued text from the CLI log before the transcript cha
 
 test('Antigravity appends text to an existing native queue using only a fresh input receipt', async () => {
   const text = '配置太多了只保留关键的吧';
-  const queued = screen('>', queuedHint);
+  const queued = screen('>', '  ' + queuedFooter);
+  queued.text = 'Generating\n  ▸ 第二条测试消息 (alt+m to send immediately)\n' + queued.text;
   for (const viaLog of [true, false]) {
     let checks = 0;
     const f = agyFollowup('working', writes => {
