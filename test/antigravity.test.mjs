@@ -282,6 +282,10 @@ test('Antigravity distinguishes a writable native queue from an actual draft', (
   native.text = 'Generating\n  ▸ 第二条测试消息 (alt+m to send immediately)\n' + native.text;
   assert.ok(agyQueueHint(t, native));
   assert.ok(matchesAgyPrompt(t, native));
+  const echo = screen('> 第三条测试消息', '  ' + queuedFooter);
+  echo.text = 'Generating\n  ▸ 第二条测试消息 (alt+m to send immediately)\n' + echo.text;
+  assert.ok(matchesAgyPrompt(t, echo, 0, '第三条测试消息'));
+  assert.equal(matchesAgyPrompt(t, echo, 0, '未发送的其他草稿'), false);
   assert.ok(matchesAgyPrompt(t, working('> Press ↑ to edit queued messages')));
   assert.ok(matchesAgyPrompt(t, screen(autoPrompt, queuedFooter)));
   assert.equal(agyQueueHint(terminal, queued), false);

@@ -25,6 +25,9 @@ export function agyFooter(screen, allowTrust = false, composing = false, working
     // Like the shortcuts hint, the cancel hint can vanish during a paste.
     if (footer.startsWith('esc to cancel  ')) footer = footer.slice('esc to cancel'.length);
     else if (!composing || !footer.startsWith('  ')) return null;
+    // While composing, the native queue hint can precede the model footer.
+    // Remove only that exact hint before validating the remaining footer.
+    footer = footer.replace(/^ {2}Press (?:↑|up|Up) to edit queued messages(?= {2,})/, '  ');
   }
   const trust = allowTrust && rows.at(-2)?.trim() === '↑/↓ Navigate · enter Confirm' &&
     rows.some(line => line.trim() === 'Do you trust the contents of this project?');
