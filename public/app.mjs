@@ -731,8 +731,7 @@ async function refreshSessions() {
     if (requestId !== listRequest) return;
     engineIndicator.dataset.ready = 'false';
     routeModel.dataset.configured = 'false';
-    ui(routeModel, '无法读取路由配置');
-    routeModel.removeAttribute('title');
+    routeModel.hidden = true;
     renderDirectRouteInput();
     const message = byId('list-error');
     ui(message, '读取会话失败 · ' + error.message);
@@ -2596,12 +2595,8 @@ function switchMode(next, moveFocus = false) {
 function renderRouter(router) {
   const configured = router?.configured === true;
   routeModel.dataset.configured = String(configured);
-  const name = router?.model === 'deepseek-flash' ? 'DeepSeek Flash' : router?.model;
-  const label = configured ? (name ? '路由 · ' + name : '路由已就绪') : router?.localOnly ? '仅在本机匹配' : '路由模型未配置';
-  const english = configured && name ? translateLabel('路由') + ' · ' + name : undefined;
-  ui(routeModel, label, '', english);
-  ui(routeModel, configured ? '智能归线 · ' + label : '', 'title',
-    english ? translateLabel('智能归线') + ' · ' + english : undefined);
+  ui(routeModel, '');
+  routeModel.hidden = true;
   renderDirectRouteInput();
 }
 
@@ -2690,8 +2685,8 @@ function renderSendTarget() {
   const direct = routeHarness.value === 'current' && selected;
   syncHarness({ terminalInput });
   routeHarness.parentElement.dataset.direct = String(Boolean(direct || terminalInput));
-  ui(routeHarness.parentElement, terminalInput ? '终端输入只发到当前会话。选择自动路由可使用下方输入框。'
-    : direct ? '跳过归线，直接发送到 ' + selected.title : '自动匹配任务或仅发给当前会话', 'title');
+  ui(routeHarness.parentElement, terminalInput ? '终端输入只发到当前会话。'
+    : '消息会发到当前打开的会话。', 'title');
 }
 
 function renderDirectRouteInput() {
@@ -2729,7 +2724,7 @@ function showRouteFeedback(text, tone = '', target = null, reason = '', preview 
   routeFeedback.hidden = !text;
   routeTargetResult = target;
   renderRouteTarget();
-  ui(routeReason.querySelector('summary'), tone === 'error' ? '查看详情' : '归线依据');
+  ui(routeReason.querySelector('summary'), tone === 'error' ? '查看详情' : '发送详情');
   ui(routeReason.querySelector('p'), reason);
   routeReason.open = false;
   routeReason.hidden = !reason;
@@ -3161,7 +3156,7 @@ function renderDraftActions() {
   if (!target) {
     if (routeForm.hidden) {
       const draft = routeInput.value || routeImages.length || !routeKept.hidden;
-      ui(routeFoldStatus, planning && !followsTask() ? '正在匹配' : routeBusy ? '正在发送…' :
+      ui(routeFoldStatus, routeBusy ? '正在发送…' :
         routeFeedback.dataset.delivery || (draft ? '有草稿' : ''));
     }
     return;
@@ -3666,7 +3661,7 @@ function routeChoices(targets, choose, pending, text = '', reason = '', options 
   waitTimer = setInterval(() => {
     const ms = performance.now() - started;
     if (ms < 1000) return;
-    const label = ms >= 5000 ? '还在核对，可以继续写下一条' : '正在核对话题，匹配后自动发送';
+    const label = ms >= 5000 ? '正在发送，可以继续写下一条' : '正在发送';
     if (original(title) !== label) ui(title, label);
     updateElapsed(elapsed, ms);
     waitBox.hidden = false;
@@ -3769,15 +3764,15 @@ async function planRoute(resume = false, chosen, choiceTicket) {
     ? { cwd: launchTarget.cwd, id: initialModel.id, effort: initialModel.effort, fast: initialModel.fast } : null;
   // An expanded task is a temporary inspection view in the combined feed.
   endWait();
-  if (selected && !selected.temporary && !followsTask() && !resume && routeHarness.value !== 'current') {
-    const previous = selected.id;
-    clearSessionSelection();
-    inbox.useContext(previous);
-  }
   const fresh = composingNew;
   const unified = !fresh && !selected && !followsTask();
   const current = !fresh && (selected?.temporary || routeHarness.value === 'current');
   let target = replyTarget || chosen || (resume && routeDraftSession) || (current && selected);
+  // Never ask a routing model which session a message belongs to. A message
+  // goes to the open session, a reply target or a manually chosen session.
+  if (!target && !fresh && !handoffUI.pending && selected && !selected.temporary && availableTarget(selected)) {
+    target = selected;
+  }
   if ((selected?.temporary || target?.temporary) && !sameRecipient(selected, target)) {
     showRouteFeedback('临时对话只能直接发送，请重新选择会话。', 'notice');
     return;
@@ -3815,7 +3810,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
   const chat = follow && mode === 'chat' && (!target || target.id === selected.id) && activeChat;
   // Follow the sending tab even when motion is disabled or Codex needs setup.
   const autoView = follow && !direct ? mode : null;
-  if (!fresh && !unified && !chat && !autoView) showProgress(direct ? '正在投递…' : '正在匹配 · ' + (text.trim().slice(0, 80) || '图片'));
+  if (!fresh && !unified && !chat && !autoView) showProgress(direct ? '正在投递…' : '正在创建 · ' + (text.trim().slice(0, 80) || '图片'));
   const profile = isTemporary() || (fresh && composingCategory) ? null : inbox.routeProfile(!direct);
   // The very first task has no competing destinations. A router isn't
   // required just to start the selected local agent.
@@ -3827,12 +3822,11 @@ async function planRoute(resume = false, chosen, choiceTicket) {
     showProgress('');
     routeBusy = false;
     renderRouteControls();
-    if (suggestions.render && sessions.some(ordinaryTask)) {
-      const latest = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
-      routeChoices(latest, choice => {
-        if (editorRevision === routeEditorRevision && routeInput.value === text) void planRoute(false, choice);
-      }, false, text, '路由未配置，选择会话直接发送');
-    } else showRouteFeedback('请在设置中选择路由模型，原文已保留。', 'notice');
+    const latest = sessions.filter(ordinaryTask).sort((a, b) => b.updatedAt - a.updatedAt);
+    if (latest.length) routeChoices(latest, choice => {
+      if (editorRevision === routeEditorRevision && routeInput.value === text) void planRoute(false, choice);
+    }, false, text, '先选择要发送的会话');
+    else showRouteFeedback('请先打开一个会话，或点「新建会话」。原文已保留。', 'notice');
     return;
   }
   const body = { ...profile, inbox: true, text: routeMessageText(text, images.length) };
@@ -3864,25 +3858,14 @@ async function planRoute(resume = false, chosen, choiceTicket) {
     // typing while it is in flight starts a separate draft.
     if (replyTarget) inbox.restoreReply(null);
   }
-  let classifier = new AbortController();
-  let override;
-  const candidates = sessions;
+  const classifier = new AbortController();
   if (!direct && !firstTool) {
     planning = classifier;
-    if (follow) {
-      // Keep the composer still on fast matches. Escape is available immediately.
-      cancelDelay = setTimeout(() => {
-        cancelDelay = null;
-        renderRouteControls();
-      }, 1200);
-    } else {
-      const latest = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
-      routeChoices(latest, choice => {
-        if (planning !== classifier || classifier.signal.aborted) return;
-        override = choice;
-        classifier.abort();
-      }, true, unified ? '' : body.text);
-    }
+    // Creation may still wait on a model. Keep cancel available for it.
+    cancelDelay = setTimeout(() => {
+      cancelDelay = null;
+      renderRouteControls();
+    }, 1200);
     renderRouteControls();
   }
   try {
@@ -3896,8 +3879,6 @@ async function planRoute(resume = false, chosen, choiceTicket) {
       }
       plan = await request;
       classifier.signal.throwIfAborted();
-    } catch (error) {
-      if (!override) throw error;
     } finally {
       endWait();
       clearTimeout(cancelDelay);
@@ -3905,31 +3886,10 @@ async function planRoute(resume = false, chosen, choiceTicket) {
       planning = null;
       renderRouteControls();
     }
-    if (override) {
-      prompt?.remove();
-      target = override;
-      recipient = draftRecipient(target);
-      if (!availableTarget(target)) throw new Error('目标会话已变化，请重新选择。');
-      classifier = new AbortController();
-      plan = await routeRequest('plan', { ...body, ...directRoute(target) }, classifier.signal);
-    }
     if (!plan.routeId) throw new Error('服务未返回可用的路由计划。');
     plan.reason = explainRoute(plan);
     if (plan.mode !== 'model' || !['continue', 'create'].includes(plan.action)) {
-      if (!target && !direct && plan.candidates?.length && editorRevision === routeEditorRevision && !routeComposing) {
-        if (unified) inbox.cancel();
-        restorePendingText(text, editorRevision);
-        const choices = plan.candidates.map(c => candidates.find(s => s.id === c.id)).filter(s => s && !s.temporary && availableTarget(s));
-        if (choices.length && routeInput.value === text) {
-          const learning = plan.mode === 'manual' && plan.action === 'clarify' && plan.ambiguous === true &&
-            choices.length === plan.candidates.length && conversation.routeLearning?.prepare(choices, text);
-          routeChoices(choices, choice => {
-            if (editorRevision === routeEditorRevision && routeInput.value === text) void planRoute(false, choice, learning);
-          }, false, text, plan.reason, { workspace: plan.workspace, learning });
-          return;
-        }
-      }
-      throw new Error(plan.reason || '路由模型暂未给出可用结果。');
+      throw new Error(plan.reason || '没有可用的发送目标。');
     }
     if (target && (!availableTarget(target) || plan.action !== 'continue' || plan.sessionId !== target.id)) {
       throw new Error('会话已变化，请重新选择追问。');
@@ -3940,20 +3900,20 @@ async function planRoute(resume = false, chosen, choiceTicket) {
       }
       plan.reference = shared.reference;
     }
-    const delivered = await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, override ? null : autoView, recipient);
+    const delivered = await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, autoView, recipient);
     confirmed = Boolean(delivered);
     if (choiceTicket && delivered && sameRecipient(chosen, delivered)) {
       conversation.routeLearning?.remember(choiceTicket, delivered, sessions);
     }
     const stayed = autoView && plan.action === 'continue' && plan.sessionId === body.currentSessionId;
-    if (!direct && !override && !stayed) inbox.report(plan);
+    if (!direct && !stayed) inbox.report(plan);
   } catch (error) {
     if (unified) inbox.cancel();
     restorePendingText(text, editorRevision, recipient);
-    if (!routeDraftSession) keepDraft(text, images, recipient, fresh ? '未创建会话 · 上条原文' : '本次归线的原文');
+    if (!routeDraftSession) keepDraft(text, images, recipient, fresh ? '未创建会话 · 上条原文' : '上条未发送的原文');
     if (classifier.signal.aborted) showRouteFeedback(typeof classifier.signal.reason === 'string'
-      ? classifier.signal.reason : '已取消归线，消息未发送。', 'notice');
-    else showRouteFeedback(fresh ? (error.message || '创建失败，原文已保留。') : direct ? '当前会话无法接收消息，原文已保留。' : '自动归线暂不可用，原文已保留。', 'error', null, fresh ? '' : error.message);
+      ? classifier.signal.reason : '已取消，消息未发送。', 'notice');
+    else showRouteFeedback(fresh ? (error.message || '创建失败，原文已保留。') : direct ? '当前会话无法接收消息，原文已保留。' : '暂时无法发送，原文已保留。', 'error', null, fresh ? '' : error.message);
   } finally {
     if (fresh) clearLaunchPreview();
     prompt?.finish(confirmed);
