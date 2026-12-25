@@ -116,7 +116,13 @@ test('Antigravity input receipts read only new CLI log lines for the exact text'
   await appendFile(log, 'x'.repeat(70 * 1024) + '\n');
   assert.equal(await pending.check(), true);
   await pending.close();
-  assert.equal(await receipt(f.terminal, ''), null);
+  const imageOnly = await receipt(f.terminal, '');
+  assert.ok(imageOnly);
+  assert.equal(await imageOnly.check(), false);
+  await appendFile(log, 'I1223 15:32:37.000000 1 input_loop.go:225] HandleUserInput called with text: ""\n');
+  assert.equal(await imageOnly.check(), true);
+  await imageOnly.close();
+  assert.equal(await receipt(f.terminal, null), null);
   f.open.splice(f.open.indexOf(log), 1);
   assert.equal(await receipt(f.terminal, '新方案是啥'), null);
 });

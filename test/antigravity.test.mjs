@@ -266,7 +266,7 @@ const working = (prompt = '>') => screen(prompt, 'esc to cancel     auto · Gemi
 const autoPrompt = '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)';
 const queuedFooter = 'Press up to edit queued messages   auto · Gemini Neon · high';
 
-test('Antigravity distinguishes a working auto-mode placeholder, an actual draft and the queue footer', () => {
+test('Antigravity distinguishes a writable native queue from an actual draft', () => {
   const t = { ...terminal, status: { ...terminal.status, state: 'working' } };
   assert.ok(matchesAgyPrompt(t, working(autoPrompt)));
   assert.ok(matchesAgyPrompt(t, screen('>', '     auto · Gemini Neon · high')));
@@ -274,7 +274,9 @@ test('Antigravity distinguishes a working auto-mode placeholder, an actual draft
   assert.equal(matchesAgyPrompt(t, working(autoPrompt + 'x')), false);
   const queued = screen('>', queuedFooter);
   assert.ok(agyQueueHint(t, queued));
-  assert.equal(matchesAgyPrompt(t, queued), false);
+  assert.ok(matchesAgyPrompt(t, queued));
+  assert.ok(matchesAgyPrompt(t, working('> Press ↑ to edit queued messages')));
+  assert.ok(matchesAgyPrompt(t, screen(autoPrompt, queuedFooter)));
   assert.equal(agyQueueHint(terminal, queued), false);
   for (const invalid of [screen('> unsent', queuedFooter), screen('>', queuedFooter + ' extra'),
     { ...queued, complete: false }, { ...queued, how: 'tail' }, { ...queued, text: queued.text.slice(1) },
@@ -314,6 +316,78 @@ test('Antigravity accepts queued text from the CLI log before the transcript cha
     assert.equal(checks, 1);
     assert.equal(closed, true);
     assert.deepEqual(f.writes, ['\x1b[200~新方案是啥\x1b[201~', '\r']);
+  }
+});
+
+test('Antigravity appends text to an existing native queue using only a fresh input receipt', async () => {
+  const text = '配置太多了只保留关键的吧';
+  const queued = working('> Press ↑ to edit queued messages');
+  for (const viaLog of [true, false]) {
+    let checks = 0;
+    const f = agyFollowup('working', writes => {
+      if (!writes.length || writes.at(-1) === '\r') return queued;
+      return working('> ' + text);
+    }, undefined, writes => ({ threadId: 'same', messages: [{ role: 'user', id: '1', text: 'earlier' },
+      ...(!viaLog && writes.at(-1) === '\r' ? [{ role: 'user', id: '2', text }] : [])] }),
+    async () => ({ check: async () => viaLog && ++checks === 1, close() {} }));
+    assert.deepEqual(await f.send(text), { delivery: 'sent', queued: true });
+    assert.equal(checks, viaLog ? 1 : 0);
+    assert.deepEqual(f.writes, ['\x1b[200~' + text + '\x1b[201~', '\r']);
+  }
+
+  const f = agyFollowup('working', writes => !writes.length || writes.at(-1) === '\r' ? queued : working('> ' + text),
+    undefined, () => ({ threadId: 'same', messages: [{ role: 'user', id: '1', text: 'earlier' }] }));
+  const result = await f.send(text);
+  assert.equal(result.delivery, 'draft');
+  assert.equal(result.fillUnknown, true);
+  assert.deepEqual(f.writes, ['\x1b[200~' + text + '\x1b[201~', '\r']);
+});
+
+test('consecutive messages appended to an existing queue each need their own receipt', async () => {
+  const queued = screen('>', queuedFooter);
+  let text = '';
+  const f = agyFollowup('working', writes => {
+    if (!writes.length || writes.at(-1) === '\r') return queued;
+    return working('> ' + text);
+  }, undefined, () => ({ threadId: 'same', messages: [{ role: 'user', id: '1', text: 'earlier' }] }),
+  async () => {
+    let checked = false;
+    return { check: async () => !checked && (checked = true), close() {} };
+  });
+  for (text of ['第一条追问', '第二条追问']) {
+    f.writes.length = 0;
+    assert.deepEqual(await f.send(text), { delivery: 'sent', queued: true });
+    assert.deepEqual(f.writes, ['\x1b[200~' + text + '\x1b[201~', '\r']);
+  }
+});
+
+test('a fresh CLI input receipt permits an existing-queue append without transcript history', async () => {
+  const queued = screen('>', queuedFooter);
+  const f = agyFollowup('working', writes => {
+    if (!writes.length || writes.at(-1) === '\r') return queued;
+    return working('> 继续排队');
+  }, undefined, () => ({}), async () => ({ check: async () => true, close() {} }));
+  assert.deepEqual(await f.send('继续排队'), { delivery: 'sent', queued: true });
+  assert.deepEqual(f.writes, ['\x1b[200~继续排队\x1b[201~', '\r']);
+});
+
+test('Antigravity appends images and captions to an existing native queue with fresh input receipts', async () => {
+  for (const caption of ['', '配置太多了只保留关键的吧']) {
+    const files = caption ? ['/tmp/a.png', '/tmp/b.png'] : ['/tmp/a.png'];
+    const queued = screen(caption ? '>' : autoPrompt, queuedFooter);
+    const receipts = [];
+    const f = agyFollowup('working', writes => {
+      if (!writes.length || writes.at(-1) === '\r') return queued;
+      if (writes.length === 1) return workingMedia(files.length);
+      return workingMedia(files.length, caption);
+    }, undefined, () => ({ threadId: 'same', messages: [{ role: 'user', id: '1', text: 'earlier' }] }),
+    async (_, text) => {
+      receipts.push(text);
+      return { check: async () => receipts.length === 1, close() {} };
+    });
+    assert.deepEqual(await f.send(caption, { files }), { delivery: 'sent', queued: true });
+    assert.deepEqual(receipts, [caption]);
+    assert.deepEqual(f.writes, [files.join(' '), caption].filter(Boolean).map(value => '\x1b[200~' + value + '\x1b[201~').concat('\r'));
   }
 });
 
@@ -412,7 +486,7 @@ test('Antigravity queues busy images with or without a caption after verifying b
 test('a pure image can queue with the auto placeholder still visible, including between history polls', async () => {
   const queued = screen(autoPrompt, queuedFooter);
   const t = { ...terminal, status: { ...terminal.status, state: 'working' } };
-  assert.equal(matchesAgyPrompt(t, queued), false);
+  assert.ok(matchesAgyPrompt(t, queued));
   assert.equal(agyQueueHint(t, queued), false);
   for (const invalid of [screen(autoPrompt + 'x', queuedFooter), screen(autoPrompt, queuedFooter.replace('auto · ', '')),
     working(autoPrompt), { ...queued, text: '  ▸ 📎 1 media attached  (ctrl+o to expand)\n' + queued.text }]) {
@@ -513,7 +587,7 @@ test('busy image sends defer only before writing and never retry a partial paste
 test('Antigravity defers before writing, never pasting into unrelated frames, media, or commands', async () => {
   for (const view of [screen(), { ...working(), complete: false }, working('> unsent'),
     { ...working(), how: 'tail' }, { ...working(), text: '  ▸ 📎 1 media attached\n' + working().text },
-    working('> Press ↑ to edit queued messages'), screen('>', queuedFooter), screen('>', 'esc to cancel     unknown')]) {
+    screen('>', 'esc to cancel     unknown')]) {
     const f = agyFollowup('working', () => view);
     const result = await f.send('继续');
     assert.equal(result.delivery, 'draft');
