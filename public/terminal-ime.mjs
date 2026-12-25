@@ -20,10 +20,12 @@ export function attachTerminalIme(terminal) {
   }, { capture: true, signal: controller.signal });
 
   function position() {
-    // xterm positions its hidden textarea at the real cursor on every render.
+    // xterm positions its hidden textarea at the real cursor. Move the preview
+    // with a transform so cursor movement does not trigger layout on every key.
     const { left, top, height, lineHeight } = field.style;
-    Object.assign(preview.style, { left, top, height, lineHeight,
-      fontSize: terminal.options.fontSize + 'px', fontFamily: terminal.options.fontFamily });
+    Object.assign(preview.style, { height, lineHeight,
+      fontSize: terminal.options.fontSize + 'px', fontFamily: terminal.options.fontFamily,
+      transform: `translate(${left || '0px'}, ${top || '0px'})` });
   }
 
   function clearPreview() {
@@ -78,7 +80,7 @@ export function attachTerminalIme(terminal) {
     composing = true;
     preview.classList.add('active');
     position();
-    render = terminal.onRender(position);
+    render = terminal.onCursorMove(position);
   });
   listen('compositionupdate', event => {
     event.stopPropagation();

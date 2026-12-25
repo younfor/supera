@@ -14,7 +14,7 @@ function fixture() {
   let renders = 0;
   const detach = attachTerminalIme({
     element: field, textarea: field, options, input: text => writes.push(text),
-    onRender() {
+    onCursorMove() {
       renders++;
       return { dispose() { renders--; } };
     },
@@ -34,6 +34,7 @@ test('Mac IME emits each direct or marked commit once in event order', () => {
   t.type('e');
   t.emit('keydown', { keyCode: 229 });
   t.emit('compositionstart');
+  assert.equal(t.preview.style.transform, 'translate(0px, 0px)');
   t.emit('compositionupdate', { data: 'wo' });
   assert.equal(t.preview.textContent, 'wo');
   t.emit('input', { inputType: 'insertFromComposition', data: '我' });

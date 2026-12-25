@@ -348,12 +348,13 @@ export function createTerminalHistory({ env = process.env, descriptors = openFil
   };
 }
 
-// Antigravity writes this line as soon as Enter accepts text, even while the
-// input is still queued behind the active turn. The transcript is written only
-// when that queue is flushed later, so use the CLI log as the immediate receipt.
+// Antigravity writes this line as soon as Enter accepts text or an image-only
+// input, even while it is queued behind the active turn. The transcript is
+// written only when that queue is flushed later, so use the CLI log as the
+// immediate receipt.
 export function createAgyInputReceipt({ env = process.env, descriptors = openFiles } = {}) {
   return async function receipt(terminal, text) {
-    if (typeof text !== 'string' || !text) return null;
+    if (typeof text !== 'string') return null;
     const source = await locate(terminal, env, descriptors).catch(() => null);
     if (!source?.log) return null;
     const file = await open(source.log, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
