@@ -265,6 +265,7 @@ function agyFollowup(state, read, after = t => t, history, inputReceipt) {
 const working = (prompt = '>') => screen(prompt, 'esc to cancel     auto · Gemini 4 Neon · high');
 const autoPrompt = '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)';
 const queuedFooter = 'Press up to edit queued messages   auto · Gemini Neon · high';
+const queuedHint = 'Press up to edit queued messages';
 
 test('Antigravity distinguishes a writable native queue from an actual draft', () => {
   const t = { ...terminal, status: { ...terminal.status, state: 'working' } };
@@ -275,6 +276,8 @@ test('Antigravity distinguishes a writable native queue from an actual draft', (
   const queued = screen('>', queuedFooter);
   assert.ok(agyQueueHint(t, queued));
   assert.ok(matchesAgyPrompt(t, queued));
+  assert.ok(agyQueueHint(t, screen('>', queuedHint)));
+  assert.ok(matchesAgyPrompt(t, screen('>', queuedHint)));
   assert.ok(matchesAgyPrompt(t, working('> Press ↑ to edit queued messages')));
   assert.ok(matchesAgyPrompt(t, screen(autoPrompt, queuedFooter)));
   assert.equal(agyQueueHint(terminal, queued), false);
@@ -321,7 +324,7 @@ test('Antigravity accepts queued text from the CLI log before the transcript cha
 
 test('Antigravity appends text to an existing native queue using only a fresh input receipt', async () => {
   const text = '配置太多了只保留关键的吧';
-  const queued = working('> Press ↑ to edit queued messages');
+  const queued = screen('>', queuedHint);
   for (const viaLog of [true, false]) {
     let checks = 0;
     const f = agyFollowup('working', writes => {
