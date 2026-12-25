@@ -17,6 +17,9 @@ function original() {
 test('only interrupted permanent primary sessions are eligible', () => {
   const t = original();
   assert.ok(interrupted(t));
+  for (const harness of ['codex', 'pi', 'antigravity']) {
+    assert.ok(interrupted({ ...t, labels: { ...t.labels, 'supera.harness': harness } }));
+  }
   for (const changes of [{ state: 'live' }, { reason: 'exited' }, { reason: null }, { parent: 't2' }, { link: {} }]) {
     assert.equal(interrupted({ ...t, ...changes }), false);
   }
@@ -162,4 +165,89 @@ test('remember binds only an observed live thread from the same terminal incarna
   assert.equal(old.labels['supera.nativeId'], undefined);
   await api.remember(old, native);
   assert.equal(old.labels['supera.nativeId'], native);
+});
+
+test('Pi matching validates its reserved transcript, directory, user turn and rejects symlinks', async t => {
+  const piHome = await realpath(await mkdtemp(join(tmpdir(), 'resume-pi-')));
+  t.after(() => rm(piHome, { recursive: true, force: true }));
+  const dir = join(piHome, 'sessions', '--test-work--');
+  await mkdir(dir, { recursive: true });
+  const transcript = randomUUID();
+  const old = {
+    ...original(),
+    labels: { 'supera.owner': 'native', 'supera.harness': 'pi', 'supera.title': '智能路由', 'supera.transcript': transcript },
+  };
+  const file = id => join(dir, 'supera-' + id + '.jsonl');
+  const match = (entry = old) => findResumeId(entry, { piHome });
+  assert.equal(await match(), null);
+  await writeFile(file(transcript), JSON.stringify({ type: 'session', cwd: '/other' }) + '\n' +
+    JSON.stringify({ type: 'message', message: { role: 'user', content: [{ type: 'text', text: 'hello' }] } }) + '\n');
+  assert.equal(await match(), null);
+  await writeFile(file(transcript), JSON.stringify({ type: 'session', cwd: old.cwd }) + '\n');
+  assert.equal(await match(), null);
+  await writeFile(file(transcript), JSON.stringify({ type: 'session', cwd: old.cwd }) + '\n' +
+    JSON.stringify({ type: 'message', message: { role: 'user', content: [{ type: 'text', text: 'hello' }] } }) + '\n{"truncated":');
+  assert.equal(await match(), transcript);
+  assert.equal(await match({ ...old, labels: { ...old.labels, 'supera.nativeId': randomUUID() } }), null);
+  assert.equal(await match({ ...old, labels: { ...old.labels, 'supera.nativeId': transcript } }), transcript);
+  assert.equal(await match({ ...old, labels: { ...old.labels, 'supera.transcript': '../' + transcript } }), null);
+  const other = randomUUID();
+  await writeFile(file(other), JSON.stringify({ type: 'session', cwd: old.cwd }) + '\n');
+  await rm(file(transcript));
+  await symlink(file(other), file(transcript));
+  await assert.rejects(match, { code: 'ELOOP' });
+});
+
+test('Antigravity legacy and pinned matching verify transcript, database, uniqueness and reject symlinks', async t => {
+  const agyHome = await realpath(await mkdtemp(join(tmpdir(), 'resume-agy-')));
+  t.after(() => rm(agyHome, { recursive: true, force: true }));
+  await mkdir(join(agyHome, 'conversations'), { recursive: true });
+  const old = {
+    ...original(),
+    labels: { 'supera.owner': 'native', 'supera.harness': 'antigravity',
+      'supera.title': 'skydive 架构调研', 'supera.lastDelivered': '你知道业界是怎么实现 skydive 的吗' },
+  };
+  const match = () => findResumeId(old, { agyHome });
+  const writeConv = async (id, { text = '你知道业界是怎么实现 skydive 的吗', createdAt = new Date().toISOString(), db = true } = {}) => {
+    const logs = join(agyHome, 'brain', id, '.system_generated', 'logs');
+    await mkdir(logs, { recursive: true });
+    await writeFile(join(logs, 'transcript.jsonl'), JSON.stringify({
+      step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: createdAt,
+      content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>`,
+    }) + '\n');
+    if (db) await writeFile(join(agyHome, 'conversations', id + '.db'), 'sqlite');
+    else await rm(join(agyHome, 'conversations', id + '.db'), { force: true });
+  };
+  await writeConv(native, { db: false });
+  assert.equal(await match(), null);
+  await writeConv(native, { createdAt: '2020-01-01T01:00:00Z' });
+  assert.equal(await match(), null);
+  await writeConv(native, { text: '完全不同的问题' });
+  assert.equal(await match(), null);
+  await writeConv(native);
+  assert.equal(await match(), native);
+  const other = randomUUID();
+  await writeConv(other);
+  assert.equal(await match(), null);
+  old.labels['supera.nativeId'] = native;
+  old.created_ms -= 86400000;
+  assert.equal(await match(), native);
+  const targetLog = join(agyHome, 'brain', native, '.system_generated', 'logs', 'transcript.jsonl');
+  await rm(targetLog);
+  assert.equal(await match(), null);
+  await symlink(join(agyHome, 'brain', other, '.system_generated', 'logs', 'transcript.jsonl'), targetLog);
+  await assert.rejects(match, { code: 'ELOOP' });
+  old.labels['supera.nativeId'] = '../' + other;
+  assert.equal(await match(), null);
+});
+
+test('Pi resume refuses to launch if another live terminal holds the same transcript', async () => {
+  const { old, all, resume } = setup();
+  old.labels['supera.harness'] = 'pi';
+  old.labels['supera.transcript'] = native;
+  all.push({
+    address: 't9', created_ms: Date.now(), cwd: old.cwd, state: 'live', pid: 99,
+    labels: { 'supera.owner': 'native', 'supera.harness': 'pi', 'supera.transcript': native },
+  });
+  await assert.rejects(resume(old), /已在其他终端打开/);
 });

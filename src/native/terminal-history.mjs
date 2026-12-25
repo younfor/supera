@@ -14,18 +14,20 @@ const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const maxBytes = 8 * 1024 * 1024;
 const binding = 'supera.transcript';
 
-// Pi closes its session file between updates. Reserve a unique name at launch.
-export function historyArgs(labels, cwd, env = process.env) {
+// Pi closes its session file between updates. Reserve a unique name at launch,
+// or reuse the verified transcript id when resuming after a restart.
+export function historyArgs(labels, cwd, env = process.env, resumeId) {
   if (labels['supera.harness'] !== 'pi') return [];
-  const id = labels[binding] = randomUUID();
+  const id = labels[binding] = resumeId || randomUUID();
   return ['--session', piFile(cwd, id, env)];
 }
 
-function piFile(cwd, id, env) {
-  const agent = env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
+export function piFile(cwd, id, env = process.env) {
+  const home = env.HOME || homedir();
+  const agent = env.PI_CODING_AGENT_DIR || join(home, '.pi', 'agent');
   const folder = '--' + cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-') + '--';
   const dir = env.PI_CODING_AGENT_SESSION_DIR || join(agent, 'sessions', folder);
-  return join(resolve(cwd, dir.replace(/^~(?=\/)/, homedir())), 'supera-' + id + '.jsonl');
+  return join(resolve(cwd, dir.replace(/^~(?=\/)/, home)), 'supera-' + id + '.jsonl');
 }
 
 export function hasTerminalHistory(labels) {

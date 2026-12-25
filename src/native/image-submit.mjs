@@ -76,6 +76,10 @@ function foreground(t, harness) {
     typeof arg === 'string' && basename(arg).replace(/\.js$/, '') === harness);
 }
 
+export function isPiProcess(t) {
+  return foreground(t, 'pi');
+}
+
 // A word can move to the next physical row with or without its separating
 // space. Compare every character, allowing only that line-wrap difference.
 function exactEcho(rows, expected, indent = '') {
