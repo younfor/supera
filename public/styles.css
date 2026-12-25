@@ -720,6 +720,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   position: absolute;
   margin-top: 0;
   right: calc(100% + 5px);
+  white-space: nowrap;
 }
 .chat-message.user:has(+ .user):not(:has(.turn-details)) { position: relative; width: fit-content; max-width: 82%; align-self: end; }
 .chat-message.user:has(+ .user):not(:has(.turn-details)) .chat-message-body { max-width: 100%; }
