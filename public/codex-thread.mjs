@@ -54,9 +54,37 @@ export function formatElapsedZh(ms) {
   return rem ? `${mins}分钟 ${rem}秒` : `${mins}分钟`;
 }
 
+export function reconcilePendingPrompts(richTurns, queue) {
+  const counts = new Map();
+  for (const turn of richTurns || []) {
+    for (const msg of turn.userMessages || []) {
+      const key = (msg.text || '').trim();
+      if (key) counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  const echoed = [];
+  const pending = [];
+  for (const item of queue || []) {
+    if (!item || item.echoed) continue;
+    const text = (item.text || '').trim();
+    if (text) {
+      const seenCount = counts.get(text) || 0;
+      const targetCount = Number.isInteger(item.baselineCount) ? item.baselineCount + 1 : 1;
+      if (seenCount >= targetCount) {
+        echoed.push(item);
+        continue;
+      }
+    }
+    if (text || item.imageCount) pending.push(item);
+  }
+  return { echoed, pending };
+}
+
 export function resolveChatStyle(preference, harness) {
-  if (preference === 'codex' || preference === 'claude' || preference === 'classic') return preference;
-  return harness === 'claude' ? 'claude' : 'codex';
+  if (preference === 'codex' || preference === 'claude' || preference === 'antigravity' || preference === 'classic') return preference;
+  if (harness === 'claude') return 'claude';
+  if (harness === 'antigravity') return 'antigravity';
+  return 'codex';
 }
 
 export function groupTimelineItems(items) {
@@ -460,6 +488,133 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     return wrap;
   }
 
+  // ==================== ANTIGRAVITY NATIVE RENDERER (matches compiled_tailwind.css) ====================
+
+  function renderAntigravityStepCard(item, keyPrefix, liveOutputMap) {
+    const failed = item.status === 'failed' || (item.type === 'command' && Number.isInteger(item.exitCode) && item.exitCode !== 0);
+    const running = item.status === 'inProgress';
+    const det = bindDisclosure(el('details', 'ag-step-card'), `${keyPrefix}:ag:${item.id}`, running);
+    if (failed) det.dataset.failed = 'true';
+    const sum = el('summary', 'ag-step-head');
+    const dot = el('span', 'ag-step-dot');
+    dot.dataset.status = running ? 'running' : failed ? 'failed' : 'completed';
+    const title = item.type === 'command'
+      ? (item.label || item.description || item.command || 'Run command')
+      : item.type === 'explore'
+        ? `${EXPLORE_VERBS[item.action] || '查看'} ${item.target || ''}`.trim()
+        : item.type === 'fileChange'
+          ? `编辑 ${(item.changes || []).map(c => c.path).join(', ') || '文件'}`
+          : item.type === 'subAgent'
+            ? (item.title || item.tool || '子代理')
+            : (item.server ? `${item.server} · ${item.tool}` : (item.tool || '工具调用'));
+    sum.append(dot, el('span', running ? 'ag-step-title ag-shimmer' : 'ag-step-title', title));
+    if (item.type === 'fileChange' && item.changes?.length) {
+      const add = item.changes.reduce((s, c) => s + (c.added || 0), 0);
+      const del = item.changes.reduce((s, c) => s + (c.removed || 0), 0);
+      sum.append(renderDiffStats(add, del));
+    }
+    if (failed) sum.append(el('span', 'ag-step-err', '失败'));
+    sum.append(svgIcon('chevron', 'cx-chevron'));
+    const body = el('div', 'ag-step-body');
+    if (item.type === 'command') {
+      body.append(renderCommandDetailBody(item, liveOutputMap));
+    } else if (item.type === 'fileChange') {
+      for (const ch of item.changes || []) body.append(renderDiffBody(ch));
+    } else if (item.type === 'explore') {
+      body.append(el('div', 'cl-step-meta', [EXPLORE_VERBS[item.action] || '', item.target, item.detail].filter(Boolean).join(' · ')));
+    } else {
+      if (item.prompt) body.append(el('pre', 'cx-tool-pre', item.prompt));
+      if (item.args) body.append(el('pre', 'cx-tool-pre', item.args));
+      if (item.output) body.append(el('pre', 'cx-tool-pre', item.output));
+      if (item.error) body.append(el('pre', 'cx-tool-pre cx-err', item.error));
+    }
+    det.append(sum, body);
+    return det;
+  }
+
+  function renderAntigravityTimeline(items, keyPrefix, liveOutputMap) {
+    const wrap = el('div', 'cx-timeline cx-timeline-ag');
+    for (const block of groupTimelineItems(items)) {
+      if (block.type === 'reasoning') {
+        const det = bindDisclosure(el('details', 'ag-thought'), `${keyPrefix}:agth:${block.id}`, false);
+        const sum = el('summary', 'ag-thought-head');
+        const running = block.status === 'inProgress';
+        sum.append(
+          el('span', running ? 'ag-shimmer' : 'ag-thought-label', running ? 'Thinking…' : 'Thought'),
+          svgIcon('chevron', 'cx-chevron'),
+        );
+        det.append(sum, renderMarkdownNode(block.summary || block.text || '', 'cx-thought-body ag-thought-body'));
+        wrap.append(det);
+      } else if (block.type === 'exploreGroup') {
+        const det = bindDisclosure(el('details', 'ag-step-card'), `${keyPrefix}:agexp:${block.id}`, false);
+        const sum = el('summary', 'ag-step-head');
+        const running = block.entries.some(e => e.status === 'inProgress');
+        const dot = el('span', 'ag-step-dot');
+        dot.dataset.status = running ? 'running' : 'completed';
+        sum.append(dot, el('span', running ? 'ag-step-title ag-shimmer' : 'ag-step-title', formatExploreSummary(block.entries)), svgIcon('chevron', 'cx-chevron'));
+        const list = el('ul', 'cx-explored-list ag-explored-list');
+        for (const e of block.entries) {
+          const li = el('li', 'cx-explored-item');
+          li.append(el('span', 'cx-explored-verb', EXPLORE_VERBS[e.action] || '查看'));
+          if (e.target) li.append(el('code', 'cx-explored-target', e.target));
+          if (e.detail) li.append(el('span', 'cx-explored-detail', e.detail));
+          list.append(li);
+        }
+        det.append(sum, list);
+        wrap.append(det);
+      } else if (block.type === 'commentary') {
+        wrap.append(renderMarkdownNode(block.text, 'cx-commentary'));
+      } else if (block.type === 'plan') {
+        wrap.append(renderPlan(block));
+      } else if (block.type === 'divider') {
+        const div = el('div', 'cx-divider');
+        div.append(el('span', '', block.label));
+        wrap.append(div);
+      } else {
+        wrap.append(renderAntigravityStepCard(block, keyPrefix, liveOutputMap));
+      }
+    }
+    return wrap;
+  }
+
+  // Exact per-app live thinking indicator:
+  // - Claude: 3 terracotta clay dots (`• ● •  8s`) matching ion-dist.asar + Screenshot 1
+  // - Antigravity: 3 agentStateDot dots + shimmer-text-mask + elapsed seconds
+  // - Codex: breathing shimmer text + subtle dot + elapsed Chinese duration
+  function renderLiveIndicator(style, statusText, startedAt) {
+    const row = el('div', 'cx-live-indicator');
+    row.dataset.style = style;
+    const since = startedAt || Date.now();
+    const elapsedMs = Math.max(0, Date.now() - since);
+    if (style === 'claude') {
+      const dots = el('span', 'cl-thinking-dots');
+      dots.setAttribute('aria-hidden', 'true');
+      dots.append(el('span', 'cl-dot'), el('span', 'cl-dot'), el('span', 'cl-dot'));
+      const clock = el('span', 'cx-live-elapsed', formatElapsed(Math.max(1000, elapsedMs)));
+      clock.dataset.liveSince = String(since);
+      clock.dataset.liveFmt = 'short';
+      row.append(dots, clock);
+      return row;
+    }
+    if (style === 'antigravity') {
+      const dots = el('span', 'ag-thinking-dots');
+      dots.setAttribute('aria-hidden', 'true');
+      dots.append(el('span', 'ag-dot'), el('span', 'ag-dot'), el('span', 'ag-dot'));
+      const label = el('span', 'ag-shimmer', statusText || 'Thinking…');
+      const clock = el('span', 'cx-live-elapsed', formatElapsed(Math.max(1000, elapsedMs)));
+      clock.dataset.liveSince = String(since);
+      clock.dataset.liveFmt = 'short';
+      row.append(dots, label, clock);
+      return row;
+    }
+    row.append(el('span', 'cx-live-dot'), el('span', 'cx-shimmer', statusText || '正在思考…'));
+    const clock = el('span', 'cx-live-elapsed', formatElapsedZh(Math.max(1000, elapsedMs)));
+    clock.dataset.liveSince = String(since);
+    clock.dataset.liveFmt = 'zh';
+    row.append(clock);
+    return row;
+  }
+
   function renderTurnDiffBar(diffSummary, turnId, style) {
     if (!diffSummary?.files?.length) return null;
     const isClaude = style === 'claude';
@@ -506,8 +661,9 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     return det;
   }
 
-  function renderTurn(turn, { session, live, isLast, style }) {
+  function renderTurn(turn, { session, live, isLast, style, hasPendingBelow = false }) {
     const isClaude = style === 'claude';
+    const isAntigravity = style === 'antigravity';
     const section = el('section', 'cx-turn');
     section.dataset.turnId = turn.id;
     section.dataset.status = turn.status;
@@ -555,6 +711,8 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     if (items.length > 0) {
       if (isClaude) {
         section.append(renderClaudeTimeline(items, keyPrefix, live?.commandOutputs, running));
+      } else if (isAntigravity) {
+        section.append(renderAntigravityTimeline(items, keyPrefix, live?.commandOutputs));
       } else if (!running && finalText) {
         // Codex App exact X1Rl ghost button: "用时 1分钟 1秒 >" (no horizontal line, no box)
         const worked = bindDisclosure(el('details', 'cx-worked'), `worked:${turn.id}`, false);
@@ -568,20 +726,14 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       }
     }
 
-    if (running) {
-      const activeRow = el('div', 'cx-live-indicator');
+    if (running && !hasPendingBelow) {
       const lastItem = items.at(-1);
       const statusText = live?.finalText ? '正在回复…'
         : lastItem?.type === 'command' && lastItem.status === 'inProgress' ? '正在执行命令…'
         : lastItem?.type === 'fileChange' ? '正在修改文件…'
         : lastItem?.type === 'explore' ? '正在检索工作区…'
-        : '正在思考…';
-      activeRow.append(el('span', 'cx-live-dot'), el('span', 'cx-shimmer', statusText));
-      if (turn.startedAt) {
-        const elapsed = formatElapsedZh(Date.now() - turn.startedAt);
-        if (elapsed) activeRow.append(el('span', 'cx-live-elapsed', elapsed));
-      }
-      section.append(activeRow);
+        : (isAntigravity ? 'Thinking…' : '正在思考…');
+      section.append(renderLiveIndicator(style, statusText, turn.startedAt));
     }
 
     if (finalText) {
@@ -616,28 +768,41 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     return section;
   }
 
-  function render({ container, turns, session, live, pendingPrompt, style = 'codex' }) {
+  function render({ container, turns, session, live, pendingPrompt, pendingPrompts, style = 'codex' }) {
     const frag = document.createDocumentFragment();
     const prompts = new Map();
     const list = turns || [];
+    const queue = Array.isArray(pendingPrompts)
+      ? pendingPrompts.filter(p => p && !p.echoed && (p.text || p.imageCount))
+      : (pendingPrompt && !pendingPrompt.echoed && (pendingPrompt.text || pendingPrompt.imageCount) ? [pendingPrompt] : []);
     for (let i = 0; i < list.length; i++) {
       const turn = list[i];
-      const node = renderTurn(turn, { session, live: i === list.length - 1 ? live : null, isLast: i === list.length - 1, style });
+      const isLast = i === list.length - 1;
+      const node = renderTurn(turn, {
+        session,
+        live: isLast ? live : null,
+        isLast,
+        style,
+        hasPendingBelow: isLast && queue.length > 0,
+      });
       const firstUser = turn.userMessages?.[0];
       if (firstUser) prompts.set(firstUser.id, { title: firstUser.text, node });
       frag.append(node);
     }
-    if (pendingPrompt && !pendingPrompt.echoed && pendingPrompt.text) {
+    for (let i = 0; i < queue.length; i++) {
+      const item = queue[i];
       const section = el('section', 'cx-turn cx-turn-pending');
       section.dataset.style = style;
       const row = el('article', 'cx-user-row');
       const bubble = el('div', 'cx-user-bubble');
-      const body = chatMessageBody(pendingPrompt.text, true, session, { localImages: pendingPrompt.images });
+      const body = chatMessageBody(item.text || '', true, session, { localImages: item.images });
       bubble.append(...body.childNodes);
       row.append(bubble);
-      const indicator = el('div', 'cx-live-indicator');
-      indicator.append(el('span', 'cx-live-dot'), el('span', 'cx-shimmer', pendingPrompt.creating ? '正在新建任务…' : '正在思考…'));
-      section.append(row, indicator);
+      section.append(row);
+      if (i === queue.length - 1) {
+        const label = item.creating ? '正在新建任务…' : (style === 'antigravity' ? 'Thinking…' : '正在思考…');
+        section.append(renderLiveIndicator(style, label, item.startedAt));
+      }
       frag.append(section);
     }
     container.replaceChildren(frag);
