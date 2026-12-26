@@ -136,9 +136,17 @@ test('agy empty output is distinguishable from a failure and retryable immediate
 test('agy model discovery only accepts catalog rows, and reads the active model from its footer', async () => {
   assert.deepEqual(await agyCatalog(null, '.')(), { models: [], issue: 'unavailable' });
   const output = ['m1\tGemini 4 Neon (High)', 'm1\tDuplicate', 'Warning: login', '--option\tBad',
-    'm2\tone\ttwo', 'm3\ta@example.org', 'm4\t\x1b[32m'].join('\r\n');
-  assert.deepEqual(parseAgyModels(output), [{ id: 'm1', label: 'Gemini 4 Neon (High)' }]);
+    'm2\tone\ttwo', 'm3\ta@example.org', 'm4\t\x1b[32m',
+    'flux-1-high\tgemini-4-neon-fast 261118 · AI治理-控制面&平台 (High)'].join('\r\n');
+  assert.deepEqual(parseAgyModels(output), [
+    { id: 'm1', label: 'Gemini 4 Neon (High)' },
+    { id: 'flux-1-high', label: 'gemini-4-neon-fast 261118 · AI治理-控制面&平台 (High)' },
+  ]);
   assert.deepEqual(readAgyModel(screen()), { model: 'Gemini 4 Neon', effort: 'medium' });
+  assert.deepEqual(readAgyModel(screen('>', '? for shortcuts     gemini-4-neon-fast 261118 · AI治理-控制面&平台 · high')),
+    { model: 'gemini-4-neon-fast 261118 · AI治理-控制面&平台', effort: 'high' });
+  assert.deepEqual(readAgyModel(screen('>', '? for shortcuts     deepseek-v4-1-flash-1214 261214 · AI治理-控制面&平台 · max')),
+    { model: 'deepseek-v4-1-flash-1214 261214 · AI治理-控制面&平台', effort: 'max' });
   assert.equal(readAgyModel(screen('>', 'Gemini 4 Neon · high')), null);
   assert.equal(readAgyModel({ ...screen(), complete: false }), null);
   const trust = screen('>', 'Do you trust the contents of this project?\n  ↑/↓ Navigate · enter Confirm\n    Gemini 4 Neon · high');

@@ -1008,7 +1008,15 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   color: var(--muted);
   -webkit-app-region: no-drag;
 }
-#route-harness-button { font-size: 12px; padding-inline: 5px; color: inherit; }
+#route-harness-button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 6px;
+  color: inherit;
+}
+#route-harness-button svg { width: 15px; height: 15px; }
 .session-model-control {
   display: flex;
   align-items: center;

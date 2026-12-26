@@ -17,7 +17,7 @@ export function parseAgyModels(output) {
   for (const line of output.split(/\r?\n/)) {
     const [id, label, extra] = line.split('\t');
     if (extra !== undefined || !modelId.test(id) || !label || label.length > 96 ||
-        !/^[\p{L}\p{N}][\p{L}\p{N} _.,()·/+:-]*$/u.test(label) || models.has(id)) continue;
+        !/^[\p{L}\p{N}][\p{L}\p{N} _.,()·/+:&-]*$/u.test(label) || models.has(id)) continue;
     models.set(id, { id, label });
     if (models.size === 128) break;
   }
