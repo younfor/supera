@@ -229,7 +229,7 @@ export async function startLan({ origin, address, android, preferredPort = priva
   // With a password the listener accepts peers from any interface, so a
   // device on the same VPN can sign in. Without one it stays on the LAN.
   if (password) return startPaired({ address: '0.0.0.0', android, upstream, password,
-    preferredPort: port === undefined ? HOME_PORT : port, permitted: () => true });
+    preferredPort: port === undefined ? HOME_PORT : port, permitted: () => true, advertised: address });
   return startPaired({ address, android, upstream, preferredPort, permitted: peers(address) });
 }
 
@@ -273,7 +273,7 @@ export async function startSshBridge({ socketPath, remotePort, alias }) {
     probe: signal => probeSsh(socketPath, remotePort, signal), permitted: ip => ip === '127.0.0.1' });
 }
 
-async function startPaired({ address, android, upstream, permitted, sshAlias, probe, preferredPort = 0, password }) {
+async function startPaired({ address, android, upstream, permitted, sshAlias, probe, preferredPort = 0, password, advertised }) {
   const server = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 });
   const sockets = new Set();
   const watchers = new Set();
@@ -508,5 +508,8 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
   });
 
   const closed = new Promise(resolve => server.once('close', resolve));
-  return { url: site + '/#pair=' + code, get expiresAt() { return expiresAt; }, close, closed, paired };
+  // A password gateway has no pairing code: the sign-in page is the address.
+  // It listens on every interface, so show the address the user chose.
+  const share = password ? 'http://' + advertised + ':' + port + '/' : site + '/#pair=' + code;
+  return { url: share, get expiresAt() { return expiresAt; }, close, closed, paired };
 }

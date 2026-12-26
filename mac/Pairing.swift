@@ -35,13 +35,15 @@ private final class PairingDevices: NSView {
 }
 
 final class Pairing: NSObject, NSWindowDelegate {
-    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 388, height: 422),
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 388, height: 456),
                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
     private let send: ([String: String]) -> Void
     private let network = NSPopUpButton()
     private let toggle = NSButton()
     private let android = NSButton()
     private let vpn = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private let link = NSButton(title: "", target: nil, action: nil)
+    private var sharingURL: String?
     private let digest = NSTextField(labelWithString: "")
     private let devices = PairingDevices(frame: NSRect(x: 81, y: 233, width: 226, height: 116))
     private let icon = NSImageView()
@@ -123,7 +125,14 @@ final class Pairing: NSObject, NSWindowDelegate {
         vpn.target = self
         vpn.action = #selector(vpnChanged)
         vpn.frame = NSRect(x: 24, y: 52, width: 340, height: 20)
-        for item: NSView in [devices, icon, title, caption, network, status, digest, toggle, android, vpn] { box.addSubview(item) }
+        link.isBordered = false
+        link.lineBreakMode = .byTruncatingMiddle
+        link.font = .systemFont(ofSize: 12)
+        link.contentTintColor = .linkColor
+        link.target = self
+        link.action = #selector(copyLink)
+        link.frame = NSRect(x: 44, y: 96, width: 300, height: 20)
+        for item: NSView in [devices, icon, title, caption, network, status, digest, toggle, android, vpn, link] { box.addSubview(item) }
         receive("off", [:])
     }
 
@@ -178,6 +187,14 @@ final class Pairing: NSObject, NSWindowDelegate {
         refreshLabels()
     }
 
+    @objc private func copyLink() {
+        guard let value = sharingURL, panel.isVisible else { return }
+        let board = NSPasteboard.general
+        board.clearContents()
+        _ = board.setString(value, forType: .string)
+        link.toolTip = language("已复制", "Copied")
+    }
+
     @objc private func networkChanged() {
         guard state == "choices", !pending, !stopping else { return }
         let selected = network.selectedItem?.representedObject is String
@@ -218,10 +235,10 @@ final class Pairing: NSObject, NSWindowDelegate {
         devices.connected = state == "paired"
         icon.isHidden = !devices.isHidden
         icon.layer?.backgroundColor = scanning ? NSColor.white.cgColor : nil
-        icon.frame.origin.y = scanning ? 128 : 181
-        title.frame = NSRect(x: 14, y: scanning ? 379 : 191, width: 360, height: 27)
-        status.frame = NSRect(x: 14, y: scanning ? 356 : 85, width: 360, height: 19)
-        caption.frame = NSRect(x: 24, y: download ? 84 : scanning ? 63 : 116,
+        icon.frame.origin.y = scanning ? 162 : 181
+        title.frame = NSRect(x: 14, y: scanning ? 413 : 191, width: 360, height: 27)
+        status.frame = NSRect(x: 14, y: scanning ? 390 : 85, width: 360, height: 19)
+        caption.frame = NSRect(x: 24, y: download ? 84 : scanning ? 97 : 116,
                                width: 340, height: download ? 37 : scanning ? 57 : 63)
         digest.isHidden = !download
         android.isHidden = !twoButtons
@@ -278,6 +295,10 @@ final class Pairing: NSObject, NSWindowDelegate {
         downloadAddress = nil
         downloadURL = nil
         downloadExpiry = 0
+        sharingURL = (type == "qr" || type == "paired") ? event["url"] as? String : nil
+        link.title = sharingURL?.replacingOccurrences(of: "http://", with: "") ?? ""
+        link.isHidden = sharingURL == nil
+        link.toolTip = language("点击复制网址", "Click to copy the address")
         digest.stringValue = ""
         apk = type == "choices" ? APK(event) : nil
         layout(download: false, twoButtons: apk != nil)

@@ -63,7 +63,8 @@ test('only explicit Mac input starts a share, pairing consumes the QR and quitti
   paired = true;
   const status = await command('list');
   assert.equal(status.type, 'paired');
-  assert.ok(!('url' in status));
+  // The address stays available so it can be copied after pairing.
+  assert.match(status.url, /#pair=/);
   assert.equal((await command('stop')).type, 'off');
   paired = false;
   await command('start', local.address);
