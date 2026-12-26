@@ -40,19 +40,6 @@ const code = `export function shippingFee(region, subtotal) {
 export function formatFee(fee) {
   return fee === 0 ? '免运费' : '¥' + fee
 }`;
-const patch = `@@ -8,5 +8,6 @@ export function shippingFee(region, subtotal) {
--  if (subtotal > 99) return 0
-+  if (subtotal >= 99) return 0
-
--  return region === 'local' ? 5 : 12
-+  const base = region === 'local' ? 5 : 12
-+  return base
- }
-
-@@ -20,3 +21,3 @@ export function formatFee(fee) {
--  return '¥' + fee
-+  return fee === 0 ? '免运费' : '¥' + fee
- }`;
 // This address is fulfilled entirely from projects-preview.html inside the browser.
 const preview = 'http://localhost:5173/';
 const rootFiles = ['src', 'styles', 'docs', 'README.md', 'package.json'];
@@ -209,7 +196,6 @@ export default async function projects(n, { browser, server, html, shot }) {
     approvals: n === 24,
     'codex-http': false,
     permissions: false,
-    changes: n === 14 || n === 16 || n === 20,
     subtasks: false,
     'project-files': n === 16,
     worktrees: n === 18,
@@ -289,26 +275,6 @@ export default async function projects(n, { browser, server, html, shot }) {
         ].map((name) => ({ name, path: current + '/' + name })),
       });
     }
-    if (path.endsWith('/extensions/changes'))
-      return ok(
-        post.file
-          ? { patch }
-          : {
-              branch: 'feature/checkout',
-              directory: 'Store',
-              files: [
-                { id: 's', name: 'src/shipping.ts', group: 'working', state: 'M' },
-                { id: 't', name: 'test/shipping.spec.ts', group: 'working', state: 'A' },
-                { id: 'c', name: 'src/checkout.ts', group: 'staged', state: 'M' },
-                {
-                  id: 'r',
-                  name: n === 20 ? 'reports/checkout.html' : 'docs/release.md',
-                  group: 'untracked',
-                  state: '?',
-                },
-              ],
-            },
-      );
     if (path.endsWith('/extensions/project-files'))
       return ok(
         !post.item
@@ -472,14 +438,6 @@ export default async function projects(n, { browser, server, html, shot }) {
         await snap('按 Esc 回到草稿，附件仍保留');
         break;
       }
-      case 14:
-        await click('打开工作区改动', '.workspace-changes:visible');
-        await snap('按文件名筛选变更', '.changes-filter');
-        await $('.changes-filter').fill('shipping');
-        await click('查看运费规则的改动', $('.changes-file').first());
-        await $('.patch-lines').waitFor();
-        await snap('红色是删除，绿色是新增');
-        break;
       case 16:
         await click('点开当前工作目录', '.session-identity .task-directory');
         await click('选择浏览项目文件', '#session-path .browse-project');
@@ -506,10 +464,6 @@ export default async function projects(n, { browser, server, html, shot }) {
         await click('展开答复里附带的复测命令', snippet.locator('summary'));
         await snippet.locator('pre').scrollIntoViewIfNeeded();
         await snap('文件、链接和命令都能回到原文', snippet.locator('.output-locate'));
-        await click('另看整个工作区的改动', '.output-workspace button');
-        await click('打开运费规则的 Git 差异', $('.changes-file').filter({ hasText: 'shipping.ts' }));
-        await $('.patch-lines').waitFor();
-        await snap('工作区也会包含其他任务的改动');
         break;
       }
       case 21:

@@ -66,7 +66,7 @@ async function check(page, width) {
   last.steps = [{ kind: 'edit', detail: 'coverage.html', status: 'completed', count: 1 }];
   const snapshot = { status: 'ready', threadId: '01901234-1234-789a-8cde-123456789abc', messages, trace };
   const errors = [];
-  let chatReads = 0, changeReads = 0;
+  let chatReads = 0;
   page.on('pageerror', error => errors.push(error.message));
   await page.routeWebSocket('**/*', socket => { errors.push('unexpected terminal'); socket.close(); });
   await page.route('**/*', async route => {
@@ -79,18 +79,13 @@ async function check(page, width) {
     const ok = json => route.fulfill({ json });
     const router = { configured: true, provider: 'http', model: 'fixture' };
     if (key === 'GET /api/sessions') return ok({
-      sessions, router, harnesses: [{ id: sessions[0].harness, available: true, label: 'Demo' }], extensions: { changes: !narrow },
+      sessions, router, harnesses: [{ id: sessions[0].harness, available: true, label: 'Demo' }], extensions: {},
     });
     if (key === 'GET /api/subscription') return ok({ expiresAt: Date.now() + 60000, groups: [] });
     if (key === 'GET /api/route/local') return ok({ state: 'off' });
     if (key === 'POST /api/route/detect') return ok(router);
     if (key === 'GET /api/sessions/t1/model') return ok({ model: 'fixture' });
     if (key === 'GET /api/sessions/t1/chat') { chatReads++; return ok(snapshot); }
-    if (!narrow && key === 'POST /api/sessions/t1/extensions/changes') {
-      changeReads++;
-      assert.equal(req.postDataJSON().cwd, sessions[0].cwd);
-      return ok({ files: [{ id: 'example', name: 'other-session.txt', group: 'untracked', state: '?' }] });
-    }
     errors.push(key);
     return route.abort();
   });
@@ -105,7 +100,6 @@ async function check(page, width) {
   try {
     await page.goto(server.url);
     await page.locator('#chat-history a.chat-link').first().waitFor();
-    if (!narrow) await page.locator('.session-actions .workspace-changes').waitFor();
     const draft = page.locator('#route-draft');
     await draft.fill('Keep this draft');
     const reads = chatReads;
@@ -115,8 +109,7 @@ async function check(page, width) {
     assert.equal(await dialog.locator('.output-row').first().locator('bdi').textContent(), 'coverage.html');
     assert.equal(await writes.first().locator('small').textContent(), narrow ? 'Written by tool' : '工具新增');
     assert.equal(await items.count(), 4);
-    assert.equal(await dialog.locator('.output-workspace').count(), narrow ? 0 : 1);
-    assert.equal(changeReads, 0);
+    assert.equal(await dialog.locator('.output-workspace').count(), 0);
     if (process.env.SUPERA_ARTIFACT_SHOTS) {
       await dialog.screenshot({ path: process.env.SUPERA_ARTIFACT_SHOTS + '/artifacts-' + width + '.png' });
     }
@@ -148,15 +141,6 @@ async function check(page, width) {
     await page.locator('#chat-history details.turn-details[open] .step-detail').waitFor();
     assert.equal(await draft.inputValue(), 'Keep this draft');
     await open();
-    assert.equal(changeReads, 0);
-    if (!narrow) {
-      await dialog.locator('.output-workspace button').click();
-      await page.locator('.changes-dialog .changes-file').waitFor();
-      assert.equal(changeReads, 1);
-      await page.keyboard.press('Escape');
-      await page.locator('.changes-dialog').waitFor({ state: 'detached' });
-      await open();
-    }
     // Changing an existing address invalidates a copy even without replacing its node.
     await page.locator('#chat-history a.chat-link').nth(1).evaluate(link => { link.href = 'https://example.org/different'; });
     await items.first().locator('.output-copy').click();

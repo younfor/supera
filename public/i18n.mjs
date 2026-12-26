@@ -64,7 +64,6 @@ const templates = [
   [/^已选 (.+) 个会话$/, 'Selected $1 sessions'],
   [/^已移动 (\d+) 个$/, 'Moved $1'],
   [/^(正在分类|正在移动) (.+)$/, (_, k, count) => word(k) + ' ' + count],
-  [/^另有 (\d+) 项未显示。$/, '$1 more hidden.'],
   [/^(消息未发送。)?暂时无法为 (.+) 启动终端，请稍后再试。$/, (_, prefix, name) => (prefix ? 'Message not sent. ' : '') + 'Couldn’t start a terminal for ' + name + '. Try again later.'],
   [/^无法启动 (.+)，请检查工具安装和工作目录。$/, 'Couldn’t start $1. Check its installation and working folder.'],
   [/^未能确认 (.+) 会话是否已创建，请先查看会话列表。$/, 'Couldn’t confirm creation of a $1 session. Check the session list first.'],

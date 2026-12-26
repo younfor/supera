@@ -1,4 +1,4 @@
-# SuperA · 38 feature demos
+# SuperA · 37 feature demos
 
 [**Open the interactive gallery ↗**](https://younfor.github.io/supera/) · [Source](src/) · [40-second film](https://younfor.github.io/supera/film/) · [Back to SuperA](../../README.md) · [简体中文](README.zh-CN.md)
 
@@ -8,7 +8,7 @@ Halfway through planning a camping trip, you remember a coffee recipe from an ea
 
 [Routing](#routing) · [Collaboration](#collaboration) · [Projects](#projects) · [Devices](#devices) · [Mac](#mac) · [Settings](#settings) · [Actions](#actions)
 
-Select a feature to open its GIF. All clips have Chinese captions. We recorded 35 in the app with sample data. Clips 29 and 39 illustrate Mac interactions. Clip 35 diagrams the access rules. The demos use fictional sessions and run no system commands.
+Select a feature to open its GIF. All clips have Chinese captions. We recorded 34 in the app with sample data. Clips 29 and 39 illustrate Mac interactions. Clip 35 diagrams the access rules. The demos use fictional sessions and run no system commands.
 
 <a id="routing"></a>
 
@@ -39,11 +39,10 @@ Select a feature to open its GIF. All clips have Chinese captions. We recorded 3
 
 | # | Feature | What you’ll see |
 | --: | --- | --- |
-| 14 | [Workspace changes](gif/14.gif) | Filter a Git diff by filename and jump to the changed lines. |
 | 15 | [Live preview](gif/15.gif) | Open a local development page from a URL in terminal output. |
 | 16 | [Project files](gif/16.gif) | Browse text files tracked by Git and read source lines alongside the chat. |
 | 18 | [Git worktrees](gif/18.gif) | Find a branch and return to the task in its working directory. |
-| 20 | [Artifacts](gif/20.gif) | Distinguish tool edits from reply references and open the Git changes for the workspace. |
+| 20 | [Artifacts](gif/20.gif) | Distinguish tool edits from reply references and jump back to the original exchange. |
 
 <a id="devices"></a>
 

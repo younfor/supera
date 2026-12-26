@@ -34,7 +34,6 @@ async function check(page, view, width, lang) {
     localStorage.setItem('supera.view', view === 'inbox' ? 'inbox' : 'follow');
     const fake = window.fetch;
     const data = await (await fake('/api/sessions')).json();
-    data.extensions.changes = true;
     data.extensions['project-files'] = true;
     localStorage.setItem('supera.extension.directory', view === 'inbox' ? 'off' : 'on');
     Object.defineProperty(navigator, 'clipboard', { value: { writeText(text) { window.copied = text; } } });
@@ -61,9 +60,6 @@ async function check(page, view, width, lang) {
       if (!options?.method || options.method === 'GET') {
         if (url.startsWith('/api/sessions?') || url === '/api/sessions') return Promise.resolve(Response.json(data));
         if (url.endsWith('/model')) return Promise.resolve(Response.json({ model: 'fixture' }));
-      }
-      if (options?.method === 'POST' && url.endsWith('/extensions/changes')) {
-        return Promise.resolve(Response.json({ files: [], directory: 'app', branch: 'main' }));
       }
       if (options?.method === 'POST' && url.endsWith('/extensions/project-files')) {
         const body = JSON.parse(options.body);
@@ -135,14 +131,11 @@ async function check(page, view, width, lang) {
   await first.waitFor();
   assert.equal(await filter.inputValue(), 'sr');
   assert.deepEqual(await log(), ['root', 'folder', 'slow', 'module', 'root']);
-  await dialog.locator('.project-diff').click();
-  await page.locator('.changes-dialog .changes-close').click();
-  await open();
   await page.evaluate(() => window.replaceSession());
   await page.locator('.session-row').filter({ hasText: 'Replacement' }).waitFor({ state: 'attached' });
   await dialog.locator('.project-refresh').click();
   assert.match(await dialog.locator('.project-list').textContent(), /会话已变化|Session changed/);
-  assert.equal((await log()).length, 6);
+  assert.equal((await log()).length, 5);
   await page.evaluate(() => window.disable());
   await dialog.waitFor({ state: 'detached' });
   await trigger.waitFor({ state: 'detached' });

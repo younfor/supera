@@ -159,7 +159,7 @@ test('real herdr-core preserves isolated PTYs and manual titles through a server
     const legacy = await fetch(app.url + '/api/sessions?view=desks', { headers: { 'X-SuperA-Local': '1' } });
     assert.equal(legacy.status, 400);
     assert.equal((await legacy.json()).sessions, undefined);
-    for (const id of ['desks', 'collaboration', 'available-terminals']) {
+    for (const id of ['desks', 'collaboration', 'available-terminals', 'changes']) {
       assert.equal(Object.hasOwn(initialList.extensions, id), false);
       for (const suffix of ['css', 'mjs']) {
         assert.equal((await fetch(app.url + '/extensions/' + id + '.' + suffix)).status, 404);
