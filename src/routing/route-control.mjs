@@ -62,7 +62,7 @@ function routeImages(value, count) {
   return { images, key: hash.digest('hex') };
 }
 
-export function createRouteControl({ router, sampleRetrieval, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, remember, recordTurn, saveCategory, readProject, canReference, readReference, workspaceRouting, canCreateTemporary }) {
+export function createRouteControl({ router, explicitTargetsOnly = false, sampleRetrieval, alternatives = new Map(), primaryProvider, harnesses, inventory, launch, deliver, remember, recordTurn, saveCategory, readProject, canReference, readReference, workspaceRouting, canCreateTemporary }) {
   const jobs = new Map();
   // Only retain the recipient identity of the last confirmed image, never
   // its bytes or caption. Follow-ups do not extend the original deadline.
@@ -167,11 +167,17 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
       // Explicit creation never needs an existing destination. Defer even
       // the folder list to the optional post-delivery categorization job.
       const source = createOnly ? { sessions: [] }
-        : await inventory({ currentSessionId, ...(currentOnly && { currentOnly }), includeRecaps: typed && !currentOnly && !localOnly && classifier === router });
+        : await inventory({ currentSessionId, ...(currentOnly && { currentOnly }), includeRecaps: !explicitTargetsOnly && typed && !currentOnly && !localOnly && classifier === router });
       signal?.throwIfAborted();
       const eligibleSession = session => routeVisible(session, currentSessionId, currentOnly) &&
         (!cwd || session.cwd === cwd) && liveAgent(session);
       let eligible = source.sessions.filter(eligibleSession);
+      // Even a stale client must never use a draft to select a destination.
+      // An empty inbox can still start its first task and reuse a warm Codex.
+      if (explicitTargetsOnly && !currentOnly && !createOnly &&
+          (!inbox || currentSessionId || cwd || eligible.length)) {
+        throw routeError(409, '请选择新会话或已有会话。');
+      }
       let foreground = eligible.find(session => session.id === currentSessionId);
       const temporaryTarget = temporary || Boolean(foreground?.temporary);
       if (preference && (temporaryTarget || !foreground?.cwd || foreground.cwd !== newTaskModel.cwd)) {
@@ -293,7 +299,7 @@ export function createRouteControl({ router, sampleRetrieval, alternatives = new
       // title. Explicit tool requests still go to the router for interpretation.
       const mentionsTool = /(?:codex|claude|antigravity|\bagy\b|trae|\bpi\b|克劳德|切换工具)/iu.test(text);
       const first = inbox && !createOnly && !currentOnly && !currentSessionId && !eligible.length &&
-        (classifier.configured === false || !mentionsTool);
+        (explicitTargetsOnly || classifier.configured === false || !mentionsTool);
       const ambiguous = workspace?.paths.length > 1;
       const byWorkspace = targetTask && (!defaultHarness || targetTask.harness === defaultHarness) && !mentionsTool;
       const canMatch = needsTarget && inbox && typed && !first && !createOnly && !currentOnly &&

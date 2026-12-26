@@ -133,7 +133,7 @@ async function check(page, home, language) {
   assert.deepEqual(bodies[0], { action: 'preview', from: 'codex' });
   await click('#cancel-handoff');
   await page.locator('#active-tool').waitFor();
-  await page.locator('#route-harness-button').waitFor();
+  assert.equal(await page.locator('#route-harness-button').count(), 0);
   await toggleScope();
   await style.waitFor({ state: 'attached' });
   await open();

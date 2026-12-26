@@ -108,6 +108,20 @@ async function fixture(t, { available = true } = {}) {
   return { home, request, warm, plan, send, terminals, calls, connect, thread, turns, state };
 }
 
+test('the app refuses automatic routing even when a stale page asks for it', async t => {
+  const { plan, request, terminals, home, turns } = await fixture(t);
+  terminals.push({ address: 't1', cwd: home, created_ms: 123, state: 'live',
+    labels: { 'supera.owner': 'native', 'supera.harness': 'codex', 'supera.title': '旧会话' } });
+  for (const extra of [{}, { currentSessionId: 't1' }, { localOnly: true }, { imageCount: 1 }]) {
+    const result = await plan(extra);
+    assert.equal(result.status, 409, result.error);
+    assert.match(result.error, /请选择新会话或已有会话/);
+  }
+  assert.equal((await request('route/probe', { mode: 'auto' })).status, 404);
+  assert.equal(turns.length, 0);
+  assert.equal(terminals.length, 1);
+});
+
 test('preparation requires a local same-origin empty request, a compatible CLI and an empty workspace', async t => {
   const { request, terminals, warm, home } = await fixture(t);
   for (const headers of [{ Origin: 'https://elsewhere.invalid' }, { 'X-SuperA-Local': '0' }]) {

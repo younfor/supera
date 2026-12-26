@@ -52,7 +52,7 @@ const templates = [
   [/^简短确认在本机接回。其余由(.+) 先判断是否续聊，换题再检索。开启近期检索时会附上当前会话最近 3 条提问的短摘。$/, (_, name) => word('简短确认在本机接回。其余由') + ' ' + word(name) + ' ' + word('先判断是否续聊，换题再检索。开启近期检索时会附上当前会话最近 3 条提问的短摘。')],
   [/^未分类的会话会将消息节选和已有分类名发给 (.+)，在后台归类。$/, (_, name) => 'For unfiled sessions, message excerpts and category names go to ' + word(name) + ' for background categorization.'],
   [/^读取列表时，本机服务 (.+) 会参考标题、任务摘要和项目简介.*$/, 'On refresh, $1 uses titles, task summaries and project descriptions to file sessions. New sessions handled by a separate category model are skipped.'],
-  [/^本机找到 (\d+) 个选项，选中后可测试$/, (_, n) => 'Found ' + plural(n, 'option') + '. Choose one to test.'],
+  [/^本机找到 (\d+) 个可选模型$/, (_, n) => 'Found ' + plural(n, 'available model')],
   [/^请登录 (.*)$/, (_, names) => 'Sign in to ' + names.replaceAll('、', ', ')],
   [/^匹配到 (\d+) 个相关会话$/, (_, n) => 'Matched ' + plural(n, 'related session')],
   [/^(续聊判断|准备候选|上次路由用时|共) (.*)$/, (_, k, time) => word(k) + ' ' + translateLabel(time)],

@@ -71,10 +71,6 @@ async function check(browser, url, language, queue = false) {
       const body = req.postDataJSON();
       plans.push(body);
       if (outcome === 'replaced') return route.fulfill({ status: 409, json: { error: '会话已变化，请重新选择。草稿已保留。' } });
-      if (outcome === 'cancel') {
-        delayed.arrived.resolve();
-        await delayed.release.promise;
-      }
       return ok({ mode: 'model', action: 'continue', sessionId: body.currentSessionId, routeId: 'mock-' + plans.length });
     }
     if (key === 'POST /api/route/dispatch') {
@@ -142,6 +138,16 @@ async function check(browser, url, language, queue = false) {
   };
 
   await page.goto(url);
+  assert.equal(await page.locator('#route-harness, #hub-provider, #settings-provider').count(), 0);
+  if (!queue) {
+    await page.locator('#hub-log [data-key="t3/turn"] .hub-ask').waitFor();
+    await editor.fill(draft);
+    await click('#route-send');
+    await page.locator('#route-wait').waitFor();
+    assert.equal(plans.length, 0, 'unaddressed text must not be submitted');
+    assert.equal(await editor.inputValue(), draft);
+    await editor.fill('');
+  }
   if (queue) {
     await pin();
     await mode('follow');
@@ -204,14 +210,12 @@ async function check(browser, url, language, queue = false) {
 
   // While A is pending, write B to a different conversation. Even identical
   // text must be distinguishable. Swapping twice cannot send on its own.
-  for (const scenario of ['failed', 'waiting', 'cancel']) {
+  for (const scenario of ['failed', 'waiting']) {
     const count = plans.length;
-    const first = scenario === 'cancel' ? null : target;
     outcome = scenario;
     delayed = { arrived: Promise.withResolvers(), release: Promise.withResolvers() };
     const second = scenario === 'failed' ? draft : '换个问题';
-    if (first) await pin();
-    else await editor.fill(draft);
+    await pin();
     await click('#route-send');
     const timer = setTimeout(() => delayed.arrived.reject(new Error('Missing ' + scenario + ' request')), 5000);
     try { await delayed.arrived.promise; } finally { clearTimeout(timer); }
@@ -239,7 +243,6 @@ async function check(browser, url, language, queue = false) {
     assert.ok(await editor.isVisible());
     await editor.fill(second);
     if (scenario === 'waiting') await editor.press('Escape');
-    if (scenario === 'cancel') await click('#route-cancel');
     delayed.release.resolve();
     await page.locator('.route-kept-row').waitFor();
     delayed = null;
@@ -250,16 +253,15 @@ async function check(browser, url, language, queue = false) {
       assert.equal(await editor.inputValue(), second);
       await swap();
       assert.equal(await editor.inputValue(), draft);
-      if (first) await checkTarget();
-      else assert.ok(await chip.isHidden());
+      await checkTarget();
       if (!i) await swap();
     }
     assert.equal(plans.length, count + 1);
     await click('#route-send');
     await page.locator('#new-session:enabled').waitFor();
     assert.equal(plans.length, count + 2);
-    assert.equal(Boolean(plans.at(-1).currentOnly), Boolean(first));
-    if (first) assert.equal(plans.at(-1).currentSessionId, target.id);
+    assert.equal(plans.at(-1).currentOnly, true);
+    assert.equal(plans.at(-1).currentSessionId, target.id);
     await swap();
     assert.ok((await chip.textContent()).includes(sessions[1].title));
     assert.equal(await editor.inputValue(), second);

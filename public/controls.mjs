@@ -384,34 +384,27 @@ export function choiceControl(select, kind, openPicker) {
   trigger.setAttribute('aria-haspopup', openPicker ? 'dialog' : 'menu');
   trigger.setAttribute('aria-expanded', 'false');
   const name = document.createElement('span');
-  const label = kind === 'target' ? '发送方式' : kind === 'view' ? '对话显示方式'
-    : kind === 'category' ? '自动分类模型' : '自动路由模型';
+  const label = kind === 'view' ? '对话显示方式' : '自动分类模型';
   group.append(trigger);
   select.hidden = true;
 
   function englishOption(option) {
     const text = option?.textContent ?? '选择模型';
-    if (kind === 'category' && !option?.value && text.startsWith('跟随路由 · ')) {
-      return translateLabel('跟随路由') + text.slice('跟随路由'.length);
+    if (kind === 'category' && !option?.value && text.startsWith('默认模型 · ')) {
+      return translateLabel('默认模型') + text.slice('默认模型'.length);
     }
     const model = option?.value && openPicker && !option.disabled;
     return model ? text : translateLabel(text);
   }
-  function sync({ terminalInput = false } = {}) {
+  function sync() {
     const option = select.selectedOptions[0];
-    // Native input goes directly to the attached PTY. Don't change the
-    // composer's saved selection when focus moves between the two editors.
-    const native = kind === 'target' && terminalInput;
-    const text = native ? '终端直发' : option?.textContent ?? '选择模型';
-    const english = native ? translateLabel(text) : englishOption(option);
+    const text = option?.textContent ?? '选择模型';
+    const english = englishOption(option);
     ui(trigger, label + '，' + text, 'aria-label', translateLabel(label) + ', ' + english);
     trigger.disabled = select.disabled;
     if (kind === 'view') ui(name, text.slice(0, 2));
-    else {
-      const prefix = kind === 'router' ? '路由' : '';
-      ui(name, prefix ? prefix + ' · ' + text : text, '', prefix ? translateLabel(prefix) + ' · ' + english : english);
-    }
-    trigger.replaceChildren(...(kind === 'settings' || kind === 'category' || kind === 'view' ? [] : [icon(native ? 'shell' : select.value.split(':')[0])]), name, icon('down'));
+    else ui(name, text, '', english);
+    trigger.replaceChildren(name, icon('down'));
   }
   select.addEventListener('change', sync);
   sync();
@@ -457,7 +450,6 @@ export function choiceControl(select, kind, openPicker) {
       row.type = 'button';
       row.tabIndex = -1;
       row.dataset.value = option.value;
-      if (kind === 'target') row.dataset.harness = option.value;
       row.setAttribute('role', 'menuitemradio');
       row.setAttribute('aria-checked', String(option.selected));
       const text = document.createElement('span');
@@ -550,7 +542,7 @@ export function bindPopover(trigger, menu, kind, build = () => {}, signal) {
     if (!shown()) return;
     if (!trigger.getClientRects().length) return menu.hidePopover();
     const rect = trigger.getBoundingClientRect();
-    const alignStart = kind === 'target' || kind === 'session-tool';
+    const alignStart = kind === 'session-tool';
     const left = kind === 'rail' ? rect.left : kind === 'view' ? group.parentElement.getBoundingClientRect().left
       : alignStart ? rect.left - 3 : rect.right - menu.offsetWidth;
     const frame = window.visualViewport;
