@@ -818,7 +818,7 @@ function resetModelControls(state) {
 
 // Terminal mode stops the full chat stream. Fetch numeric counters only.
 async function refreshTerminalUsage(state) {
-  if (!state || mode !== 'terminal' || !selected?.chat || document.hidden ||
+  if (!state || mode !== 'terminal' || !selected?.chat ||
       state.readingUsage || Date.now() - (state.usageAt || 0) < 5000) return;
   state.readingUsage = true;
   state.usageAt = Date.now();
@@ -4212,7 +4212,9 @@ function startChat(view = {}) {
   chatHistory.replaceChildren();
   renderChat(view);
   restoreChatPosition(view);
-  void readChat(view);
+  // WebKit may still report the window as obscured during a tab switch.
+  // Read the selected view once. Background polling stays paused.
+  void readChat(view, { initial: true });
 }
 
 function stopChat() {
@@ -4305,8 +4307,8 @@ function refreshChat() {
 
 document.addEventListener('visibilitychange', refreshChat);
 
-async function readChat(view) {
-  if (activeChat !== view || view.read || document.hidden) return;
+async function readChat(view, { initial = false } = {}) {
+  if (activeChat !== view || view.read || (!initial && document.hidden)) return;
   const checking = selected;
   let changed = true;
   let arrival;
