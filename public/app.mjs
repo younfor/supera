@@ -20,7 +20,7 @@ import { conversation, lifecycle, mountExtensions, needsSetup, suggestions } fro
 import { choiceFolders, workspaceFolders } from './choice-folders.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
-import { createCodexThreadRenderer } from './codex-thread.mjs';
+import { createCodexThreadRenderer, resolveChatStyle } from './codex-thread.mjs';
 import { createRequestDeck } from './codex-requests.mjs';
 import { installLegacyHistory } from './legacy-history.mjs';
 import { installSessionBrief } from './session-brief.mjs';
@@ -3958,6 +3958,32 @@ function restoreChatPosition(view) {
 }
 
 const usesRichChat = session => Boolean(session && (session.harness === 'codex' || session.harness === 'claude'));
+const chatStyleStorageKey = 'supera.chat-style';
+const chatStyleSelect = byId('chat-style-select');
+let chatStylePreference = (() => {
+  try {
+    const saved = localStorage.getItem(chatStyleStorageKey);
+    return ['auto', 'codex', 'claude', 'classic'].includes(saved) ? saved : 'auto';
+  } catch { return 'auto'; }
+})();
+if (chatStyleSelect) {
+  chatStyleSelect.value = chatStylePreference;
+  chatStyleSelect.addEventListener('change', () => {
+    const val = chatStyleSelect.value;
+    chatStylePreference = ['auto', 'codex', 'claude', 'classic'].includes(val) ? val : 'auto';
+    try { localStorage.setItem(chatStyleStorageKey, chatStylePreference); } catch {}
+    syncCodexUiClass();
+    if (activeChat) {
+      chatHistory.replaceChildren();
+      activeChat.messages = new Map();
+      activeChat.painted = false;
+      renderChat(activeChat);
+    }
+  });
+}
+function activeChatStyle(session) {
+  return resolveChatStyle(chatStylePreference, session?.harness);
+}
 const codexStopButton = byId('codex-stop');
 let codexThread = null;
 let codexRequests = null;
@@ -3990,8 +4016,14 @@ codexStopButton?.addEventListener('click', async () => {
 
 function syncCodexUiClass() {
   const root = document.querySelector('.workspace');
+  const showRich = Boolean(activeChat?.rich && mode === 'chat');
+  const style = showRich ? activeChatStyle(activeChat.session) : 'classic';
+  if (chatStyleSelect) chatStyleSelect.hidden = !showRich;
   if (!root) return;
-  root.classList.toggle('codex-ui', Boolean(activeChat?.rich && mode === 'chat'));
+  const nativeUi = showRich && style !== 'classic';
+  root.classList.toggle('codex-ui', nativeUi);
+  if (nativeUi) root.dataset.chatStyle = style;
+  else delete root.dataset.chatStyle;
 }
 
 async function followRichStream(view) {
@@ -4127,7 +4159,10 @@ function stopChat() {
   byId('chat-approval')?.remove();
   codexRequests?.clear();
   if (codexStopButton) codexStopButton.hidden = true;
-  document.querySelector('.workspace')?.classList.remove('codex-ui');
+  if (chatStyleSelect) chatStyleSelect.hidden = true;
+  const ws = document.querySelector('.workspace');
+  ws?.classList.remove('codex-ui');
+  if (ws) delete ws.dataset.chatStyle;
   byId('chat-live').hidden = true;
   byId('chat-live').inert = false;
   byId('chat-live').removeAttribute('data-preview');
@@ -4404,7 +4439,8 @@ function revealBriefTarget(view) {
 
 function renderChat(view) {
   syncCodexUiClass();
-  if (view.rich && Array.isArray(view.snapshot?.richTurns)) {
+  const style = view.rich ? activeChatStyle(view.session) : 'classic';
+  if (view.rich && style !== 'classic' && Array.isArray(view.snapshot?.richTurns)) {
     ensureCodexChatModules();
     const pinned = view.follow;
     view.painted = view.verified || view.snapshot.richTurns.length > 0;
@@ -4415,6 +4451,7 @@ function renderChat(view) {
       session: view.session,
       live: view.snapshot.status === 'busy' ? view.richLive : null,
       pendingPrompt: view.pendingPrompt,
+      style,
     });
     const current = new Map();
     const prompts = new Map();
@@ -4600,7 +4637,7 @@ function renderChatStatus(view) {
   // The same summary and animated wave stay mounted from submit through
   // routing, delivery and native progress. Only native work has steps or a clock.
   const preview = (phase === 'ready' || (phase === 'starting' && view.pendingPrompt?.launch)) && view.pendingPrompt;
-  const richRendered = Boolean(view.rich && Array.isArray(snapshot?.richTurns));
+  const richRendered = Boolean(view.rich && activeChatStyle(view.session) !== 'classic' && Array.isArray(snapshot?.richTurns));
   if (codexStopButton) codexStopButton.hidden = !(view.rich && mode === 'chat' && active);
   if (view.rich) {
     ensureCodexChatModules();

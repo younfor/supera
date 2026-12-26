@@ -2,16 +2,23 @@ import { renderDiffBody, renderDiffStats, parseMultiFileDiff } from './codex-dif
 import { decorateCodeBlocks } from './codex-highlight.mjs';
 
 const ICONS = {
-  chevron: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>',
-  terminal: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
-  file: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
-  search: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
-  plan: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
-  agent: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>',
-  tool: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>',
-  diff: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14M5 10h14M5 21h14"/></svg>',
-  copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
-  check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+  chevron: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>',
+  book: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H10a2 2 0 0 1 2 2v16a1.5 1.5 0 0 0-1.5-1.5H4.5A2.5 2.5 0 0 1 2 17V5.5Z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H14a2 2 0 0 0-2 2v16a1.5 1.5 0 0 1 1.5-1.5h6A2.5 2.5 0 0 0 22 17V5.5Z"/></svg>',
+  terminal: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+  file: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
+  search: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  plan: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
+  agent: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>',
+  tool: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>',
+  copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+  check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+};
+
+const EXPLORE_VERBS = {
+  read: '读取', list: '列出', grep: '搜索', search: '网页搜索', open: '打开网页', find: '页内查找',
+};
+const CHANGE_VERBS = {
+  add: '新增', update: '修改', delete: '删除', move: '重命名',
 };
 
 function el(tag, className, text) {
@@ -35,6 +42,21 @@ export function formatElapsed(ms) {
   const mins = Math.floor(secs / 60);
   const rem = secs % 60;
   return rem ? `${mins}m ${rem}s` : `${mins}m`;
+}
+
+export function formatElapsedZh(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  if (ms < 1000) return '不到 1 秒';
+  const secs = Math.round(ms / 1000);
+  if (secs < 60) return `${secs}秒`;
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  return rem ? `${mins}分钟 ${rem}秒` : `${mins}分钟`;
+}
+
+export function resolveChatStyle(preference, harness) {
+  if (preference === 'codex' || preference === 'claude' || preference === 'classic') return preference;
+  return harness === 'claude' ? 'claude' : 'codex';
 }
 
 export function groupTimelineItems(items) {
@@ -75,12 +97,69 @@ export function formatExploreSummary(entries) {
   return parts.length ? `已探索 ${parts.join('、')}` : `已探索 ${entries.length} 项`;
 }
 
-const EXPLORE_VERBS = {
-  read: '读取', list: '列出', grep: '搜索', search: '网页搜索', open: '打开网页', find: '页内查找',
-};
-const CHANGE_VERBS = {
-  add: '新增', update: '修改', delete: '删除', move: '重命名',
-};
+// Claude Desktop groups consecutive tool/command/explore/edit steps into ONE shared accordion box.
+const CLAUDE_GROUPABLE = new Set(['command', 'explore', 'fileChange', 'subAgent', 'tool', 'image']);
+
+export function groupClaudeBlocks(items) {
+  const blocks = [];
+  let run = null;
+  for (const item of items || []) {
+    if (CLAUDE_GROUPABLE.has(item.type)) {
+      if (!run) {
+        run = { type: 'claudeGroup', id: item.id, entries: [item] };
+        blocks.push(run);
+      } else {
+        run.entries.push(item);
+      }
+    } else {
+      run = null;
+      blocks.push(item);
+    }
+  }
+  return blocks;
+}
+
+export function formatClaudeGroupSummary(entries) {
+  let cmds = 0;
+  let reads = 0;
+  let edits = 0;
+  let agents = 0;
+  let tools = 0;
+  let failed = 0;
+  for (const e of entries) {
+    const isFail = e.status === 'failed' || (e.type === 'command' && Number.isInteger(e.exitCode) && e.exitCode !== 0);
+    if (isFail) failed++;
+    if (e.type === 'command') cmds++;
+    else if (e.type === 'explore') reads++;
+    else if (e.type === 'fileChange') edits += (e.changes?.length || 1);
+    else if (e.type === 'subAgent') agents++;
+    else tools++;
+  }
+  const parts = [];
+  if (cmds) parts.push(cmds === 1 ? 'Ran 1 command' : `Ran ${cmds} commands`);
+  if (reads) parts.push(reads === 1 ? 'read 1 file' : `read ${reads} files`);
+  if (edits) parts.push(edits === 1 ? 'edited 1 file' : `edited ${edits} files`);
+  if (agents) parts.push(agents === 1 ? 'ran 1 agent' : `ran ${agents} agents`);
+  if (tools) parts.push(tools === 1 ? 'used 1 tool' : `used ${tools} tools`);
+  if (failed) parts.push(`${failed} failed`);
+  return parts.join(', ') || `Ran ${entries.length} steps`;
+}
+
+function claudeRowTitle(item) {
+  if (item.type === 'command') return item.label || item.description || item.command || 'Ran a command';
+  if (item.type === 'explore') {
+    const verb = item.action === 'read' ? 'Read' : item.action === 'list' ? 'Listed' : item.action === 'grep' ? 'Searched' : item.action === 'open' ? 'Opened' : 'Searched';
+    return item.target ? `${verb} ${item.target}` : verb;
+  }
+  if (item.type === 'fileChange') {
+    const names = (item.changes || []).map(c => c.path).join(', ');
+    return names ? `Edited ${names}` : 'Edited files';
+  }
+  if (item.type === 'subAgent') return item.title || item.prompt?.slice(0, 100) || `Ran ${item.tool || 'agent'}`;
+  if (item.type === 'tool') return item.server ? `${item.server} · ${item.tool}` : (item.tool || 'Used tool');
+  if (item.type === 'image') return item.path ? `Viewed ${item.path}` : 'Viewed image';
+  return 'Step';
+}
 
 function makeCopyAction(getText, title = '复制') {
   const btn = el('button', 'cx-action-btn');
@@ -131,67 +210,8 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     return body;
   }
 
-  function renderExploreGroup(group, keyPrefix) {
-    const det = bindDisclosure(el('details', 'cx-explored'), `${keyPrefix}:exp:${group.id}`, false);
-    const sum = el('summary', 'cx-row-summary');
-    const inProgress = group.entries.some(e => e.status === 'inProgress');
-    sum.append(
-      svgIcon('search', 'cx-row-icon'),
-      el('span', inProgress ? 'cx-shimmer' : 'cx-row-label', inProgress ? '正在探索工作区…' : formatExploreSummary(group.entries)),
-      svgIcon('chevron', 'cx-chevron'),
-    );
-    const list = el('ul', 'cx-explored-list');
-    for (const e of group.entries) {
-      const li = el('li', 'cx-explored-item');
-      li.append(el('span', 'cx-explored-verb', EXPLORE_VERBS[e.action] || '查看'));
-      if (e.target) li.append(el('code', 'cx-explored-target', e.target));
-      if (e.detail) li.append(el('span', 'cx-explored-detail', e.detail));
-      list.append(li);
-    }
-    det.append(sum, list);
-    return det;
-  }
-
-  function renderReasoning(item, keyPrefix) {
-    const det = bindDisclosure(el('details', 'cx-thought'), `${keyPrefix}:th:${item.id}`, false);
-    const sum = el('summary', 'cx-row-summary');
+  function renderCommandDetailBody(item, liveOutputMap) {
     const running = item.status === 'inProgress';
-    const label = running ? '正在思考…' : (item.durationMs ? `已思考 ${formatElapsed(item.durationMs)}` : '已思考');
-    sum.append(
-      el('span', running ? 'cx-shimmer' : 'cx-row-label', label),
-      svgIcon('chevron', 'cx-chevron'),
-    );
-    const body = renderMarkdownNode(item.summary || item.text || '', 'cx-thought-body');
-    det.append(sum, body);
-    return det;
-  }
-
-  function renderCommand(item, keyPrefix, liveOutputMap) {
-    const running = item.status === 'inProgress';
-    const failed = item.status === 'failed' || (Number.isInteger(item.exitCode) && item.exitCode !== 0);
-    const det = bindDisclosure(el('details', 'cx-cmd'), `${keyPrefix}:cmd:${item.id}`, running || failed);
-    det.dataset.state = item.status || 'completed';
-    if (failed) det.dataset.failed = 'true';
-
-    const sum = el('summary', 'cx-cmd-head');
-    const cmdLine = (item.command || '').replace(/\s+/g, ' ').trim();
-    sum.append(
-      svgIcon('terminal', 'cx-row-icon'),
-      el('span', 'cx-cmd-verb', running ? '正在运行' : '已运行'),
-      el('code', 'cx-cmd-preview', cmdLine || item.description || 'shell'),
-    );
-    const meta = el('span', 'cx-cmd-meta');
-    if (running) {
-      meta.append(el('span', 'cx-spinner'));
-    } else {
-      if (item.durationMs != null) meta.append(el('span', 'cx-meta-pill', formatElapsed(item.durationMs)));
-      if (Number.isInteger(item.exitCode) && item.exitCode !== 0) {
-        meta.append(el('span', 'cx-exit-badge', `exit ${item.exitCode}`));
-      }
-    }
-    meta.append(svgIcon('chevron', 'cx-chevron'));
-    sum.append(meta);
-
     const body = el('div', 'cx-cmd-body');
     const topBar = el('div', 'cx-cmd-bar');
     topBar.append(
@@ -200,7 +220,6 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     );
     const cmdFull = el('pre', 'cx-cmd-full', '$ ' + (item.command || ''));
     body.append(topBar, cmdFull);
-
     const liveOut = liveOutputMap?.get(item.id);
     const outputText = liveOut ?? item.output ?? '';
     if (outputText || running) {
@@ -209,26 +228,7 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       body.append(outPre);
     }
     if (item.truncated) body.append(el('div', 'cx-diff-truncated', '输出较长，已截断预览'));
-    det.append(sum, body);
-    return det;
-  }
-
-  function renderFileChange(item, keyPrefix) {
-    const frag = document.createDocumentFragment();
-    for (const [idx, change] of (item.changes || []).entries()) {
-      const det = bindDisclosure(el('details', 'cx-file-change'), `${keyPrefix}:fc:${item.id}:${idx}`, false);
-      const sum = el('summary', 'cx-file-head');
-      sum.append(
-        svgIcon('file', 'cx-row-icon'),
-        el('span', 'cx-file-verb', CHANGE_VERBS[change.kind] || '修改'),
-        el('span', 'cx-file-path', change.path),
-        renderDiffStats(change.added, change.removed),
-        svgIcon('chevron', 'cx-chevron'),
-      );
-      det.append(sum, renderDiffBody(change));
-      frag.append(det);
-    }
-    return frag;
+    return body;
   }
 
   function renderPlan(item) {
@@ -253,91 +253,115 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     return card;
   }
 
-  function renderSubAgent(item, keyPrefix) {
-    const det = bindDisclosure(el('details', 'cx-subagent'), `${keyPrefix}:sa:${item.id}`, false);
-    const sum = el('summary', 'cx-cmd-head');
-    sum.append(
-      svgIcon('agent', 'cx-row-icon'),
-      el('span', 'cx-cmd-verb', item.tool || '子任务'),
-      el('span', 'cx-file-path', item.title || item.prompt?.slice(0, 80) || ''),
-    );
-    const meta = el('span', 'cx-cmd-meta');
-    if (item.model) meta.append(el('span', 'cx-meta-pill', item.model));
-    if (item.status === 'inProgress') meta.append(el('span', 'cx-spinner'));
-    meta.append(svgIcon('chevron', 'cx-chevron'));
-    sum.append(meta);
-    const body = el('div', 'cx-tool-body');
-    if (item.prompt) body.append(el('div', 'cx-tool-label', '任务指令'), el('pre', 'cx-tool-pre', item.prompt));
-    if (item.output) body.append(el('div', 'cx-tool-label', '返回结果'), el('pre', 'cx-tool-pre', item.output));
-    if (item.error) body.append(el('div', 'cx-tool-label cx-err', '错误'), el('pre', 'cx-tool-pre cx-err', item.error));
-    det.append(sum, body);
-    return det;
-  }
+  // ==================== CODEX NATIVE RENDERER (matches webview.asar) ====================
 
-  function renderTool(item, keyPrefix) {
-    const det = bindDisclosure(el('details', 'cx-tool-card'), `${keyPrefix}:tl:${item.id}`, false);
-    const sum = el('summary', 'cx-cmd-head');
-    const name = item.server ? `${item.server} · ${item.tool}` : (item.tool || '工具');
+  function renderCodexExploreGroup(group, keyPrefix) {
+    const det = bindDisclosure(el('details', 'cx-act-row'), `${keyPrefix}:exp:${group.id}`, false);
+    const sum = el('summary', 'cx-act-summary');
+    const inProgress = group.entries.some(e => e.status === 'inProgress');
     sum.append(
-      svgIcon('tool', 'cx-row-icon'),
-      el('span', 'cx-cmd-verb', '调用工具'),
-      el('code', 'cx-cmd-preview', name),
+      svgIcon('book', 'cx-row-icon'),
+      el('span', inProgress ? 'cx-shimmer' : 'cx-act-label', inProgress ? '正在检索工作区…' : formatExploreSummary(group.entries)),
+      svgIcon('chevron', 'cx-chevron cx-hover-chevron'),
     );
-    const meta = el('span', 'cx-cmd-meta');
-    if (item.durationMs != null) meta.append(el('span', 'cx-meta-pill', formatElapsed(item.durationMs)));
-    if (item.status === 'inProgress') meta.append(el('span', 'cx-spinner'));
-    meta.append(svgIcon('chevron', 'cx-chevron'));
-    sum.append(meta);
-    const body = el('div', 'cx-tool-body');
-    if (item.args) body.append(el('div', 'cx-tool-label', '参数'), el('pre', 'cx-tool-pre', item.args));
-    if (item.output) body.append(el('div', 'cx-tool-label', '结果'), el('pre', 'cx-tool-pre', item.output));
-    if (item.error) body.append(el('div', 'cx-tool-label cx-err', '错误'), el('pre', 'cx-tool-pre cx-err', item.error));
-    det.append(sum, body);
-    return det;
-  }
-
-  function renderTurnDiffSummary(diffSummary, turnId) {
-    if (!diffSummary?.files?.length) return null;
-    const det = bindDisclosure(el('details', 'cx-turn-diff'), `turn-diff:${turnId}`, false);
-    const sum = el('summary', 'cx-turn-diff-head');
-    sum.append(
-      svgIcon('diff', 'cx-row-icon'),
-      el('span', 'cx-turn-diff-title', `${diffSummary.files.length} 个文件已变更`),
-      renderDiffStats(diffSummary.totalAdded, diffSummary.totalRemoved),
-      svgIcon('chevron', 'cx-chevron'),
-    );
-    const list = el('div', 'cx-turn-diff-list');
-    for (const [i, file] of diffSummary.files.entries()) {
-      const itemDet = bindDisclosure(el('details', 'cx-file-change'), `turn-diff-file:${turnId}:${i}`, diffSummary.files.length === 1);
-      const itemSum = el('summary', 'cx-file-head');
-      itemSum.append(
-        svgIcon('file', 'cx-row-icon'),
-        el('span', 'cx-file-verb', CHANGE_VERBS[file.kind] || '修改'),
-        el('span', 'cx-file-path', file.path),
-        renderDiffStats(file.added, file.removed),
-        svgIcon('chevron', 'cx-chevron'),
-      );
-      itemDet.append(itemSum, renderDiffBody(file));
-      list.append(itemDet);
+    const list = el('ul', 'cx-explored-list');
+    for (const e of group.entries) {
+      const li = el('li', 'cx-explored-item');
+      li.append(el('span', 'cx-explored-verb', EXPLORE_VERBS[e.action] || '查看'));
+      if (e.target) li.append(el('code', 'cx-explored-target', e.target));
+      if (e.detail) li.append(el('span', 'cx-explored-detail', e.detail));
+      list.append(li);
     }
     det.append(sum, list);
     return det;
   }
 
-  function renderTimelineBlocks(items, keyPrefix, liveOutputMap) {
-    const wrap = el('div', 'cx-timeline');
+  function renderCodexReasoning(item, keyPrefix) {
+    const det = bindDisclosure(el('details', 'cx-act-row'), `${keyPrefix}:th:${item.id}`, false);
+    const sum = el('summary', 'cx-act-summary');
+    const running = item.status === 'inProgress';
+    const label = running ? '正在思考…' : (item.durationMs ? `已思考 ${formatElapsedZh(item.durationMs)}` : '已思考');
+    sum.append(
+      el('span', running ? 'cx-shimmer' : 'cx-act-label', label),
+      svgIcon('chevron', 'cx-chevron cx-hover-chevron'),
+    );
+    det.append(sum, renderMarkdownNode(item.summary || item.text || '', 'cx-thought-body'));
+    return det;
+  }
+
+  function renderCodexCommand(item, keyPrefix, liveOutputMap) {
+    const running = item.status === 'inProgress';
+    const failed = item.status === 'failed' || (Number.isInteger(item.exitCode) && item.exitCode !== 0);
+    const det = bindDisclosure(el('details', 'cx-act-row'), `${keyPrefix}:cmd:${item.id}`, running);
+    if (failed) det.dataset.failed = 'true';
+    const sum = el('summary', 'cx-act-summary');
+    const title = item.label || item.description || (item.command || '').replace(/\s+/g, ' ').trim() || '执行命令';
+    sum.append(
+      svgIcon('book', 'cx-row-icon'),
+      el('span', running ? 'cx-shimmer' : 'cx-act-label', title),
+    );
+    if (running) sum.append(el('span', 'cx-spinner'));
+    else if (failed) sum.append(el('span', 'cx-fail-text', '失败'));
+    sum.append(svgIcon('chevron', 'cx-chevron cx-hover-chevron'));
+    const bodyWrap = el('div', 'cx-act-panel');
+    bodyWrap.append(renderCommandDetailBody(item, liveOutputMap));
+    det.append(sum, bodyWrap);
+    return det;
+  }
+
+  function renderCodexFileChange(item, keyPrefix) {
+    const frag = document.createDocumentFragment();
+    for (const [idx, change] of (item.changes || []).entries()) {
+      const det = bindDisclosure(el('details', 'cx-act-row'), `${keyPrefix}:fc:${item.id}:${idx}`, false);
+      const sum = el('summary', 'cx-act-summary');
+      sum.append(
+        svgIcon('file', 'cx-row-icon'),
+        el('span', 'cx-act-label', `${CHANGE_VERBS[change.kind] || '修改'} ${change.path}`),
+        renderDiffStats(change.added, change.removed),
+        svgIcon('chevron', 'cx-chevron cx-hover-chevron'),
+      );
+      const bodyWrap = el('div', 'cx-act-panel');
+      bodyWrap.append(renderDiffBody(change));
+      det.append(sum, bodyWrap);
+      frag.append(det);
+    }
+    return frag;
+  }
+
+  function renderCodexSubAgentOrTool(item, keyPrefix) {
+    const isAgent = item.type === 'subAgent';
+    const det = bindDisclosure(el('details', 'cx-act-row'), `${keyPrefix}:${item.type}:${item.id}`, false);
+    const sum = el('summary', 'cx-act-summary');
+    const label = isAgent
+      ? (item.title || item.prompt?.slice(0, 80) || item.tool || '子任务')
+      : (item.server ? `${item.server} · ${item.tool}` : (item.tool || '调用工具'));
+    sum.append(
+      svgIcon(isAgent ? 'agent' : 'tool', 'cx-row-icon'),
+      el('span', 'cx-act-label', label),
+      svgIcon('chevron', 'cx-chevron cx-hover-chevron'),
+    );
+    const body = el('div', 'cx-act-panel cx-tool-body');
+    if (item.prompt) body.append(el('div', 'cx-tool-label', '任务指令'), el('pre', 'cx-tool-pre', item.prompt));
+    if (item.args) body.append(el('div', 'cx-tool-label', '参数'), el('pre', 'cx-tool-pre', item.args));
+    if (item.output) body.append(el('div', 'cx-tool-label', '输出'), el('pre', 'cx-tool-pre', item.output));
+    if (item.error) body.append(el('div', 'cx-tool-label cx-err', '错误'), el('pre', 'cx-tool-pre cx-err', item.error));
+    det.append(sum, body);
+    return det;
+  }
+
+  function renderCodexTimeline(items, keyPrefix, liveOutputMap) {
+    const wrap = el('div', 'cx-timeline cx-timeline-codex');
     for (const block of groupTimelineItems(items)) {
-      if (block.type === 'exploreGroup') wrap.append(renderExploreGroup(block, keyPrefix));
-      else if (block.type === 'reasoning') wrap.append(renderReasoning(block, keyPrefix));
+      if (block.type === 'exploreGroup') wrap.append(renderCodexExploreGroup(block, keyPrefix));
+      else if (block.type === 'reasoning') wrap.append(renderCodexReasoning(block, keyPrefix));
       else if (block.type === 'commentary') wrap.append(renderMarkdownNode(block.text, 'cx-commentary'));
-      else if (block.type === 'command') wrap.append(renderCommand(block, keyPrefix, liveOutputMap));
-      else if (block.type === 'fileChange') wrap.append(renderFileChange(block, keyPrefix));
+      else if (block.type === 'command') wrap.append(renderCodexCommand(block, keyPrefix, liveOutputMap));
+      else if (block.type === 'fileChange') wrap.append(renderCodexFileChange(block, keyPrefix));
       else if (block.type === 'plan') wrap.append(renderPlan(block));
-      else if (block.type === 'subAgent') wrap.append(renderSubAgent(block, keyPrefix));
-      else if (block.type === 'tool') wrap.append(renderTool(block, keyPrefix));
+      else if (block.type === 'subAgent' || block.type === 'tool') wrap.append(renderCodexSubAgentOrTool(block, keyPrefix));
       else if (block.type === 'image') {
-        const row = el('div', 'cx-row-summary');
-        row.append(svgIcon('file', 'cx-row-icon'), el('span', 'cx-row-label', (block.kind === 'generate' ? '生成图片 ' : '查看图片 ') + (block.path || block.prompt || '')));
+        const row = el('div', 'cx-act-summary');
+        row.append(svgIcon('file', 'cx-row-icon'), el('span', 'cx-act-label', (block.kind === 'generate' ? '生成图片 ' : '查看图片 ') + (block.path || block.prompt || '')));
         wrap.append(row);
       } else if (block.type === 'divider') {
         const div = el('div', 'cx-divider');
@@ -348,10 +372,123 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     return wrap;
   }
 
-  function renderTurn(turn, { session, live, isLast }) {
+  // ==================== CLAUDE NATIVE RENDERER (matches ion-dist.asar cds) ====================
+
+  function renderClaudeStepRow(item, keyPrefix, liveOutputMap) {
+    const failed = item.status === 'failed' || (item.type === 'command' && Number.isInteger(item.exitCode) && item.exitCode !== 0);
+    const running = item.status === 'inProgress';
+    const det = bindDisclosure(el('details', 'cl-step-row'), `${keyPrefix}:cl:${item.id}`, false);
+    if (failed) det.dataset.failed = 'true';
+
+    const sum = el('summary', 'cl-step-summary');
+    sum.append(el('span', 'cl-step-title', claudeRowTitle(item)));
+    const right = el('span', 'cl-step-right');
+    if (item.type === 'fileChange' && item.changes?.length) {
+      const add = item.changes.reduce((s, c) => s + (c.added || 0), 0);
+      const del = item.changes.reduce((s, c) => s + (c.removed || 0), 0);
+      right.append(renderDiffStats(add, del));
+    }
+    if (running) right.append(el('span', 'cx-spinner'));
+    else if (failed) right.append(el('span', 'cl-failed', 'Failed'));
+    right.append(svgIcon('chevron', 'cx-chevron'));
+    sum.append(right);
+
+    const detail = el('div', 'cl-step-detail');
+    if (item.type === 'command') {
+      detail.append(renderCommandDetailBody(item, liveOutputMap));
+    } else if (item.type === 'fileChange') {
+      for (const ch of item.changes || []) detail.append(renderDiffBody(ch));
+    } else if (item.type === 'explore') {
+      detail.append(el('div', 'cl-step-meta', [EXPLORE_VERBS[item.action] || '', item.target, item.detail].filter(Boolean).join(' · ')));
+    } else {
+      if (item.prompt) detail.append(el('pre', 'cx-tool-pre', item.prompt));
+      if (item.args) detail.append(el('pre', 'cx-tool-pre', item.args));
+      if (item.output) detail.append(el('pre', 'cx-tool-pre', item.output));
+      if (item.error) detail.append(el('pre', 'cx-tool-pre cx-err', item.error));
+    }
+    det.append(sum, detail);
+    return det;
+  }
+
+  function renderClaudeTimeline(items, keyPrefix, liveOutputMap, isRunning) {
+    const wrap = el('div', 'cx-timeline cx-timeline-claude');
+    for (const block of groupClaudeBlocks(items)) {
+      if (block.type === 'claudeGroup') {
+        const det = bindDisclosure(el('details', 'cl-group'), `${keyPrefix}:clg:${block.id}`, isRunning || block.entries.length <= 12);
+        const sum = el('summary', 'cl-group-summary');
+        const active = block.entries.some(e => e.status === 'inProgress');
+        sum.append(
+          el('span', active ? 'cx-shimmer' : 'cl-group-label', formatClaudeGroupSummary(block.entries)),
+          svgIcon('chevron', 'cx-chevron'),
+        );
+        const box = el('div', 'cl-group-box');
+        for (const entry of block.entries) {
+          box.append(renderClaudeStepRow(entry, keyPrefix, liveOutputMap));
+        }
+        det.append(sum, box);
+        wrap.append(det);
+      } else if (block.type === 'reasoning') {
+        wrap.append(renderCodexReasoning(block, keyPrefix));
+      } else if (block.type === 'commentary') {
+        wrap.append(renderMarkdownNode(block.text, 'cx-commentary cl-prose'));
+      } else if (block.type === 'plan') {
+        wrap.append(renderPlan(block));
+      } else if (block.type === 'divider') {
+        const div = el('div', 'cx-divider');
+        div.append(el('span', '', block.label));
+        wrap.append(div);
+      }
+    }
+    return wrap;
+  }
+
+  function renderTurnDiffBar(diffSummary, turnId, style) {
+    if (!diffSummary?.files?.length) return null;
+    const isClaude = style === 'claude';
+    const det = bindDisclosure(el('details', isClaude ? 'cl-changes-bar' : 'cx-turn-diff'), `turn-diff:${turnId}`, false);
+    const sum = el('summary', isClaude ? 'cl-changes-summary' : 'cx-turn-diff-head');
+    if (isClaude) {
+      sum.append(
+        el('span', 'cl-changes-title', 'View changes'),
+        el('span', 'cl-changes-sub', `${diffSummary.files.length} file${diffSummary.files.length === 1 ? '' : 's'} changed`),
+        renderDiffStats(diffSummary.totalAdded, diffSummary.totalRemoved),
+        svgIcon('chevron', 'cx-chevron'),
+      );
+    } else {
+      sum.append(
+        svgIcon('file', 'cx-row-icon'),
+        el('span', 'cx-turn-diff-title', `查看变更（${diffSummary.files.length} 个文件）`),
+        renderDiffStats(diffSummary.totalAdded, diffSummary.totalRemoved),
+        svgIcon('chevron', 'cx-chevron'),
+      );
+    }
+    const list = el('div', 'cx-turn-diff-list');
+    for (const [i, file] of diffSummary.files.entries()) {
+      const itemDet = bindDisclosure(el('details', 'cl-step-row'), `turn-diff-file:${turnId}:${i}`, diffSummary.files.length === 1);
+      const itemSum = el('summary', 'cl-step-summary');
+      itemSum.append(
+        el('span', 'cl-step-title', file.path),
+        (() => {
+          const right = el('span', 'cl-step-right');
+          right.append(renderDiffStats(file.added, file.removed), svgIcon('chevron', 'cx-chevron'));
+          return right;
+        })(),
+      );
+      const body = el('div', 'cl-step-detail');
+      body.append(renderDiffBody(file));
+      itemDet.append(itemSum, body);
+      list.append(itemDet);
+    }
+    det.append(sum, list);
+    return det;
+  }
+
+  function renderTurn(turn, { session, live, isLast, style }) {
+    const isClaude = style === 'claude';
     const section = el('section', 'cx-turn');
     section.dataset.turnId = turn.id;
     section.dataset.status = turn.status;
+    section.dataset.style = style;
 
     for (const userMsg of turn.userMessages || []) {
       const row = el('article', 'cx-user-row');
@@ -393,15 +530,18 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     const keyPrefix = turn.id;
 
     if (items.length > 0) {
-      if (!running && finalText) {
+      if (isClaude) {
+        section.append(renderClaudeTimeline(items, keyPrefix, live?.commandOutputs, running));
+      } else if (!running && finalText) {
+        // Codex App exact X1Rl ghost button: "用时 1分钟 1秒 >" (no horizontal line, no box)
         const worked = bindDisclosure(el('details', 'cx-worked'), `worked:${turn.id}`, false);
         const sum = el('summary', 'cx-worked-summary');
-        const label = turn.durationMs ? `已工作 ${formatElapsed(turn.durationMs)}` : `查看过程（${items.length} 项）`;
+        const label = turn.durationMs ? `用时 ${formatElapsedZh(turn.durationMs)}` : `查看过程`;
         sum.append(el('span', 'cx-worked-label', label), svgIcon('chevron', 'cx-chevron'));
-        worked.append(sum, renderTimelineBlocks(items, keyPrefix, live?.commandOutputs));
+        worked.append(sum, renderCodexTimeline(items, keyPrefix, live?.commandOutputs));
         section.append(worked);
       } else {
-        section.append(renderTimelineBlocks(items, keyPrefix, live?.commandOutputs));
+        section.append(renderCodexTimeline(items, keyPrefix, live?.commandOutputs));
       }
     }
 
@@ -415,7 +555,7 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
         : '正在思考…';
       activeRow.append(el('span', 'cx-live-dot'), el('span', 'cx-shimmer', statusText));
       if (turn.startedAt) {
-        const elapsed = formatElapsed(Date.now() - turn.startedAt);
+        const elapsed = formatElapsedZh(Date.now() - turn.startedAt);
         if (elapsed) activeRow.append(el('span', 'cx-live-elapsed', elapsed));
       }
       section.append(activeRow);
@@ -427,9 +567,6 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       const body = renderMarkdownNode(finalText, 'cx-assistant-body chat-message-body');
       const actions = el('div', 'cx-msg-actions');
       actions.append(makeCopyAction(() => finalText, '复制回复'));
-      if (!running && turn.durationMs) {
-        actions.append(el('span', 'cx-time', `用时 ${formatElapsed(turn.durationMs)}`));
-      }
       if (!running && turn.status === 'interrupted') {
         actions.append(el('span', 'cx-state-pill', '已中断'));
       } else if (!running && turn.status === 'failed') {
@@ -450,25 +587,26 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
         };
       }
     }
-    const diffCard = renderTurnDiffSummary(diffSummary, turn.id);
-    if (diffCard) section.append(diffCard);
+    const diffBar = renderTurnDiffBar(diffSummary, turn.id, style);
+    if (diffBar) section.append(diffBar);
 
     return section;
   }
 
-  function render({ container, turns, session, live, pendingPrompt }) {
+  function render({ container, turns, session, live, pendingPrompt, style = 'codex' }) {
     const frag = document.createDocumentFragment();
     const prompts = new Map();
     const list = turns || [];
     for (let i = 0; i < list.length; i++) {
       const turn = list[i];
-      const node = renderTurn(turn, { session, live: i === list.length - 1 ? live : null, isLast: i === list.length - 1 });
+      const node = renderTurn(turn, { session, live: i === list.length - 1 ? live : null, isLast: i === list.length - 1, style });
       const firstUser = turn.userMessages?.[0];
       if (firstUser) prompts.set(firstUser.id, { title: firstUser.text, node });
       frag.append(node);
     }
     if (pendingPrompt && !pendingPrompt.echoed && pendingPrompt.text) {
       const section = el('section', 'cx-turn cx-turn-pending');
+      section.dataset.style = style;
       const row = el('article', 'cx-user-row');
       const bubble = el('div', 'cx-user-bubble');
       const body = chatMessageBody(pendingPrompt.text, true, session, { localImages: pendingPrompt.images });
