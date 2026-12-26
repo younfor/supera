@@ -98,24 +98,42 @@ export function formatExploreSummary(entries) {
 }
 
 // Claude Desktop groups consecutive tool/command/explore/edit steps into ONE shared accordion box.
+// Claude Code JSONL emits a `thinking` (reasoning) block before almost every tool call;
+// never let intermediate reasoning fragment a single tool sequence into N separate "Ran 1 command" cards.
 const CLAUDE_GROUPABLE = new Set(['command', 'explore', 'fileChange', 'subAgent', 'tool', 'image']);
 
 export function groupClaudeBlocks(items) {
+  const list = items || [];
   const blocks = [];
   let run = null;
-  for (const item of items || []) {
+  let pendingReasoning = [];
+  const flushPendingReasoning = () => {
+    for (const r of pendingReasoning) blocks.push(r);
+    pendingReasoning = [];
+  };
+  for (const item of list) {
     if (CLAUDE_GROUPABLE.has(item.type)) {
       if (!run) {
+        // Leading reasoning right before tool calls is absorbed so the accordion matches Claude Desktop.
+        pendingReasoning = [];
         run = { type: 'claudeGroup', id: item.id, entries: [item] };
         blocks.push(run);
       } else {
+        // Intermediate reasoning between tool calls is absorbed into the same accordion run.
+        pendingReasoning = [];
         run.entries.push(item);
       }
+    } else if (item.type === 'reasoning') {
+      // Hold reasoning tentatively: if more tool calls follow, absorb it so the accordion stays unified;
+      // if no tool calls exist in this segment (pure-thinking turn or live thinking before any tool), keep it.
+      if (!run) pendingReasoning.push(item);
     } else {
+      flushPendingReasoning();
       run = null;
       blocks.push(item);
     }
   }
+  flushPendingReasoning();
   return blocks;
 }
 

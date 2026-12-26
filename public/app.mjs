@@ -3366,6 +3366,7 @@ function showProgress(text) {
 // history, unread counts and routing context until the harness echoes it back.
 function previewPrompt(view, text, localImages, launch = false) {
   view.pendingPrompt?.remove();
+  const isNativeRich = Boolean(view.rich && activeChatStyle(view.session) !== 'classic');
   const row = element('article', 'chat-message user pending-prompt');
   ui(row, '你', 'aria-label');
   const body = chatMessageBody(text, true, null, { localImages });
@@ -3373,16 +3374,21 @@ function previewPrompt(view, text, localImages, launch = false) {
   row.append(body, messageActions(body, Date.now()));
   cancelLatestJump(chatScroll);
   view.follow = true;
-  // Keep the local echo ahead of streaming output and live progress, just
-  // like the confirmed message, without adding it to the transcript yet.
-  (view.followUps?.at(-1)?.row || chatHistory).after(row);
+  // In native Rich mode, codexThread.render() renders the optimistic bubble inside #chat-history;
+  // never append a legacy .pending-prompt sibling outside #chat-history where it would duplicate or orphan.
+  if (!isNativeRich) {
+    (view.followUps?.at(-1)?.row || chatHistory).after(row);
+  }
   let timer;
   const prompt = {
-    row, body, text: text.trim(), imageCount: localImages?.length || 0, launch,
+    row, body, text: text.trim(), images: localImages, imageCount: localImages?.length || 0, launch,
     sending(here) {
       prompt.dispatched = here;
       prompt.creating = !here;
-      if (!here) renderChatStatus(view);
+      if (!here) {
+        if (view === activeChat && view.rich && activeChatStyle(view.session) !== 'classic') renderChat(view);
+        else renderChatStatus(view);
+      }
     },
     // Codex can acknowledge several inputs before the active turn's history
     // catches up. A new submit must not remove an acknowledged bubble.
@@ -3400,17 +3406,22 @@ function previewPrompt(view, text, localImages, launch = false) {
     },
     release() {
       clearTimeout(timer);
+      if (row.parentNode && row.parentNode !== chatHistory) row.remove();
       if (view.pendingPrompt === prompt) view.pendingPrompt = null;
       if (view.followUps) view.followUps = view.followUps.filter(item => item !== prompt);
     },
     remove() {
-      if (!prompt.echoed) row.remove();
+      if (!prompt.echoed || row.parentNode !== chatHistory) row.remove();
       prompt.release();
-      if (view === activeChat) renderChatStatus(view);
+      if (view === activeChat) {
+        if (view.rich && activeChatStyle(view.session) !== 'classic') renderChat(view);
+        else renderChatStatus(view);
+      }
     },
   };
   view.pendingPrompt = prompt;
-  renderChatStatus(view);
+  if (isNativeRich && view === activeChat) renderChat(view);
+  else renderChatStatus(view);
   chatScroll.scrollTop = chatScroll.scrollHeight;
   return prompt;
 }
@@ -4186,6 +4197,7 @@ function stopChat() {
   if (!view) return;
   view.pendingPrompt?.remove();
   view.followUps?.forEach(prompt => prompt.remove());
+  chatScroll.querySelectorAll(':scope > .pending-prompt').forEach(node => node.remove());
   clearInterval(view.clock);
   clearTimeout(view.timer);
   view.read?.abort();
@@ -4453,6 +4465,25 @@ function renderChat(view) {
     const pinned = view.follow;
     view.painted = view.verified || view.snapshot.richTurns.length > 0;
     if (view.snapshot.status !== 'busy') view.richLive = null;
+    // Remove any legacy .pending-prompt siblings outside #chat-history and reconcile
+    // pendingPrompt / followUps BEFORE rendering so we never show duplicate bubbles.
+    chatScroll.querySelectorAll(':scope > .pending-prompt').forEach(node => node.remove());
+    const hasRichUserText = text => Boolean(text) && view.snapshot.richTurns.some(
+      t => t.userMessages?.some(u => u.text?.trim() === text),
+    );
+    if (view.followUps?.length) {
+      for (const item of [...view.followUps]) {
+        if (hasRichUserText(item.text)) {
+          item.echoed = true;
+          item.release();
+        }
+      }
+    }
+    const pending = view.pendingPrompt;
+    if (pending && hasRichUserText(pending.text)) {
+      pending.echoed = true;
+      pending.release();
+    }
     const promptsMap = codexThread.render({
       container: chatHistory,
       turns: view.snapshot.richTurns,
@@ -4466,11 +4497,6 @@ function renderChat(view) {
     for (const [id, info] of promptsMap) {
       current.set(id, info.node);
       prompts.set(id, info.title);
-    }
-    const pending = view.pendingPrompt;
-    if (pending && view.snapshot.richTurns.some(t => t.userMessages?.some(u => u.text?.trim() === pending.text))) {
-      pending.echoed = true;
-      if (view.snapshot.status !== 'ready') pending.release();
     }
     view.messages = current;
     conversation.sessionMessage?.(view);

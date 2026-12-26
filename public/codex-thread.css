@@ -175,15 +175,72 @@ html[data-theme="codex-light"] .primary:enabled {
   --cx-tok-attr: #f472b6;
 }
 
-/* When viewing in Codex native style, ensure neutral/warm Codex bubble without blue tint from DSH */
-.codex-ui[data-chat-style="codex"] {
-  --cx-bubble: color-mix(in srgb, var(--ink) 8%, var(--shell));
+/* Automatic native palette on all dark SuperA themes (including default `dsh`), so switching
+   to Claude / Codex style immediately switches off SuperA's cold navy-blue without needing
+   to hunt for a separate global Settings theme. Light themes stay light. */
+html:not([data-theme="gallery"]):not([data-theme="herdr-yellow"]):not([data-theme="mint"]):not([data-theme="codex-light"]) .workspace.codex-ui[data-chat-style="codex"] {
+  --shell: #211f1d;
+  --toolbar: #211f1d;
+  --panel: #2b2926;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --ink: #ecebe8;
+  --secondary: rgba(236, 235, 232, 0.74);
+  --muted: rgba(236, 235, 232, 0.50);
+  --accent: #b7a386;
+  --accent-ink: #cbb89d;
+  --accent-surface: rgba(183, 163, 134, 0.16);
+  --chat-bubble: #32302d;
+  --composer: #2c2a27;
+  --code-surface: #282623;
+  --hover: rgba(255, 255, 255, 0.06);
+  --cx-surface: #211f1d;
+  --cx-elevated: #2b2926;
+  --cx-bubble: #32302d;
+  --cx-code-bg: #272522;
+  --cx-code-head: #2e2c28;
 }
-/* When viewing in Claude native style, ensure Claude neutral charcoal bubble & 10% hairlines */
+
+html:not([data-theme="gallery"]):not([data-theme="herdr-yellow"]):not([data-theme="mint"]):not([data-theme="codex-light"]) .workspace.codex-ui[data-chat-style="claude"] {
+  --shell: #1a1a19;
+  --toolbar: #1a1a19;
+  --panel: #232321;
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --ink: #ecece8;
+  --secondary: #b8b8b3;
+  --muted: #8c8c87;
+  --accent: #d97757;
+  --accent-ink: #e59376;
+  --accent-surface: rgba(217, 119, 87, 0.15);
+  --chat-bubble: #2b2b28;
+  --composer: #242422;
+  --code-surface: #232321;
+  --hover: rgba(255, 255, 255, 0.05);
+  --cx-surface: #1a1a19;
+  --cx-elevated: #242422;
+  --cx-bubble: #2b2b28;
+  --cx-border: rgba(255, 255, 255, 0.09);
+  --cx-border-strong: rgba(255, 255, 255, 0.14);
+  --cx-code-bg: #222220;
+  --cx-code-head: #282826;
+}
+
+.workspace.codex-ui .main-area,
+.workspace.codex-ui #session-bar,
+.workspace.codex-ui #chat-panel {
+  background: var(--shell);
+}
+.workspace.codex-ui[data-chat-style="claude"] .turn-nav {
+  display: none;
+}
+
+/* Light-theme overrides when viewing Codex / Claude styles on a light SuperA theme */
+.codex-ui[data-chat-style="codex"] {
+  --cx-bubble: var(--chat-bubble);
+}
 .codex-ui[data-chat-style="claude"] {
-  --cx-bubble: color-mix(in srgb, var(--ink) 9%, var(--shell));
-  --cx-border: color-mix(in srgb, var(--ink) 10%, transparent);
-  --cx-border-strong: color-mix(in srgb, var(--ink) 14%, transparent);
+  --cx-bubble: var(--chat-bubble);
 }
 
 html[data-theme="codex-light"] .codex-ui,
@@ -497,10 +554,10 @@ html[data-theme="mint"] .codex-ui {
 .cl-step-summary {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   list-style: none;
   cursor: pointer;
-  padding: 9px 14px;
+  padding: 8px 14px;
   font-size: 13.5px;
   line-height: 20px;
   color: var(--cx-fg-2);
@@ -513,8 +570,9 @@ html[data-theme="mint"] .codex-ui {
   background: var(--hover);
   color: var(--cx-fg);
 }
+/* Claude Desktop places the inline `Failed >` / `>` chevron right next to the title text */
 .cl-step-title {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -885,7 +943,8 @@ details[open] > .cx-turn-diff-list {
 .cx-assistant-body :not(pre) > code {
   padding: 1.5px 6px;
   border-radius: 5px;
-  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--cx-fg);
   box-shadow: none;
   font-size: 0.88em;
 }
