@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { coreEnvironment, createSuperA } from '../server.mjs';
 import { HerdrClient } from '../src/native/herdr.mjs';
-import { alternateModels, catalogRows, matchingModels, modelSource, modelChoices, modelGroups, unavailableConfigured } from '../public/controls.mjs';
+import { agyEffortCatalog, agyModelRows, alternateModels, catalogRows, matchingModels, modelSource, modelChoices, modelGroups, unavailableConfigured } from '../public/controls.mjs';
 
 const catalog = [
   { id: 'lab/luna-large', label: 'Luna Large' },
@@ -14,6 +14,28 @@ const catalog = [
   { id: 'gpt-5.4-mini', label: 'GPT 5.4 Mini' },
   { id: 'gpt-5.4', label: 'GPT 5.4' },
 ];
+
+test('Antigravity groups only actual effort variants, preferring the live level and preserving exact IDs', () => {
+  const items = [
+    ['opaque-a', 'Gemini Neon (XHigh)'], ['opaque-b', 'Gemini Neon (High)'],
+    ['carbon-low', 'Carbon (Low)'], ['carbon-high', 'Carbon (High)'],
+    ['fixed', 'Orchestrator (Neon)'], ['other', 'Gemini Neon (Medium)', 'other'],
+    ['dup', 'D (Low)'], ['dup2', 'D (Low)'],
+  ].map(([id, label, provider = 'Antigravity CLI']) =>
+    ({ id, label, provider, source: modelSource({ harness: 'antigravity', provider }, { label }) }));
+  const catalog = agyEffortCatalog(new Map(items.map(item => [item.id, item])));
+  const neon = catalog.get('opaque-b');
+  assert.equal(neon.source.title, 'Gemini Neon');
+  assert.deepEqual(neon.efforts, ['high', 'xhigh']);
+  assert.equal(neon.variants.get('xhigh').id, 'opaque-a');
+  assert.equal(neon.variants.get('medium'), undefined);
+  assert.equal(catalog.get('fixed').source.title, 'Orchestrator (Neon)');
+  assert.equal(catalog.get('dup').variants, undefined);
+  const rows = (query, model, effort) => agyModelRows([...catalog.values()], query, [], model, effort).map(m => m.id);
+  assert.deepEqual(rows('', 'Gemini Neon', 'high'), ['opaque-b', 'carbon-high', 'fixed', 'other', 'dup', 'dup2']);
+  assert.deepEqual(rows('opaque-a', 'opaque-b', 'high'), ['opaque-a']);
+  assert.deepEqual(rows('carbon', 'opaque-a', 'xhigh'), ['carbon-low']);
+});
 
 test('quick selection pins current, favorite and recent IDs once, ignoring stale history', () => {
   const priority = ['other/luna', 'missing', 'gpt-5.4-mini', 'other/luna', 'lab/luna'];
