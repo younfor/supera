@@ -54,7 +54,6 @@ To use the light theme from the feature demos, choose **Settings → Appearance 
 - **Extension performance.** Enable this option and choose **View timings** for module import and activation times in this window. Earlier activations without samples remain unmeasured. These timings exclude chat latency. Turn it off to clear the samples.
 - **Keyboard shortcuts.** Enable this extension and choose **Shortcuts** at the top of Settings to see the shortcuts supported by this window. Press Esc to return to Settings.
 - **Browse project files.** Enable **Project files**, then open the folder next to a session title and choose **Browse files**. Filter the current folder, read a tracked UTF-8 file with line numbers or copy text. Hidden, ignored and potentially sensitive files are filtered. This read-only view is local, unavailable over phone pairing or SSH, and does not send files to a model.
-- **Review local Git changes.** Turn on **Workspace changes** under **Settings → Extensions → Projects & terminals** for this SuperA workspace. Click the Git icon in the conversation header or task panel to list files under that session's working directory. Pick a tracked file to view its staged or unstaged diff. Use `/` to filter paths, `[` and `]` to switch files, and `,` and `.` to jump between hunks. Refresh tries to restore the same file and reading position. Untracked and conflicted entries display names only. This read-only view runs on demand and includes work from any session sharing the directory.
 - **Switch tools in one conversation.** Open the session menu or harness menu to hand off between Codex and Claude Code. Review the excerpt above the composer and send a text message to confirm. Use one line for Claude Code. Returning to the original terminal carries only the intervening turns. The receiving tool sees the excerpt in its native prompt history. SuperA persists native IDs and turn references, and reconstructs the recent timeline on demand. Linked conversations archive in the workspace only. To prevent new handoffs, turn off **Switch tools** in **Settings → Extensions**.
 - **Archive, resume, reattach.** One click archives a session. Undo within six seconds or use **Categories → Archived** to restore it. The same menu contains the **Running** filter. The session list refreshes automatically.
 - **Works on a phone.** On a phone, swipe open the session drawer, search for a conversation, or find text in the terminal. Add it to the home screen and it opens full screen.
@@ -99,7 +98,7 @@ Open **Settings → Extensions** to search by name or browse five groups.
 | --- | --- |
 | Sessions & routing | Workspace routing, Recent sessions, Temporary chat, References in combined chat |
 | Collaboration & handoff | View side by side, Native subtasks, Switch tools |
-| Projects & terminals | Artifacts, Workspace changes, Live preview |
+| Projects & terminals | Artifacts, Project files, Live preview |
 | Devices & access | SSH devices, Command approvals, Session permissions |
 | Input & preferences | Recover drafts, Drop text excerpts, Keyboard shortcuts |
 
@@ -112,8 +111,6 @@ Enable **Settings → Extensions → Projects & terminals → Artifacts**. In a 
 - **This turn · Tool results** shows filenames from successful Codex patches or confirmed Claude Code writes. Completed image generation links back to the activity record. These records do not verify that a file still exists.
 - **This turn · Reply** lists links, paths and code blocks from the final reply. Expand a reference, choose **Show** to find the original, or copy its text. A path in the reply does not confirm a write.
 - **Earlier turns** keeps previous results separate. Opening Artifacts does not scan the disk, visit links or contact a model.
-
-With **Workspace changes** enabled, choose **View workspace changes** to read the current folder’s Git changes. These may include manual edits and changes from other sessions.
 
 ### Devices and session controls
 

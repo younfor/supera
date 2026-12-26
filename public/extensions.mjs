@@ -185,11 +185,6 @@ const catalog = [
     load: () => import('./extensions/approvals.mjs'),
   },
   {
-    id: 'changes', group: 'project', operation: true, readsSession: true, title: '工作区改动', workspace: true,
-    note: '点会话右上角的 Git 图标查看文件差异。',
-    load: () => import('./extensions/changes.mjs'),
-  },
-  {
     id: 'project-files', group: 'project', operation: true, readsSession: true, local: true, title: '项目文件', apiVersion: 1, workspace: true, defaultOn: false,
     note: '从会话的工作目录浏览 Git 已跟踪的文本文件。仅本机，只读。',
     load: () => import('./extensions/project-files.mjs'),

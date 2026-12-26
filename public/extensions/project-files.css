@@ -2,10 +2,7 @@
 #hub-side:has(#hub-detail[hidden]) .project-shortcut { display: none; }
 .project-shortcut svg, .project-item svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 #hub-side header .project-shortcut { margin-left: auto; }
-#hub-side header .workspace-changes + .project-shortcut + #hub-side-close,
-:root:not(.show-directory) #hub-side header .project-shortcut + #hub-side-close,
-:root:not(.show-directory) #hub-side header .workspace-changes + .project-shortcut,
-:root:not(.show-directory) #hub-side header .project-shortcut + .workspace-changes { margin-left: -12px; }
+:root:not(.show-directory) #hub-side header .project-shortcut + #hub-side-close { margin-left: -12px; }
 #session-path button.browse-project { grid-column: 1/-1; justify-self: start; margin: 8px 0 -4px -6px; }
 
 dialog.project-browser {

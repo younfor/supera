@@ -14,7 +14,7 @@
     <a href="https://github.com/younfor/supera/releases/download/android-v0.2.4/SuperA.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
     <a href="devices/README.md#iphone--ipad"><img alt="iOS · PWA" src="docs/brand/ios.svg" width="101"></a>
   </p>
-  <sub><a href="README.md">English</a> · 简体中文 &nbsp; · &nbsp; <a href="#40-秒看懂-supera">看视频</a> &nbsp; · &nbsp; <a href="#install">安装说明与 ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.75">预览版 75 · 全部下载</a> &nbsp; · &nbsp; <a href="https://younfor.github.io/supera/"><b>在线体验 38 项功能</b></a> &nbsp; · &nbsp; <a href="#features">功能</a></sub>
+  <sub><a href="README.md">English</a> · 简体中文 &nbsp; · &nbsp; <a href="#40-秒看懂-supera">看视频</a> &nbsp; · &nbsp; <a href="#install">安装说明与 ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.75">预览版 75 · 全部下载</a> &nbsp; · &nbsp; <a href="https://younfor.github.io/supera/"><b>在线体验 37 项功能</b></a> &nbsp; · &nbsp; <a href="#features">功能</a></sub>
 </div>
 
 <a id="npm"></a>
@@ -30,7 +30,7 @@ supera
 
 https://github.com/user-attachments/assets/86388e78-c8c9-433e-ab7f-e92a437667df
 
-[**高清原片 · 1440p60**](https://younfor.github.io/supera/film/) · [38 项操作演示](https://younfor.github.io/supera/) · [动画与配乐源码](docs/tour/)
+[**高清原片 · 1440p60**](https://younfor.github.io/supera/film/) · [37 项操作演示](https://younfor.github.io/supera/) · [动画与配乐源码](docs/tour/)
 
 <sub>画面使用示例对话，终端输出和耗时均为演示。</sub>
 

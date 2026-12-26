@@ -14,7 +14,6 @@ const grants = new Map([
   ['subtasks',           { setting: 'paired', operation: 'paired' }],
   ['permissions',        { setting: 'paired', operation: 'paired' }],
   ['approvals',          { setting: 'paired', operation: 'paired' }],
-  ['changes',            { setting: 'paired', operation: 'paired' }],
   ['project-files',      { setting: 'local', operation: 'local' }],
   ['worktrees',          { setting: 'local', operation: 'local' }],
 ]);

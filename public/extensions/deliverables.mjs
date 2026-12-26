@@ -320,20 +320,6 @@ export function activate({ current, signal, onHistory }) {
       list.append(row);
     }
     panel.append(header, intro, list, status);
-    // Reuse the enabled, local workspace viewer. No directory listing or
-    // Git operation until the user deliberately opens it.
-    const changes = !lifetime && menu.parentElement.querySelector(':scope > .workspace-changes');
-    if (changes && !changes.hidden && !changes.disabled) {
-      const footer = element('footer', 'output-workspace');
-      const jump = element('button', 'button subtle', '查看工作区改动', 'View workspace changes');
-      jump.append(icon('open'));
-      jump.onclick = () => {
-        panel.close();
-        if (valid() && changes.isConnected && !changes.hidden) changes.click();
-      };
-      footer.append(jump, element('p', '', '可能包含其他会话或手动修改。', 'May include other sessions and manual edits.'));
-      panel.append(footer);
-    }
     document.body.append(panel);
     const observer = new MutationObserver(() => {
       if (!valid() || items.some(item => !item.node.isConnected)) panel.close();
