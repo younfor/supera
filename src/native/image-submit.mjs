@@ -95,6 +95,18 @@ function exactEcho(rows, expected, indent = '') {
   return rest === '';
 }
 
+// Pi's editorPaddingX setting (0–3 columns) indents every editor row, wrapped
+// ones included, and the first row shows no blank to measure it against.
+// Ignore leading blanks on the first row and take the indentation of the
+// others. Pi trims a message on submit, so leading blanks never change what
+// a matching draft sends.
+function piEcho(body, echo) {
+  const wrapped = body.slice(1).filter(row => row.trim());
+  const indent = ' '.repeat(wrapped.length ?
+    Math.min(3, ...wrapped.map(row => row.length - row.trimStart().length)) : 0);
+  return exactEcho([body[0]?.trimStart() ?? '', ...body.slice(1)], echo.trim(), indent);
+}
+
 export function matchesImagePrompt(t, screen, step) {
   const harness = t.labels['supera.harness'];
   const cols = t.cols;
@@ -108,7 +120,7 @@ export function matchesImagePrompt(t, screen, step) {
     if (!readPiModel(screen) || !/^(?:~|\/|[A-Za-z]:\\)/.test(rows.at(-2) || '') || rows.at(-3) !== rule) return false;
     const top = rows.lastIndexOf(rule, rows.length - 5);
     if (top < 0 || rows.length < 5 || rows.slice(Math.max(0, top - 3), top).some(row => /esc to (?:interrupt|cancel)/i.test(row))) return false;
-    return exactEcho(rows.slice(top + 1, -3), step?.echo ?? '');
+    return piEcho(rows.slice(top + 1, -3), step?.echo ?? '');
   }
   if (harness === 'claude') {
     let body;
