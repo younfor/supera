@@ -1691,6 +1691,15 @@ label.settings-option { cursor: pointer; }
   .title-row { gap: 4px; }
   #session-menu > summary { width: var(--touch); height: var(--touch); }
   .session-options { top: 44px; }
+  /* The phone header keeps only the drawer, the title and the session menu.
+     Secondary actions live inside that menu so each target stays 44px wide. */
+  .session-bar .session-actions > :is(#session-brief, #terminal-find, #chat-jump),
+  .session-bar .session-identity #active-generate,
+  .session-bar .session-identity .session-title > :is(.task-directory, .route-harness),
+  .session-bar .session-identity > :is(.task-directory, .route-harness) { display: none; }
+  .session-bar .title-row { flex-wrap: wrap; min-height: var(--touch); }
+  .session-bar .session-identity { flex: 1 1 0; }
+  .session-bar .mode-tabs { flex: 1 0 100%; order: 3; padding-inline: 4px; gap: 20px; }
   .mode-tabs { padding-inline: 12px; gap: 18px; height: var(--touch); }
   .terminal-frame { padding: 10px 12px; }
   .terminal-search { max-height: min(101px, 48cqh); overflow: auto; }
