@@ -72,7 +72,7 @@ function catalog(data) {
     const { input, output } = entry.modalities || {};
     if ([input, output].some(list => list !== undefined && (!Array.isArray(list) || !list.includes('text')))) continue;
     const name = entry.display_name;
-    const displayName = typeof name === 'string' && /^[\p{L}\p{N} ._:+()\/-]{1,80}$/u.test(name) ? name.trim() : undefined;
+    const displayName = typeof name === 'string' && /^[\p{L}\p{N} ._:+()\/·-]{1,80}$/u.test(name) ? name.trim() : undefined;
     const levels = entry.reasoning_levels ?? entry.supported_reasoning_levels;
     const low = entry.reasoning !== false && (Array.isArray(levels) ? levels.includes('low') : id === MAGPIE_MODEL || datedFlash(id));
     models.set(id, { low, displayName });

@@ -830,6 +830,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 }
 #route-fold[aria-expanded="true"] span, #route-fold-status:empty,
 #route-panel[data-new-shell] #route-fold, #route-panel[data-shell] #route-fold { display: none; }
+.route-panel[data-terminal] { display: none; }
 .route-panel:has(> #route-form[hidden]) {
   grid-template-rows: auto;
   margin-top: 0;
@@ -1527,6 +1528,10 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 @media (max-width: 464px) { .theme-options { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .settings-option { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; }
 label.settings-option { cursor: pointer; }
+.access-password-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.access-password-form input { flex: 1 1 180px; min-width: 0; min-height: 34px; }
+#access-password-block { display: grid; gap: 8px; }
+#access-password-state { color: var(--muted); font-size: 12px; }
 .archive-description { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .dialog-fields { display: grid; gap: 6px; }
 .dialog-fields label { margin-top: 4px; font-size: 12px; font-weight: 600; }
@@ -1691,6 +1696,15 @@ label.settings-option { cursor: pointer; }
   .title-row { gap: 4px; }
   #session-menu > summary { width: var(--touch); height: var(--touch); }
   .session-options { top: 44px; }
+  /* The phone header keeps only the drawer, the title and the session menu.
+     Secondary actions live inside that menu so each target stays 44px wide. */
+  .session-bar .session-actions > :is(#session-brief, #terminal-find, #chat-jump),
+  .session-bar .session-identity #active-generate,
+  .session-bar .session-identity .session-title > :is(.task-directory, .route-harness),
+  .session-bar .session-identity > :is(.task-directory, .route-harness) { display: none; }
+  .session-bar .title-row { flex-wrap: wrap; min-height: var(--touch); }
+  .session-bar .session-identity { flex: 1 1 0; }
+  .session-bar .mode-tabs { flex: 1 0 100%; order: 3; padding-inline: 4px; gap: 20px; }
   .mode-tabs { padding-inline: 12px; gap: 18px; height: var(--touch); }
   .terminal-frame { padding: 10px 12px; }
   .terminal-search { max-height: min(101px, 48cqh); overflow: auto; }

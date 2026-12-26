@@ -8,6 +8,7 @@ import { sessionTraining } from './rsi.mjs';
 import { installSubscription } from './subscription.mjs';
 import { attachTerminalLinks } from './terminal-links.mjs';
 import { attachTerminalIme } from './terminal-ime.mjs';
+import { attachTerminalTouch } from './terminal-touch.mjs';
 import { installLanguage, ui, original, t, translateLabel } from './i18n.mjs';
 import {
   compactWorkspaceQuery, pendingDraftState, chatReadDelay, visualFrame, drawerAction, atChatEnd,
@@ -2078,6 +2079,9 @@ function renderSessionHeader() {
   byId('temporary-label').hidden = !selected.temporary || selected.title === '临时会话';
   renderTitle(byId('active-title'), selected);
   activeGenerate.hidden = !canSuggestTitle(selected);
+  byId('menu-generate-title').hidden = activeGenerate.hidden;
+  byId('menu-session-brief').hidden = sessionBrief.hidden;
+  byId('menu-directory').hidden = !selected.cwd;
   renderModelTrigger();
   const location = byId('active-cwd');
   if (location.textContent !== (selected.cwd || '')) {
@@ -2198,6 +2202,7 @@ function stopTerminal() {
   old.ws.close();
   old.detachLinks();
   old.detachIme();
+  old.detachTouch?.();
   old.terminal.dispose();
   surface.replaceChildren();
 }
@@ -2444,6 +2449,7 @@ function attachTerminal(session) {
   terminal.open(surface);
   const detachLinks = attachTerminalLinks(terminal);
   const detachIme = attachTerminalIme(terminal);
+  const detachTouch = attachTerminalTouch(terminal, compactWorkspaceQuery);
   const setup = mode === 'terminal' && selected?.id === session.id && handoffUI.pending?.setup;
   if ((setup ? handoffUI.pending.to : session.harness) === 'codex') codexWheel(terminal);
   fitGrid(terminal, fit);
@@ -2460,7 +2466,7 @@ function attachTerminal(session) {
     ...(createdAt && { createdAt }), ...(setup && { setup }) }).toString();
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
-  const view = { sessionId: session.id, createdAt, setup, terminal, fit, search, detachLinks, detachIme, ws, cols, rows,
+  const view = { sessionId: session.id, createdAt, setup, terminal, fit, search, detachLinks, detachIme, detachTouch, ws, cols, rows,
     attached: false, error: '', resizeFrame: 0, resize: null, folded: routeForm.hidden, foldFrame: null };
   attachment = view;
   renderTerminalInput();
@@ -2555,6 +2561,9 @@ function renderMode() {
     tab.tabIndex = active ? 0 : -1;
   }
   byId('terminal-find').hidden = mode !== 'terminal';
+  // The native prompt already accepts input in the terminal tab. Hide the
+  // shared composer there so it never competes with the terminal's own line.
+  routePanel.toggleAttribute('data-terminal', mode === 'terminal');
   document.querySelector('.chat-footer').hidden = mode === 'terminal';
   chatCount.hidden = mode === 'terminal' || !chatCount.textContent;
   if (mode === 'terminal') chatUsage.hidden = true;
@@ -3766,18 +3775,14 @@ async function planRoute(resume = false, chosen, choiceTicket) {
   endWait();
   const fresh = composingNew;
   const unified = !fresh && !selected && !followsTask();
-  const current = !fresh && (selected?.temporary || routeHarness.value === 'current');
-  let target = replyTarget || chosen || (resume && routeDraftSession) || (current && selected);
-  // Never ask a routing model which session a message belongs to. A message
-  // goes to the open session, a reply target or a manually chosen session.
-  if (!target && !fresh && !handoffUI.pending && selected && !selected.temporary && availableTarget(selected)) {
-    target = selected;
-  }
+  // An open session is always the destination. A reply target or a manually
+  // chosen session may still override it, but nothing else may replace it.
+  let target = replyTarget || chosen || (resume && routeDraftSession) || (!fresh && selected);
   if ((selected?.temporary || target?.temporary) && !sameRecipient(selected, target)) {
     showRouteFeedback('临时对话只能直接发送，请重新选择会话。', 'notice');
     return;
   }
-  if ((current && !target) || (target && !availableTarget(target))) {
+  if (target && !availableTarget(target)) {
     showRouteFeedback('会话已变化，原文未发送。请重新点击「追问」或取消追问。', 'notice');
     return;
   }
@@ -4719,6 +4724,18 @@ activeGenerate.addEventListener('click', () => {
   sessionMenu.open = false;
   if (selected && canSuggestTitle(selected)) showRename(selected, { headerTrigger: activeGenerate });
 });
+byId('menu-generate-title').addEventListener('click', () => {
+  sessionMenu.open = false;
+  activeGenerate.click();
+});
+byId('menu-session-brief').addEventListener('click', () => {
+  sessionMenu.open = false;
+  sessionBrief.open();
+});
+byId('menu-directory').addEventListener('click', () => {
+  sessionMenu.open = false;
+  byId('active-title').closest('.session-identity')?.querySelector('.task-directory')?.click();
+});
 activeRename.addEventListener('click', () => {
   sessionMenu.open = false;
   if (selected) showRename(selected, { headerTrigger: sessionMenu.querySelector('summary') });
@@ -5443,6 +5460,52 @@ modelPicker.addEventListener('click', event => {
 window.addEventListener('resize', placeModelPicker);
 window.visualViewport?.addEventListener('resize', placeModelPicker);
 byId('open-settings').addEventListener('click', () => settingsDialog.showModal());
+
+// The VPN access password is set here and stored only on this Mac.
+const accessPasswordInput = byId('access-password-input');
+const accessPasswordState = byId('access-password-state');
+const accessPasswordClear = byId('access-password-clear');
+const accessPasswordSave = byId('access-password-save');
+const accessPasswordHeaders = { 'X-SuperA-Local': '1', 'Content-Type': 'application/json' };
+async function loadAccessPassword() {
+  try {
+    const { configured } = await request('/api/access-password', { headers: accessPasswordHeaders });
+    ui(accessPasswordState, configured ? '已设置' : '未设置');
+    accessPasswordClear.hidden = !configured;
+  } catch {
+    ui(accessPasswordState, '无法读取');
+  }
+}
+async function changeAccessPassword(clear) {
+  if (accessPasswordSave.disabled) return;
+  const password = accessPasswordInput.value;
+  if (!clear && (password.length < 8 || password.length > 128)) {
+    ui(accessPasswordState, '密码需要 8 到 128 个字符');
+    accessPasswordInput.focus();
+    return;
+  }
+  accessPasswordSave.disabled = accessPasswordClear.disabled = accessPasswordInput.disabled = true;
+  try {
+    const { configured } = await request('/api/access-password', { method: 'POST', headers: accessPasswordHeaders,
+      body: JSON.stringify(clear ? { action: 'clear' } : { password }) });
+    accessPasswordInput.value = '';
+    ui(accessPasswordState, configured ? '已设置' : '未设置');
+    accessPasswordClear.hidden = !configured;
+  } catch (error) {
+    ui(accessPasswordState, error.message || (clear ? '清除失败' : '保存失败'));
+  } finally {
+    accessPasswordSave.disabled = accessPasswordClear.disabled = accessPasswordInput.disabled = false;
+  }
+}
+accessPasswordSave.addEventListener('click', () => changeAccessPassword(false));
+accessPasswordClear.addEventListener('click', () => changeAccessPassword(true));
+accessPasswordInput.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  if (!event.repeat) void changeAccessPassword(false);
+});
+settingsDialog.addEventListener('close', () => { accessPasswordInput.value = ''; });
+settingsDialog.addEventListener('toggle', () => { if (settingsDialog.open) void loadAccessPassword(); });
 let savedAppearanceTheme;
 try { savedAppearanceTheme = localStorage.getItem(appearanceThemeKey); } catch { /* The default still applies. */ }
 applyAppearanceTheme(savedAppearanceTheme);

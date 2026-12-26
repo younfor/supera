@@ -25,6 +25,7 @@ import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { claudeDefaultLabel, claudeDirectory, codexDiscovery } from './src/native/model-directory.mjs';
 import { trainingControl } from './src/workspace/training.mjs';
 import { readPersonalModel } from './src/workspace/personal-model.mjs';
+import { accessPassword } from './src/workspace/access-password.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
 import { agyCatalog, agyForeground, agyIdleDraft, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, chooseAgyModel, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
 import { imageCaptionAllowed, imagePlan, isPiProcess, matchesImagePrompt, submitNativeInput } from './src/native/image-submit.mjs';
@@ -150,6 +151,7 @@ const assets = new Map([
   ['/subscription.mjs', ['public/subscription.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-links.mjs', ['public/terminal-links.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-ime.mjs', ['public/terminal-ime.mjs', 'text/javascript; charset=utf-8']],
+  ['/terminal-touch.mjs', ['public/terminal-touch.mjs', 'text/javascript; charset=utf-8']],
   ['/codex-startup.mjs', ['public/codex-startup.mjs', 'text/javascript; charset=utf-8']],
   ['/i18n.mjs', ['public/i18n.mjs', 'text/javascript; charset=utf-8']],
   ['/english.mjs', ['public/english.mjs', 'text/javascript; charset=utf-8']],
@@ -814,6 +816,8 @@ export async function createSuperA({
   const { env, notes } = await coreSetup(home);
   // Start a separate empty assistant session only for a newly accepted scheduled job.
   const training = trainingControl(home, body => launch(body, { separateCategory: true }));
+  const passwords = accessPassword(home);
+  let passwordGrant = new AbortController();
   const recentIndex = createRecentIndex();
   const writeCategory = (id, labels) => query('terminal.label', { terminal: id, labels }, 2000);
   async function categoryAction(terminal, body, read, review) {
@@ -1290,7 +1294,12 @@ export async function createSuperA({
             model = current || (hookFile('', terminal.labels) &&
               await readClaudeModel(foreground.pid, terminal.cwd, { history: readClaudeHistory }));
             if (!current) source = 'recent';
-            if (model) return { model, source, display: claudeModelDisplay(model, await readClaudeChoices()) };
+            if (model) {
+              const gatewayName = routes.displayName(model);
+              const display = claudeModelDisplay(model, await readClaudeChoices()) ||
+                (gatewayName ? { id: model, label: gatewayName } : null);
+              return { model, source, ...(display && { display }) };
+            }
             if (local) {
               // Launch is a display hint, never a receipt or a new picker selection.
               const initial = claudeLaunchModel(terminal);
@@ -1853,6 +1862,32 @@ export async function createSuperA({
       });
       return sendJson(response, 200, { summary });
     }
+    if (pathname === '/api/access-password') {
+      // Only the loopback workspace may read or change the access password.
+      if (request.headers['x-supera-local'] !== '1' ||
+          (request.method !== 'GET' && request.headers.origin !== origin)) {
+        throw new RequestError(403, '请从本机工作区操作。');
+      }
+      if (request.method === 'GET') {
+        if (searchParams.size) throw new RequestError(400, '不接受查询参数。');
+        return sendJson(response, 200, { configured: await passwords.configured() });
+      }
+      if (request.method === 'POST') {
+        if (searchParams.size) throw new RequestError(400, '不接受查询参数。');
+        let body;
+        try { body = await readJson(request); } catch { throw new RequestError(400, '无效的请求。'); }
+        if (body?.action === 'clear') {
+          await passwords.clear();
+        } else {
+          try { await passwords.set(body?.password); }
+          catch { throw new RequestError(400, '密码需要 8 到 128 个字符，且不含控制字符。'); }
+        }
+        passwordGrant.abort();
+        passwordGrant = new AbortController();
+        return sendJson(response, 200, { configured: body?.action !== 'clear' });
+      }
+      throw new RequestError(405, '不支持的请求方法。');
+    }
     if (request.method === 'GET' && pathname === '/api/subscription') {
       if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
       const limits = await readSubscription(searchParams.get('refresh') === '1', searchParams.get('source'));
@@ -2340,6 +2375,11 @@ export async function createSuperA({
   return {
     url: 'http://' + loopback + ':' + server.address().port,
     warmup: terminalReads.warmup,
+    async accessVerifier() {
+      const { signal } = passwordGrant;
+      if (!await passwords.configured() || signal.aborted) return null;
+      return { verify: passwords.verify, signal };
+    },
     async close() {
       stopTrainingClock();
       desktopWindow?.close();

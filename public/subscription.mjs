@@ -2,7 +2,7 @@ import { bindPopover, icon } from './controls.mjs';
 import { ui } from './i18n.mjs';
 
 const minute = 60_000;
-const names = { codex: 'Codex', claude: 'Claude Code', gemini: 'Gemini' };
+const names = { codex: 'Codex', claude: 'Claude Code', gemini: 'Gemini', minimax: 'MiniMax' };
 const node = (tag, cls = '', text = '') => {
   const el = document.createElement(tag);
   el.className = cls;
@@ -166,14 +166,17 @@ export function installSubscription(request) {
     summary.replaceChildren();
     summary.removeAttribute('data-low');
     for (const [id, name] of Object.entries(names)) {
-      // Gemini quota comes from Antigravity.
-      if (id === 'gemini' ? !snapshot?.geminiAvailable : !tools.get(id)?.available) continue;
+      // Gemini quota comes from Antigravity, MiniMax from the local gateway.
+      if (id === 'gemini' ? !snapshot?.geminiAvailable
+        : id === 'minimax' ? !snapshot?.minimax : !tools.get(id)?.available) continue;
       const data = id === 'gemini' ? gemini : snapshot?.[id];
       const groups = currentGroups(data, now);
       if (!groups.length) {
         const section = node('section');
         section.append(node('strong', '', name));
-        if (id === 'gemini') {
+        if (id === 'minimax') {
+          section.append(ui(node('p'), '本机暂无 MiniMax 额度。请检查 MiniMax 是否已登录。', '', 'No MiniMax limits. Check that MiniMax is signed in.'));
+        } else if (id === 'gemini') {
           section.append(pendingGemini
             ? ui(node('p'), '正在读取 Antigravity 额度…', '', 'Checking Antigravity limits…')
             : ui(node('p'), '暂无额度。请运行 agy usage 检查版本和登录状态。', '', 'No limits available. Run agy usage to check your version and sign-in.'));

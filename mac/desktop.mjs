@@ -21,41 +21,60 @@ export async function initialWorkspace(home, explicit) {
   return path;
 }
 
-export function lanChoices(interfaces) {
-  return Object.entries(interfaces).filter(([name]) => /^en\d+$/.test(name))
+export function lanChoices(interfaces, names = /^en\d+$/) {
+  return Object.entries(interfaces).filter(([name]) => names.test(name))
     .flatMap(([name, addrs]) => addrs.filter(a => a.family === 'IPv4' && !a.internal &&
       /^(?:192\.168\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(a.address))
       .map(({ address }) => ({ name, address })))
     .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
 }
 
+function vpnAddress(interfaces) {
+  return lanChoices(interfaces, /^utun\d+$/)[0]?.address ?? lanChoices(interfaces)[0]?.address;
+}
+
 export async function runDesktop({ app, input, emit, interfaces = networkInterfaces,
   connect = async options => (await import('./lan.mjs')).startLan(options),
+  password = app.accessVerifier,
   readAndroid = async () => (await import('./android.mjs')).readAndroid(),
   download = async options => (await import('./android.mjs')).startAndroidDownload(options) }) {
   const lines = createInterface({ input, terminal: false });
   let connection, timer, servingApk = false;
+  let vpnSignal;
   // Only read the optional, signed companion when the user opens this panel.
   let companion;
   const androidPackage = () => companion ??= Promise.resolve().then(readAndroid).catch(() => null);
   let androidInfo;
   async function stop() {
     clearInterval(timer);
+    vpnSignal?.removeEventListener('abort', revoke);
+    vpnSignal = undefined;
     const previous = connection;
     connection = null;
     servingApk = false;
     await previous?.close();
   }
+  function revoke() {
+    void stop();
+    emit({ type: 'off' });
+  }
   const status = () => {
     const active = connection;
     if (!active) return emit({ type: 'off' });
-    if (Date.now() >= active.expiresAt || !lanChoices(interfaces()).some(item => item.address === new URL(active.url).hostname)) {
-      void stop();
-      return emit({ type: 'off' });
+    if (Date.now() >= active.expiresAt) return revoke();
+    const current = interfaces();
+    if (vpnSignal) {
+      const address = vpnAddress(current);
+      if (!address || vpnSignal.aborted) return revoke();
+      const url = new URL(active.url);
+      url.hostname = address;
+      return emit({ type: 'paired', expiresAt: active.expiresAt, url: url.href });
     }
+    if (!lanChoices(current).some(item => item.address === new URL(active.url).hostname)) return revoke();
     if (servingApk) return emit({ type: 'download', expiresAt: active.expiresAt, url: active.url, android: androidInfo });
     const paired = active.paired();
-    emit({ type: paired ? 'paired' : 'qr', expiresAt: active.expiresAt, ...(paired ? {} : { url: active.url }) });
+    // Keep the address on a paired panel so it can still be copied.
+    emit({ type: paired ? 'paired' : 'qr', expiresAt: active.expiresAt, url: active.url });
   };
   try {
     emit({ type: 'ready', url: app.url });
@@ -74,8 +93,10 @@ export async function runDesktop({ app, input, emit, interfaces = networkInterfa
           emit({ type: 'choices', items: lanChoices(interfaces()), ...(androidInfo && { android: androidInfo }) });
         }
       } else if (['start', 'download'].includes(message?.action) && !connection) {
-        const { address } = message;
-        if (!lanChoices(interfaces()).some(item => item.address === address)) {
+        const vpn = message.action === 'start' && (message.vpn === '1' || message.vpn === true);
+        const current = interfaces();
+        const address = vpn ? vpnAddress(current) : message.address;
+        if (!address || (!vpn && !lanChoices(current).some(item => item.address === address))) {
           emit({ type: 'error', message: '网络地址已变化，请重新选择。' });
           continue;
         }
@@ -90,7 +111,17 @@ export async function runDesktop({ app, input, emit, interfaces = networkInterfa
             connection = await download({ address, android });
             servingApk = true;
           } else {
-            connection = await connect({ origin: app.url, address, ...(android && { android }) });
+            const verifier = vpn ? await password?.() : null;
+            if (vpn && !verifier) {
+              emit({ type: 'error', message: '请先在设置中设置访问密码。' });
+              continue;
+            }
+            connection = await connect({ origin: app.url, address, ...(android && { android }),
+              ...(verifier && { password: verifier }) });
+            if (verifier) {
+              vpnSignal = verifier.signal;
+              vpnSignal.addEventListener('abort', revoke, { once: true });
+            }
           }
           timer = setInterval(status, 1000);
           status();

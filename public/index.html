@@ -166,6 +166,9 @@
               <summary title="会话选项" aria-label="会话选项"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h.05M12 12h.05M20 12h.05"/></svg></summary>
               <div class="session-options">
                 <code id="active-cwd"></code>
+                <button id="menu-generate-title" type="button" class="session-rename" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/></svg><span>智能生成标题</span></button>
+                <button id="menu-session-brief" type="button" class="session-rename" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h8M3 12h11M3 18h15M18 2c.6 3.2 1 3.8 4 4.5-3 .7-3.4 1.3-4 4.5-.6-3.2-1-3.8-4-4.5 3-.7 3.4-1.3 4-4.5Z"/></svg><span>会话摘要</span></button>
+                <button id="menu-directory" type="button" class="session-rename" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18.5V5a1 1 0 0 1 1-1h6l3 3h7a1 1 0 0 1 1 1v2M3 19l2-8h17l-2 8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/></svg><span>工作目录</span></button>
                 <button id="active-handoff" type="button" class="session-rename" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18l-4-4m4 14H3l4 4"/></svg><span></span></button>
                 <button id="legacy-history-open" class="session-rename" type="button" aria-haspopup="dialog" aria-controls="legacy-history-dialog" hidden>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg>
@@ -580,6 +583,15 @@
         </div>
       </section>
       <section id="general-settings" role="tabpanel" aria-labelledby="general-tab" hidden>
+        <div class="setting-block" id="access-password-block">
+          <div class="settings-option"><span id="access-password-heading">VPN 访问密码</span><span id="access-password-state" role="status"></span></div>
+          <div id="access-password-form" class="access-password-form" role="group" aria-labelledby="access-password-heading">
+            <input id="access-password-input" type="password" autocomplete="new-password" minlength="8" maxlength="128" aria-label="访问密码" placeholder="至少 8 个字符">
+            <button id="access-password-save" class="button" type="button">保存密码</button>
+            <button id="access-password-clear" class="button subtle" type="button" hidden>清除密码</button>
+          </div>
+          <p class="archive-description">在「连接手机」里勾选「允许 VPN 访问」后，同一 VPN 内的设备可用此密码登录，有效期 7 天。密码只保存在这台 Mac 上。</p>
+        </div>
         <div id="interface-language" class="settings-option" role="radiogroup" aria-labelledby="language-heading">
           <span id="language-heading">界面语言</span>
           <div class="language-options">
