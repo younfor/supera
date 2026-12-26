@@ -20,7 +20,7 @@ import { conversation, lifecycle, mountExtensions, needsSetup, suggestions } fro
 import { choiceFolders, workspaceFolders } from './choice-folders.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
-import { createCodexThreadRenderer, resolveChatStyle } from './codex-thread.mjs';
+import { createCodexThreadRenderer, reconcilePendingPrompts, resolveChatStyle } from './codex-thread.mjs';
 import { createRequestDeck } from './codex-requests.mjs';
 import { installLegacyHistory } from './legacy-history.mjs';
 import { installSessionBrief } from './session-brief.mjs';
@@ -3389,9 +3389,36 @@ function showProgress(text) {
 
 // A local echo belongs to this view only. Keep it outside the verified log,
 // history, unread counts and routing context until the harness echoes it back.
+function countRichUserText(view, text) {
+  if (!text) return 0;
+  let count = 0;
+  for (const turn of view?.snapshot?.richTurns || []) {
+    for (const msg of turn.userMessages || []) {
+      if ((msg.text || '').trim() === text) count++;
+    }
+  }
+  return count;
+}
+
 function previewPrompt(view, text, localImages, launch = false) {
-  view.pendingPrompt?.remove();
   const isNativeRich = Boolean(view.rich && activeChatStyle(view.session) !== 'classic');
+  // In Rich mode, if a previous prompt was already dispatched and hasn't echoed into
+  // transcript yet, promote it to followUps instead of deleting it so rapid multi-sends
+  // all stay visible on screen in order.
+  if (isNativeRich && view.pendingPrompt && view.pendingPrompt.dispatched && !view.pendingPrompt.echoed) {
+    view.pendingPrompt.steered();
+  } else {
+    view.pendingPrompt?.remove();
+  }
+  const trimmed = text.trim();
+  const queuedSameText = (view.followUps || []).filter(item => !item.echoed && item.text === trimmed).length;
+  const baselineCount = countRichUserText(view, trimmed) + queuedSameText;
+  const imgCount = localImages?.length || 0;
+  const baselineImageCount = imgCount
+    ? (view?.snapshot?.richTurns || []).reduce(
+      (sum, t) => sum + (t.userMessages || []).filter(m => m.images?.length === imgCount).length, 0,
+    ) + (view.followUps || []).filter(item => !item.echoed && item.imageCount === imgCount).length
+    : 0;
   const row = element('article', 'chat-message user pending-prompt');
   ui(row, '你', 'aria-label');
   const body = chatMessageBody(text, true, null, { localImages });
@@ -3406,7 +3433,8 @@ function previewPrompt(view, text, localImages, launch = false) {
   }
   let timer;
   const prompt = {
-    row, body, text: text.trim(), images: localImages, imageCount: localImages?.length || 0, launch,
+    row, body, text: trimmed, images: localImages, imageCount: imgCount,
+    launch, startedAt: Date.now(), baselineCount, baselineImageCount,
     sending(here) {
       prompt.dispatched = here;
       prompt.creating = !here;
@@ -3415,19 +3443,28 @@ function previewPrompt(view, text, localImages, launch = false) {
         else renderChatStatus(view);
       }
     },
-    // Codex can acknowledge several inputs before the active turn's history
-    // catches up. A new submit must not remove an acknowledged bubble.
+    // Codex/Claude/Antigravity can accept several queued inputs while a turn is busy.
+    // Promote acknowledged bubbles to followUps so consecutive sends stay visible.
     steered() {
       if (view.pendingPrompt !== prompt || prompt.echoed || !prompt.dispatched) return;
+      clearTimeout(timer);
       view.pendingPrompt = null;
       (view.followUps ??= []).push(prompt);
-      timer = setTimeout(prompt.remove, 60000);
+      timer = setTimeout(prompt.remove, 180000);
+      if (view === activeChat && view.rich && activeChatStyle(view.session) !== 'classic') renderChat(view);
     },
     finish(sent) {
       if (view.pendingPrompt !== prompt) return;
       if (!sent || !prompt.dispatched) return prompt.remove();
-      // A receipt or user echo can precede the first native progress snapshot.
-      timer = setTimeout(prompt.remove, launch ? 12000 : 2400);
+      // In native Rich mode, promote dispatched prompt into followUps immediately and keep it
+      // visible up to 3m until echoed by JSONL (a busy Claude/Codex/Antigravity terminal queues
+      // multiple messages and only flushes them to transcript once the current turn finishes).
+      if (isNativeRich) {
+        prompt.steered();
+        return;
+      }
+      const waitMs = launch ? 12000 : 2400;
+      timer = setTimeout(prompt.remove, waitMs);
     },
     release() {
       clearTimeout(timer);
@@ -3547,7 +3584,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
     const session = deliveredSession;
     sessions = existing ? sessions.map(item => item.id === session.id ? session : item) : [session, ...sessions];
     if (delivery === 'sent') {
-      if (result.steered && preview) preview.steered();
+      if (preview && (result.steered || result.queued || result.terminalSubmitted)) preview.steered();
       // A new send supersedes the old reading position, even on a cold read.
       if (!unified) chatPositions.delete(session.id);
       if (!session.temporary) recentTask = session.id;
@@ -3993,20 +4030,21 @@ function restoreChatPosition(view) {
   syncChatJump();
 }
 
-const usesRichChat = session => Boolean(session && (session.harness === 'codex' || session.harness === 'claude'));
+const usesRichChat = session => Boolean(session && ['codex', 'claude', 'antigravity'].includes(session.harness));
 const chatStyleStorageKey = 'supera.chat-style';
 const chatStyleSelect = byId('chat-style-select');
+const validChatStyles = ['auto', 'codex', 'claude', 'antigravity', 'classic'];
 let chatStylePreference = (() => {
   try {
     const saved = localStorage.getItem(chatStyleStorageKey);
-    return ['auto', 'codex', 'claude', 'classic'].includes(saved) ? saved : 'auto';
+    return validChatStyles.includes(saved) ? saved : 'auto';
   } catch { return 'auto'; }
 })();
 if (chatStyleSelect) {
   chatStyleSelect.value = chatStylePreference;
   chatStyleSelect.addEventListener('change', () => {
     const val = chatStyleSelect.value;
-    chatStylePreference = ['auto', 'codex', 'claude', 'classic'].includes(val) ? val : 'auto';
+    chatStylePreference = validChatStyles.includes(val) ? val : 'auto';
     try { localStorage.setItem(chatStyleStorageKey, chatStylePreference); } catch {}
     syncCodexUiClass();
     if (activeChat) {
@@ -4491,30 +4529,38 @@ function renderChat(view) {
     view.painted = view.verified || view.snapshot.richTurns.length > 0;
     if (view.snapshot.status !== 'busy') view.richLive = null;
     // Remove any legacy .pending-prompt siblings outside #chat-history and reconcile
-    // pendingPrompt / followUps BEFORE rendering so we never show duplicate bubbles.
+    // followUps + pendingPrompt by occurrence count BEFORE rendering so consecutive sends
+    // (including repeated text) stay visible in order without duplicating or disappearing.
     chatScroll.querySelectorAll(':scope > .pending-prompt').forEach(node => node.remove());
-    const hasRichUserText = text => Boolean(text) && view.snapshot.richTurns.some(
-      t => t.userMessages?.some(u => u.text?.trim() === text),
-    );
-    if (view.followUps?.length) {
-      for (const item of [...view.followUps]) {
-        if (hasRichUserText(item.text)) {
-          item.echoed = true;
-          item.release();
-        }
+    const queued = [
+      ...(view.followUps || []),
+      ...(view.pendingPrompt ? [view.pendingPrompt] : []),
+    ];
+    const { echoed } = reconcilePendingPrompts(view.snapshot.richTurns, queued);
+    for (const item of echoed) {
+      item.echoed = true;
+      item.release();
+    }
+    for (const item of queued) {
+      if (item.echoed || item.text || !item.imageCount) continue;
+      const seenImages = (view.snapshot.richTurns || []).reduce(
+        (sum, t) => sum + (t.userMessages || []).filter(m => m.images?.length === item.imageCount).length, 0,
+      );
+      if (seenImages > (item.baselineImageCount || 0)) {
+        item.echoed = true;
+        item.release();
       }
     }
-    const pending = view.pendingPrompt;
-    if (pending && hasRichUserText(pending.text)) {
-      pending.echoed = true;
-      pending.release();
-    }
+    const pendingPrompts = [
+      ...(view.followUps || []),
+      ...(view.pendingPrompt ? [view.pendingPrompt] : []),
+    ].filter(item => !item.echoed && (item.text || item.imageCount));
     const promptsMap = codexThread.render({
       container: chatHistory,
       turns: view.snapshot.richTurns,
       session: view.session,
       live: view.snapshot.status === 'busy' ? view.richLive : null,
-      pendingPrompt: view.pendingPrompt,
+      pendingPrompts,
       style,
     });
     const current = new Map();
@@ -4532,7 +4578,7 @@ function renderChat(view) {
     const count = view.snapshot.richTurns.length ? view.snapshot.richTurns.length + ' 轮' + (steps ? ' ' + steps + ' 步' : '') : '';
     if (original(chatCount) !== count) ui(chatCount, count);
     chatCount.hidden = !chatCount.textContent;
-    byId('chat-empty').hidden = view.snapshot.richTurns.length > 0 || Boolean(view.pendingPrompt) || !view.verified || view.snapshot.status !== 'ready';
+    byId('chat-empty').hidden = view.snapshot.richTurns.length > 0 || pendingPrompts.length > 0 || !view.verified || view.snapshot.status !== 'ready';
     renderChatStatus(view);
     renderDraftActions();
     if (pinned && mode === 'chat') chatScroll.scrollTop = chatScroll.scrollHeight;
@@ -4696,11 +4742,13 @@ function renderChatStatus(view) {
   // The same summary and animated wave stay mounted from submit through
   // routing, delivery and native progress. Only native work has steps or a clock.
   const preview = (phase === 'ready' || (phase === 'starting' && view.pendingPrompt?.launch)) && view.pendingPrompt;
-  const richRendered = Boolean(view.rich && activeChatStyle(view.session) !== 'classic' && Array.isArray(snapshot?.richTurns));
-  if (codexStopButton) codexStopButton.hidden = !(view.rich && mode === 'chat' && active);
+  const isNativeRich = Boolean(view.rich && activeChatStyle(view.session) !== 'classic');
+  const richRendered = Boolean(isNativeRich && Array.isArray(snapshot?.richTurns));
+  const supportsRichStream = view.session.harness === 'codex' || view.session.harness === 'claude';
+  if (codexStopButton) codexStopButton.hidden = !(view.rich && supportsRichStream && mode === 'chat' && active);
   if (view.rich) {
     ensureCodexChatModules();
-    if (active) void followRichStream(view);
+    if (active && supportsRichStream) void followRichStream(view);
     else if (view.richStream) {
       view.richStream.abort();
       view.richStream = null;
@@ -4708,22 +4756,37 @@ function renderChatStatus(view) {
     const checkRequests = mode === 'chat' && (phase === 'approval' || (view.session.harness === 'claude' && active));
     void codexRequests.inspect(view.session, checkRequests);
   }
-  live.hidden = richRendered || (!active && !preview);
+  live.hidden = isNativeRich || (!active && !preview);
   live.toggleAttribute('data-preview', Boolean(preview));
   live.inert = Boolean(preview);
-  if (preview) {
+  if (preview && !isNativeRich) {
     const caption = byId('chat-live-label');
     const text = preview.creating ? '正在新建任务…' : processLabel();
     if (original(caption) !== text) ui(caption, text);
   }
-  if (active) {
-    updateProcess(view);
-    const turn = snapshot.trace?.at(-1);
-    const since = (turn?.status === 'inProgress' && turn.startedAt) || view.since || Date.now();
+  const hasRichClock = isNativeRich && (active || Boolean(view.pendingPrompt) || Boolean(view.followUps?.length));
+  if (active || hasRichClock) {
+    if (active && !isNativeRich) updateProcess(view);
+    const turn = snapshot?.trace?.at(-1);
+    const since = (turn?.status === 'inProgress' && turn.startedAt) || view.pendingPrompt?.startedAt || view.followUps?.[0]?.startedAt || view.since || Date.now();
     if (!view.clock || since !== view.since) {
       view.since = since;
       const time = live.querySelector('time');
-      const tick = () => updateElapsed(time, Date.now() - view.since);
+      const tick = () => {
+        const ms = Math.max(0, Date.now() - view.since);
+        if (!isNativeRich) updateElapsed(time, ms);
+        const richElapsed = chatHistory.querySelector('.cx-live-elapsed');
+        if (richElapsed) {
+          const baseMs = Number(richElapsed.dataset.liveSince) || view.since;
+          const elapsedMs = Math.max(0, Date.now() - baseMs);
+          const secs = Math.max(1, Math.floor(elapsedMs / 1000));
+          const mins = Math.floor(secs / 60);
+          const rem = secs % 60;
+          richElapsed.textContent = richElapsed.dataset.liveFmt === 'zh'
+            ? (mins ? `${mins}分钟 ${rem}秒` : `${secs}秒`)
+            : (mins ? `${mins}m ${rem}s` : `${secs}s`);
+        }
+      };
       tick();
       view.clock ??= setInterval(tick, 1000);
     }

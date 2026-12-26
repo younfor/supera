@@ -249,6 +249,7 @@ export const english = {
   "原生自动": "Auto native",
   "Codex 风格": "Codex style",
   "Claude 风格": "Claude style",
+  "Antigravity 风格": "Antigravity style",
   "SuperA 原版": "SuperA classic",
   "回到底部": "Scroll to bottom",
   "峡湾蓝": "Fjord",

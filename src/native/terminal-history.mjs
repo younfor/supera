@@ -8,6 +8,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { agyForeground } from './antigravity.mjs';
 import { matchesImagePrompt } from './image-submit.mjs';
+import { antigravityRichTurns } from './rich-thread.mjs';
 
 const execute = promisify(execFile);
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -266,7 +267,7 @@ async function readLog({ root, path, id, legacy }, { labels, cwd, created_ms }, 
     const turns = terminalTurns(harness, rows, readImage);
     const last = harness === 'pi' && rows.findLast(row => row?.type === 'message')?.message;
     const failed = last?.role === 'assistant' && last.stopReason === 'error';
-    const record = { id, turns, failed };
+    const record = { id, turns, failed, ...(harness === 'antigravity' && { rows }) };
     if (readImage) return record;
     if (cache.size >= 12) cache.delete(cache.keys().next().value);
     cache.set(stamp, record);
@@ -279,7 +280,7 @@ async function readLog({ root, path, id, legacy }, { labels, cwd, created_ms }, 
 export function createTerminalHistory({ env = process.env, descriptors = openFiles, readScreen } = {}) {
   const cache = new Map();
   const verified = new Map();
-  return async function read(terminal, recheck, { inbox = false, detail = false, readImage = false } = {}) {
+  return async function read(terminal, recheck, { inbox = false, detail = false, readImage = false, rich = false } = {}) {
     const waiting = { status: 'starting', message: '等待终端写入对话记录。', ...(inbox ? { timeline: [] } : { messages: [] }) };
     if (terminal.state !== 'live' || !hasTerminalHistory(terminal.labels)) return waiting;
     const harness = terminal.labels['supera.harness'];
@@ -344,7 +345,10 @@ export function createTerminalHistory({ env = process.env, descriptors = openFil
       promptId: id, answerId: messages.findLast(m => m.role === 'assistant')?.id,
       steps, startedAt, completedAt, durationMs, status,
     }));
-    return { ...view, messages: timeline.flatMap(turn => turn.messages), trace };
+    const richTurns = rich && harness === 'antigravity' && record?.rows
+      ? antigravityRichTurns(record.rows, { cwd: terminal.cwd || '', isBusy: status === 'busy' })
+      : undefined;
+    return { ...view, messages: timeline.flatMap(turn => turn.messages), trace, ...(richTurns && { richTurns }) };
   };
 }
 
