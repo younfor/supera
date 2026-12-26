@@ -1528,6 +1528,10 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 @media (max-width: 464px) { .theme-options { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .settings-option { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; }
 label.settings-option { cursor: pointer; }
+.access-password-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.access-password-form input { flex: 1 1 180px; min-width: 0; min-height: 34px; }
+#access-password-block { display: grid; gap: 8px; }
+#access-password-state { color: var(--muted); font-size: 12px; }
 .archive-description { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .dialog-fields { display: grid; gap: 6px; }
 .dialog-fields label { margin-top: 4px; font-size: 12px; font-weight: 600; }

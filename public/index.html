@@ -583,6 +583,15 @@
         </div>
       </section>
       <section id="general-settings" role="tabpanel" aria-labelledby="general-tab" hidden>
+        <div class="setting-block" id="access-password-block">
+          <div class="settings-option"><span id="access-password-heading">VPN 访问密码</span><span id="access-password-state" role="status"></span></div>
+          <form id="access-password-form" class="access-password-form" aria-labelledby="access-password-heading">
+            <input id="access-password-input" type="password" autocomplete="new-password" minlength="8" maxlength="128" aria-label="访问密码" placeholder="至少 8 个字符" required>
+            <button id="access-password-save" class="button" type="submit">保存密码</button>
+            <button id="access-password-clear" class="button subtle" type="button" hidden>清除密码</button>
+          </form>
+          <p class="archive-description">在「连接手机」里勾选「允许 VPN 访问」后，同一 VPN 内的设备可用此密码登录，有效期 7 天。密码只保存在这台 Mac 上。</p>
+        </div>
         <div id="interface-language" class="settings-option" role="radiogroup" aria-labelledby="language-heading">
           <span id="language-heading">界面语言</span>
           <div class="language-options">

@@ -41,6 +41,7 @@ final class Pairing: NSObject, NSWindowDelegate {
     private let network = NSPopUpButton()
     private let toggle = NSButton()
     private let android = NSButton()
+    private let vpn = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let digest = NSTextField(labelWithString: "")
     private let devices = PairingDevices(frame: NSRect(x: 81, y: 233, width: 226, height: 116))
     private let icon = NSImageView()
@@ -119,7 +120,10 @@ final class Pairing: NSObject, NSWindowDelegate {
         }
         toggle.action = #selector(change)
         android.action = #selector(androidAction)
-        for item: NSView in [devices, icon, title, caption, network, status, digest, toggle, android] { box.addSubview(item) }
+        vpn.target = self
+        vpn.action = #selector(vpnChanged)
+        vpn.frame = NSRect(x: 24, y: 52, width: 340, height: 20)
+        for item: NSView in [devices, icon, title, caption, network, status, digest, toggle, android, vpn] { box.addSubview(item) }
         receive("off", [:])
     }
 
@@ -165,6 +169,15 @@ final class Pairing: NSObject, NSWindowDelegate {
         }
     }
 
+    @objc private func vpnChanged() {
+        // VPN mode needs a password that is only set from the desktop settings.
+        let enabled = vpn.state == .on
+        network.isHidden = enabled
+        android.isEnabled = !enabled
+        toggle.isEnabled = enabled || !network.isHidden
+        refreshLabels()
+    }
+
     @objc private func networkChanged() {
         guard state == "choices", !pending, !stopping else { return }
         let selected = network.selectedItem?.representedObject is String
@@ -177,11 +190,13 @@ final class Pairing: NSObject, NSWindowDelegate {
               let address = network.selectedItem?.representedObject as? String else { return }
         pending = true
         network.isEnabled = false
+        vpn.isEnabled = false
         toggle.isEnabled = false
         android.isEnabled = false
         downloadAddress = action == "download" ? address : nil
         refreshLabels()
-        send(["action": action, "address": address])
+        // In VPN mode the selected address is only a display hint.
+        send(["action": action, "address": address, "vpn": vpn.state == .on ? "1" : "0"])
     }
 
     @objc private func androidAction() {
@@ -336,6 +351,8 @@ final class Pairing: NSObject, NSWindowDelegate {
         network.setAccessibilityLabel(language("本机网络地址", "Mac network address"))
         refreshCountdown()
         toggle.title = language("重新检测", "Check Again")
+        vpn.title = language("允许 VPN 访问（需在设置中设置密码）", "Allow VPN access (set a password in Settings)")
+        vpn.isHidden = state != "choices"
         switch state {
         case "checking":
             title.stringValue = language("正在检查本机网络…", "Checking Local Network…")
@@ -346,7 +363,11 @@ final class Pairing: NSObject, NSWindowDelegate {
                 first.title = language("请选择网络地址", "Choose a network address")
             }
             android.title = language("下载安卓端", "Get Android App")
-            if network.isHidden {
+            if vpn.state == .on {
+                caption.stringValue = language("同一 VPN 内的设备可凭密码登录，登录有效期 7 天。\n请只在可信的 VPN 中开启。",
+                    "Devices on the same VPN can sign in with the password for 7 days.\nOnly enable this on a trusted VPN.")
+                toggle.title = language("开启 VPN 访问", "Start VPN Access")
+            } else if network.isHidden {
                 caption.stringValue = language("请将 Mac 和手机连接到同一个可信 Wi-Fi，再重新检测网络。",
                     "Connect your Mac and phone to the same trusted Wi-Fi network, then check again.")
             } else {
@@ -368,6 +389,11 @@ final class Pairing: NSObject, NSWindowDelegate {
             title.stringValue = language("用手机相机扫码", "Scan with Your Phone")
             caption.stringValue = language("两台设备需在同一网络。配对码仅限一台设备，\n请勿转发。关掉窗口即可取消。",
                 "Keep both devices on the same network. This code is for one device only. Don’t share it. Close this window to cancel.")
+            toggle.title = language("停止共享", "Stop Sharing")
+        case "paired" where vpn.state == .on:
+            title.stringValue = language("VPN 访问已开启", "VPN Access On")
+            caption.stringValue = language("在浏览器输入下方地址并输入密码即可登录。\n关窗仍保持开启，按 ⇧⌘M 可停止。",
+                "Open the address below in a browser and enter the password.\nClosing this window keeps it on. Press ⇧⌘M to stop.")
             toggle.title = language("停止共享", "Stop Sharing")
         case "paired":
             title.stringValue = language("手机已连接", "Phone Connected")
