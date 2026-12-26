@@ -1,0 +1,372 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+import {
+  aggregateTurnDiff,
+  buildSimpleDiff,
+  codexRichTurns,
+  countDiffStats,
+  structuredPatchToDiff,
+} from '../src/native/rich-thread.mjs';
+import { claudeRichTurns } from '../src/native/claude-hook.mjs';
+import { buildRequestCard, codexInteractiveRequest } from '../src/native/codex-requests.mjs';
+import { createClaudeApprovalBridge, forwardClaudePermissionRequest } from '../src/native/claude-approval-bridge.mjs';
+import { parseMultiFileDiff, parseUnifiedDiff } from '../public/codex-diff.mjs';
+import { formatElapsed, formatExploreSummary, groupTimelineItems } from '../public/codex-thread.mjs';
+import { appearanceTheme } from '../public/workspace.mjs';
+
+test('codexRichTurns preserves reasoning, explore, full command output, file diffs, plan, subagent and final answer', () => {
+  const diff = '--- a/src/a.mjs\n+++ b/src/a.mjs\n@@ -1,2 +1,3 @@\n const x = 1;\n-const y = 2;\n+const y = 3;\n+const z = 4;';
+  const turns = codexRichTurns([
+    {
+      id: 'turn-1',
+      status: 'completed',
+      startedAt: 1700000000,
+      durationMs: 12400,
+      items: [
+        { id: 'u1', type: 'userMessage', content: [{ type: 'text', text: '修复计算逻辑' }] },
+        { id: 'r1', type: 'reasoning', summary: ['先查看 src/a.mjs 再修改 y 的默认值'] },
+        {
+          id: 'c1',
+          type: 'commandExecution',
+          command: 'cat src/a.mjs',
+          exitCode: 0,
+          status: 'completed',
+          commandActions: [{ type: 'read', path: '/repo/src/a.mjs' }],
+        },
+        { id: 'm1', type: 'agentMessage', phase: 'commentary', text: '找到问题了，准备修改并跑测试。' },
+        {
+          id: 'f1',
+          type: 'fileChange',
+          status: 'completed',
+          changes: [{ path: '/repo/src/a.mjs', kind: { type: 'update' }, diff }],
+        },
+        {
+          id: 'c2',
+          type: 'commandExecution',
+          command: 'npm test',
+          cwd: '/repo',
+          aggregatedOutput: 'ok 1 - calc\n1 passing\n',
+          exitCode: 0,
+          durationMs: 1800,
+          status: 'completed',
+        },
+        {
+          id: 'p1',
+          type: 'plan',
+          text: '- [x] 读取代码\n- [ ] 提交代码',
+        },
+        {
+          id: 'sa1',
+          type: 'collabAgentToolCall',
+          tool: 'research',
+          model: 'gpt-5',
+          prompt: '核对边界条件',
+          status: 'completed',
+        },
+        { id: 'cmp1', type: 'contextCompaction' },
+        { id: 'a1', type: 'agentMessage', text: '已修复 `src/a.mjs` 并通过测试。' },
+      ],
+    },
+  ], { cwd: '/repo' });
+
+  assert.equal(turns.length, 1);
+  const t = turns[0];
+  assert.equal(t.id, 'turn-1');
+  assert.equal(t.durationMs, 12400);
+  assert.equal(t.userMessages[0].text, '修复计算逻辑');
+  assert.equal(t.finalMessage.text, '已修复 `src/a.mjs` 并通过测试。');
+
+  const types = t.items.map(i => i.type);
+  assert.deepEqual(types, ['reasoning', 'explore', 'commentary', 'fileChange', 'command', 'plan', 'subAgent', 'divider']);
+
+  assert.equal(t.items[1].action, 'read');
+  assert.equal(t.items[1].target, 'src/a.mjs');
+  assert.equal(t.items[3].changes[0].added, 2);
+  assert.equal(t.items[3].changes[0].removed, 1);
+  assert.equal(t.items[4].command, 'npm test');
+  assert.equal(t.items[4].output, 'ok 1 - calc\n1 passing\n');
+  assert.equal(t.items[5].steps.length, 2);
+  assert.equal(t.items[5].steps[0].status, 'completed');
+  assert.equal(t.items[5].steps[1].status, 'pending');
+  assert.equal(t.diffSummary.files.length, 1);
+  assert.equal(t.diffSummary.totalAdded, 2);
+  assert.equal(t.diffSummary.totalRemoved, 1);
+});
+
+test('claudeRichTurns extracts thinking, explore, bash stdout/stderr, Edit structuredPatch diff, TodoWrite plan and Agent', () => {
+  const sid = '12345678-abcd-1234-abcd-123456781234';
+  const entries = [
+    {
+      type: 'user',
+      uuid: 'u-1',
+      sessionId: sid,
+      timestamp: '2026-12-26T03:00:00.000Z',
+      message: { role: 'user', content: '帮我修改 app.js 并跑单测' },
+    },
+    {
+      type: 'assistant',
+      uuid: 'a-1',
+      sessionId: sid,
+      timestamp: '2026-12-26T03:00:02.000Z',
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: '先读 app.js 检查出口函数' },
+          { type: 'text', text: '我先查看一下 app.js。' },
+          { type: 'tool_use', id: 'tu-read', name: 'Read', input: { file_path: '/repo/app.js' } },
+          { type: 'tool_use', id: 'tu-grep', name: 'Grep', input: { pattern: 'export', path: '/repo/src' } },
+        ],
+      },
+    },
+    {
+      type: 'user',
+      uuid: 'u-tr1',
+      sessionId: sid,
+      timestamp: '2026-12-26T03:00:03.000Z',
+      message: {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 'tu-read', content: 'const a = 1;', is_error: false },
+          { type: 'tool_result', tool_use_id: 'tu-grep', content: 'src/x.js:1', is_error: false },
+        ],
+      },
+    },
+    {
+      type: 'assistant',
+      uuid: 'a-2',
+      sessionId: sid,
+      timestamp: '2026-12-26T03:00:05.000Z',
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'tool_use', id: 'tu-edit', name: 'Edit', input: { file_path: '/repo/app.js', old_string: 'a = 1', new_string: 'a = 2' } },
+          { type: 'tool_use', id: 'tu-bash', name: 'Bash', input: { command: 'node --test', description: 'Run unit tests' } },
+          { type: 'tool_use', id: 'tu-todo', name: 'TodoWrite', input: { todos: [{ content: '改代码', status: 'completed' }, { content: '跑测试', status: 'in_progress' }] } },
+          { type: 'tool_use', id: 'tu-agent', name: 'Agent', input: { subagent_type: 'Explore', description: '检查调用方', prompt: '找所有引用' } },
+        ],
+      },
+    },
+    {
+      type: 'user',
+      uuid: 'u-tr2',
+      sessionId: sid,
+      timestamp: '2026-12-26T03:00:07.000Z',
+      toolUseResult: {
+        filePath: '/repo/app.js',
+        type: 'update',
+        structuredPatch: [
+          { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-const a = 1;', '+const a = 2;'] },
+        ],
+      },
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'tu-edit', content: 'ok', is_error: false }],
+      },
+    },
+    {
+      type: 'user',
+      uuid: 'u-tr3',
+      sessionId: sid,
+      timestamp: '2026-12-26T03:00:09.000Z',
+      toolUseResult: { stdout: 'PASS 12/12\n', stderr: '' },
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'tu-bash', content: '', is_error: false }],
+      },
+    },
+    {
+      type: 'assistant',
+      uuid: 'a-3',
+      sessionId: sid,
+      timestamp: '2026-12-26T03:00:11.000Z',
+      message: { role: 'assistant', content: [{ type: 'text', text: '全部改完，12 个单测已通过。' }] },
+    },
+    {
+      type: 'system',
+      subtype: 'turn_duration',
+      sessionId: sid,
+      timestamp: '2026-12-26T03:00:11.000Z',
+      durationMs: 11000,
+    },
+  ];
+
+  const turns = claudeRichTurns(entries, { cwd: '/repo' });
+  assert.equal(turns.length, 1);
+  const t = turns[0];
+  assert.equal(t.durationMs, 11000);
+  assert.equal(t.userMessages[0].text, '帮我修改 app.js 并跑单测');
+  assert.equal(t.finalMessage.text, '全部改完，12 个单测已通过。');
+
+  const reasoning = t.items.find(i => i.type === 'reasoning');
+  assert.equal(reasoning.summary, '先读 app.js 检查出口函数');
+  const commentary = t.items.find(i => i.type === 'commentary');
+  assert.equal(commentary.text, '我先查看一下 app.js。');
+  const explores = t.items.filter(i => i.type === 'explore');
+  assert.equal(explores.length, 2);
+  const cmd = t.items.find(i => i.type === 'command');
+  assert.equal(cmd.command, 'node --test');
+  assert.equal(cmd.output, 'PASS 12/12\n');
+  assert.equal(cmd.exitCode, 0);
+  const fc = t.items.find(i => i.type === 'fileChange');
+  assert.equal(fc.changes[0].path, 'app.js');
+  assert.equal(fc.changes[0].added, 1);
+  assert.equal(fc.changes[0].removed, 1);
+  assert.match(fc.changes[0].diff, /\+const a = 2;/);
+  const plan = t.items.find(i => i.type === 'plan');
+  assert.equal(plan.steps.length, 2);
+  const sa = t.items.find(i => i.type === 'subAgent');
+  assert.equal(sa.tool, 'Explore');
+  assert.equal(t.diffSummary.totalAdded, 1);
+  assert.equal(t.diffSummary.totalRemoved, 1);
+});
+
+test('buildRequestCard and codexInteractiveRequest support command, fileChange, permissions and userInput', async () => {
+  const threadId = '12345678-abcd-1234-abcd-123456781234';
+  const uiCard = buildRequestCard('/tmp/s.sock', 'rev1', 'item/tool/requestUserInput', 7, {
+    threadId,
+    turnId: 't1',
+    itemId: 'i1',
+    questions: [{ id: 'q1', header: 'Theme', question: '选哪个主题？', options: [{ label: 'Codex Dark', description: '深色' }] }],
+  });
+  assert.equal(uiCard.kind, 'userInput');
+  assert.equal(uiCard.questions[0].options[0].label, 'Codex Dark');
+
+  const fcCard = buildRequestCard('/tmp/s.sock', 'rev1', 'item/fileChange/requestApproval', 8, {
+    threadId,
+    turnId: 't1',
+    itemId: 'i2',
+    reason: '需要写入配置',
+    changes: [{ path: '/repo/a.txt', kind: { type: 'add' }, diff: '+hello\n' }],
+  }, '/repo');
+  assert.equal(fcCard.kind, 'fileChange');
+  assert.equal(fcCard.changes[0].path, 'a.txt');
+  assert.equal(fcCard.changes[0].added, 1);
+
+  let respondedPayload = null;
+  const mockOpen = async (_socket, { onRequest, onNotification }) => ({
+    async request(method) {
+      if (method === 'thread/loaded/list') return { data: [threadId] };
+      if (method === 'thread/read') return { thread: { id: threadId, cwd: '/repo', status: { type: 'active', activeFlags: ['waitingOnUserInput'] } } };
+      if (method === 'thread/resume') {
+        queueMicrotask(() => onRequest('item/tool/requestUserInput', {
+          threadId,
+          turnId: 't1',
+          itemId: 'i1',
+          questions: [{ id: 'q1', header: 'Scope', question: '是否继续？', options: [{ label: '继续', description: '' }] }],
+        }, 42));
+        return { thread: { id: threadId } };
+      }
+      return {};
+    },
+    respond(id, result) {
+      respondedPayload = { id, result };
+      queueMicrotask(() => onNotification('serverRequest/resolved', { threadId, requestId: id }));
+    },
+    close() {},
+  });
+
+  const inspected = await codexInteractiveRequest('/tmp/s.sock', { action: 'inspect', revision: 'rev1' }, {
+    signal: AbortSignal.timeout(2000),
+    verify: async () => true,
+    open: mockOpen,
+  });
+  assert.equal(inspected.request.kind, 'userInput');
+
+  const decided = await codexInteractiveRequest('/tmp/s.sock', {
+    action: 'decide',
+    revision: 'rev1',
+    token: inspected.request.token,
+    answers: { q1: '继续' },
+  }, {
+    signal: AbortSignal.timeout(2000),
+    verify: async () => true,
+    open: mockOpen,
+  });
+  assert.equal(decided.resolved, true);
+  assert.deepEqual(respondedPayload, { id: 42, result: { answers: { q1: { answers: ['继续'] } } } });
+});
+
+test('Claude approval bridge forwards PermissionRequest over Unix socket and falls back safely when closed', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'supera-claude-bridge-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  // When server bridge is not started, hook client returns null immediately (falls back to Claude TUI).
+  const offline = await forwardClaudePermissionRequest(dir, { session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' } });
+  assert.equal(offline, null);
+
+  const bridge = createClaudeApprovalBridge(dir);
+  await bridge.start();
+  t.after(() => bridge.close());
+
+  const pendingPromise = forwardClaudePermissionRequest(dir, {
+    session_id: 's1',
+    tool_name: 'Bash',
+    tool_input: { command: 'rm -rf tmp', description: 'clean temp' },
+    cwd: '/repo',
+  });
+
+  // Poll briefly for server to register the socket payload
+  let card = null;
+  for (let i = 0; i < 30 && !card; i++) {
+    card = bridge.inspect('s1');
+    if (!card) await new Promise(r => setTimeout(r, 20));
+  }
+  assert.ok(card);
+  assert.equal(card.kind, 'command');
+  assert.equal(card.command, 'rm -rf tmp');
+
+  assert.equal(bridge.decide('s1', card.token, 'accept'), true);
+  const hookOut = await pendingPromise;
+  assert.deepEqual(hookOut, {
+    hookSpecificOutput: {
+      hookEventName: 'PermissionRequest',
+      decision: { behavior: 'allow' },
+    },
+  });
+});
+
+test('frontend diff, timeline grouping and Codex themes work cleanly', () => {
+  const diff = structuredPatchToDiff('foo.mjs', [
+    { oldStart: 10, oldLines: 2, newStart: 10, newLines: 3, lines: [' const a = 1;', '-const b = 2;', '+const b = 3;', '+const c = 4;'] },
+  ]);
+  const stats = countDiffStats(diff);
+  assert.deepEqual(stats, { added: 2, removed: 1 });
+  const rows = parseUnifiedDiff(diff);
+  assert.equal(rows[0].kind, 'hunk');
+  assert.equal(rows[1].oldNum, 10);
+  assert.equal(rows[2].kind, 'del');
+  assert.equal(rows[3].kind, 'add');
+
+  const simple = buildSimpleDiff('bar.txt', 'a\nb\nc', 'a\nx\nc', 'update');
+  assert.match(simple, /-b\n\+x/);
+
+  const multi = parseMultiFileDiff('diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\n@@ -1 +1 @@\n-old\n+new\n');
+  assert.equal(multi.length, 1);
+  assert.equal(multi[0].path, 'x.js');
+  assert.equal(multi[0].added, 1);
+  assert.equal(multi[0].removed, 1);
+
+  const grouped = groupTimelineItems([
+    { id: '1', type: 'explore', action: 'read', target: 'a.js' },
+    { id: '2', type: 'explore', action: 'grep', target: 'foo' },
+    { id: '3', type: 'command', command: 'ls' },
+  ]);
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].type, 'exploreGroup');
+  assert.equal(formatExploreSummary(grouped[0].entries), '已探索 1 个文件、1 次检索');
+  assert.equal(formatElapsed(65000), '1m 5s');
+  assert.equal(appearanceTheme('codex-dark'), 'codex-dark');
+  assert.equal(appearanceTheme('codex-light'), 'codex-light');
+
+  const agg = aggregateTurnDiff([
+    { type: 'fileChange', changes: [{ path: 'a.js', kind: 'update', added: 2, removed: 1, diff: '+a\n+b\n-c' }] },
+    { type: 'fileChange', changes: [{ path: 'a.js', kind: 'update', added: 1, removed: 0, diff: '+d' }] },
+  ]);
+  assert.equal(agg.files.length, 1);
+  assert.equal(agg.totalAdded, 3);
+  assert.equal(agg.totalRemoved, 1);
+});
