@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { artifactName, codexActivity } from './activity.mjs';
 import { codexSample, readCodexSample, turnUsage } from './chat-usage.mjs';
 import { openCodex } from './codex-rpc.mjs';
+import { clampText, codexRichItem, codexRichTurns, MAX_DIFF_CHARS, normalizePlanSteps } from './rich-thread.mjs';
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const TITLE_TURN_LIMIT = 3;
@@ -516,9 +517,12 @@ export function createChat({ open = openCodex } = {}) {
     unarchive,
     // Observe only a currently running primary thread. The browser supplies a
     // turn receipt, never a thread ID to resume or any session configuration.
-    async watchTurn(socket, turnId, signal, emit) {
-      if (!socket || !uuid.test(turnId) || signal.aborted) return;
+    async watchTurn(socket, turnId, signal, emit, { rich = false } = {}) {
+      const anyActive = rich && (turnId == null || turnId === 'active');
+      if (!socket || (!anyActive && !uuid.test(turnId)) || signal.aborted) return;
       let threadId;
+      let threadCwd = '';
+      let activeTurnId = anyActive ? null : turnId;
       let rpc;
       const seen = new Map();
       const end = Promise.withResolvers();
@@ -526,13 +530,19 @@ export function createChat({ open = openCodex } = {}) {
       signal.addEventListener('abort', finish, { once: true });
       function onNotification(method, params) {
         if (!threadId || signal.aborted || params?.threadId !== threadId) return;
-        if (method === 'turn/completed' && params.turn?.id === turnId) {
+        if (method === 'turn/started' && anyActive && typeof params.turn?.id === 'string') {
+          activeTurnId = params.turn.id;
+          return;
+        }
+        if (method === 'turn/completed' && (!activeTurnId || params.turn?.id === activeTurnId)) {
+          if (rich) emit({ kind: 'turnCompleted', turnId: params.turn?.id, status: params.turn?.status });
           return finish();
         }
-        if (params.turnId !== turnId) return;
+        if (activeTurnId && params.turnId && params.turnId !== activeTurnId) return;
+        if (!activeTurnId && anyActive && typeof params.turnId === 'string') activeTurnId = params.turnId;
         if (method === 'thread/tokenUsage/updated') {
           const old = metrics.get(threadId);
-          const next = codexSample(old, turnId, params.tokenUsage || {});
+          const next = codexSample(old, activeTurnId || turnId, params.tokenUsage || {});
           if (!next || next === old) return;
           if (metrics.size >= 128 && !old) metrics.delete(metrics.keys().next().value);
           metrics.set(threadId, next);
@@ -545,7 +555,7 @@ export function createChat({ open = openCodex } = {}) {
           seen.set(item.id, item.phase === 'commentary');
         } else if (method === 'item/reasoning/summaryTextDelta' && typeof params.itemId === 'string' &&
             typeof params.delta === 'string' && Number.isSafeInteger(params.summaryIndex) && params.summaryIndex >= 0) {
-          emit({ summary: true, id: params.itemId + '/' + params.summaryIndex, delta: params.delta });
+          emit({ summary: true, id: params.itemId + '/' + params.summaryIndex, ...(rich && { itemId: params.itemId }), delta: params.delta });
         } else if (method === 'item/agentMessage/delta' && seen.has(params.itemId) && typeof params.delta === 'string') {
           emit({ id: params.itemId, delta: params.delta, ...(seen.get(params.itemId) && { commentary: true }) });
         } else if (method === 'item/completed' && item?.type === 'agentMessage' &&
@@ -554,6 +564,28 @@ export function createChat({ open = openCodex } = {}) {
           seen.delete(item.id);
           emit({ id: item.id, text: item.text, ...(commentary && { commentary: true }) });
         }
+        if (!rich) return;
+        if (method === 'item/started' && item && item.type !== 'agentMessage') {
+          const mapped = codexRichItem({ ...item, status: item.status || 'inProgress' }, threadCwd);
+          if (mapped.length) emit({ kind: 'itemStarted', items: mapped, turnId: activeTurnId });
+        } else if (method === 'item/completed' && item && item.type !== 'agentMessage') {
+          const mapped = codexRichItem(item, threadCwd);
+          if (mapped.length) emit({ kind: 'itemCompleted', items: mapped, turnId: activeTurnId });
+        } else if (method === 'item/commandExecution/outputDelta' && typeof params.itemId === 'string' && typeof params.delta === 'string') {
+          emit({ kind: 'commandDelta', itemId: params.itemId, delta: params.delta.slice(0, 16_384) });
+        } else if (method === 'item/fileChange/outputDelta' && typeof params.itemId === 'string' && typeof params.delta === 'string') {
+          emit({ kind: 'fileDelta', itemId: params.itemId, delta: params.delta.slice(0, 16_384) });
+        } else if (method === 'item/plan/delta' && typeof params.itemId === 'string' && typeof params.delta === 'string') {
+          emit({ kind: 'planDelta', itemId: params.itemId, delta: params.delta.slice(0, 16_384) });
+        } else if (method === 'turn/plan/updated' && Array.isArray(params.plan)) {
+          emit({ kind: 'turnPlan', explanation: typeof params.explanation === 'string' ? params.explanation.slice(0, 1000) : '', steps: normalizePlanSteps(params.plan) });
+        } else if (method === 'turn/diff/updated' && typeof params.diff === 'string') {
+          const clamped = clampText(params.diff, MAX_DIFF_CHARS);
+          emit({ kind: 'turnDiff', diff: clamped.text, truncated: clamped.truncated });
+        } else if (method === 'thread/status/changed' && params.status?.type && params.status.type !== 'active') {
+          emit({ kind: 'statusChanged', status: params.status.type });
+          if (params.status.type === 'idle') finish();
+        }
       }
       try {
         rpc = await open(socket, { onNotification, onDisconnect: finish });
@@ -561,10 +593,31 @@ export function createChat({ open = openCodex } = {}) {
         const { thread, view } = await identifyThread(rpc);
         if (signal.aborted || view.status !== 'busy' || !thread) return;
         threadId = thread.id;
+        threadCwd = thread.cwd || '';
         const response = await rpc.request('thread/resume', { threadId, excludeTurns: true });
         if (response.thread?.id === threadId) await end.promise;
       } finally {
         signal.removeEventListener('abort', finish);
+        rpc?.close();
+      }
+    },
+    async interrupt(socket) {
+      if (!socket) throw Object.assign(new Error('当前 Codex 会话无法中断。'), { status: 409 });
+      let rpc;
+      try {
+        rpc = await open(socket);
+        const { thread, view } = await identifyThread(rpc);
+        if (!thread || (view.status !== 'busy' && view.status !== 'approval')) {
+          return { interrupted: false };
+        }
+        let turnId = null;
+        try {
+          const turns = await rpc.request('thread/turns/list', { threadId: thread.id, limit: 1, itemsView: 'notLoaded', sortDirection: 'desc' });
+          turnId = turns?.data?.[0]?.id || null;
+        } catch {}
+        await rpc.request('turn/interrupt', { threadId: thread.id, ...(turnId && { turnId }) });
+        return { interrupted: true };
+      } finally {
         rpc?.close();
       }
     },
@@ -762,11 +815,22 @@ export function createChat({ open = openCodex } = {}) {
         close();
       }
     },
-    async read(socket, { inbox = false, detail = false, switching = false } = {}) {
+    async read(socket, { inbox = false, detail = false, switching = false, rich = false, readImage = false } = {}) {
       let latestTurn;
+      let threadCwd = '';
       const display = turns => {
         latestTurn = turns.at(-1);
-        return inbox ? inboxHistory(turns) : displayHistory(turns);
+        if (inbox) return inboxHistory(turns);
+        const base = displayHistory(turns);
+        if (!rich) return base;
+        return {
+          ...base,
+          richTurns: codexRichTurns(turns, {
+            cwd: threadCwd,
+            originalPrompt,
+            attachImages: (msg, parts) => userImages(msg, parts, readImage),
+          }),
+        };
       };
       if (!socket) return blocked('unavailable', '此终端使用原生输入。新建支持聊天的 Codex 会话即可切换视图。');
       let rpc;
@@ -779,6 +843,7 @@ export function createChat({ open = openCodex } = {}) {
       try {
         const { thread, view, hasActiveSubagent } = await identifyThread(rpc);
         if (!thread) return view;
+        threadCwd = thread.cwd || '';
         if (switching && hasActiveSubagent) return blocked('busy', '还有子任务在运行。');
         const snapshot = { ...view, threadId: thread.id };
         const withUsage = async result => {

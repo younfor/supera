@@ -3,10 +3,18 @@ import { recordClaudeUsage, turnUsage } from './chat-usage.mjs';
 import { isClaudeProcess } from './native-submit.mjs';
 import { artifactName, claudeActivity } from './activity.mjs';
 import { createHash, randomUUID } from 'node:crypto';
+import { watch } from 'node:fs';
 import { rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readBounded, readClaudeRegistration, readClaudeSession } from './native-model.mjs';
+import { forwardClaudePermissionRequest } from './claude-approval-bridge.mjs';
+import {
+  aggregateTurnDiff, buildSimpleDiff, clampText, cleanPath, countDiffStats,
+  MAX_ARGS_CHARS, MAX_COMMAND_CHARS, MAX_DIFF_CHARS, MAX_ITEMS_PER_TURN, MAX_OUTPUT_CHARS, MAX_REASONING_CHARS,
+  normalizePlanSteps, structuredPatchToDiff,
+} from './rich-thread.mjs';
 
 const events = ['SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd'];
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -21,6 +29,7 @@ export function hookArgs(file) {
   const command = [process.execPath, fileURLToPath(new URL('../../claude-hook.mjs', import.meta.url)), file]
     .map(part => "'" + part.replaceAll("'", "'\\''") + "'").join(' ');
   const hooks = Object.fromEntries(events.map(event => [event, [{ hooks: [{ type: 'command', command, timeout: 3 }] }]]));
+  hooks.PermissionRequest = [{ hooks: [{ type: 'command', command, timeout: 125 }] }];
   return ['--settings', JSON.stringify({ hooks })];
 }
 
@@ -33,7 +42,13 @@ export async function recordHook(file) {
     if (input.length + chunk.length > 1024 * 1024) return;
     input += chunk;
   }
-  const { session_id: id, hook_event_name: event, agent_id: child } = JSON.parse(input);
+  const parsed = JSON.parse(input);
+  const { session_id: id, hook_event_name: event, agent_id: child } = parsed;
+  if (event === 'PermissionRequest' && !child && typeof id === 'string' && uuid.test(id)) {
+    const decision = await forwardClaudePermissionRequest(dirname(file), parsed);
+    if (decision) process.stdout.write(JSON.stringify(decision));
+    return;
+  }
   if (child || typeof id !== 'string' || !uuid.test(id) || !events.includes(event)) return;
   if (event === 'SessionEnd') return rm(file, { force: true });
   const tmp = file + '.' + randomUUID();
@@ -295,7 +310,324 @@ export async function claudeQueueReceipt(terminal, hook, text, { claudeHome } = 
   };
 }
 
-export async function readClaudeChat(terminal, file, { inbox, detail, claudeHome, readImage } = {}) {
+function claudeToolResultText(part) {
+  if (!part) return '';
+  if (typeof part.content === 'string') return part.content;
+  if (Array.isArray(part.content)) {
+    return part.content.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('\n');
+  }
+  return '';
+}
+
+function claudeToolItem(part, cwd) {
+  const id = typeof part.id === 'string' && part.id ? part.id : randomUUID();
+  const name = typeof part.name === 'string' ? part.name : 'Tool';
+  const input = part.input && typeof part.input === 'object' ? part.input : {};
+
+  if (name === 'Read') {
+    return { id, type: 'explore', action: 'read', target: cleanPath(input.file_path || '', cwd), status: 'inProgress' };
+  }
+  if (name === 'Glob') {
+    return { id, type: 'explore', action: 'list', target: String(input.pattern || cleanPath(input.path || '', cwd)).slice(0, 240), status: 'inProgress' };
+  }
+  if (name === 'Grep') {
+    const detail = input.path ? cleanPath(input.path, cwd) : '';
+    return { id, type: 'explore', action: 'grep', target: String(input.pattern || '').slice(0, 240), ...(detail && { detail }), status: 'inProgress' };
+  }
+  if (name === 'WebSearch') {
+    return { id, type: 'explore', action: 'search', target: String(input.query || '').slice(0, 240), status: 'inProgress' };
+  }
+  if (name === 'WebFetch') {
+    return { id, type: 'explore', action: 'open', target: String(input.url || '').slice(0, 240), status: 'inProgress' };
+  }
+  if (name === 'Bash') {
+    return {
+      id,
+      type: 'command',
+      command: clampText(typeof input.command === 'string' ? input.command : '', MAX_COMMAND_CHARS).text,
+      description: typeof input.description === 'string' ? input.description.slice(0, 240) : '',
+      cwd: cwd || '',
+      output: '',
+      truncated: false,
+      exitCode: null,
+      durationMs: null,
+      status: 'inProgress',
+    };
+  }
+  if (name === 'Edit' || name === 'Write' || name === 'MultiEdit') {
+    const path = cleanPath(input.file_path || '', cwd);
+    const kind = name === 'Write' ? 'add' : 'update';
+    let diff = '';
+    if (name === 'Write' && typeof input.content === 'string') {
+      diff = buildSimpleDiff(path, '', input.content, 'add');
+    } else if (name === 'Edit' && (typeof input.old_string === 'string' || typeof input.new_string === 'string')) {
+      diff = buildSimpleDiff(path, input.old_string || '', input.new_string || '', 'update');
+    } else if (name === 'MultiEdit' && Array.isArray(input.edits)) {
+      diff = input.edits.slice(0, 20).map(e => buildSimpleDiff(path, e?.old_string || '', e?.new_string || '', 'update')).join('\n');
+    }
+    const stats = countDiffStats(diff);
+    const clamped = clampText(diff, MAX_DIFF_CHARS);
+    return {
+      id,
+      type: 'fileChange',
+      status: 'inProgress',
+      changes: path ? [{ path, kind, added: stats.added, removed: stats.removed, diff: clamped.text, ...(clamped.truncated && { truncated: true }) }] : [],
+    };
+  }
+  if (name === 'TodoWrite' || name.endsWith('__update_plan') || name === 'TaskCreate' || name === 'TaskUpdate') {
+    const steps = normalizePlanSteps(input.todos || input.items || input.plan || (input.subject ? [{ content: input.subject, status: input.status }] : []));
+    return { id, type: 'plan', text: '', steps, status: 'completed' };
+  }
+  if (name === 'Agent' || name === 'Task') {
+    return {
+      id,
+      type: 'subAgent',
+      tool: typeof input.subagent_type === 'string' && input.subagent_type ? input.subagent_type : 'Agent',
+      title: typeof input.description === 'string' ? input.description.slice(0, 200) : '',
+      prompt: clampText(typeof input.prompt === 'string' ? input.prompt : '', 1200).text,
+      model: typeof input.model === 'string' ? input.model : '',
+      status: 'inProgress',
+    };
+  }
+  const parts = name.startsWith('mcp__') ? name.slice(5).split('__') : [];
+  const server = parts.length >= 2 ? parts[0] : '';
+  const toolName = parts.length >= 2 ? parts.slice(1).join('__') : name;
+  let args = '';
+  try { args = clampText(JSON.stringify(input, null, 2), MAX_ARGS_CHARS).text; } catch {}
+  return { id, type: 'tool', ...(server && { server }), tool: toolName, args, output: '', status: 'inProgress' };
+}
+
+function applyClaudeToolResult(item, part, toolUseResult, cwd) {
+  if (!item) return;
+  const isError = part?.is_error === true;
+  const rawText = claudeToolResultText(part);
+  item.status = isError ? 'failed' : (toolUseResult?.interrupted ? 'interrupted' : 'completed');
+
+  if (item.type === 'command') {
+    const stdout = typeof toolUseResult?.stdout === 'string' ? toolUseResult.stdout : '';
+    const stderr = typeof toolUseResult?.stderr === 'string' ? toolUseResult.stderr : '';
+    const combined = (stdout || stderr)
+      ? [stdout, stderr ? (stdout ? '\n' : '') + stderr : ''].join('')
+      : rawText;
+    const clamped = clampText(combined, MAX_OUTPUT_CHARS);
+    item.output = clamped.text;
+    item.truncated = clamped.truncated;
+    if (isError && item.exitCode == null) item.exitCode = 1;
+    else if (!isError && item.exitCode == null) item.exitCode = 0;
+    return;
+  }
+  if (item.type === 'fileChange') {
+    if (toolUseResult && Array.isArray(toolUseResult.structuredPatch) && toolUseResult.structuredPatch.length) {
+      const path = cleanPath(toolUseResult.filePath || item.changes[0]?.path || '', cwd);
+      const diff = structuredPatchToDiff(path, toolUseResult.structuredPatch);
+      const stats = countDiffStats(diff);
+      const clamped = clampText(diff, MAX_DIFF_CHARS);
+      const kind = toolUseResult.type === 'create' ? 'add' : (toolUseResult.type === 'delete' ? 'delete' : (item.changes[0]?.kind || 'update'));
+      item.changes = [{ path, kind, added: stats.added, removed: stats.removed, diff: clamped.text, ...(clamped.truncated && { truncated: true }) }];
+    }
+    return;
+  }
+  if (item.type === 'subAgent' || item.type === 'tool') {
+    const clamped = clampText(rawText, MAX_OUTPUT_CHARS);
+    if (isError) item.error = clamped.text.slice(0, 2048);
+    else item.output = clamped.text;
+  }
+}
+
+export function claudeRichTurns(entries, { cwd = '', readImage = false } = {}) {
+  const turns = [];
+  const seen = new Set();
+  const toolIndex = new Map();
+
+  for (const entry of entries || []) {
+    if (!entry || entry.agentId || entry.isSidechain) continue;
+    if (entry.type === 'system') {
+      const turn = turns.at(-1);
+      if (entry.subtype === 'turn_duration' && turn) {
+        const end = Date.parse(entry.timestamp);
+        if (turn.startedAt && end >= turn.startedAt) {
+          turn.completedAt = end;
+          turn.durationMs = Number.isSafeInteger(entry.durationMs) && entry.durationMs > 0 ? entry.durationMs : end - turn.startedAt;
+        }
+      } else if (entry.subtype === 'compact_boundary' && turn && turn.items.length < MAX_ITEMS_PER_TURN) {
+        turn.items.push({ id: entry.uuid || `compact:${turns.length}`, type: 'divider', kind: 'compaction', label: '上下文已压缩' });
+      }
+      continue;
+    }
+
+    const { type, uuid: id, message } = entry;
+    if (!id || typeof id !== 'string' || seen.has(id) || entry.isMeta || entry.isCompactSummary) continue;
+
+    if (type === 'attachment') {
+      const item = entry.attachment;
+      const turn = turns.at(-1);
+      if (!turn || !humanFollowUp(item)) continue;
+      const source = typeof item.source_uuid === 'string' && item.source_uuid ? item.source_uuid : id;
+      if (seen.has(source)) continue;
+      const startedAt = Date.parse(entry.timestamp ?? item.timestamp);
+      const user = userImages({ id: source, role: 'user', text: messageText(item.prompt), ...(startedAt > 0 && { startedAt }) }, item.prompt, readImage);
+      if (!visiblePrompt(user.text)) continue;
+      seen.add(id);
+      seen.add(source);
+      turn.userMessages.push(user);
+      continue;
+    }
+
+    if (!['assistant', 'user'].includes(type) || message?.role !== type) continue;
+    seen.add(id);
+    const parts = message.content;
+
+    if (type === 'user' && Array.isArray(parts) && parts.some(p => p?.type === 'tool_result')) {
+      for (const part of parts) {
+        if (part?.type !== 'tool_result' || typeof part.tool_use_id !== 'string') continue;
+        const target = toolIndex.get(part.tool_use_id);
+        if (target) applyClaudeToolResult(target, part, entry.toolUseResult, cwd);
+      }
+      continue;
+    }
+
+    if (type === 'user') {
+      const user = userImages({ id, role: 'user', text: messageText(parts) }, parts, readImage);
+      if (!visiblePrompt(user.text)) continue;
+      const startedAt = Date.parse(entry.timestamp) || null;
+      if (startedAt) user.startedAt = startedAt;
+      turns.push({
+        id,
+        status: 'completed',
+        startedAt,
+        completedAt: null,
+        durationMs: null,
+        userMessages: [user],
+        items: [],
+        finalMessage: null,
+        diffSummary: null,
+      });
+      continue;
+    }
+
+    const turn = turns.at(-1);
+    if (!turn) continue;
+    const end = Date.parse(entry.timestamp);
+    if (Array.isArray(parts)) {
+      let blockIdx = 0;
+      for (const part of parts) {
+        if (!part || typeof part !== 'object') continue;
+        if (part.type === 'thinking' && typeof part.thinking === 'string' && part.thinking.trim()) {
+          if (turn.items.length < MAX_ITEMS_PER_TURN) {
+            const clamped = clampText(part.thinking.trim(), MAX_REASONING_CHARS);
+            turn.items.push({ id: `${id}:t${blockIdx++}`, type: 'reasoning', summary: clamped.text, status: 'completed' });
+          }
+        } else if (part.type === 'tool_use') {
+          if (turn.finalMessage) {
+            if (turn.items.length < MAX_ITEMS_PER_TURN) {
+              turn.items.push({ id: turn.finalMessage.id, type: 'commentary', text: turn.finalMessage.text });
+            }
+            turn.finalMessage = null;
+          }
+          if (turn.items.length < MAX_ITEMS_PER_TURN) {
+            const mapped = claudeToolItem(part, cwd);
+            turn.items.push(mapped);
+            if (typeof part.id === 'string' && part.id) toolIndex.set(part.id, mapped);
+          }
+        } else if (part.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+          if (turn.finalMessage) {
+            if (turn.items.length < MAX_ITEMS_PER_TURN) {
+              turn.items.push({ id: turn.finalMessage.id, type: 'commentary', text: turn.finalMessage.text });
+            }
+          }
+          turn.finalMessage = { id: `${id}:m${blockIdx++}`, text: part.text };
+          if (end > 0 && turn.startedAt && end >= turn.startedAt) {
+            turn.completedAt = end;
+            turn.durationMs = end - turn.startedAt;
+          }
+        }
+      }
+    } else if (typeof parts === 'string' && parts.trim()) {
+      if (turn.finalMessage && turn.items.length < MAX_ITEMS_PER_TURN) {
+        turn.items.push({ id: turn.finalMessage.id, type: 'commentary', text: turn.finalMessage.text });
+      }
+      turn.finalMessage = { id, text: parts };
+    }
+  }
+
+  for (const turn of turns) {
+    turn.diffSummary = aggregateTurnDiff(turn.items);
+  }
+  return turns;
+}
+
+const richHistories = new Map();
+
+async function readClaudeRichHistory(file, info, id, modelId, cwd, readImage = false) {
+  const { size, mtimeMs, ctimeMs } = info;
+  const key = id + ':' + info.dev + ':' + info.ino;
+  const cached = !readImage && richHistories.get(key);
+  if (cached && size === cached.size && mtimeMs === cached.mtimeMs && ctimeMs === cached.ctimeMs) {
+    return cached.turns;
+  }
+  const windowBytes = Math.min(size, 8 * 1024 * 1024);
+  const start = size - windowBytes;
+  const bytes = await readBytes(file, start, size);
+  let cursor = 0;
+  if (start > 0) {
+    const first = bytes.indexOf(10);
+    cursor = first < 0 ? bytes.length : first + 1;
+  }
+  const entries = [];
+  while (cursor < bytes.length) {
+    const nl = bytes.indexOf(10, cursor);
+    const end = nl < 0 ? bytes.length : nl;
+    try {
+      const entry = JSON.parse(bytes.toString('utf8', cursor, end));
+      if (entry?.sessionId === id && !entry.isSidechain) entries.push(entry);
+    } catch {}
+    cursor = nl < 0 ? end : nl + 1;
+  }
+  const turns = claudeRichTurns(entries, { cwd, readImage }).slice(-24);
+  if (!readImage) {
+    richHistories.delete(key);
+    richHistories.set(key, { size, mtimeMs, ctimeMs, turns });
+    if (richHistories.size > 6) richHistories.delete(richHistories.keys().next().value);
+  }
+  return turns;
+}
+
+export async function watchClaudeChat(terminal, file, signal, emit, { claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude') } = {}) {
+  if (!file || !terminal || signal.aborted) return;
+  const marker = await claudeMarker(file);
+  if (!marker) return;
+  const sessionId = await readClaudeRegistration(terminal.pid, terminal.cwd, claudeHome);
+  if (!sessionId || sessionId !== marker.id) return;
+  const projectDir = join(claudeHome, 'projects', terminal.cwd.replace(/[^a-zA-Z0-9-]/g, '-'));
+  const target = join(projectDir, sessionId + '.jsonl');
+  const end = Promise.withResolvers();
+  let watcher;
+  let debounce;
+  const stop = () => {
+    clearTimeout(debounce);
+    try { watcher?.close(); } catch {}
+    end.resolve();
+  };
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    watcher = watch(target, { persistent: false }, () => {
+      if (signal.aborted) return;
+      clearTimeout(debounce);
+      debounce = setTimeout(() => {
+        if (!signal.aborted) emit({ kind: 'refresh' });
+      }, 180);
+    });
+    watcher.on('error', stop);
+    await end.promise;
+  } catch {
+    // Transcript watch unavailable; polling continues seamlessly.
+  } finally {
+    signal.removeEventListener('abort', stop);
+    stop();
+  }
+}
+
+export async function readClaudeChat(terminal, file, { inbox, detail, rich, claudeHome, readImage } = {}) {
   const waiting = { status: 'starting', message: '请在终端确认 Claude Code 已就绪。', messages: [] };
   const foreground = terminal.foreground;
   if (!file || terminal.state !== 'live' || !isClaudeProcess(terminal) ||
@@ -305,7 +637,12 @@ export async function readClaudeChat(terminal, file, { inbox, detail, claudeHome
   // Resolve the transcript independently via the native foreground PID and
   // workspace directory. Ignore stale hooks after /clear or a process change.
   const session = await readClaudeSession(terminal.pid, terminal.cwd, { claudeHome,
-    history: readImage ? (...args) => readClaudeHistory(...args, true) : readClaudeHistory });
+    history: async (fh, info, id, modelId) => {
+      const base = await readClaudeHistory(fh, info, id, modelId, Boolean(readImage));
+      if (!rich || inbox) return base;
+      const richTurns = await readClaudeRichHistory(fh, info, id, modelId, terminal.cwd, Boolean(readImage));
+      return { ...base, richTurns };
+    } });
   if (!session || marker.id !== session.id) return waiting;
   const state = terminal.status?.state;
   const status = ['blocked', 'waiting'].includes(state) ? 'approval' :
@@ -327,5 +664,11 @@ export async function readClaudeChat(terminal, file, { inbox, detail, claudeHome
     ...(status === 'completed' && files.length && { files }),
     promptId: id, answerId: messages.findLast(m => m.role === 'assistant')?.id, steps, startedAt, status,
   }));
-  return { ...view, messages: timeline.flatMap(turn => turn.messages), trace };
+  let richTurns = session.richTurns;
+  if (richTurns?.length && status !== 'ready') {
+    richTurns = richTurns.map((turn, idx) => idx === richTurns.length - 1
+      ? { ...turn, status: 'inProgress', completedAt: null, durationMs: null }
+      : turn);
+  }
+  return { ...view, messages: timeline.flatMap(turn => turn.messages), trace, ...(richTurns && { richTurns }) };
 }

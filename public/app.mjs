@@ -20,6 +20,8 @@ import { conversation, lifecycle, mountExtensions, needsSetup, suggestions } fro
 import { choiceFolders, workspaceFolders } from './choice-folders.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
+import { createCodexThreadRenderer } from './codex-thread.mjs';
+import { createRequestDeck } from './codex-requests.mjs';
 import { installLegacyHistory } from './legacy-history.mjs';
 import { installSessionBrief } from './session-brief.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
@@ -2557,7 +2559,12 @@ function renderMode() {
   byId('terminal-find').hidden = mode !== 'terminal';
   document.querySelector('.chat-footer').hidden = mode === 'terminal';
   chatCount.hidden = mode === 'terminal' || !chatCount.textContent;
-  if (mode === 'terminal') chatUsage.hidden = true;
+  if (mode === 'terminal') {
+    chatUsage.hidden = true;
+    codexRequests?.clear();
+    if (codexStopButton) codexStopButton.hidden = true;
+  }
+  syncCodexUiClass();
   renderTerminalInput();
   renderDraftActions();
 }
@@ -3950,10 +3957,147 @@ function restoreChatPosition(view) {
   syncChatJump();
 }
 
+const usesRichChat = session => Boolean(session && (session.harness === 'codex' || session.harness === 'claude'));
+const codexStopButton = byId('codex-stop');
+let codexThread = null;
+let codexRequests = null;
+
+function ensureCodexChatModules() {
+  if (!codexThread) codexThread = createCodexThreadRenderer({ markdown, chatMessageBody });
+  if (!codexRequests) {
+    codexRequests = createRequestDeck({
+      container: byId('codex-request-deck'),
+      onOpenTerminal: () => activeChat && focusNativeTerminal(activeChat.session),
+      onResolved: () => refreshChat(),
+    });
+  }
+}
+
+codexStopButton?.addEventListener('click', async () => {
+  if (!activeChat?.rich || !selected) return;
+  codexStopButton.disabled = true;
+  try {
+    await fetch('/api/sessions/' + encodeURIComponent(activeChat.sessionId) + '/chat/interrupt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    refreshChat();
+  } finally {
+    codexStopButton.disabled = false;
+  }
+});
+
+function syncCodexUiClass() {
+  const root = document.querySelector('.workspace');
+  if (!root) return;
+  root.classList.toggle('codex-ui', Boolean(activeChat?.rich && mode === 'chat'));
+}
+
+async function followRichStream(view) {
+  if (!view.rich || view.richStream || view.snapshot?.status !== 'busy') return;
+  const controller = view.richStream = new AbortController();
+  const state = view.richLive ??= {
+    items: [],
+    commandOutputs: new Map(),
+    summaries: new Map(),
+    summary: '',
+    commentary: null,
+    plan: null,
+    turnDiff: '',
+    finalParts: new Map(),
+    finalText: '',
+  };
+  let frame = null;
+  const schedule = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      if (activeChat === view && view.richStream === controller) renderChat(view);
+    });
+  };
+  try {
+    const response = await fetch('/api/sessions/' + encodeURIComponent(view.sessionId) + '/chat?view=rich-live', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({ turnId: 'active' }),
+    });
+    if (!response.ok || !response.body) return;
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const lines = (buffer + value).split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        if (!line) continue;
+        let event;
+        try { event = JSON.parse(line); } catch { continue; }
+        if (event.kind === 'refresh') {
+          refreshChat();
+          continue;
+        }
+        if (event.kind === 'itemStarted' || event.kind === 'itemCompleted') {
+          for (const item of event.items || []) {
+            const idx = state.items.findIndex(x => x.id === item.id);
+            if (idx >= 0) state.items[idx] = item;
+            else state.items.push(item);
+            if (item.type === 'command' && item.output) state.commandOutputs.set(item.id, item.output);
+          }
+          schedule();
+        } else if (event.kind === 'commandDelta' && event.itemId) {
+          const prev = state.commandOutputs.get(event.itemId) || '';
+          const next = (prev + event.delta).slice(-65536);
+          state.commandOutputs.set(event.itemId, next);
+          const liveOutEl = chatHistory.querySelector(`pre[data-cmd-out-id="${CSS.escape(event.itemId)}"]`);
+          if (liveOutEl) {
+            liveOutEl.textContent = next;
+            liveOutEl.scrollTop = liveOutEl.scrollHeight;
+            if (view.follow && mode === 'chat') chatScroll.scrollTop = chatScroll.scrollHeight;
+          } else {
+            schedule();
+          }
+        } else if (event.kind === 'turnPlan' && Array.isArray(event.steps)) {
+          state.plan = { steps: event.steps };
+          schedule();
+        } else if (event.kind === 'turnDiff' && typeof event.diff === 'string') {
+          state.turnDiff = event.diff;
+          schedule();
+        } else if (event.summary === true) {
+          state.summaries.set(event.id, (state.summaries.get(event.id) || '') + event.delta);
+          state.summary = [...state.summaries.values()].join('\n\n').slice(0, 16384);
+          schedule();
+        } else if (event.commentary === true) {
+          const prior = state.commentary?.id === event.id ? state.commentary.text : '';
+          state.commentary = { id: event.id, text: event.text ?? prior + (event.delta || '') };
+          schedule();
+        } else if (event.id && (typeof event.delta === 'string' || typeof event.text === 'string')) {
+          state.finalParts.set(event.id, event.text ?? (state.finalParts.get(event.id) || '') + event.delta);
+          state.finalText = [...state.finalParts.values()].join('\n\n');
+          schedule();
+        } else if (event.kind === 'turnCompleted' || event.kind === 'statusChanged') {
+          refreshChat();
+        }
+      }
+    }
+  } catch {
+    // Polling remains active as fallback.
+  } finally {
+    if (view.richStream === controller) {
+      view.richStream = null;
+      if (activeChat === view) refreshChat();
+    }
+  }
+}
+
 function startChat(view = {}) {
+  const rich = usesRichChat(selected);
   Object.assign(view, {
     sessionId: selected.id,
-    path: '/api/sessions/' + encodeURIComponent(selected.id) + '/chat',
+    rich,
+    path: '/api/sessions/' + encodeURIComponent(selected.id) + '/chat' + (rich ? '?view=rich' : ''),
     author: toolLabel(selected.harness),
     session: selected,
     snapshot: chatSnapshots.get(selected),
@@ -3962,9 +4106,12 @@ function startChat(view = {}) {
     readError: '',
     read: null,
     timer: null,
+    richStream: null,
+    richLive: null,
     messages: new Map(),
   });
   activeChat = view;
+  syncCodexUiClass();
   chatHistory.replaceChildren();
   renderChat(view);
   restoreChatPosition(view);
@@ -3978,6 +4125,9 @@ function stopChat() {
   conversation.replies?.clear(chatScroll);
   showApproval(false);
   byId('chat-approval')?.remove();
+  codexRequests?.clear();
+  if (codexStopButton) codexStopButton.hidden = true;
+  document.querySelector('.workspace')?.classList.remove('codex-ui');
   byId('chat-live').hidden = true;
   byId('chat-live').inert = false;
   byId('chat-live').removeAttribute('data-preview');
@@ -3997,6 +4147,7 @@ function stopChat() {
   clearTimeout(view.timer);
   view.read?.abort();
   view.stream?.abort();
+  view.richStream?.abort();
   view.partial?.remove();
   chatHistory.replaceChildren();
   byId('turn-nav').replaceChildren();
@@ -4252,6 +4403,46 @@ function revealBriefTarget(view) {
 }
 
 function renderChat(view) {
+  syncCodexUiClass();
+  if (view.rich && Array.isArray(view.snapshot?.richTurns)) {
+    ensureCodexChatModules();
+    const pinned = view.follow;
+    view.painted = view.verified || view.snapshot.richTurns.length > 0;
+    if (view.snapshot.status !== 'busy') view.richLive = null;
+    const promptsMap = codexThread.render({
+      container: chatHistory,
+      turns: view.snapshot.richTurns,
+      session: view.session,
+      live: view.snapshot.status === 'busy' ? view.richLive : null,
+      pendingPrompt: view.pendingPrompt,
+    });
+    const current = new Map();
+    const prompts = new Map();
+    for (const [id, info] of promptsMap) {
+      current.set(id, info.node);
+      prompts.set(id, info.title);
+    }
+    const pending = view.pendingPrompt;
+    if (pending && view.snapshot.richTurns.some(t => t.userMessages?.some(u => u.text?.trim() === pending.text))) {
+      pending.echoed = true;
+      if (view.snapshot.status !== 'ready') pending.release();
+    }
+    view.messages = current;
+    conversation.sessionMessage?.(view);
+    renderTurnNav(view, prompts);
+    const turns = view.snapshot.trace ?? [];
+    const steps = turns.flatMap(turn => turn.steps || []).reduce((total, step) => total + (step.count || 1), 0);
+    renderUsage(chatUsage, view.verified ? view.snapshot : null);
+    const count = view.snapshot.richTurns.length ? view.snapshot.richTurns.length + ' 轮' + (steps ? ' ' + steps + ' 步' : '') : '';
+    if (original(chatCount) !== count) ui(chatCount, count);
+    chatCount.hidden = !chatCount.textContent;
+    byId('chat-empty').hidden = view.snapshot.richTurns.length > 0 || Boolean(view.pendingPrompt) || !view.verified || view.snapshot.status !== 'ready';
+    renderChatStatus(view);
+    renderDraftActions();
+    if (pinned && mode === 'chat') chatScroll.scrollTop = chatScroll.scrollHeight;
+    syncChatJump();
+    return;
+  }
   const relayChanged = view.relay !== conversation.relay;
   view.relay = conversation.relay;
   const source = view.snapshot?.messages ?? [];
@@ -4409,7 +4600,19 @@ function renderChatStatus(view) {
   // The same summary and animated wave stay mounted from submit through
   // routing, delivery and native progress. Only native work has steps or a clock.
   const preview = (phase === 'ready' || (phase === 'starting' && view.pendingPrompt?.launch)) && view.pendingPrompt;
-  live.hidden = !active && !preview;
+  const richRendered = Boolean(view.rich && Array.isArray(snapshot?.richTurns));
+  if (codexStopButton) codexStopButton.hidden = !(view.rich && mode === 'chat' && active);
+  if (view.rich) {
+    ensureCodexChatModules();
+    if (active) void followRichStream(view);
+    else if (view.richStream) {
+      view.richStream.abort();
+      view.richStream = null;
+    }
+    const checkRequests = mode === 'chat' && (phase === 'approval' || (view.session.harness === 'claude' && active));
+    void codexRequests.inspect(view.session, checkRequests);
+  }
+  live.hidden = richRendered || (!active && !preview);
   live.toggleAttribute('data-preview', Boolean(preview));
   live.inert = Boolean(preview);
   if (preview) {
@@ -4439,12 +4642,12 @@ function renderChatStatus(view) {
       view.latestProgress = view.processUpdates = view.processSteps = view.processPrompt = null;
     }
   }
-  const card = phase === 'approval' && view.session.harness === 'codex' && conversation.approval;
+  const card = !view.rich && phase === 'approval' && view.session.harness === 'codex' && conversation.approval;
   // Both new launches and targeted replies can be blocked before the chat
   // snapshot reports a prompt. Only show it for the actual draft recipient.
   const setupGate = selected?.harness === 'codex' && ['blocked', 'waiting'].includes(selected.state) &&
     sameRecipient(selected, routeDraftSession) && !draftToolChanged();
-  showApproval(!card && (phase === 'approval' || setupGate));
+  showApproval(!card && !view.rich && (phase === 'approval' || setupGate));
   if (card && !byId('chat-approval')) {
     const slot = element('div', 'approval-slot');
     slot.id = 'chat-approval';

@@ -115,6 +115,7 @@ export function createChatImages(env) {
     const view = { ...snapshot };
     if (snapshot.messages) view.messages = snapshot.messages.map(message);
     if (snapshot.timeline) view.timeline = snapshot.timeline.map(t => ({ ...t, messages: t.messages.map(message) }));
+    if (snapshot.richTurns) view.richTurns = snapshot.richTurns.map(t => ({ ...t, userMessages: (t.userMessages || []).map(message) }));
     return { view, found };
   }
 
