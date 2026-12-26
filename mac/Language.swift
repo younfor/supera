@@ -28,6 +28,8 @@ enum AppLanguage: String {
         switch message {
         case "网络地址已变化，请重新选择。":
             return self("网络地址已变化，请重新选择。", "The network address changed. Choose a network again.")
+        case "请先在设置中设置访问密码。":
+            return self("请先在「设置 → 外观与偏好」中保存 VPN 访问密码。", "Save a VPN password in Settings → Appearance & Preferences first.")
         case "当前版本未附带安卓安装包。":
             return self("当前版本未附带安卓安装包。", "This version doesn't include the Android app.")
         default:

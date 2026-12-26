@@ -131,7 +131,7 @@ final class Pairing: NSObject, NSWindowDelegate {
         link.contentTintColor = .linkColor
         link.target = self
         link.action = #selector(copyLink)
-        link.frame = NSRect(x: 44, y: 96, width: 300, height: 20)
+        link.frame = NSRect(x: 24, y: 59, width: 340, height: 22)
         for item: NSView in [devices, icon, title, caption, network, status, digest, toggle, android, vpn, link] { box.addSubview(item) }
         receive("off", [:])
     }
@@ -170,7 +170,7 @@ final class Pairing: NSObject, NSWindowDelegate {
             send(["action": "list"])
         } else if state == "qr" || state == "paired" {
             stop()
-        } else if state == "choices" && !network.isHidden {
+        } else if state == "choices" && (vpn.state == .on || !network.isHidden) {
             requestLink("start")
         } else {
             receive("checking", [:])
@@ -180,10 +180,7 @@ final class Pairing: NSObject, NSWindowDelegate {
 
     @objc private func vpnChanged() {
         // VPN mode needs a password that is only set from the desktop settings.
-        let enabled = vpn.state == .on
-        network.isHidden = enabled
-        android.isEnabled = !enabled
-        toggle.isEnabled = enabled || !network.isHidden
+        networkChanged()
         refreshLabels()
     }
 
@@ -197,14 +194,24 @@ final class Pairing: NSObject, NSWindowDelegate {
 
     @objc private func networkChanged() {
         guard state == "choices", !pending, !stopping else { return }
+        network.isHidden = vpn.state == .on || network.numberOfItems == 0
+        status.isHidden = !network.isHidden
         let selected = network.selectedItem?.representedObject is String
-        android.isEnabled = selected
+        android.isEnabled = selected && vpn.state == .off
         toggle.isEnabled = network.isHidden || selected
     }
 
     private func requestLink(_ action: String) {
-        guard state == "choices", !pending, !stopping,
-              let address = network.selectedItem?.representedObject as? String else { return }
+        guard state == "choices", !pending, !stopping else { return }
+        let address = network.selectedItem?.representedObject as? String
+        var command = ["action": action]
+        if vpn.state == .on {
+            guard action == "start" else { return }
+            command["vpn"] = "1"
+        } else {
+            guard let address else { return }
+            command["address"] = address
+        }
         pending = true
         network.isEnabled = false
         vpn.isEnabled = false
@@ -212,8 +219,7 @@ final class Pairing: NSObject, NSWindowDelegate {
         android.isEnabled = false
         downloadAddress = action == "download" ? address : nil
         refreshLabels()
-        // In VPN mode the selected address is only a display hint.
-        send(["action": action, "address": address, "vpn": vpn.state == .on ? "1" : "0"])
+        send(command)
     }
 
     @objc private func androidAction() {
@@ -281,6 +287,7 @@ final class Pairing: NSObject, NSWindowDelegate {
         if (downloading || type == "qr") && !panel.isVisible { return stop() }
         if downloadAddress != nil && (type == "qr" || type == "paired") { return stop() }
         let initial = state != type || ((downloading || type == "qr") && icon.image == nil)
+            || (type == "paired" && sharingURL != (event["url"] as? String))
         state = type
         pending = false
         if downloading { return showDownload(event, initial: initial) }
@@ -296,13 +303,14 @@ final class Pairing: NSObject, NSWindowDelegate {
         downloadURL = nil
         downloadExpiry = 0
         sharingURL = (type == "qr" || type == "paired") ? event["url"] as? String : nil
-        link.title = sharingURL?.replacingOccurrences(of: "http://", with: "") ?? ""
+        link.title = sharingURL ?? ""
         link.isHidden = sharingURL == nil
         link.toolTip = language("点击复制网址", "Click to copy the address")
         digest.stringValue = ""
         apk = type == "choices" ? APK(event) : nil
         layout(download: false, twoButtons: apk != nil)
         network.isEnabled = type == "choices"
+        vpn.isEnabled = type == "choices"
         network.isHidden = true
         status.isHidden = false
         android.isEnabled = false
@@ -340,7 +348,6 @@ final class Pairing: NSObject, NSWindowDelegate {
                 }
             }
             networkChanged()
-            status.isHidden = !network.isHidden
         case "qr":
             guard let value = event["url"] as? String, let image = Self.qr(value) else {
                 return stop()
@@ -357,7 +364,10 @@ final class Pairing: NSObject, NSWindowDelegate {
         let end = state == "download" ? downloadExpiry : sharingExpiry
         let left = max(0, Int(exactly: ceil(end - Date().timeIntervalSince1970)) ?? 0)
         let time = String(format: "%02d:%02d", left / 60, left % 60)
-        if state == "paired" {
+        if state == "paired" && vpn.state == .on {
+            let hours = (left + 3599) / 3600
+            status.stringValue = language("共享剩余约 \(hours) 小时", "About \(hours) hours of sharing left")
+        } else if state == "paired" {
             status.stringValue = language("\(time) 后自动断开", "Disconnects in \(time)")
         } else {
             let prefix = state == "download" ? apk.map { "v\($0.version)  ·  \(language.fileSize($0.size))  ·  " } ?? "" : ""

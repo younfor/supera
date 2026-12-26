@@ -5462,12 +5462,11 @@ window.visualViewport?.addEventListener('resize', placeModelPicker);
 byId('open-settings').addEventListener('click', () => settingsDialog.showModal());
 
 // The VPN access password is set here and stored only on this Mac.
-const accessPasswordForm = byId('access-password-form');
 const accessPasswordInput = byId('access-password-input');
 const accessPasswordState = byId('access-password-state');
 const accessPasswordClear = byId('access-password-clear');
 const accessPasswordSave = byId('access-password-save');
-const accessPasswordHeaders = { 'X-SuperA-Local': '1' };
+const accessPasswordHeaders = { 'X-SuperA-Local': '1', 'Content-Type': 'application/json' };
 async function loadAccessPassword() {
   try {
     const { configured } = await request('/api/access-password', { headers: accessPasswordHeaders });
@@ -5477,33 +5476,35 @@ async function loadAccessPassword() {
     ui(accessPasswordState, '无法读取');
   }
 }
-accessPasswordForm.addEventListener('submit', async event => {
-  event.preventDefault();
+async function changeAccessPassword(clear) {
+  if (accessPasswordSave.disabled) return;
   const password = accessPasswordInput.value;
-  accessPasswordSave.disabled = true;
+  if (!clear && (password.length < 8 || password.length > 128)) {
+    ui(accessPasswordState, '密码需要 8 到 128 个字符');
+    accessPasswordInput.focus();
+    return;
+  }
+  accessPasswordSave.disabled = accessPasswordClear.disabled = accessPasswordInput.disabled = true;
   try {
-    await request('/api/access-password', { method: 'POST', headers: accessPasswordHeaders,
-      body: JSON.stringify({ password }) });
+    const { configured } = await request('/api/access-password', { method: 'POST', headers: accessPasswordHeaders,
+      body: JSON.stringify(clear ? { action: 'clear' } : { password }) });
     accessPasswordInput.value = '';
-    await loadAccessPassword();
+    ui(accessPasswordState, configured ? '已设置' : '未设置');
+    accessPasswordClear.hidden = !configured;
   } catch (error) {
-    ui(accessPasswordState, error.message || '保存失败');
+    ui(accessPasswordState, error.message || (clear ? '清除失败' : '保存失败'));
   } finally {
-    accessPasswordSave.disabled = false;
+    accessPasswordSave.disabled = accessPasswordClear.disabled = accessPasswordInput.disabled = false;
   }
+}
+accessPasswordSave.addEventListener('click', () => changeAccessPassword(false));
+accessPasswordClear.addEventListener('click', () => changeAccessPassword(true));
+accessPasswordInput.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  if (!event.repeat) void changeAccessPassword(false);
 });
-accessPasswordClear.addEventListener('click', async () => {
-  accessPasswordClear.disabled = true;
-  try {
-    await request('/api/access-password', { method: 'POST', headers: accessPasswordHeaders,
-      body: JSON.stringify({ action: 'clear' }) });
-    await loadAccessPassword();
-  } catch (error) {
-    ui(accessPasswordState, error.message || '清除失败');
-  } finally {
-    accessPasswordClear.disabled = false;
-  }
-});
+settingsDialog.addEventListener('close', () => { accessPasswordInput.value = ''; });
 settingsDialog.addEventListener('toggle', () => { if (settingsDialog.open) void loadAccessPassword(); });
 let savedAppearanceTheme;
 try { savedAppearanceTheme = localStorage.getItem(appearanceThemeKey); } catch { /* The default still applies. */ }

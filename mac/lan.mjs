@@ -277,9 +277,9 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
   const server = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 });
   const sockets = new Set();
   const watchers = new Set();
-  let code = token();
+  let code = password ? null : token();
   // A download URL can never be exchanged for a workspace session.
-  const updateHash = android && createHash('sha256').update('supera-android-v1:' + code).digest('hex');
+  const updateHash = android && code && createHash('sha256').update('supera-android-v1:' + code).digest('hex');
   let session;
   let timer;
   let expiresAt;
@@ -339,15 +339,9 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
   const host = address + ':' + port;
   const site = 'http://' + host;
   // In password mode peers reach us through any interface address.
-  const hosts = password ? null : new Set([host]);
-  const hostName = req => {
-    const value = req.headersDistinct.host;
-    if (value?.length !== 1 || !/^\d{1,3}(?:\.\d{1,3}){3}:\d{1,5}$/.test(value[0])) return null;
-    return value[0];
-  };
-  const siteFor = req => 'http://' + hostName(req);
+  const hostName = req => password ? req.socket.localAddress + ':' + port : host;
   const cookie = 'supera_' + port + '=';
-  expireAfter(PAIR_MS);
+  expireAfter(password ? PASSWORD_SESSION_MS : PAIR_MS);
 
   const paired = () => Boolean(session && Date.now() < expiresAt);
   function authenticated(req) {
@@ -360,13 +354,7 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
   }
   function sameOriginFor(req) {
     const name = hostName(req);
-    if (!name || (hosts && !hosts.has(name)) || !/^\/(?!\/)/.test(req.url) || req.url.includes('\\')) return false;
-    const origin = 'http://' + name;
-    const h = req.headersDistinct;
-    if (h.origin && (h.origin.length !== 1 || h.origin[0] !== origin)) return false;
-    if (h.referer && (h.referer.length !== 1 || !h.referer[0].startsWith(origin + '/'))) return false;
-    if (h['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) return false;
-    return Boolean(h.origin) || (req.method === 'GET' && !req.headers.upgrade);
+    return sameOrigin(req, name, 'http://' + name);
   }
 
   function unavailable() {
@@ -397,11 +385,11 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
     res.setHeader('X-Frame-Options', 'DENY');
     const deny = () => res.writeHead(403, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' })
       .end(password ? '请重新登录。' : '请在电脑上重新配对。');
+    if (closing || Date.now() >= expiresAt || !sameOriginFor(req)) return deny();
+    const { pathname: path, searchParams } = new URL(site + req.url);
     if (password) {
       const ip = req.socket.remoteAddress;
-      if (!sameOriginFor(req) || closing) return deny();
-      const loginPath = new URL('http://' + (hostName(req) || '0.0.0.0') + req.url).pathname;
-      if (loginPath === '/_login') {
+      if (path === '/_login') {
         if (req.method !== 'POST') return deny();
         if (blocked(ip)) {
           res.writeHead(429, { 'Content-Type': 'application/json; charset=utf-8', 'Retry-After': '900' });
@@ -420,6 +408,7 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
             res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
             return res.end(JSON.stringify({ message: '密码不正确。', left }));
           }
+          if (closing || res.destroyed || Date.now() >= expiresAt) return;
           failures.delete(ip);
           session = { key: token(), address: ip };
           expireAfter(PASSWORD_SESSION_MS);
@@ -432,24 +421,11 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
         if (req.method === 'GET' && req.url === '/') return loginPage(res, false);
         return deny();
       }
-      // Keep the same deny list as QR pairing. A password signs a device in,
-      // it does not widen what a phone may do.
-      const requestPath = new URL('http://' + (hostName(req) || '0.0.0.0') + req.url);
-      const { pathname: path, searchParams } = requestPath;
-      const extension = extensionRequest(req.method, path);
-      if (extension && extension.access !== 'paired') return deny();
-      if (path === '/api/desktop/open' || path === '/_desktop/proof' || path === '/api/devices' || path === '/api/subscription' ||
-          path === '/api/access-password' ||
-          (path === '/api/sessions' && searchParams.has('view') && searchParams.get('view') !== 'activity') ||
-          /^\/api\/sessions\/t[0-9a-z]+\/legacy-history$/i.test(path) ||
-          path === '/local-terminal') return deny();
-      return relayHttp(req, res, upstream, hostName(req), track, sshAlias, unavailable);
     }
-    if (!sameOrigin(req, host, site) || closing || Date.now() >= expiresAt) return deny();
-    const { pathname: path, searchParams } = new URL(site + req.url);
     const extension = extensionRequest(req.method, path);
     if (extension && extension.access !== 'paired') return deny();
     if (path === '/api/desktop/open' || path === '/_desktop/proof' || path === '/api/devices' || path === '/api/subscription' ||
+        path === '/api/access-password' ||
         (path === '/api/personal-model' || path.startsWith('/api/personal-model/')) ||
         (path === '/api/sessions' && searchParams.has('view') && searchParams.get('view') !== 'activity') ||
         /^\/api\/sessions\/t[0-9a-z]+\/legacy-history$/i.test(path) ||
@@ -498,10 +474,10 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
     }
     if (req.method === 'GET' && req.url === '/_connection') return void watch(req, res).catch(() => res.destroy());
     if (!['GET', 'POST', 'PATCH'].includes(req.method)) return deny();
-    relayHttp(req, res, upstream, host, track, sshAlias, unavailable);
+    relayHttp(req, res, upstream, hostName(req), track, sshAlias, unavailable);
   });
   server.on('upgrade', (req, socket, head) => {
-    if (!(password ? sameOriginFor(req) : sameOrigin(req, host, site)) || !authenticated(req)) {
+    if (!sameOriginFor(req) || !authenticated(req)) {
       return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n', () => socket.destroy());
     }
     relayWs(req, socket, head, upstream, track);
