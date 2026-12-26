@@ -3985,6 +3985,13 @@ function activeChatStyle(session) {
   return resolveChatStyle(chatStylePreference, session?.harness);
 }
 const codexStopButton = byId('codex-stop');
+const codexScrollBottom = byId('codex-scroll-bottom');
+codexScrollBottom?.addEventListener('click', () => {
+  if (!activeChat) return;
+  activeChat.follow = true;
+  chatScroll.scrollTo({ top: chatScroll.scrollHeight, behavior: reducedMotion.matches ? 'instant' : 'smooth' });
+  codexScrollBottom.hidden = true;
+});
 let codexThread = null;
 let codexRequests = null;
 
@@ -4159,6 +4166,7 @@ function stopChat() {
   byId('chat-approval')?.remove();
   codexRequests?.clear();
   if (codexStopButton) codexStopButton.hidden = true;
+  if (codexScrollBottom) codexScrollBottom.hidden = true;
   if (chatStyleSelect) chatStyleSelect.hidden = true;
   const ws = document.querySelector('.workspace');
   ws?.classList.remove('codex-ui');
@@ -5952,6 +5960,10 @@ function syncChatJump() {
   const end = atChatEnd(chatScroll, 40);
   const jump = byId('chat-jump');
   if (jump.hidden !== end) jump.hidden = end;
+  if (codexScrollBottom) {
+    const showFloating = Boolean(activeChat.rich && activeChatStyle(activeChat.session) !== 'classic' && !end);
+    if (codexScrollBottom.hidden === showFloating) codexScrollBottom.hidden = !showFloating;
+  }
   const marks = byId('turn-nav').children;
   if (marks.length < 2) return;
   const prompts = activeChat.promptRows;

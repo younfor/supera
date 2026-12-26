@@ -125,10 +125,10 @@ html[data-theme="claude-dark"], .theme-swatch[data-preview="claude-dark"] {
   --composer: #202020;
   --code-surface: #1e1e1e;
   --hover: rgba(255, 255, 255, 0.05);
-  --success: #4ade80;
+  --success: #53c556;
   --working: #d97757;
   --warn: #fbbf24;
-  --danger: #f06565;
+  --danger: #f49090;
   --shadow: rgba(0, 0, 0, 0.45);
   --scrim: rgba(0, 0, 0, 0.65);
   --terminal-ink: #ececec;
@@ -164,8 +164,8 @@ html[data-theme="codex-light"] .primary:enabled {
   --cx-code-head: color-mix(in srgb, var(--shell) 90%, var(--ink));
   --cx-diff-add-bg: color-mix(in srgb, #22c55e 14%, transparent);
   --cx-diff-del-bg: color-mix(in srgb, #ef4444 14%, transparent);
-  --cx-diff-add-fg: #4ade80;
-  --cx-diff-del-fg: #f06565;
+  --cx-diff-add-fg: #53c556;
+  --cx-diff-del-fg: #f17778;
   --cx-tok-kw: #c084fc;
   --cx-tok-str: #86efac;
   --cx-tok-num: #fbbf24;
@@ -212,12 +212,14 @@ html[data-theme="mint"] .codex-ui {
   font-family: var(--cx-font);
 }
 
-/* Codex left-edge minimal turn tick rail (matches Codex App screenshot) */
+/* Codex left-edge minimal turn tick rail with hover prompt tooltip */
 .codex-ui[data-chat-style="codex"] .turn-nav {
   left: 10px;
   right: auto;
+  overflow: visible;
 }
 .codex-ui[data-chat-style="codex"] .turn-nav button {
+  position: relative;
   justify-content: flex-start;
   width: 24px;
   height: 11px;
@@ -225,12 +227,66 @@ html[data-theme="mint"] .codex-ui {
 .codex-ui[data-chat-style="codex"] .turn-nav button::before {
   width: 7px;
   height: 1.5px;
-  opacity: 0.45;
+  opacity: 0.42;
+  transition: width 140ms ease, opacity 140ms ease;
 }
 .codex-ui[data-chat-style="codex"] .turn-nav button:is(:hover, [aria-current="true"])::before {
   width: 14px;
   opacity: 1;
 }
+.codex-ui[data-chat-style="codex"] .turn-nav button[title]:hover::after {
+  content: attr(title);
+  position: absolute;
+  left: 26px;
+  top: 50%;
+  transform: translateY(-50%);
+  max-width: 240px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--cx-elevated);
+  color: var(--cx-fg);
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 4px 16px var(--shadow), 0 0 0 0.5px var(--cx-border-strong);
+  pointer-events: none;
+  z-index: 20;
+}
+
+/* Soft bottom scroll fade mask right above Composer (matches webview.asar edge fade) */
+.codex-ui .chat-scroll {
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 20px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 20px), transparent 100%);
+}
+
+/* Centered floating scroll-to-bottom circle button (matches Codex & Claude Screenshot 2) */
+#codex-scroll-bottom {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--cx-border-strong);
+  background: var(--cx-elevated);
+  color: var(--cx-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px var(--shadow);
+  cursor: pointer;
+  z-index: 12;
+  transition: transform 140ms ease, background 140ms ease, opacity 140ms ease;
+}
+#codex-scroll-bottom[hidden] { display: none; }
+#codex-scroll-bottom:hover {
+  background: color-mix(in srgb, var(--cx-elevated) 86%, var(--cx-fg));
+  transform: translateX(-50%) translateY(-1px);
+}
+.codex-ui #chat-jump { display: none !important; }
 
 .cx-turn {
   display: flex;
@@ -419,18 +475,24 @@ html[data-theme="mint"] .codex-ui {
 .cl-group-summary:hover { color: var(--cx-fg-2); }
 .cl-group[open] > .cl-group-summary .cx-chevron { transform: rotate(90deg); }
 
-/* Single shared rounded container with subtle 1px hairline row dividers */
+/* Single shared rounded container with subtle 1px hairline row dividers.
+   Matches ion-dist.asar .cds-accordion-item: hide adjacent divider seam on hover! */
 .cl-group-box {
   border: 1px solid var(--cx-border);
   border-radius: 10px;
   overflow: hidden;
-  background: color-mix(in srgb, var(--ink) 2.5%, var(--shell));
+  background: color-mix(in srgb, var(--ink) 2.2%, var(--shell));
 }
 .cl-step-row {
   min-width: 0;
+  transition: border-color 120ms ease;
 }
 .cl-step-row + .cl-step-row {
   border-top: 1px solid var(--cx-border);
+}
+.cl-step-row:hover + .cl-step-row,
+.cl-step-row:has(> .cl-step-summary:hover) {
+  border-top-color: transparent;
 }
 .cl-step-summary {
   display: flex;
@@ -444,6 +506,7 @@ html[data-theme="mint"] .codex-ui {
   color: var(--cx-fg-2);
   user-select: none;
   min-width: 0;
+  transition: background 120ms ease, color 120ms ease;
 }
 .cl-step-summary::-webkit-details-marker { display: none; }
 .cl-step-summary:hover {
@@ -510,18 +573,29 @@ html[data-theme="mint"] .codex-ui {
 .cl-changes-bar[open] > .cl-changes-summary .cx-chevron { transform: rotate(90deg); }
 
 /* ==================== SHIMMER & REASONING ==================== */
+/* Breathing shimmer curve matched to ion-dist.asar cds-shimmer-text-shine & webview.asar 2s */
 .cx-shimmer {
   background: linear-gradient(90deg, var(--cx-fg-3) 0%, var(--cx-fg) 48%, var(--cx-fg-3) 100%);
-  background-size: 220% 100%;
+  background-size: 240% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: cx-shimmer-sweep 1.8s linear infinite;
+  animation: cx-shimmer-sweep 2s cubic-bezier(.714, .121, .211, .888) infinite;
   font-weight: 500;
 }
 @keyframes cx-shimmer-sweep {
-  0% { background-position: 120% 0; }
-  100% { background-position: -120% 0; }
+  0%, 12% { background-position: 115% 0; }
+  88%, 100% { background-position: -115% 0; }
+}
+
+details[open] > .cx-act-panel,
+details[open] > .cl-step-detail,
+details[open] > .cx-turn-diff-list {
+  animation: cx-reveal 150ms cubic-bezier(.22, .68, .32, 1);
+}
+@keyframes cx-reveal {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .cx-thought-body {
@@ -626,6 +700,8 @@ html[data-theme="mint"] .codex-ui {
   color: var(--cx-fg-2);
   max-height: 320px;
   overflow-y: auto;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 14px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 14px), transparent 100%);
 }
 
 .cx-diff-stats {
@@ -710,6 +786,30 @@ html[data-theme="mint"] .codex-ui {
 .cx-turn-diff-head:hover { background: var(--hover); color: var(--cx-fg); }
 .cx-turn-diff-title { font-weight: 500; margin-right: auto; }
 .cx-turn-diff[open] > .cx-turn-diff-head .cx-chevron { transform: rotate(90deg); }
+/* Codex webview.asar turn-diff-header hover swap: +N -M swaps cleanly into "查看变更 ▸" in place */
+.cx-diff-hover-swap {
+  display: inline-grid;
+  align-items: center;
+  justify-items: end;
+}
+.cx-diff-hover-swap > * {
+  grid-column: 1;
+  grid-row: 1;
+  transition: opacity 130ms ease;
+}
+.cx-swap-hover {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12.5px;
+  color: var(--cx-fg);
+  opacity: 0;
+  pointer-events: none;
+}
+.cx-turn-diff-head:hover .cx-swap-rest,
+.cx-turn-diff-head:focus-visible .cx-swap-rest { opacity: 0; }
+.cx-turn-diff-head:hover .cx-swap-hover,
+.cx-turn-diff-head:focus-visible .cx-swap-hover { opacity: 1; }
 .cx-turn-diff-list { border-top: 1px solid var(--cx-border); }
 
 /* Plan & Tool */
@@ -852,16 +952,20 @@ html[data-theme="mint"] .codex-ui {
   max-width: var(--cx-max-w);
   margin: 0 auto;
 }
-/* Codex style: borderless warm/neutral elevated pill-card, no harsh white outline */
+/* Codex style: borderless elevated pill-card matching webview.asar --elevation-composer-dark (inset 0 0 1px #fff3) */
 .codex-ui[data-chat-style="codex"] .route-entry {
-  border-radius: 20px;
+  border-radius: 22px;
   background: var(--composer);
-  border: 1px solid color-mix(in srgb, var(--ink) 5%, transparent);
-  box-shadow: none;
+  border: 0;
+  box-shadow: inset 0 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 24px rgba(0, 0, 0, 0.18);
   padding: 6px 8px 8px;
 }
+html[data-theme="codex-light"] .codex-ui[data-chat-style="codex"] .route-entry,
+html[data-theme="gallery"] .codex-ui[data-chat-style="codex"] .route-entry {
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 2px 8px rgba(0, 0, 0, 0.05), 0 4px 36px 4px rgba(0, 0, 0, 0.04);
+}
 .codex-ui[data-chat-style="codex"] .route-entry:focus-within {
-  border-color: color-mix(in srgb, var(--ink) 12%, transparent);
+  box-shadow: inset 0 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 28px rgba(0, 0, 0, 0.22);
 }
 /* Claude style: --cds-radius-composer (14px) with subtle --cds-composer-ring */
 .codex-ui[data-chat-style="claude"] .route-entry {

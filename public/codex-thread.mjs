@@ -455,11 +455,16 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
         svgIcon('chevron', 'cx-chevron'),
       );
     } else {
+      const swap = el('span', 'cx-diff-hover-swap');
+      const statsWrap = renderDiffStats(diffSummary.totalAdded, diffSummary.totalRemoved);
+      statsWrap.classList.add('cx-swap-rest');
+      const hoverPrompt = el('span', 'cx-swap-hover');
+      hoverPrompt.append(el('span', '', '查看变更'), svgIcon('chevron', 'cx-chevron'));
+      swap.append(statsWrap, hoverPrompt);
       sum.append(
         svgIcon('file', 'cx-row-icon'),
-        el('span', 'cx-turn-diff-title', `查看变更（${diffSummary.files.length} 个文件）`),
-        renderDiffStats(diffSummary.totalAdded, diffSummary.totalRemoved),
-        svgIcon('chevron', 'cx-chevron'),
+        el('span', 'cx-turn-diff-title', `${diffSummary.files.length} 个文件已变更`),
+        swap,
       );
     }
     const list = el('div', 'cx-turn-diff-list');
