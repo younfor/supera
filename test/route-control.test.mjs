@@ -21,6 +21,7 @@ function fixture(decision, delivery = 'draft', readProject, recaps = {}, options
   const recapReads = [];
   const entries = [pi, claude, shell, stopped];
   const api = createRouteControl({
+    explicitTargetsOnly: options.explicitTargetsOnly,
     router: { async decide(input) { seen = input; return decision; }, ...options.primary }, harnesses, readProject,
     alternatives: options.alternatives, primaryProvider: options.primaryProvider, saveCategory: options.saveCategory,
     async inventory(options) {
@@ -44,6 +45,25 @@ function fixture(decision, delivery = 'draft', readProject, recaps = {}, options
   });
   return { api, launches, deliveries, remembered, inventoryReads, recapReads, entries, get seen() { return seen; } };
 }
+
+test('explicit delivery never consults a routing model or picks a different thread', async () => {
+  const state = fixture(null, 'sent', null, {}, {
+    explicitTargetsOnly: true, primary: { configured: true, decide: assert.fail, isFollowup: assert.fail },
+  });
+  const draft = { text: '接着做晚饭，切换到 Claude', inbox: true };
+  for (const stale of [{}, { currentSessionId: pi.id }, { localOnly: true }, { imageCount: 1 }]) {
+    await assert.rejects(state.api.plan({ ...draft, ...stale }), { status: 409 });
+  }
+  const direct = await state.api.plan({ ...draft, currentOnly: true, currentSessionId: pi.id });
+  assert.equal(direct.sessionId, pi.id);
+  assert.equal(direct.action, 'continue');
+  const fresh = await state.api.plan({ ...draft, createOnly: true, defaultHarness: 'codex' });
+  assert.equal(fresh.action, 'create');
+  assert.equal(fresh.harness, 'codex');
+  const empty = createRouteControl({ explicitTargetsOnly: true, harnesses,
+    router: { configured: true, decide: assert.fail }, inventory: async () => ({ sessions: [] }) });
+  assert.equal((await empty.plan(draft)).source, 'first');
+});
 
 test('plan never delivers and continuation immediately binds the selected harness to the original text', async () => {
   const state = fixture({ mode: 'model', action: 'continue', sessionId: claude.id, candidates: [] });

@@ -12,7 +12,7 @@ import { extensionRequest } from '../src/workspace/extension-access.mjs';
 const setting = id => '/api/settings/extensions/' + id;
 const operation = id => '/api/sessions/t7/extensions/' + id;
 const pairedOperations = ['approvals', 'category-review', 'changes', 'permissions', 'related', 'session-message', 'subtasks'];
-const pairedSettings = [...pairedOperations, 'codex-http', 'relay-notes', 'retrieval', 'shared-context', 'temporary', 'workspace-routing'];
+const pairedSettings = [...pairedOperations, 'codex-http', 'relay-notes', 'shared-context', 'temporary'];
 const localSettings = ['codex-auto-review', 'project-files', 'worktrees'];
 
 test('browser workspace entries match the transport scope and declare callable operations separately', () => {

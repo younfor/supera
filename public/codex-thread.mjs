@@ -80,13 +80,6 @@ export function reconcilePendingPrompts(richTurns, queue) {
   return { echoed, pending };
 }
 
-export function resolveChatStyle(preference, harness) {
-  if (preference === 'codex' || preference === 'claude' || preference === 'antigravity' || preference === 'classic') return preference;
-  if (harness === 'claude') return 'claude';
-  if (harness === 'antigravity') return 'antigravity';
-  return 'codex';
-}
-
 export function groupTimelineItems(items) {
   const blocks = [];
   let exploreRun = null;

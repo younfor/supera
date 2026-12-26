@@ -53,16 +53,8 @@ const catalog = [
     note: '仅新建的 Codex 会话改用 HTTP，适合 WebSocket 连接反复超时的网络。使用独立的服务标识，原会话和配置文件不变。',
   },
   {
-    id: 'workspace-routing', group: 'routing', title: '智能工作区路由', workspace: true, settingOnly: true,
-    note: '提到项目名时，在对应目录的会话里匹配。遇到同名目录会先让你选择。仅使用当前会话列表，不扫描磁盘。',
-  },
-  {
-    id: 'retrieval', group: 'routing', title: '近期会话检索', workspace: true, settingOnly: true,
-    note: '路由模型可参考最近 3 条已发提问的短摘。问答关键词仅在本机检索。缓存保留 30 分钟，关闭即清空。',
-  },
-  {
     id: 'temporary', group: 'routing', title: '临时会话', apiVersion: 1, workspace: true, defaultOn: false,
-    note: '在新会话中单独聊天，不参与汇总、路由和分类。原生工具仍可能保留记录。',
+    note: '在新会话中单独聊天，不参与汇总和分类。原生工具仍可能保留记录。',
     load: () => import('./extensions/temporary.mjs'),
   },
   {
@@ -226,13 +218,8 @@ const catalog = [
   },
   {
     id: 'suggestions', core: true, title: '会话建议', defaultOn: true,
-    note: '匹配不明确时，推荐相关任务。点选后发送。',
+    note: '在汇总页手动选择接收消息的会话。',
     load: () => import('./extensions/suggestions.mjs'),
-  },
-  {
-    id: 'route-learning', group: 'routing', title: '记住候选偏好', apiVersion: 1, defaultOn: false,
-    note: '同一话题再次出现相同候选时，标出上次选中并成功发送的会话。只在本页记住 15 分钟，仍需点选。',
-    load: () => import('./extensions/route-learning.mjs'),
   },
   {
     id: 'code', core: true, title: '代码块工具', defaultOn: true,
@@ -318,8 +305,6 @@ export const chatImpact = Object.freeze({
   'turn-links': ['会话切换', '只定位已经显示的问答，不额外读取会话。'],
   'route-flight': ['会话切换', '切到其他会话时播放动效，投递无需等待动画。'],
   'codex-http': ['新建会话', '启动前检查 Codex 配置，跳过 WebSocket 重试。'],
-  retrieval: ['发送前', '本机检索，命中时跳过路由模型。'],
-  'workspace-routing': ['发送前', '本机比对项目名，唯一命中时跳过路由模型。'],
   subtasks: ['会话刷新', '会话列表包含子任务，并订阅任务变化。'],
   'subtask-lifecycle': ['会话刷新', '按已有状态整理子任务，不增加请求。'],
   'run-preview': ['按需', '只在当前终端有输出时检查可见行，不扫描端口。'],
@@ -333,7 +318,7 @@ export const chatImpact = Object.freeze({
   attention: ['按需', '复用会话状态，不额外轮询。'],
   'phone-approvals': ['等待批准', '只调整已有卡片，不改变批准权限。'],
   worktrees: ['按需', '只在查看和选择时读取 Git，不切换分支。'],
-  'project-files': ['按需', '点击目录或文件才读取，不参与聊天和路由。'],
+  'project-files': ['按需', '点击目录或文件才读取，不参与聊天。'],
   'session-message': ['按需', '只在预览和发送时核对两个会话，不自动共享记录。'],
   'relay-notes': ['消息收发', '处理跨会话消息来源和回执。'],
   relay: ['消息渲染', '识别并绘制跨会话卡片。'],
@@ -343,8 +328,7 @@ export const chatImpact = Object.freeze({
   approvals: ['等待批准', '仅在检测到待确认请求时读取终端。'],
   drafts: ['刷新时', '仅在本标签页保存草稿，恢复时不会发送。'],
   images: ['拖放图片', '仅处理拖入的图片和预览。'],
-  suggestions: ['路由结果', '仅在不确定时显示候选，不增加模型请求。'],
-  'route-learning': ['路由结果', '仅影响候选顺序，最多记住 16 组，不保存消息。关闭或刷新即清空。'],
+  suggestions: ['发送前', '在汇总页手动选择会话。'],
   code: ['消息渲染', '检查 Markdown 代码块并添加工具栏。'],
   quote: ['选择文字', '监听选区和滚动以定位引用按钮。'],
   'text-import': ['按需', '仅在拖入时在本机读取和检查文字。'],
@@ -549,12 +533,6 @@ export function mountExtensions(container, { request, activeSession, draftState,
         ...(entry.id === 'turn-links' && {
           register: api => install('turnLinks', { locate: guard(api.locate), sync: guard(api.sync) }, signal),
         }),
-        ...(entry.id === 'route-learning' && {
-          block,
-          register: api => install('routeLearning', {
-            prepare: guard(api.prepare), remember: guard(api.remember), mark: guard(api.mark),
-          }, signal),
-        }),
         ...(entry.id === 'route-flight' && {
           register: api => install('flight', {
             departure: guard(api.departure), play: guard(api.play), cancel: guard(api.cancel),
@@ -684,7 +662,6 @@ export function mountExtensions(container, { request, activeSession, draftState,
     function apply(value) {
       toggle.checked = extensionEnabled(entry, value);
       ui(note, entry.note);
-      if (entry.id === 'workspace-routing') document.dispatchEvent(new Event('workspace-routing-change'));
       if (!entry.settingOnly) void set(!block.hidden && toggle.checked);
     }
     if (entry.id === 'session-window') {
