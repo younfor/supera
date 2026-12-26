@@ -2341,6 +2341,8 @@ function clearSessionSelection() {
   inbox.update(sessions);
   renderSessions();
   sessionMenu.open = false;
+  syncTerminalComposerState();
+  syncCodexUiClass();
   renderDirectRouteInput();
 }
 
@@ -2392,7 +2394,7 @@ function openSession(session, source, { animate = true, flight, created = false,
   if (!compactQuery.matches) focusSessionInput();
 }
 
-function focusSessionInput(terminal = selected?.harness === 'shell') {
+function focusSessionInput(terminal = selected?.harness === 'shell' || mode === 'terminal') {
   if (!terminal) {
     setComposerFolded(false);
     return inlineDraft.field().focus({ preventScroll: true });
@@ -2586,6 +2588,11 @@ function attachTerminal(session) {
   });
 }
 
+function syncTerminalComposerState() {
+  const hideForTerminal = Boolean(selected && mode === 'terminal' && !composingNew && !routeDraftSession);
+  routePanel.toggleAttribute('data-terminal-mode', hideForTerminal);
+}
+
 function renderMode() {
   renderSessionTool();
   renderSendTarget();
@@ -2604,6 +2611,7 @@ function renderMode() {
     codexRequests?.clear();
     if (codexStopButton) codexStopButton.hidden = true;
   }
+  syncTerminalComposerState();
   syncCodexUiClass();
   renderTerminalInput();
   renderDraftActions();
@@ -2633,7 +2641,7 @@ function switchMode(next, moveFocus = false) {
   } else {
     stopChat();
     syncCodexUiClass();
-    if (attachment) fitTerminal(attachment);
+    if (attachment) requestAnimationFrame(() => attachment && fitTerminal(attachment));
     else attachTerminal(selected);
   }
   playSwitchMotion();
@@ -3037,6 +3045,7 @@ function saveRouteOriginal(text, session, images, nativeInput, reason, recipient
     ? nativeInput : '';
   routeHandoff.toggleAttribute('data-new-draft', composingNew);
   routeHandoff.hidden = false;
+  syncTerminalComposerState();
   renderRouteControls();
 }
 
@@ -3058,6 +3067,7 @@ function clearRouteOriginal(text, sessionId, images = []) {
   routeResume.hidden = true;
   byId('chat-state').parentElement.removeAttribute('data-draft');
   ui(routeSend, '发送', 'title');
+  syncTerminalComposerState();
   renderRouteControls();
 }
 
@@ -4111,6 +4121,24 @@ codexStopButton?.addEventListener('click', async () => {
   }
 });
 
+function syncAgComposerContext() {
+  const bar = byId('ag-composer-context');
+  if (!bar) return;
+  const root = document.querySelector('.workspace');
+  const active = Boolean(root?.classList.contains('codex-ui') && root.dataset.chatStyle === 'antigravity' && selected && !composingNew);
+  bar.hidden = !active;
+  if (!active) return;
+  const folder = byId('ag-ctx-folder');
+  const folderChip = byId('ag-ctx-folder-chip');
+  const cwd = (selected?.cwd || '').replace(/[\\/]+$/, '');
+  const base = cwd ? cwd.split(/[\\/]/).filter(Boolean).at(-1) || cwd : '';
+  if (folder && folderChip) {
+    folder.textContent = base;
+    folderChip.title = selected?.cwd || '';
+    folderChip.hidden = !base;
+  }
+}
+
 function syncCodexUiClass() {
   const root = document.querySelector('.workspace');
   const showRich = Boolean(activeChat?.rich && mode === 'chat');
@@ -4124,6 +4152,7 @@ function syncCodexUiClass() {
       ? resolveChatStyle(chatStylePreference, selected.harness) : '');
   if (harnessStyle) root.dataset.chatStyle = harnessStyle;
   else delete root.dataset.chatStyle;
+  syncAgComposerContext();
 }
 
 async function followRichStream(view) {
@@ -5352,6 +5381,8 @@ function toggleTemporary() {
   [title.value, otherTitle] = [otherTitle, title.value];
   byId('hub-return').hidden = !composingTemporary;
   renderDirectRouteInput();
+  syncTerminalComposerState();
+  syncCodexUiClass();
   renderRouteControls();
 }
 
@@ -5374,6 +5405,8 @@ function setNewView(open) {
     showRouteFeedback('');
   }
   renderDirectRouteInput();
+  syncTerminalComposerState();
+  syncCodexUiClass();
   renderRouteControls();
 }
 
