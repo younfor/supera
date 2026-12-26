@@ -1,6 +1,39 @@
-/* Codex App 1:1 Theme Tokens & Unified Rich Chat Timeline (Codex + Claude)
-   Palette & spacing matched directly against Codex Desktop webview tokens. */
+/* Authentic Codex App (webview.asar) + Claude App (ion-dist.asar cds) Theme & Chat UI */
 
+/* Codex Warm Charcoal — matches ~/.codex/config.toml (surface #282522, accent #B7A386) */
+html[data-theme="codex-warm"], .theme-swatch[data-preview="codex-warm"] {
+  color-scheme: dark;
+  --shell: #211f1d;
+  --rail: #191715;
+  --toolbar: #211f1d;
+  --panel: #2b2926;
+  --terminal: #1a1816;
+  --tone: #9a948c;
+  --line: rgba(255, 255, 255, 0.07);
+  --line-strong: rgba(255, 255, 255, 0.12);
+  --ink: #ecebe8;
+  --muted: rgba(236, 235, 232, 0.52);
+  --secondary: rgba(236, 235, 232, 0.74);
+  --accent: #b7a386;
+  --accent-ink: #cbb89d;
+  --accent-fg: #1b1917;
+  --accent-surface: rgba(183, 163, 134, 0.16);
+  --chat-bubble: #32302d;
+  --composer: #2c2a27;
+  --code-surface: #282623;
+  --hover: rgba(255, 255, 255, 0.06);
+  --success: #4ade80;
+  --working: #b7a386;
+  --warn: #fbbf24;
+  --danger: #f87171;
+  --shadow: rgba(0, 0, 0, 0.45);
+  --scrim: rgba(0, 0, 0, 0.6);
+  --terminal-ink: #ecebe8;
+  --terminal-cursor: #ecebe8;
+  --terminal-selection: rgba(183, 163, 134, 0.28);
+}
+
+/* Codex Default Dark — webview.asar --gray-fixed-900 / 800 / 750 */
 html[data-theme="codex-dark"], .theme-swatch[data-preview="codex-dark"] {
   color-scheme: dark;
   --shell: #181818;
@@ -10,7 +43,7 @@ html[data-theme="codex-dark"], .theme-swatch[data-preview="codex-dark"] {
   --terminal: #131313;
   --tone: #8f8f8f;
   --line: rgba(255, 255, 255, 0.08);
-  --line-strong: rgba(255, 255, 255, 0.16);
+  --line-strong: rgba(255, 255, 255, 0.14);
   --ink: #ffffff;
   --muted: rgba(255, 255, 255, 0.52);
   --secondary: rgba(255, 255, 255, 0.72);
@@ -18,21 +51,22 @@ html[data-theme="codex-dark"], .theme-swatch[data-preview="codex-dark"] {
   --accent-ink: #66b5ff;
   --accent-fg: #0d0d0d;
   --accent-surface: rgba(51, 156, 255, 0.14);
-  --chat-bubble: #282828;
-  --composer: #212121;
+  --chat-bubble: rgba(255, 255, 255, 0.08);
+  --composer: #262626;
   --code-surface: #212121;
   --hover: rgba(255, 255, 255, 0.06);
   --success: #4ade80;
   --working: #66b5ff;
   --warn: #fbbf24;
   --danger: #f87171;
-  --shadow: rgba(0, 0, 0, 0.55);
+  --shadow: rgba(0, 0, 0, 0.5);
   --scrim: rgba(0, 0, 0, 0.65);
   --terminal-ink: #ededed;
   --terminal-cursor: #ffffff;
   --terminal-selection: rgba(51, 156, 255, 0.3);
 }
 
+/* Codex Light — webview.asar --gray-fixed-0 / 50 / 75 */
 html[data-theme="codex-light"], .theme-swatch[data-preview="codex-light"] {
   color-scheme: light;
   --shell: #ffffff;
@@ -50,15 +84,15 @@ html[data-theme="codex-light"], .theme-swatch[data-preview="codex-light"] {
   --accent-ink: #0070dc;
   --accent-fg: #ffffff;
   --accent-surface: rgba(2, 133, 255, 0.08);
-  --chat-bubble: #f3f3f3;
-  --composer: #ffffff;
+  --chat-bubble: rgba(13, 13, 13, 0.05);
+  --composer: #f7f7f7;
   --code-surface: #f7f7f8;
   --hover: rgba(13, 13, 13, 0.05);
   --success: #16a34a;
   --working: #0285ff;
   --warn: #d97706;
   --danger: #dc2626;
-  --shadow: rgba(0, 0, 0, 0.08);
+  --shadow: rgba(0, 0, 0, 0.07);
   --scrim: rgba(0, 0, 0, 0.32);
   --terminal-ink: #0d0d0d;
   --terminal-cursor: #0d0d0d;
@@ -69,20 +103,55 @@ html[data-theme="codex-light"], .theme-swatch[data-preview="codex-light"] {
   --shell-mark: #5d5d5d;
 }
 
-html[data-theme="codex-dark"] .primary:enabled {
-  background: #ffffff;
-  color: #0d0d0d;
+/* Claude Dark — ion-dist.asar --cds-gray-850 (#151515) / 840 (#181818) / 800 (#202020) / sidebar #1f1f1f */
+html[data-theme="claude-dark"], .theme-swatch[data-preview="claude-dark"] {
+  color-scheme: dark;
+  --shell: #171717;
+  --rail: #1f1f1f;
+  --toolbar: #171717;
+  --panel: #202020;
+  --terminal: #131313;
+  --tone: #878787;
+  --line: rgba(255, 255, 255, 0.10);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --ink: #ececec;
+  --muted: #959595;
+  --secondary: #c2c2c2;
+  --accent: #d97757;
+  --accent-ink: #e59376;
+  --accent-fg: #151515;
+  --accent-surface: rgba(217, 119, 87, 0.15);
+  --chat-bubble: #262626;
+  --composer: #202020;
+  --code-surface: #1e1e1e;
+  --hover: rgba(255, 255, 255, 0.05);
+  --success: #4ade80;
+  --working: #d97757;
+  --warn: #fbbf24;
+  --danger: #f06565;
+  --shadow: rgba(0, 0, 0, 0.45);
+  --scrim: rgba(0, 0, 0, 0.65);
+  --terminal-ink: #ececec;
+  --terminal-cursor: #ececec;
+  --terminal-selection: rgba(217, 119, 87, 0.25);
+}
+
+html[data-theme="codex-warm"] .primary:enabled,
+html[data-theme="codex-dark"] .primary:enabled,
+html[data-theme="claude-dark"] .primary:enabled {
+  background: #ecebe8;
+  color: #151515;
 }
 html[data-theme="codex-light"] .primary:enabled {
   background: #0d0d0d;
   color: #ffffff;
 }
 
-/* Semantic tokens scoped to .codex-ui so it looks crisp on ANY SuperA theme */
+/* ==================== SHARED BASE TOKENS ==================== */
 .codex-ui {
   --cx-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --cx-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
-  --cx-max-w: 46rem;
+  --cx-max-w: 48rem;
   --cx-surface: var(--shell);
   --cx-elevated: var(--panel);
   --cx-bubble: var(--chat-bubble);
@@ -95,8 +164,8 @@ html[data-theme="codex-light"] .primary:enabled {
   --cx-code-head: color-mix(in srgb, var(--shell) 90%, var(--ink));
   --cx-diff-add-bg: color-mix(in srgb, #22c55e 14%, transparent);
   --cx-diff-del-bg: color-mix(in srgb, #ef4444 14%, transparent);
-  --cx-diff-add-fg: #22c55e;
-  --cx-diff-del-fg: #f87171;
+  --cx-diff-add-fg: #4ade80;
+  --cx-diff-del-fg: #f06565;
   --cx-tok-kw: #c084fc;
   --cx-tok-str: #86efac;
   --cx-tok-num: #fbbf24;
@@ -104,6 +173,17 @@ html[data-theme="codex-light"] .primary:enabled {
   --cx-tok-fn: #60a5fa;
   --cx-tok-type: #38bdf8;
   --cx-tok-attr: #f472b6;
+}
+
+/* When viewing in Codex native style, ensure neutral/warm Codex bubble without blue tint from DSH */
+.codex-ui[data-chat-style="codex"] {
+  --cx-bubble: color-mix(in srgb, var(--ink) 8%, var(--shell));
+}
+/* When viewing in Claude native style, ensure Claude neutral charcoal bubble & 10% hairlines */
+.codex-ui[data-chat-style="claude"] {
+  --cx-bubble: color-mix(in srgb, var(--ink) 9%, var(--shell));
+  --cx-border: color-mix(in srgb, var(--ink) 10%, transparent);
+  --cx-border-strong: color-mix(in srgb, var(--ink) 14%, transparent);
 }
 
 html[data-theme="codex-light"] .codex-ui,
@@ -122,9 +202,9 @@ html[data-theme="mint"] .codex-ui {
   --cx-tok-attr: #be185d;
 }
 
-/* Thread column sizing & rhythm */
+/* ==================== THREAD LAYOUT ==================== */
 .codex-ui .chat-scroll {
-  padding: 24px max(20px, var(--main-gutter)) 20px;
+  padding: 24px max(24px, var(--main-gutter)) 24px;
 }
 .codex-ui .chat-history {
   max-width: var(--cx-max-w);
@@ -132,14 +212,34 @@ html[data-theme="mint"] .codex-ui {
   font-family: var(--cx-font);
 }
 
+/* Codex left-edge minimal turn tick rail (matches Codex App screenshot) */
+.codex-ui[data-chat-style="codex"] .turn-nav {
+  left: 10px;
+  right: auto;
+}
+.codex-ui[data-chat-style="codex"] .turn-nav button {
+  justify-content: flex-start;
+  width: 24px;
+  height: 11px;
+}
+.codex-ui[data-chat-style="codex"] .turn-nav button::before {
+  width: 7px;
+  height: 1.5px;
+  opacity: 0.45;
+}
+.codex-ui[data-chat-style="codex"] .turn-nav button:is(:hover, [aria-current="true"])::before {
+  width: 14px;
+  opacity: 1;
+}
+
 .cx-turn {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
 }
 
-/* 1. User message bubble — Codex App rounded-2xl right-aligned */
+/* ==================== USER BUBBLES ==================== */
 .cx-user-row {
   display: flex;
   flex-direction: column;
@@ -148,12 +248,12 @@ html[data-theme="mint"] .codex-ui {
   min-width: 0;
 }
 .cx-user-bubble {
-  max-width: min(84%, 560px);
-  padding: 10px 16px;
-  border-radius: 16px;
+  max-width: min(82%, 560px);
+  padding: 9px 16px;
+  border-radius: 20px;
   background: var(--cx-bubble);
   color: var(--cx-fg);
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.55;
   display: flex;
   flex-direction: column;
@@ -161,15 +261,20 @@ html[data-theme="mint"] .codex-ui {
   overflow-wrap: anywhere;
   text-align: start;
 }
+.cx-turn[data-style="claude"] .cx-user-bubble {
+  border-radius: 12px;
+  padding: 9px 14px;
+  font-size: 14.5px;
+}
 .cx-user-bubble .chat-line { margin: 0; white-space: pre-wrap; }
 .cx-ref-tag { font-size: 11px; color: var(--cx-fg-3); }
 
-/* Hover action controls */
+/* Hover action bar */
 .cx-msg-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 24px;
+  gap: 6px;
+  min-height: 22px;
   color: var(--cx-fg-3);
   font-size: 12px;
   opacity: 0;
@@ -206,61 +311,82 @@ html[data-theme="mint"] .codex-ui {
 }
 .cx-state-pill.cx-err { color: var(--danger); }
 
-/* 2. "Worked for Xs" horizontal divider toggle */
+/* ==================== CODEX NATIVE PROCESS (ZERO BOXES, ZERO LINES) ==================== */
+/* Matches X1Rl: inline ghostTertiary text + chevron, no horizontal line, no left border */
 .cx-worked {
-  margin: 2px 0;
+  margin: 0;
 }
 .cx-worked-summary {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   list-style: none;
   cursor: pointer;
   color: var(--cx-fg-3);
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: 14px;
+  line-height: 22px;
   user-select: none;
-  padding: 4px 0;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border-radius: 6px;
 }
 .cx-worked-summary::-webkit-details-marker { display: none; }
-.cx-worked-summary::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--cx-border);
-  margin-left: 4px;
-}
 .cx-worked-summary:hover { color: var(--cx-fg-2); }
 .cx-worked[open] > .cx-worked-summary .cx-chevron { transform: rotate(90deg); }
-.cx-worked > .cx-timeline {
-  margin-top: 8px;
-  padding-left: 12px;
-  border-left: 1px solid var(--cx-border);
+.cx-worked > .cx-timeline-codex {
+  margin-top: 10px;
 }
 
-/* 3. Process timeline container */
 .cx-timeline {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 
-.cx-row-summary {
+/* Codex borderless ghost activity row (matches dd0L / group/activity-header) */
+.cx-act-row {
+  min-width: 0;
+}
+.cx-act-summary {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   list-style: none;
   cursor: pointer;
   color: var(--cx-fg-3);
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 14px;
+  line-height: 22px;
   user-select: none;
   padding: 2px 0;
   max-width: 100%;
 }
-.cx-row-summary::-webkit-details-marker { display: none; }
-.cx-row-summary:hover { color: var(--cx-fg-2); }
+.cx-act-summary::-webkit-details-marker { display: none; }
+.cx-act-summary:hover { color: var(--cx-fg-2); }
+.cx-act-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cx-hover-chevron {
+  opacity: 0;
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+.cx-act-summary:hover .cx-hover-chevron,
+.cx-act-row[open] > .cx-act-summary .cx-hover-chevron {
+  opacity: 0.75;
+}
+.cx-act-row[open] > .cx-act-summary .cx-chevron { transform: rotate(90deg); }
+.cx-fail-text { color: var(--danger); font-size: 12.5px; }
+
+.cx-act-panel {
+  margin-top: 6px;
+  border: 1px solid var(--cx-border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--cx-code-bg);
+}
+
 .cx-row-icon, .cx-icon, .cx-chevron {
   display: inline-flex;
   align-items: center;
@@ -269,14 +395,121 @@ html[data-theme="mint"] .codex-ui {
 }
 .cx-chevron {
   transition: transform 140ms ease;
-  opacity: 0.7;
-}
-details[open] > summary > .cx-chevron,
-details[open] > summary > .cx-cmd-meta > .cx-chevron {
-  transform: rotate(90deg);
+  opacity: 0.65;
 }
 
-/* Shimmer text animation for live Thinking / Working */
+/* ==================== CLAUDE NATIVE GROUPED ACCORDION (matches ion-dist.asar cds) ==================== */
+.cl-group {
+  min-width: 0;
+}
+.cl-group-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--cx-fg-3);
+  font-size: 13.5px;
+  line-height: 20px;
+  user-select: none;
+  padding: 2px 0;
+  margin-bottom: 8px;
+}
+.cl-group-summary::-webkit-details-marker { display: none; }
+.cl-group-summary:hover { color: var(--cx-fg-2); }
+.cl-group[open] > .cl-group-summary .cx-chevron { transform: rotate(90deg); }
+
+/* Single shared rounded container with subtle 1px hairline row dividers */
+.cl-group-box {
+  border: 1px solid var(--cx-border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--ink) 2.5%, var(--shell));
+}
+.cl-step-row {
+  min-width: 0;
+}
+.cl-step-row + .cl-step-row {
+  border-top: 1px solid var(--cx-border);
+}
+.cl-step-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  cursor: pointer;
+  padding: 9px 14px;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--cx-fg-2);
+  user-select: none;
+  min-width: 0;
+}
+.cl-step-summary::-webkit-details-marker { display: none; }
+.cl-step-summary:hover {
+  background: var(--hover);
+  color: var(--cx-fg);
+}
+.cl-step-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cl-step-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.cl-step-row[open] > .cl-step-summary .cx-chevron { transform: rotate(90deg); }
+.cl-failed {
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 500;
+}
+.cl-step-detail {
+  border-top: 1px solid var(--cx-border);
+  background: color-mix(in srgb, var(--shell) 86%, #000);
+}
+.cl-step-meta {
+  padding: 8px 14px;
+  font-family: var(--cx-mono);
+  font-size: 12px;
+  color: var(--cx-fg-3);
+}
+
+/* Claude flat "View changes" strip (matches Screenshot 2 top bar) */
+.cl-changes-bar {
+  border: 1px solid var(--cx-border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: transparent;
+}
+.cl-changes-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  list-style: none;
+  cursor: pointer;
+  padding: 10px 14px;
+  font-size: 13.5px;
+  user-select: none;
+}
+.cl-changes-summary::-webkit-details-marker { display: none; }
+.cl-changes-summary:hover { background: var(--hover); }
+.cl-changes-title {
+  color: var(--cx-fg);
+  font-weight: 500;
+}
+.cl-changes-sub {
+  color: var(--cx-fg-3);
+  margin-right: auto;
+}
+.cl-changes-bar[open] > .cl-changes-summary .cx-chevron { transform: rotate(90deg); }
+
+/* ==================== SHIMMER & REASONING ==================== */
 .cx-shimmer {
   background: linear-gradient(90deg, var(--cx-fg-3) 0%, var(--cx-fg) 48%, var(--cx-fg-3) 100%);
   background-size: 220% 100%;
@@ -291,24 +524,22 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
   100% { background-position: -120% 0; }
 }
 
-/* 4. Reasoning / Thinking block */
 .cx-thought-body {
   margin: 6px 0 4px 2px;
-  padding: 8px 12px;
-  border-left: 2px solid var(--cx-border-strong);
+  padding: 6px 12px;
+  border-left: 1.5px solid var(--cx-border-strong);
   color: var(--cx-fg-2);
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: 13.5px;
+  line-height: 1.6;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-/* 5. Explored group */
 .cx-explored-list {
   list-style: none;
   margin: 4px 0 2px;
-  padding: 4px 0 4px 18px;
+  padding: 2px 0 2px 22px;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -317,115 +548,39 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
   display: flex;
   align-items: baseline;
   gap: 6px;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 12.5px;
+  line-height: 19px;
   color: var(--cx-fg-3);
   min-width: 0;
 }
-.cx-explored-verb { flex: none; color: var(--cx-fg-3); }
+.cx-explored-verb { flex: none; }
 .cx-explored-target {
   font-family: var(--cx-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--cx-fg-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .cx-explored-detail {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--cx-fg-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 6. Commentary (narrative prose between tools) */
 .cx-commentary {
-  font-size: 13.5px;
-  line-height: 1.6;
-  color: var(--cx-fg-2);
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--cx-fg);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 2px 0;
+  gap: 10px;
 }
 .cx-commentary .chat-line { margin: 0; }
 
-/* 7. Command execution card, File change card, Subagent & Tool card */
-.cx-cmd, .cx-file-change, .cx-subagent, .cx-tool-card, .cx-turn-diff {
-  border: 1px solid var(--cx-border);
-  border-radius: 10px;
-  background: var(--cx-code-bg);
-  overflow: hidden;
-  min-width: 0;
-}
-.cx-cmd[data-failed="true"] {
-  border-color: color-mix(in srgb, var(--danger) 35%, var(--cx-border));
-}
-.cx-cmd-head, .cx-file-head, .cx-turn-diff-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 11px;
-  list-style: none;
-  cursor: pointer;
-  font-size: 12.5px;
-  line-height: 18px;
-  color: var(--cx-fg-2);
-  user-select: none;
-  min-width: 0;
-}
-.cx-cmd-head::-webkit-details-marker,
-.cx-file-head::-webkit-details-marker,
-.cx-turn-diff-head::-webkit-details-marker { display: none; }
-.cx-cmd-head:hover, .cx-file-head:hover, .cx-turn-diff-head:hover {
-  background: var(--hover);
-}
-.cx-cmd-verb, .cx-file-verb {
-  flex: none;
-  color: var(--cx-fg-3);
-  font-weight: 500;
-}
-.cx-cmd-preview {
-  flex: 1;
-  min-width: 0;
-  font-family: var(--cx-mono);
-  font-size: 12px;
-  color: var(--cx-fg);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cx-file-path {
-  flex: 1;
-  min-width: 0;
-  font-family: var(--cx-mono);
-  font-size: 12px;
-  color: var(--cx-fg);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cx-cmd-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  margin-left: auto;
-}
-.cx-meta-pill {
-  font-size: 11px;
-  color: var(--cx-fg-3);
-  font-variant-numeric: tabular-nums;
-}
-.cx-exit-badge {
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--cx-diff-del-bg);
-  color: var(--cx-diff-del-fg);
-  font-family: var(--cx-mono);
-}
+/* ==================== COMMAND OUTPUT & DIFF ==================== */
 .cx-spinner {
   width: 12px;
   height: 12px;
@@ -436,10 +591,7 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
 }
 @keyframes cx-spin { to { transform: rotate(360deg); } }
 
-.cx-cmd-body {
-  border-top: 1px solid var(--cx-border);
-  background: color-mix(in srgb, var(--cx-code-bg) 70%, var(--terminal));
-}
+.cx-cmd-body { background: transparent; }
 .cx-cmd-bar {
   display: flex;
   align-items: center;
@@ -459,7 +611,7 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
   margin: 0;
   padding: 8px 12px;
   font-family: var(--cx-mono);
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -476,25 +628,23 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
   overflow-y: auto;
 }
 
-/* 8. Unified Diff viewer */
 .cx-diff-stats {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   flex: none;
   font-family: var(--cx-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
 }
 .cx-stat-add { color: var(--cx-diff-add-fg); }
 .cx-stat-del { color: var(--cx-diff-del-fg); }
 
 .cx-diff-body {
-  border-top: 1px solid var(--cx-border);
   overflow-x: auto;
   font-family: var(--cx-mono);
-  font-size: 12px;
-  line-height: 1.48;
+  font-size: 12.5px;
+  line-height: 1.5;
   user-select: text;
 }
 .cx-diff-table {
@@ -508,45 +658,23 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
   grid-template-columns: 38px 38px 20px minmax(0, 1fr);
   align-items: start;
 }
-.cx-diff-row > span {
-  padding: 0 6px;
-}
+.cx-diff-row > span { padding: 0 6px; }
 .cx-diff-ln {
   text-align: right;
   color: var(--cx-fg-3);
   user-select: none;
-  opacity: 0.65;
+  opacity: 0.6;
   border-right: 1px solid var(--cx-border);
 }
-.cx-diff-sign {
-  text-align: center;
-  user-select: none;
-  padding: 0 2px !important;
-}
-.cx-diff-code {
-  white-space: pre;
-  color: var(--cx-fg);
-  padding-right: 12px !important;
-}
+.cx-diff-sign { text-align: center; user-select: none; padding: 0 2px !important; }
+.cx-diff-code { white-space: pre; color: var(--cx-fg); padding-right: 12px !important; }
 .cx-diff-add { background: var(--cx-diff-add-bg); }
 .cx-diff-add .cx-diff-sign { color: var(--cx-diff-add-fg); }
 .cx-diff-del { background: var(--cx-diff-del-bg); }
 .cx-diff-del .cx-diff-sign { color: var(--cx-diff-del-fg); }
-.cx-diff-hunk {
-  background: var(--cx-code-head);
-  color: var(--cx-fg-3);
-}
-.cx-diff-hunk-text {
-  grid-column: 1 / -1;
-  padding: 3px 10px !important;
-  font-size: 11px;
-  white-space: pre;
-}
-.cx-diff-empty, .cx-diff-truncated {
-  padding: 8px 12px;
-  font-size: 12px;
-  color: var(--cx-fg-3);
-}
+.cx-diff-hunk { background: var(--cx-code-head); color: var(--cx-fg-3); }
+.cx-diff-hunk-text { grid-column: 1 / -1; padding: 3px 10px !important; font-size: 11px; white-space: pre; }
+.cx-diff-empty, .cx-diff-truncated { padding: 8px 12px; font-size: 12px; color: var(--cx-fg-3); }
 .cx-diff-more {
   display: block;
   width: 100%;
@@ -560,56 +688,42 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
 }
 .cx-diff-more:hover { background: var(--hover); color: var(--cx-fg); }
 
-/* Turn bottom aggregated diff card */
+/* Codex turn-bottom subtle diff bar */
 .cx-turn-diff {
-  margin-top: 4px;
+  border: 1px solid var(--cx-border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: transparent;
 }
-.cx-turn-diff-title {
-  font-weight: 500;
-  color: var(--cx-fg);
-  margin-right: auto;
-}
-.cx-turn-diff-list {
-  border-top: 1px solid var(--cx-border);
-  padding: 8px;
+.cx-turn-diff-head {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 8px;
+  padding: 8px 12px;
+  list-style: none;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--cx-fg-2);
+  user-select: none;
 }
+.cx-turn-diff-head::-webkit-details-marker { display: none; }
+.cx-turn-diff-head:hover { background: var(--hover); color: var(--cx-fg); }
+.cx-turn-diff-title { font-weight: 500; margin-right: auto; }
+.cx-turn-diff[open] > .cx-turn-diff-head .cx-chevron { transform: rotate(90deg); }
+.cx-turn-diff-list { border-top: 1px solid var(--cx-border); }
 
-/* 9. Plan card */
+/* Plan & Tool */
 .cx-plan-card {
   border: 1px solid var(--cx-border);
   border-radius: 10px;
-  background: var(--cx-code-bg);
-  padding: 10px 12px;
+  padding: 10px 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
-.cx-plan-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--cx-fg);
-}
-.cx-plan-steps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.cx-plan-step {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  font-size: 13px;
-  line-height: 19px;
-  color: var(--cx-fg-2);
-}
+.cx-plan-head { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--cx-fg); }
+.cx-plan-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cx-plan-step { display: flex; align-items: flex-start; gap: 8px; font-size: 13.5px; line-height: 20px; color: var(--cx-fg-2); }
 .cx-plan-step[data-status="completed"] { color: var(--cx-fg-3); text-decoration: line-through; }
 .cx-plan-dot {
   width: 15px;
@@ -622,56 +736,24 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
   justify-content: center;
   flex: none;
 }
-.cx-plan-step[data-status="completed"] .cx-plan-dot {
-  border-color: var(--success);
-  color: var(--success);
-}
-.cx-plan-step[data-status="in_progress"] .cx-plan-dot {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 25%, transparent);
-}
+.cx-plan-step[data-status="completed"] .cx-plan-dot { border-color: var(--success); color: var(--success); }
+.cx-plan-step[data-status="in_progress"] .cx-plan-dot { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 25%, transparent); }
 
-/* Tool / Subagent body */
-.cx-tool-body {
-  border-top: 1px solid var(--cx-border);
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
+.cx-tool-body { padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
 .cx-tool-label { font-size: 11px; color: var(--cx-fg-3); font-weight: 500; }
-.cx-tool-pre {
-  background: color-mix(in srgb, var(--cx-code-bg) 70%, var(--terminal));
-  border-radius: 6px;
-  max-height: 240px;
-  overflow: auto;
-}
 .cx-err { color: var(--danger); }
 
-/* Context compaction / Review divider */
 .cx-divider {
   display: flex;
   align-items: center;
   gap: 10px;
   color: var(--cx-fg-3);
-  font-size: 11.5px;
-  margin: 6px 0;
+  font-size: 12px;
+  margin: 4px 0;
 }
-.cx-divider::before, .cx-divider::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--cx-border);
-}
+.cx-divider::before, .cx-divider::after { content: ""; flex: 1; height: 1px; background: var(--cx-border); }
 
-/* Live working indicator */
-.cx-live-indicator {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  padding: 4px 0;
-}
+.cx-live-indicator { display: flex; align-items: center; gap: 8px; font-size: 14px; padding: 2px 0; }
 .cx-live-dot {
   width: 7px;
   height: 7px;
@@ -683,24 +765,29 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
   0%, 100% { opacity: 0.3; transform: scale(0.85); }
   50% { opacity: 1; transform: scale(1.1); }
 }
-.cx-live-elapsed {
-  font-size: 12px;
-  color: var(--cx-fg-3);
-  font-variant-numeric: tabular-nums;
-}
+.cx-live-elapsed { font-size: 12.5px; color: var(--cx-fg-3); font-variant-numeric: tabular-nums; }
 
-/* 10. Assistant final message & Code blocks with header bar + syntax highlighting */
-.cx-assistant-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
+/* ==================== ASSISTANT PROSE & CODE BLOCKS ==================== */
+.cx-assistant-row { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .cx-assistant-body {
-  font-size: 14px;
-  line-height: 1.65;
+  font-size: 15px;
+  line-height: 1.68;
   color: var(--cx-fg);
   gap: 12px;
+}
+.cx-assistant-body ul, .cx-assistant-body ol {
+  margin: 0;
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cx-assistant-body :not(pre) > code {
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  box-shadow: none;
+  font-size: 0.88em;
 }
 .cx-code-card {
   border: 1px solid var(--cx-border);
@@ -718,10 +805,7 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
   font-size: 11.5px;
   color: var(--cx-fg-3);
 }
-.cx-code-lang {
-  font-family: var(--cx-mono);
-  text-transform: lowercase;
-}
+.cx-code-lang { font-family: var(--cx-mono); text-transform: lowercase; }
 .cx-copy-btn {
   display: inline-flex;
   align-items: center;
@@ -743,11 +827,10 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
   margin: 0;
   padding: 12px 14px;
   font-family: var(--cx-mono);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.55;
 }
 
-/* Syntax highlight token colors */
 .cx-tok-kw { color: var(--cx-tok-kw); }
 .cx-tok-str { color: var(--cx-tok-str); }
 .cx-tok-num { color: var(--cx-tok-num); }
@@ -758,7 +841,7 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
 .cx-tok-add { color: var(--cx-diff-add-fg); }
 .cx-tok-del { color: var(--cx-diff-del-fg); }
 
-/* 11. Codex App floating Composer chrome & Stop button */
+/* ==================== COMPOSER (CODEX BORDERLESS WARM vs CLAUDE RINGED) ==================== */
 .codex-ui .route-panel {
   background: transparent;
   border-top: 0;
@@ -769,16 +852,29 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
   max-width: var(--cx-max-w);
   margin: 0 auto;
 }
-.codex-ui .route-entry {
-  border-radius: 22px;
+/* Codex style: borderless warm/neutral elevated pill-card, no harsh white outline */
+.codex-ui[data-chat-style="codex"] .route-entry {
+  border-radius: 20px;
   background: var(--composer);
-  border: 1px solid var(--cx-border-strong);
-  box-shadow: 0 4px 20px var(--shadow);
-  padding: 4px 6px 6px;
+  border: 1px solid color-mix(in srgb, var(--ink) 5%, transparent);
+  box-shadow: none;
+  padding: 6px 8px 8px;
 }
-.codex-ui .route-entry:focus-within {
-  border-color: color-mix(in srgb, var(--cx-fg) 26%, transparent);
+.codex-ui[data-chat-style="codex"] .route-entry:focus-within {
+  border-color: color-mix(in srgb, var(--ink) 12%, transparent);
 }
+/* Claude style: --cds-radius-composer (14px) with subtle --cds-composer-ring */
+.codex-ui[data-chat-style="claude"] .route-entry {
+  border-radius: 14px;
+  background: var(--composer);
+  border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
+  box-shadow: 0 2px 12px var(--shadow);
+  padding: 6px 8px 8px;
+}
+.codex-ui[data-chat-style="claude"] .route-entry:focus-within {
+  border-color: color-mix(in srgb, var(--ink) 18%, transparent);
+}
+
 .codex-ui #route-send,
 .codex-ui #codex-stop {
   width: 30px;
@@ -798,7 +894,21 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
 #codex-stop[hidden] { display: none; }
 #codex-stop:hover { opacity: 0.85; }
 
-/* 12. Floating Approval & UserInput Request Deck above Composer */
+/* Chat style switcher pill in header */
+#chat-style-select {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+#chat-style-select:hover { color: var(--ink); background: var(--hover); }
+#chat-style-select[hidden] { display: none; }
+
+/* ==================== FLOATING REQUEST / APPROVAL DECK ==================== */
 #codex-request-deck {
   max-width: var(--cx-max-w);
   width: 100%;
@@ -807,25 +917,16 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
 #codex-request-deck[hidden] { display: none; }
 .cx-req-card {
   border: 1px solid var(--cx-border-strong);
-  border-radius: 16px;
+  border-radius: 14px;
   background: var(--cx-elevated);
-  box-shadow: 0 8px 28px var(--shadow);
+  box-shadow: 0 8px 24px var(--shadow);
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
-.cx-req-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.cx-req-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
+.cx-req-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cx-req-title-wrap { display: flex; align-items: center; gap: 8px; }
 .cx-req-badge {
   font-size: 11px;
   font-weight: 600;
@@ -835,13 +936,7 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
   color: var(--accent-ink);
 }
 .cx-req-title { font-size: 13.5px; color: var(--cx-fg); }
-.cx-req-link {
-  border: 0;
-  background: transparent;
-  color: var(--cx-fg-3);
-  font-size: 12px;
-  cursor: pointer;
-}
+.cx-req-link { border: 0; background: transparent; color: var(--cx-fg-3); font-size: 12px; cursor: pointer; }
 .cx-req-link:hover { color: var(--cx-fg); }
 .cx-req-reason { margin: 0; font-size: 13px; color: var(--cx-fg-2); }
 .cx-req-meta { font-family: var(--cx-mono); font-size: 11.5px; color: var(--cx-fg-3); }
@@ -880,10 +975,7 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
 }
 .cx-req-opt span { font-size: 11.5px; color: var(--cx-fg-3); }
 .cx-req-opt:hover { background: var(--hover); }
-.cx-req-opt[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-surface);
-}
+.cx-req-opt[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-surface); }
 .cx-req-input {
   width: 100%;
   box-sizing: border-box;
@@ -894,12 +986,7 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
   color: var(--cx-fg);
   font-size: 13px;
 }
-.cx-req-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
+.cx-req-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .cx-req-status { margin-right: auto; font-size: 12px; color: var(--cx-fg-3); }
 .cx-req-btn {
   padding: 6px 12px;
@@ -912,9 +999,5 @@ details[open] > summary > .cx-cmd-meta > .cx-chevron {
   cursor: pointer;
 }
 .cx-req-btn:hover:enabled { background: var(--hover); }
-.cx-req-primary {
-  border-color: transparent;
-  background: var(--cx-fg);
-  color: var(--cx-surface);
-}
+.cx-req-primary { border-color: transparent; background: var(--cx-fg); color: var(--cx-surface); }
 .cx-req-primary:hover:enabled { opacity: 0.88; background: var(--cx-fg); }

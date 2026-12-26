@@ -15,7 +15,15 @@ import { claudeRichTurns } from '../src/native/claude-hook.mjs';
 import { buildRequestCard, codexInteractiveRequest } from '../src/native/codex-requests.mjs';
 import { createClaudeApprovalBridge, forwardClaudePermissionRequest } from '../src/native/claude-approval-bridge.mjs';
 import { parseMultiFileDiff, parseUnifiedDiff } from '../public/codex-diff.mjs';
-import { formatElapsed, formatExploreSummary, groupTimelineItems } from '../public/codex-thread.mjs';
+import {
+  formatClaudeGroupSummary,
+  formatElapsed,
+  formatElapsedZh,
+  formatExploreSummary,
+  groupClaudeBlocks,
+  groupTimelineItems,
+  resolveChatStyle,
+} from '../public/codex-thread.mjs';
 import { appearanceTheme } from '../public/workspace.mjs';
 
 test('codexRichTurns preserves reasoning, explore, full command output, file diffs, plan, subagent and final answer', () => {
@@ -359,8 +367,25 @@ test('frontend diff, timeline grouping and Codex themes work cleanly', () => {
   assert.equal(grouped[0].type, 'exploreGroup');
   assert.equal(formatExploreSummary(grouped[0].entries), '已探索 1 个文件、1 次检索');
   assert.equal(formatElapsed(65000), '1m 5s');
+  assert.equal(formatElapsedZh(61000), '1分钟 1秒');
+  assert.equal(formatElapsedZh(42000), '42秒');
+  assert.equal(resolveChatStyle('auto', 'codex'), 'codex');
+  assert.equal(resolveChatStyle('auto', 'claude'), 'claude');
+  assert.equal(resolveChatStyle('codex', 'claude'), 'codex');
+  assert.equal(resolveChatStyle('classic', 'codex'), 'classic');
+  assert.equal(appearanceTheme('codex-warm'), 'codex-warm');
   assert.equal(appearanceTheme('codex-dark'), 'codex-dark');
   assert.equal(appearanceTheme('codex-light'), 'codex-light');
+  assert.equal(appearanceTheme('claude-dark'), 'claude-dark');
+
+  const claudeGrouped = groupClaudeBlocks([
+    { id: 'c1', type: 'command', label: 'Checked status', status: 'completed', exitCode: 0 },
+    { id: 'c2', type: 'command', label: 'Check activity', status: 'failed', exitCode: 1 },
+    { id: 'e1', type: 'explore', action: 'read', target: 'a.mjs', status: 'completed' },
+  ]);
+  assert.equal(claudeGrouped.length, 1);
+  assert.equal(claudeGrouped[0].type, 'claudeGroup');
+  assert.equal(formatClaudeGroupSummary(claudeGrouped[0].entries), 'Ran 2 commands, read 1 file, 1 failed');
 
   const agg = aggregateTurnDiff([
     { type: 'fileChange', changes: [{ path: 'a.js', kind: 'update', added: 2, removed: 1, diff: '+a\n+b\n-c' }] },
