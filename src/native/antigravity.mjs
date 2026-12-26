@@ -78,10 +78,12 @@ export function agyCatalog(executable, cwd, { run = execute, now = Date.now, cac
     }
   }
 
-  return async ({ browse = false } = {}) => {
+  return async ({ browse = false, cachedOnly = false } = {}) => {
     if (!executable) return { models: [], issue: 'unavailable' };
     if (restore) await restore;
     const age = cached ? now() - cached.at : Infinity;
+    // Usage rendering must never spawn a CLI or wait for an active lookup.
+    if (cachedOnly) return { models: age >= 0 && age < previewLifetime ? cached.models : [] };
     if (age >= 0 && age < 60000 && !cached.restored) return { models: cached.models };
     pending ??= refresh().finally(() => { pending = null; });
     // Only browsing may show an older snapshot while refreshing. A new
@@ -127,8 +129,24 @@ export async function agyQueueReceipt(terminal, history, current, text, count = 
   };
 }
 
+// Background tasks add a footer suffix and a separate task strip. Normalize
+// only for model controls. Message delivery keeps the original prompt checks.
+function modelScreen(screen, cols) {
+  if (!screen?.complete || screen.how !== 'screen' || typeof screen.text !== 'string') return screen;
+  const rows = screen.text.trimEnd().split('\n');
+  if (!/ · [1-9]\d* task\(s\) · \/tasks$/.test(rows.at(-1))) return screen;
+  rows[rows.length - 1] = rows.at(-1).replace(/ · [1-9]\d* task\(s\) · \/tasks$/, '');
+  const rule = Number.isSafeInteger(cols) && cols >= 20 && cols <= 4096 && '─'.repeat(cols);
+  if (rule && rows.at(-2)?.trimEnd() === rule && rows.at(-4)?.trimEnd() === rule &&
+      /^\s*[●•]\s+\[\d\d:\d\d:\d\d\] .+\s+running\s*$/.test(rows.at(-3))) {
+    rows.splice(-3, 2);
+  }
+  return { ...screen, text: rows.join('\n') };
+}
+
 export function readAgyModel(screen) {
-  const match = agyFooter(screen, true);
+  const view = modelScreen(screen);
+  const match = agyFooter(view, true) || agyFooter(view, false, true, true);
   return match ? { model: match[2].trim(), effort: match[3].toLowerCase() } : null;
 }
 
@@ -137,11 +155,15 @@ export function readAgyModel(screen) {
 // unconfirmed result is never retried.
 export async function chooseAgyModel({ terminal, option, read, send, keys, timeout = 3500, interval = 120 }) {
   const screen = await read();
-  if (!matchesAgyPrompt(terminal, screen)) return { status: 'unavailable' };
+  const prompt = modelScreen(screen, terminal.cols);
+  const background = terminal.status?.state === 'working';
+  if (background && (prompt === screen || !agyFooter(prompt))) return { status: 'unavailable' };
+  const editor = background ? { ...terminal, status: { ...terminal.status, state: 'idle' } } : terminal;
+  if (!matchesAgyPrompt(editor, prompt)) return { status: 'unavailable' };
   const command = option ? agyModelCommand(option.id) : '/model';
   if (!command) return { status: 'invalid' };
   const state = terminal.status?.state;
-  await send({ text: command, ...(state === 'idle' ? { if: 'idle' } : {}), force: false, wait: false });
+  await send({ text: command, ...((state === 'idle' || background) ? { if: state } : {}), force: false, wait: false });
   if (!option) return { status: 'requested' };
   const deadline = Date.now() + timeout;
   let view;
@@ -151,7 +173,7 @@ export async function chooseAgyModel({ terminal, option, read, send, keys, timeo
     if (agyModelMatches(option, readAgyModel(view))) return { status: 'switched', model: option.id };
   } while (Date.now() < deadline);
   // An unknown argument leaves agy's own picker open instead of a receipt.
-  if (view && !matchesAgyPrompt(terminal, view)) await keys(['esc']).catch(() => {});
+  if (!background && view && !matchesAgyPrompt(terminal, view)) await keys(['esc']).catch(() => {});
   return { status: 'unconfirmed' };
 }
 

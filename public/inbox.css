@@ -874,7 +874,33 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
   .chat-message.assistant:not(:hover, :focus-within, :last-child) .message-actions:has(.reply-stamp) > :not(.reply-stamp) { opacity: 0; }
 }
 #chat-usage, .chat-context { display: inline-flex; align-items: center; white-space: nowrap; gap: 6px; }
-#chat-usage { gap: 12px; color: var(--secondary); font-variant-numeric: tabular-nums; }
+#chat-usage {
+  gap: 12px; color: var(--secondary); font: inherit; font-variant-numeric: tabular-nums;
+  border: 0; padding: 4px 6px; border-radius: 6px; background: transparent; cursor: pointer;
+}
+#chat-usage:hover, #chat-usage:focus-visible { background: var(--hover); color: var(--ink); }
+.route-status:has(#chat-usage:not([hidden])) #chat-count,
+.route-status .router-info:has(#route-model[hidden]) { display: none; }
+#usage-detail {
+  position: fixed; inset: auto; margin: 0; width: min(300px, calc(100vw - 24px));
+  max-height: min(420px, 75dvh); overflow: auto; padding: 14px; box-sizing: border-box;
+  border: 1px solid var(--line-strong); border-radius: 14px; background: var(--panel);
+  color: var(--ink); box-shadow: 0 8px 32px #0002; font: 12px/1.5 system-ui;
+  font-variant-numeric: tabular-nums; white-space: normal; text-align: left;
+}
+#usage-detail strong, #usage-detail div { display: flex; gap: 10px; justify-content: space-between; }
+#usage-detail strong { font-size: 13px; }
+#usage-detail div { margin: 5px 0; color: var(--secondary); }
+#usage-detail b { color: var(--ink); font-weight: 500; }
+#usage-detail small { display: block; color: var(--muted); font-size: 11px; margin-top: 7px; }
+#usage-detail .context-bar { display: flex; gap: 0; overflow: hidden; height: 6px;
+  margin: 10px 0 12px; border-radius: 4px; background: var(--line-strong); }
+#usage-detail em { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 2px; }
+#usage-detail [data-part="cached"] { background: #638ddd; }
+#usage-detail [data-part="written"] { background: #9675d7; }
+#usage-detail [data-part="input"] { background: #30aa98; }
+#usage-detail [data-part="generated"] { background: #db995a; }
+#usage-detail [data-part="used"] { background: var(--accent); }
 .chat-context i {
   width: 11px; height: 11px; border-radius: 50%;
   background: conic-gradient(currentColor var(--used), var(--line-strong) 0);

@@ -34,6 +34,8 @@ test('agy catalogs share slow lookups, refresh older previews and never launch f
     now: () => time,
     run: (_, args, options) => new Promise((resolve, reject) => reads.push({ args, options, resolve, reject })),
   });
+  assert.deepEqual(await catalog({ cachedOnly: true }), { models: [] });
+  assert.equal(reads.length, 0);
   const first = catalog({ browse: true });
   const second = catalog();
   assert.equal(reads.length, 1);
@@ -44,6 +46,7 @@ test('agy catalogs share slow lookups, refresh older previews and never launch f
   const models = [{ id: 'neon', label: 'Gemini Neon' }];
   assert.deepEqual(await first, { models });
   assert.deepEqual(await second, { models });
+  assert.deepEqual(await catalog({ cachedOnly: true }), { models });
   time += 59000;
   assert.deepEqual(await catalog(), { models });
   assert.equal(reads.length, 1);
@@ -916,4 +919,21 @@ test('SuperA launches agy with a Gemini model even after retiring the Gemini CLI
   for (let n = 0; n < 2; n++) assert.equal((await api('route/dispatch', { routeId: idlePlan.routeId })).delivery, 'sent');
   assert.deepEqual(writes, []);
   assert.deepEqual(sends, ['看一下测试', 'asi 和 rsi 的区别', '下一步']);
+});
+
+test('a background task strip preserves effort without allowing writes to drafts or active turns', async () => {
+  const view = (prompt, hint = '? for shortcuts', task = '● [11:36:40] build running') => ({
+    how: 'screen', complete: true, text: [rule, prompt, rule, task, rule,
+      hint + '     auto · Gemini Neon · high · 1 task(s) · /tasks', ''].join('\n'),
+  });
+  const working = { ...terminal, status: { ...terminal.status, state: 'working' } };
+  assert.deepEqual(readAgyModel(view('>')), { model: 'Gemini Neon', effort: 'high' });
+  const writes = [];
+  for (const frame of [view('> unsent'), view('>', 'esc to cancel'), view('>', '? for shortcuts', 'approval?'), screen()]) {
+    assert.equal((await chooseAgyModel({ terminal: working, read: async () => frame,
+      send: async params => writes.push(params) })).status, 'unavailable');
+  }
+  assert.equal((await chooseAgyModel({ terminal: working, read: async () => view('>'),
+    send: async params => writes.push(params) })).status, 'requested');
+  assert.deepEqual(writes, [{ text: '/model', if: 'working', force: false, wait: false }]);
 });

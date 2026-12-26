@@ -395,7 +395,7 @@ function nativeModelShortcut(terminal) {
       (!status || (status.app === 'claude-code' && ['idle', 'done'].includes(status.state)))) return 'alt+p';
   if (harness === 'pi' && ['pi', 'node', 'node.exe'].includes(foreground.name) &&
       (!status || ['idle', 'done'].includes(status.state))) return 'ctrl+l';
-  if (harness === 'antigravity' && agyForeground(terminal) && agyReadyState(status?.state)) return 'agy-model';
+  if (harness === 'antigravity' && agyForeground(terminal) && (agyReadyState(status?.state) || status?.state === 'working')) return 'agy-model';
   return null;
 }
 
@@ -925,6 +925,7 @@ export async function createSuperA({
   const claudeApprovals = createClaudeApprovalBridge(env.XDG_RUNTIME_DIR);
   await claudeApprovals.start().catch(() => {});
   const readTerminalHistory = createTerminalHistory({
+    cachedModels: async () => (await agyModels({ cachedOnly: true })).models,
     readScreen: t => query('terminal.read', { terminal: t.address, lines: 0 }, 1000),
   });
   const agyInputReceipt = createAgyInputReceipt();
@@ -2272,6 +2273,10 @@ export async function createSuperA({
       const historyOptions = { inbox: view === 'inbox' || view === 'detail', detail: view === 'detail', rich: view === 'rich' };
       if (request.method === 'GET') {
         const snapshot = await sessionHistory(terminal, historyOptions);
+        if (view === 'usage') {
+          // Terminal view needs counters only. Do not serialize chat history or collect images.
+          return sendJson(response, 200, { usage: snapshot.usage, status: snapshot.status });
+        }
         sendHistory(request, response, chatImages.history(terminal, snapshot), terminal.link ? undefined : observe);
         return;
       }

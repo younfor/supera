@@ -816,6 +816,25 @@ function resetModelControls(state) {
   state.efforts = [];
 }
 
+// Terminal mode stops the full chat stream. Fetch numeric counters only.
+async function refreshTerminalUsage(state) {
+  if (!state || mode !== 'terminal' || !selected?.chat || document.hidden ||
+      state.readingUsage || Date.now() - (state.usageAt || 0) < 5000) return;
+  state.readingUsage = true;
+  state.usageAt = Date.now();
+  const revision = viewRevision;
+  try {
+    const data = await request('/api/sessions/' + encodeURIComponent(state.id) + '/chat?view=usage', {}, 5000);
+    if (state === activeModelState && mode === 'terminal' && selected?.id === state.id && revision === viewRevision) {
+      renderUsage(chatUsage, data);
+    }
+  } catch {
+    if (state === activeModelState && mode === 'terminal' && revision === viewRevision) renderUsage(chatUsage, null);
+  } finally {
+    state.readingUsage = false;
+  }
+}
+
 async function refreshActiveModel() {
   const id = selected && !selected.archived && selected.state !== 'finished' &&
     ['codex', 'claude', 'pi', 'antigravity'].includes(selected.harness) ? selected.id : null;
@@ -827,6 +846,7 @@ async function refreshActiveModel() {
     renderActiveModel();
   }
   const state = activeModelState;
+  void refreshTerminalUsage(state);
   if (!state || state.pending || modelAction?.state === state) return;
   clearTimeout(state.retry);
   const pending = new AbortController();
@@ -2617,6 +2637,8 @@ function switchMode(next, moveFocus = false) {
     else if (mode === 'chat') restoreChatPosition(activeChat);
   } else {
     stopChat();
+    if (activeModelState) activeModelState.usageAt = 0;
+    void refreshTerminalUsage(activeModelState);
     if (attachment) fitTerminal(attachment);
     else attachTerminal(selected);
   }
@@ -4218,7 +4240,7 @@ function stopChat() {
   byId('chat-jump').hidden = true;
   ui(chatCount, '');
   chatCount.hidden = true;
-  chatUsage.hidden = true;
+  renderUsage(chatUsage, null);
   if (!view) return;
   view.pendingPrompt?.remove();
   view.followUps?.forEach(prompt => prompt.remove());
@@ -4528,10 +4550,10 @@ function renderChat(view) {
     renderTurnNav(view, prompts);
     const turns = view.snapshot.trace ?? [];
     const steps = turns.flatMap(turn => turn.steps || []).reduce((total, step) => total + (step.count || 1), 0);
-    renderUsage(chatUsage, view.verified ? view.snapshot : null);
     const count = view.snapshot.richTurns.length ? view.snapshot.richTurns.length + ' 轮' + (steps ? ' ' + steps + ' 步' : '') : '';
     if (original(chatCount) !== count) ui(chatCount, count);
     chatCount.hidden = !chatCount.textContent;
+    renderUsage(chatUsage, view.verified ? view.snapshot : null);
     byId('chat-empty').hidden = view.snapshot.richTurns.length > 0 || Boolean(view.pendingPrompt) || !view.verified || view.snapshot.status !== 'ready';
     renderChatStatus(view);
     renderDraftActions();
@@ -4645,10 +4667,10 @@ function renderChat(view) {
   if (view.partial) paintPartial(view);
   renderTurnNav(view, prompts);
   const steps = turns.flatMap(turn => turn.steps).reduce((total, step) => total + step.count, 0);
-  renderUsage(chatUsage, view.verified ? view.snapshot : null);
   const count = turns.length ? turns.length + ' 轮' + (steps ? ' ' + steps + ' 步' : '') : '';
   if (original(chatCount) !== count) ui(chatCount, count);
   chatCount.hidden = !chatCount.textContent;
+  renderUsage(chatUsage, view.verified ? view.snapshot : null);
   byId('chat-empty').hidden = records.length > 0 || !view.verified || view.snapshot?.status !== 'ready';
   renderChatStatus(view);
   renderDraftActions();
