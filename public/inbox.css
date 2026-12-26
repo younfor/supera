@@ -42,11 +42,13 @@ html[data-theme="dsh"] .rail { background: var(--rail); }
 .brand-mark { width: 29px; height: 25px; flex: none; }
 .brand strong { font-size: 20px; }
 .rail { padding-inline: 12px; }
-.rail-heading { margin: 17px 0 4px; padding-left: 0; }
+.rail-heading { margin: 14px 0 4px; padding-left: 4px; gap: 2px; }
 .rail-heading h2 { font-size: 12px; }
-#rail-view { color: var(--muted); padding-inline: 9px 5px; gap: 4px; }
+#rail-view { color: var(--muted); padding-inline: 6px 4px; gap: 3px; font-size: 12px; height: 26px; }
 #rail-view:hover, #rail-view[aria-expanded="true"] { color: var(--ink); }
-#rail-view svg { width: 12px; height: 12px; }
+#rail-view svg { width: 11px; height: 11px; }
+.rail-heading .icon-button { width: 26px; height: 26px; border-radius: 6px; }
+.rail-heading .icon-button svg { width: 15px; height: 15px; }
 #rail-choices { width: min(203px, calc(100vw - 16px)); }
 #rail-choices [aria-checked="true"]::after { content: ''; width: 5px; height: 9px; margin: 0 4px 3px auto; transform: rotate(45deg); border: solid var(--hub-accent); border-width: 0 1.6px 1.6px 0; }
 .hub-navigation { display: flex; align-items: center; gap: 2px; border-radius: 11px; padding: 2px 3px 2px 0; }

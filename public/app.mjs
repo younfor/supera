@@ -1448,7 +1448,7 @@ function renderQuickCatalog(view) {
   byId('directory-cache').hidden = alternate;
   const ids = new Map(entries.map(m => [m.targetId, m.id]));
   const priority = [view.model, ...favorites, ...recent].filter(Boolean).map(id => ids.get(id)).filter(Boolean);
-  const variants = view.directory === 'antigravity' && view.harness === 'antigravity' && !view.route;
+  const variants = !view.route && entries.some(item => item.variants);
   const choices = variants
     ? modelChoices(agyModelRows(entries, quickSearch.value, priority, view.model, view.effort))
     : modelChoices(entries, quickSearch.value, priority);
@@ -1782,7 +1782,12 @@ function normalizeCatalog(harness, data) {
 function showDirectory(view, data) {
   const directory = view.directory;
   const foreign = directory !== view.harness;
-  const entries = foreign ? [...normalizeCatalog(directory, data).values()] : view.models;
+  let foreignCatalog;
+  if (foreign) {
+    foreignCatalog = normalizeCatalog(directory, data);
+    if (directory !== 'codex') agyEffortCatalog(foreignCatalog);
+  }
+  const entries = foreign ? [...foreignCatalog.values()] : view.models;
   view.entries = catalogRows(view.harness, view.models, directory, entries);
   for (const option of data.discovered || []) {
     if (!validModelValue(option?.id) || !validModelValue(option.label) || !Object.hasOwn(originLabels, option.origin)) continue;
@@ -1841,6 +1846,7 @@ async function readModelCatalog(view) {
     view.ownerUnavailable = !data;
     const catalog = normalizeCatalog(view.harness, data ?? {});
     if (view.harness === 'antigravity' && (native || launching)) agyEffortCatalog(catalog);
+    else if (view.harness !== 'codex') agyEffortCatalog(catalog);
     view.provider = validModelValue(data?.provider) ? data.provider : null;
     view.models = [...catalog.values()];
     if (launching) syncLaunchCatalog(view, catalog, data);
@@ -2373,7 +2379,10 @@ function openSession(session, source, { animate = true, flight, created = false,
   byId('empty').hidden = true;
   byId('active-workspace').hidden = false;
   if (mode !== 'terminal') startChat(launch);
-  else attachTerminal(session);
+  else {
+    syncCodexUiClass();
+    attachTerminal(session);
+  }
   const flying = flight && conversation.flight?.play({
     text: flight, title: session.title, departure, color: categoryColor(session.category || ''),
     input: inlineDraft.field(), row: findSessionRow(session.id),
@@ -2623,6 +2632,7 @@ function switchMode(next, moveFocus = false) {
     else if (mode === 'chat') restoreChatPosition(activeChat);
   } else {
     stopChat();
+    syncCodexUiClass();
     if (attachment) fitTerminal(attachment);
     else attachTerminal(selected);
   }
@@ -4109,7 +4119,10 @@ function syncCodexUiClass() {
   if (!root) return;
   const nativeUi = showRich && style !== 'classic';
   root.classList.toggle('codex-ui', nativeUi);
-  if (nativeUi) root.dataset.chatStyle = style;
+  const harnessStyle = nativeUi ? style
+    : (selected && ['codex', 'claude', 'antigravity'].includes(selected.harness) && chatStylePreference !== 'classic'
+      ? resolveChatStyle(chatStylePreference, selected.harness) : '');
+  if (harnessStyle) root.dataset.chatStyle = harnessStyle;
   else delete root.dataset.chatStyle;
 }
 
