@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { claudeLimits, codexLimits, geminiLimits, subscriptionReader, supportsAgyUsage } from '../src/native/subscription.mjs';
-import { currentGroups, lowestWindow } from '../public/subscription.mjs';
+import { currentGroups, lowestWindow, preferredQuota } from '../public/subscription.mjs';
 
 const now = 1800000000000;
 const hour = 3600000;
@@ -19,6 +19,29 @@ test('the overview keeps the limiting window and its own reset, ignoring expired
   assert.equal(summary(now + hour), weekly);
   assert.equal(summary(now + 2 * hour), unlimited);
   assert.equal(lowestWindow([weekly, unlimited, { ...weekly, name: 'Tie' }]), weekly);
+});
+
+test('sidebar prefers the active harness, then falls back to a fresh standard allowance', () => {
+  const tools = new Map(['codex', 'claude', 'antigravity'].map(id => [id, { available: true }]));
+  const data = (name, remaining) => ({ checkedAt: now, groups: [{ name,
+    windows: [{ remaining, minutes: 300, resetsAt: now + hour }, { remaining: 99, minutes: 10080 }] }] });
+  const snapshot = { codex: data('Codex', 93), claude: data('Claude Code', 0), geminiAvailable: true };
+  const gemini = data('Gemini', 72);
+  const pick = id => preferredQuota(id, snapshot, gemini, tools, now);
+  assert.deepEqual(pick('claude'), { id: 'claude', remaining: 0, minutes: 300 });
+  assert.deepEqual(pick('antigravity'), { id: 'gemini', remaining: 72, minutes: 300 });
+  assert.equal(pick('codex').remaining, 93);
+  assert.equal(pick('pi').id, 'codex');
+  assert.equal(pick(null).id, 'codex');
+  snapshot.claude.groups[0].windows[0].resetsAt = now;
+  assert.deepEqual(pick('claude'), { id: 'claude', remaining: 99, minutes: 10080 });
+  snapshot.claude.checkedAt -= hour;
+  assert.equal(pick('claude').id, 'codex');
+  snapshot.claude = data('Opus', 5);
+  tools.get('codex').available = false;
+  assert.equal(pick('claude').id, 'gemini');
+  snapshot.geminiAvailable = false;
+  assert.equal(pick('antigravity'), null);
 });
 
 const primary = { usedPercent: 20, windowDurationMins: 300, resetsAt: (now + hour) / 1000 };

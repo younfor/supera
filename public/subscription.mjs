@@ -35,6 +35,24 @@ export function lowestWindow(windows) {
     (next.remaining ?? Infinity) < (lowest.remaining ?? Infinity) ? next : lowest);
 }
 
+// Antigravity reports its native limits under Gemini. Never substitute a
+// model-specific bucket (e.g. Opus) for the tool's general allowance.
+export function preferredQuota(harness, snapshot, gemini, tools, now) {
+  const preferred = harness === 'antigravity' ? 'gemini' : harness;
+  const ids = Object.keys(names);
+  if (ids.includes(preferred)) ids.unshift(...ids.splice(ids.indexOf(preferred), 1));
+  for (const id of ids) {
+    if (id === 'gemini' ? !snapshot?.geminiAvailable : !tools.get(id)?.available) continue;
+    const data = id === 'gemini' ? gemini : snapshot?.[id];
+    if (!Number.isFinite(data?.checkedAt) || now - data.checkedAt > 15 * minute) continue;
+    const group = currentGroups(data, now).find(group => group.name === names[id]);
+    if (!group) continue;
+    const { remaining, minutes } = lowestWindow(group.windows);
+    if (Number.isFinite(remaining)) return { id, remaining, minutes };
+  }
+  return null;
+}
+
 function windowLabel({ name, minutes, resetsAt, unlimited }) {
   const [zh, en] = unlimited && /^limit$/i.test(name) ? ['订阅额度', 'Plan limits'] :
     name ? [name, name] : period(minutes);
@@ -135,6 +153,25 @@ export function installSubscription(request) {
   let gemini, pendingGemini = false, nextGemini = 0;
   const caption = document.getElementById('quota-caption');
   let preferMagpie = true;
+  let activeHarness;
+
+  function renderSummary(now) {
+    summary.replaceChildren();
+    summary.removeAttribute('data-low');
+    if (!snapshot || !tools) return;
+    const quota = preferredQuota(activeHarness, snapshot, gemini, tools, now);
+    if (!quota) {
+      const count = currentGroups(snapshot.magpie, now).length;
+      if (count) summary.append(node('span', '', 'Magpie · ' + count));
+      return;
+    }
+    const { id, remaining, minutes } = quota;
+    const short = period(minutes)[2];
+    const label = id === 'claude' ? 'Claude' : names[id];
+    summary.append(node('span', 'quota-tool', label + ' '),
+      node('span', 'quota-period', short && short + ' '), ui(node('span'), '剩 ' + remaining + '%', '', remaining + '% left'));
+    summary.toggleAttribute('data-low', remaining <= 10);
+  }
 
   function expand(button, open) {
     button.setAttribute('aria-expanded', String(open));
@@ -163,8 +200,7 @@ export function installSubscription(request) {
     const now = Date.now();
     const sections = [];
     const open = contents.querySelector('[aria-expanded="true"]');
-    summary.replaceChildren();
-    summary.removeAttribute('data-low');
+    renderSummary(now);
     for (const [id, name] of Object.entries(names)) {
       // Gemini quota comes from Antigravity.
       if (id === 'gemini' ? !snapshot?.geminiAvailable : !tools.get(id)?.available) continue;
@@ -188,12 +224,6 @@ export function installSubscription(request) {
       for (const group of groups) {
         const plan = group.name === 'Codex' ? data.plan : null;
         sections.push(providerSection({ ...group, plan, checkedAt: data.checkedAt }, id, sections.length));
-        if (summary.childElementCount || group.name !== name || now - data.checkedAt > 15 * minute) continue;
-        const { remaining, minutes } = lowestWindow(group.windows);
-        const short = period(minutes)[2];
-        summary.append(node('span', 'quota-tool', (id === 'claude' ? 'Claude' : name) + ' '),
-          node('span', 'quota-period', short && short + ' '), ui(node('span'), '剩 ' + remaining + '%', '', remaining + '% left'));
-        summary.toggleAttribute('data-low', remaining <= 10);
       }
     }
     const cards = currentGroups(snapshot?.magpie, now);
@@ -205,7 +235,6 @@ export function installSubscription(request) {
     magpie.firstElementChild.textContent = cards.length;
     magpie.setAttribute('aria-pressed', String(showMagpie));
     local.setAttribute('aria-pressed', String(!showMagpie));
-    if (cards.length && !summary.childElementCount) summary.append(node('span', '', 'Magpie · ' + cards.length));
     const rows = showMagpie ? cards.map((group, i) => providerSection(group, 'magpie', i)) : sections;
     caption.hidden = !rows.some(row => row.dataset.provider);
     // A background refresh must not collapse the account being inspected.
@@ -251,7 +280,8 @@ export function installSubscription(request) {
     } catch {
       nextRead = Date.now() + minute;
       sources.hidden = caption.hidden = true;
-      summary.replaceChildren();
+      snapshot = null;
+      renderSummary(Date.now());
       contents.replaceChildren(ui(node('p'), '暂时无法读取额度，请稍后刷新。', '', 'Could not read limits. Try refreshing later.'));
       position();
     } finally {
@@ -260,9 +290,17 @@ export function installSubscription(request) {
     }
   }
   refresh.addEventListener('click', () => update(true));
-  return available => {
-    tools = available;
-    if (!snapshot) trigger.hidden = !tools.get('codex')?.available && !tools.get('claude')?.available;
-    void update();
+  return {
+    refresh(available) {
+      tools = available;
+      if (!snapshot) trigger.hidden = !['codex', 'claude', 'antigravity'].some(id => tools.get(id)?.available);
+      void update();
+    },
+    select(harness) {
+      if (harness === activeHarness) return;
+      activeHarness = harness;
+      // Switching tabs never starts a quota read or rebuilds the open popover.
+      renderSummary(Date.now());
+    },
   };
 }
