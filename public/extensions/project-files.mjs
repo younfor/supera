@@ -24,7 +24,7 @@ function identity({ id, cwd, harness, revision = '', createdAt }) {
   return JSON.stringify([id, cwd, harness, revision, createdAt]);
 }
 
-function browser(session, current, invoke, signal, changes) {
+function browser(session, current, invoke, signal) {
   const origin = identity(session);
   const { cwd, harness, revision = '', createdAt } = session;
   const dialog = node('dialog', 'session-dialog project-browser');
@@ -36,9 +36,7 @@ function browser(session, current, invoke, signal, changes) {
   dialog.setAttribute('aria-labelledby', title.id);
   const refresh = label(node('button', 'project-refresh', '刷新', 'Refresh'), '刷新目录', 'Refresh folder');
   const close = label(node('button', 'project-close', '×'), '关闭', 'Close');
-  const diff = node('button', 'project-diff', '工作区改动', 'Changes');
-  diff.hidden = !changes;
-  header.append(title, diff, refresh, close);
+  header.append(title, refresh, close);
 
   const columns = node('div', 'project-columns');
   const sidebar = node('section', 'project-sidebar');
@@ -91,7 +89,7 @@ function browser(session, current, invoke, signal, changes) {
     if (available(now) && origin === identity(now)) return true;
     cancel();
     reset();
-    refresh.disabled = diff.disabled = filter.disabled = true;
+    refresh.disabled = filter.disabled = true;
     rows = [];
     crumbs.replaceChildren();
     ui(list, '会话已变化，请重新预览。');
@@ -214,11 +212,6 @@ function browser(session, current, invoke, signal, changes) {
   refresh.onclick = () => load(stack);
   close.onclick = () => dialog.close();
   back.onclick = returnToList;
-  diff.onclick = () => {
-    if (!valid() || !changes?.isConnected) return;
-    dialog.close();
-    changes.click();
-  };
   copy.onclick = async () => {
     if (!source || !valid()) return;
     const active = source;
@@ -272,8 +265,7 @@ export function activate({ activeSession, invoke, signal }) {
     const current = () => activeSession(detail);
     const session = current();
     if (!available(session) || (target && identity(session) !== target)) return;
-    const diff = document.querySelector((detail ? '#hub-side header' : '.session-actions') + ' .workspace-changes');
-    const viewer = dialog = browser(session, current, invoke, signal, diff);
+    const viewer = dialog = browser(session, current, invoke, signal);
     viewer.addEventListener('close', () => {
       if (dialog === viewer) dialog = null;
     }, { once: true });

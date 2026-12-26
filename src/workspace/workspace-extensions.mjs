@@ -15,15 +15,11 @@ const catalog = {
     const { projectFiles } = await import('./project-files.mjs');
     return projectFiles(terminal, body, signal, session);
   },
-  changes: async (terminal, body, signal) => {
-    const { reviewChanges } = await import('./workspace-changes.mjs');
-    return reviewChanges(terminal, body, signal);
-  },
 };
 
 // Preserve the original marker polarity for existing readers: an absent
 // .enabled file can also mean the user explicitly switched the feature off.
-const legacyOptIn = new Set(['temporary', 'codex-http', 'shared-context', 'worktrees', 'project-files', 'changes']);
+const legacyOptIn = new Set(['temporary', 'codex-http', 'shared-context', 'worktrees', 'project-files']);
 
 function reject(message, status) {
   throw Object.assign(new Error(message), { status });

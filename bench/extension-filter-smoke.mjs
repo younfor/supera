@@ -43,6 +43,7 @@ async function check(page, url, en) {
       if (url === '/api/sessions') {
         const data = await (await fake(url, options)).json();
         data.extensions['available-terminals'] = true;
+        data.extensions.changes = true;
         return Response.json(data);
       }
       return fake(url, options);
@@ -78,8 +79,8 @@ async function check(page, url, en) {
     await click('#extensions-tab');
     await query.waitFor();
     assert.equal(await page.locator('#extension-desks, .desk-open, .desk-manager').count(), 0);
-    assert.equal(await page.locator('#workspace-tools, #workspace-choices, #extension-collaboration, #extension-available-terminals').count(), 0);
-    assert.equal(await page.locator('link[href="/extensions/desks.css"]').count(), 0);
+    assert.equal(await page.locator('#workspace-tools, #workspace-choices, #extension-collaboration, #extension-available-terminals, #extension-changes, .workspace-changes').count(), 0);
+    assert.equal(await page.locator('link[href="/extensions/desks.css"], link[href="/extensions/changes.css"]').count(), 0);
     await page.waitForFunction(() => document.querySelector('link[href="/extensions/extension-filter.css"]')?.sheet);
   };
   await page.locator('.session-row').first().waitFor({ state: 'attached' });

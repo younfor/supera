@@ -41,7 +41,7 @@ async function check(browser, url, language) {
     if (req.method() === 'GET' && path === '/api/route/local') return route.fulfill({ json: { state: 'off' } });
     if (req.method() === 'GET' && path === '/api/sessions') return route.fulfill({ json: {
       sessions: [], harnesses: [{ id: 'codex', label: 'Codex', available: true }],
-      router: { configured: false }, extensions: { changes: english, 'project-files': english },
+      router: { configured: false }, extensions: { 'project-files': english },
     } });
     errors.push(req.method() + ' ' + path);
     return route.fulfill({ status: 404, json: {} });
@@ -71,7 +71,7 @@ async function check(browser, url, language) {
   assert.equal(await dialog.locator('h2').innerText(), english ? 'Keyboard shortcuts' : '快捷键一览');
   const headings = await dialog.locator('h3').allInnerTexts();
   assert.ok(headings.includes(english ? 'Terminal search' : '终端查找框'));
-  assert.equal(headings.includes('Workspace changes'), english);
+  assert.equal(headings.includes('Workspace changes'), false);
   assert.equal(headings.includes('Project files'), english);
   assert.equal((await dialog.locator('kbd').allInnerTexts()).includes('Tab'), !english);
   assert.doesNotMatch(await dialog.innerText(), /⌘|Mac/);

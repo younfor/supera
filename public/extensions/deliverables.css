@@ -48,14 +48,6 @@
   background: var(--shell); padding: 10px 12px; border-radius: 8px; color: var(--ink); font: 12px/1.6 var(--mono);
   user-select: text; -webkit-user-select: text;
 }
-.output-workspace {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; padding-top: 10px; border-top: 1px solid var(--line);
-}
-.reply-outputs .output-workspace .button {
-  display: inline-flex; align-items: center; gap: 5px; margin-left: -6px; color: var(--ink);
-}
-.output-workspace svg { width: 13px; height: 13px; }
-.output-workspace p { flex: 1 1 164px; }
 .output-record bdi { user-select: text; -webkit-user-select: text; }
 .output-selectable bdi { white-space: normal; overflow-wrap: anywhere; }
 .chat-message-body .output-located, #chat-history .output-located, #legacy-history-messages .output-located {

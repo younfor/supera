@@ -11,7 +11,7 @@ import { extensionRequest } from '../src/workspace/extension-access.mjs';
 
 const setting = id => '/api/settings/extensions/' + id;
 const operation = id => '/api/sessions/t7/extensions/' + id;
-const pairedOperations = ['approvals', 'category-review', 'changes', 'permissions', 'related', 'session-message', 'subtasks'];
+const pairedOperations = ['approvals', 'category-review', 'permissions', 'related', 'session-message', 'subtasks'];
 const pairedSettings = [...pairedOperations, 'codex-http', 'relay-notes', 'retrieval', 'shared-context', 'temporary', 'workspace-routing'];
 const localSettings = ['codex-auto-review', 'project-files', 'worktrees'];
 
@@ -25,7 +25,9 @@ test('browser workspace entries match the transport scope and declare callable o
     assert.equal(call.access, callable ? access : 'denied', id);
     if (callable) assert.deepEqual(call, { id, session: 't7', access });
   }
-  assert.equal(extensionRequest('GET', '/extensions/changes.mjs'), null);
+  assert.equal(extensionRequest('PATCH', setting('changes')).access, 'denied');
+  assert.equal(extensionRequest('POST', operation('changes')).access, 'denied');
+  assert.equal(extensionRequest('GET', '/extensions/related.mjs'), null);
   assert.equal(extensionRequest('GET', '/api/sessions'), null);
 });
 
@@ -62,20 +64,20 @@ for (const ssh of [false, true]) test((ssh ? 'SSH' : 'phone') + ' pairs with an 
     const pair = await fetch(origin + '/_pair', { method: 'POST', headers: { Origin: origin }, body: hash.slice(6) });
     assert.equal(pair.status, 204);
     headers.Cookie = pair.headers.get('set-cookie').split(';')[0];
-    for (const id of [...localSettings, 'future-module', 'constructor', 'new-module-2']) {
+    for (const id of [...localSettings, 'changes', 'future-module', 'constructor', 'new-module-2']) {
       await check('PATCH', setting(id), 403);
       await check('POST', operation(id), 403);
     }
     for (const id of pairedSettings.filter(id => !pairedOperations.includes(id))) await check('POST', operation(id), 403);
-    await check('POST', setting('changes'), 403);
-    await check('GET', operation('changes'), 403);
-    await check('POST', operation('changes') + '/new-action', 403);
+    await check('POST', setting('related'), 403);
+    await check('GET', operation('related'), 403);
+    await check('POST', operation('related') + '/new-action', 403);
     await check('POST', '/api/extensions/new-action', 403);
     assert.deepEqual(calls, []);
     const allowed = [
       ...pairedSettings.map(id => ['PATCH', setting(id)]),
       ...pairedOperations.map(id => ['POST', operation(id)]),
-      ['GET', '/extensions/changes.mjs'],
+      ['GET', '/extensions/related.mjs'],
     ];
     for (const [method, path] of allowed) await check(method, path, 204);
     assert.deepEqual(calls, allowed.map(([method, path]) => [method, path, undefined]));
@@ -115,6 +117,8 @@ test('direct workspace checks the local header and extension setting before any 
       assert.match((await disabled.json()).error, /开启此扩展/);
       assert.equal((await call('PATCH', setting('approvals'))).status, 200);
       assert.equal((await call('POST', operation('approvals'))).status, 403);
+      assert.equal((await call('PATCH', setting('changes'), true)).status, 404);
+      assert.equal((await call('POST', operation('changes'), true)).status, 404);
       assert.equal((await call('POST', operation('future-module'), true)).status, 404);
       assert.equal(connect.mock.callCount(), 0);
     } finally {
