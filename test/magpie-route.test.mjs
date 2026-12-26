@@ -215,6 +215,16 @@ test('the default tracks only a unique dated release of the same Flash model', a
   assert.equal((await profiles.refresh()).configured, false);
 });
 
+test('a display name keeps its gateway separator', async t => {
+  const { profiles, service } = await setup(t, { SUPERA_ROUTE_ALTERNATES: 'magpie' });
+  const named = { id: 'ark/endpoint', display_name: 'GLM-5.4 261123 · Ark f95dw', reasoning: false };
+  service.models = [model, named];
+  await profiles.refresh();
+  const entry = profiles.current().alternatives.find(item => item.model === named.id);
+  assert.equal(entry.displayName, named.display_name);
+  assert.equal(profiles.displayName(named.id), named.display_name);
+});
+
 test('a stale default refreshes on 404 and retries only the same classification once', async t => {
   for (const primary of ['http', 'magpie']) {
     const { profiles, service, logs, plan } = await setup(t, { SUPERA_ROUTE_PROVIDER: primary, SUPERA_ROUTE_ALTERNATES: 'magpie' });
