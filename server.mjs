@@ -17,7 +17,9 @@ import { createResume, interrupted, projectResumes, resumeLabels } from './src/s
 import { nativeHandoff } from './src/native/handoff-native.mjs';
 import { HerdrClient } from './src/native/herdr.mjs';
 import { terminalListReader } from './src/native/terminal-list.mjs';
-import { hookArgs, hookFile, readClaudeChat, readClaudeHistory, readLegacyClaudeHistory } from './src/native/claude-hook.mjs';
+import { claudeMarker, hookArgs, hookFile, readClaudeChat, readClaudeHistory, readLegacyClaudeHistory, watchClaudeChat } from './src/native/claude-hook.mjs';
+import { createClaudeApprovalBridge } from './src/native/claude-approval-bridge.mjs';
+import { codexInteractiveRequest } from './src/native/codex-requests.mjs';
 import { createChatImages } from './src/native/chat-images.mjs';
 import { chatSocket, createChat } from './src/native/chat.mjs';
 import { createAgyInputReceipt, createTerminalHistory, hasTerminalHistory, historyArgs } from './src/native/terminal-history.mjs';
@@ -131,6 +133,11 @@ const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/supera-mark.png', ['public/supera-mark.png', 'image/png']],
   ['/markdown.mjs', ['public/markdown.mjs', 'text/javascript; charset=utf-8']],
+  ['/codex-diff.mjs', ['public/codex-diff.mjs', 'text/javascript; charset=utf-8']],
+  ['/codex-highlight.mjs', ['public/codex-highlight.mjs', 'text/javascript; charset=utf-8']],
+  ['/codex-thread.mjs', ['public/codex-thread.mjs', 'text/javascript; charset=utf-8']],
+  ['/codex-requests.mjs', ['public/codex-requests.mjs', 'text/javascript; charset=utf-8']],
+  ['/codex-thread.css', ['public/codex-thread.css', 'text/css; charset=utf-8']],
   ['/legacy-history.mjs', ['public/legacy-history.mjs', 'text/javascript; charset=utf-8']],
   ['/vendor/marked.mjs', [fileURLToPath(import.meta.resolve('marked')), 'text/javascript; charset=utf-8']],
   ['/activity-view.mjs', ['public/activity-view.mjs', 'text/javascript; charset=utf-8']],
@@ -915,6 +922,8 @@ export async function createSuperA({
     ['shell', 'Shell', process.env.SHELL || '/bin/sh'],
   ].map(async ([id, label, name]) => ({ id, label, executable: await findExecutable(name, path) })));
   const chat = createChat();
+  const claudeApprovals = createClaudeApprovalBridge(env.XDG_RUNTIME_DIR);
+  await claudeApprovals.start().catch(() => {});
   const readTerminalHistory = createTerminalHistory({
     readScreen: t => query('terminal.read', { terminal: t.address, lines: 0 }, 1000),
   });
@@ -2192,6 +2201,53 @@ export async function createSuperA({
       }
       return response.writeHead(404).end();
     }
+    const requestRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/chat\/requests$/i);
+    if (requestRoute && request.method === 'POST') {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const terminal = await ownedSession(requestRoute[1]);
+      if (archiveState(terminal) || archiving.has(requestRoute[1])) throw new RequestError(409, '请先恢复已归档的会话。');
+      const body = await readJson(request, 64 * 1024);
+      const controller = new AbortController();
+      request.once('close', () => controller.abort());
+      const hook = hookFile(env.XDG_RUNTIME_DIR, terminal.labels);
+      if (hook) {
+        const marker = await claudeMarker(hook);
+        if (!marker) return sendJson(response, 200, { request: null });
+        if (body?.action === 'inspect') {
+          return sendJson(response, 200, { request: claudeApprovals.inspect(marker.id) });
+        }
+        if (body?.action === 'decide' && typeof body.token === 'string') {
+          const ok = claudeApprovals.decide(marker.id, body.token, body.decision);
+          if (!ok) throw new RequestError(409, '该确认请求已过期或已在终端处理。');
+          return sendJson(response, 200, { resolved: true });
+        }
+        throw new RequestError(400, '无效的确认操作。');
+      }
+      const socket = sessionView(terminal).chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
+      if (!socket) return sendJson(response, 200, { request: null });
+      const result = await codexInteractiveRequest(socket, body, {
+        signal: controller.signal,
+        verify: async () => {
+          const latest = await ownedSession(requestRoute[1]).catch(() => null);
+          return Boolean(latest && chatSocket(env.XDG_RUNTIME_DIR, latest.labels) === socket);
+        },
+      });
+      return sendJson(response, 200, result);
+    }
+    const interruptRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/chat\/interrupt$/i);
+    if (interruptRoute && request.method === 'POST') {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const terminal = await ownedSession(interruptRoute[1]);
+      if (archiveState(terminal) || archiving.has(interruptRoute[1])) throw new RequestError(409, '请先恢复已归档的会话。');
+      const hook = hookFile(env.XDG_RUNTIME_DIR, terminal.labels);
+      if (hook) {
+        await query('terminal.send', { terminal: terminal.address, text: '\x1b', force: true, wait: false }, 3000).catch(() => {});
+        return sendJson(response, 200, { interrupted: true });
+      }
+      const socket = sessionView(terminal).chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
+      if (!socket) throw new RequestError(409, '当前会话不支持聊天中断。');
+      return sendJson(response, 200, await chat.interrupt(socket));
+    }
     const chatRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/chat$/i);
     if (chatRoute && ['GET', 'POST'].includes(request.method)) {
       if (request.method === 'POST' && request.headers.origin !== origin) {
@@ -2213,28 +2269,44 @@ export async function createSuperA({
         }
         if (!isTemporary(terminal) && extensions.preferences().retrieval) recentIndex.observe(terminal, snapshot, tag);
       }
-      const historyOptions = { inbox: view === 'inbox' || view === 'detail', detail: view === 'detail' };
+      const historyOptions = { inbox: view === 'inbox' || view === 'detail', detail: view === 'detail', rich: view === 'rich' };
       if (request.method === 'GET') {
         const snapshot = await sessionHistory(terminal, historyOptions);
         sendHistory(request, response, chatImages.history(terminal, snapshot), terminal.link ? undefined : observe);
         return;
       }
       if (hasTerminalHistory(terminal.labels)) throw new RequestError(405, '此工具仅通过原生终端接收输入。');
-      if (hookFile(env.XDG_RUNTIME_DIR, terminal.labels)) {
+      const claudeHook = hookFile(env.XDG_RUNTIME_DIR, terminal.labels);
+      if (claudeHook) {
+        if (view === 'rich-live') {
+          const controller = new AbortController();
+          response.once('close', () => controller.abort());
+          response.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' });
+          response.flushHeaders();
+          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]);
+          try {
+            await watchClaudeChat(terminal, claudeHook, signal, event => {
+              if (!signal.aborted && !response.write(JSON.stringify(event) + '\n')) controller.abort();
+            });
+          } finally {
+            if (!response.destroyed) response.end();
+          }
+          return;
+        }
         throw new RequestError(405, 'Claude Code 仅通过原生终端接收输入。');
       }
       const socket = sessionView(terminal).chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
-      if (searchParams.get('view') === 'live') {
-        const { turnId } = await readJson(request, 1024);
+      if (view === 'live' || view === 'rich-live') {
+        const { turnId } = await readJson(request, 1024).catch(() => ({}));
         const controller = new AbortController();
         response.once('close', () => controller.abort());
         response.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' });
         response.flushHeaders();
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]);
         try {
-          await chat.watchTurn(socket, turnId, signal, event => {
+          await chat.watchTurn(socket, turnId ?? (view === 'rich-live' ? 'active' : ''), signal, event => {
             if (!signal.aborted && !response.write(JSON.stringify(event) + '\n')) controller.abort();
-          });
+          }, { rich: view === 'rich-live' });
         } finally {
           if (!response.destroyed) response.end();
         }
@@ -2343,6 +2415,7 @@ export async function createSuperA({
     async close() {
       stopTrainingClock();
       desktopWindow?.close();
+      await claudeApprovals.close().catch(() => {});
       recentIndex.clear();
       terminalReads.close();
       titles.close();
