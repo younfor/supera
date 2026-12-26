@@ -121,6 +121,7 @@ const charcoal = byId('codex-charcoal');
 const themeControls = settingsDialog.querySelectorAll('.theme-settings input[type="radio"]');
 const themes = new Map();
 let activeFamily = 'classic';
+let subscription;
 const archiveToggle = byId('toggle-archives');
 let createHarness = '';
 let launchTarget = null;
@@ -683,7 +684,7 @@ async function refreshSessions() {
     const changed = JSON.stringify([...tools.values()]) !== JSON.stringify(data.harnesses) || defaultCwd !== data.defaultCwd;
     defaultCwd = data.defaultCwd ?? '';
     if (changed) renderToolOptions(data.harnesses);
-    updateSubscription?.(tools);
+    subscription?.refresh(tools);
     inbox.configure(data.router, engineIndicator.dataset.ready === 'false');
     inbox.update(sessions);
     if (initialView) {
@@ -2064,7 +2065,9 @@ function renderSessionTool() {
   const setup = mode === 'terminal' && handoffUI.pending?.setup;
   const next = tools.get(newSessionHarness)?.label || '自动选择';
   const harness = composingNew ? createHarness : setup ? handoffUI.pending.to : selected?.harness || newSessionHarness;
-  const family = themeFamily(composingNew || setup || selected ? harness : null);
+  const currentHarness = composingNew || setup || selected ? harness : null;
+  subscription?.select(currentHarness);
+  const family = themeFamily(currentHarness);
   if (family !== activeFamily) {
     activeFamily = family;
     applyAppearanceTheme();
@@ -6192,7 +6195,7 @@ if (startupLocal) personalModel = installPersonalModel({ request, sessions: () =
     open: openTrainingChat,
   }),
   closeDrawer: () => setDrawer(false), onClose: renderRouteControls });
-const updateSubscription = startupLocal ? installSubscription(request) : null;
+if (startupLocal) subscription = installSubscription(request);
 // Finish the original launch, without planning again or sending terminal keys.
 // The server only accepts this route once, against the same empty Codex thread.
 async function sendStartupDraft(session, pending, threadId) {
