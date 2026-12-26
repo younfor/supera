@@ -69,6 +69,7 @@ function windowView(window, now) {
 export function magpieLimits(cards, now = Date.now()) {
   if (!Array.isArray(cards)) return null;
   const groups = [];
+  const localAccounts = new Map();
   const counts = new Map();
   for (const card of cards.slice(0, 64)) {
     if (!Array.isArray(card?.windows) || card.error || typeof card.provider !== 'string') continue;
@@ -77,15 +78,24 @@ export function magpieLimits(cards, now = Date.now()) {
     if (!name || !Number.isFinite(checkedAt) || checkedAt > now + 60000 || checkedAt < now - 86400000) continue;
     const windows = card.windows.slice(0, 32).map(w => windowView(w, now)).filter(Boolean);
     if (!windows.length) continue;
+    // A gateway also lists accounts it only proxies. Keep remote entries out
+    // of the Magpie tab and present a first-party account as a local one.
+    if (card.from) continue;
+    if (/^minimax/i.test(card.provider)) {
+      localAccounts.set('minimax', { groups: [{ name, checkedAt, windows,
+        ...(card.last === true && { recent: true }) }] });
+      continue;
+    }
     const index = (counts.get(name) || 0) + 1;
     counts.set(name, index);
     groups.push({
       name: index === 1 ? name : name + ' #' + index, checkedAt, windows,
-      ...(card.last === true && { recent: true }), ...(card.from && { remote: true }),
+      ...(card.last === true && { recent: true }),
       ...(typeof card.plan === 'string' && /^(max|pro|plus|business|team|enterprise)$/i.test(card.plan) && { plan: card.plan }),
     });
   }
-  return groups.length ? { groups } : null;
+  if (!groups.length && !localAccounts.size) return null;
+  return { ...(groups.length && { groups }), ...Object.fromEntries(localAccounts) };
 }
 
 export async function readMagpie(env) {

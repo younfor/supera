@@ -135,7 +135,9 @@ export function subscriptionReader({ codex, claude, agy, cwd, env = process.env 
       claude ? readClaude(env.CLAUDE_CONFIG_DIR || env.HOME || homedir()).catch(() => null) : null,
       readMagpie(env),
     ]);
-    return { codex: openai, claude: anthropic, magpie };
+    const { minimax, ...rest } = magpie || {};
+    return { codex: openai, claude: anthropic, ...(rest.groups && { magpie: rest }),
+      ...(minimax && { minimax: { ...minimax, checkedAt: minimax.groups[0].checkedAt } }) };
   });
   // A slow account lookup must not hold up the other providers or their cache.
   const google = cachedReader(async () => ({
