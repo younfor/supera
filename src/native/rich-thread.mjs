@@ -17,6 +17,18 @@ export function clampText(value, limit) {
   return { text: clean.slice(0, limit), truncated: true };
 }
 
+export function humanizeCommand(command, description = '') {
+  if (typeof description === 'string' && description.trim()) {
+    return description.trim().replace(/\s+/g, ' ').slice(0, 180);
+  }
+  if (typeof command !== 'string' || !command.trim()) return 'shell';
+  let text = command.trim();
+  const shellWrap = /^(?:\/[\w./-]+\/)?(?:ba|z|da)?sh\s+-[a-z]*c\s+(['"])([\s\S]+)\1$/i.exec(text);
+  if (shellWrap) text = shellWrap[2].trim();
+  const firstLine = text.split('\n')[0].trim();
+  return firstLine.replace(/\s+/g, ' ').slice(0, 180) || 'shell';
+}
+
 export function cleanPath(filePath, cwd) {
   if (typeof filePath !== 'string' || !filePath.trim()) return '';
   const trimmed = filePath.trim();
@@ -238,6 +250,7 @@ export function codexRichItem(item, cwd) {
         id: id || 'cmd',
         type: 'command',
         command: cmd.text,
+        label: humanizeCommand(cmd.text),
         cwd: cleanPath(item.cwd, cwd) || item.cwd || '',
         output: out.text,
         truncated: out.truncated,

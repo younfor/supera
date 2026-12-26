@@ -141,6 +141,12 @@
             </div>
           </div>
           <div class="session-actions">
+            <select id="chat-style-select" aria-label="聊天样式" title="切换聊天界面风格" hidden>
+              <option value="auto">原生自动</option>
+              <option value="codex">Codex 风格</option>
+              <option value="claude">Claude 风格</option>
+              <option value="classic">SuperA 原版</option>
+            </select>
             <button id="chat-jump" class="button subtle chat-jump" type="button" aria-label="回到最新" title="回到最新" aria-controls="chat-scroll" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg><span>最新</span></button>
             <button id="session-brief" class="button subtle icon-button" type="button" aria-label="会话摘要" title="会话摘要" aria-haspopup="dialog" aria-expanded="false" popovertarget="brief-panel" hidden>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h8M3 12h11M3 18h15M18 2c.6 3.2 1 3.8 4 4.5-3 .7-3.4 1.3-4 4.5-.6-3.2-1-3.8-4-4.5 3-.7 3.4-1.3 4-4.5Z"/></svg>
@@ -607,6 +613,11 @@
               <span>曜石黑</span>
             </label>
             <label class="theme-option">
+              <input class="sr-only" type="radio" name="appearance-theme" value="codex-warm">
+              <span class="theme-swatch" data-preview="codex-warm" aria-hidden="true"></span>
+              <span>Codex 暖炭</span>
+            </label>
+            <label class="theme-option">
               <input class="sr-only" type="radio" name="appearance-theme" value="codex-dark">
               <span class="theme-swatch" data-preview="codex-dark" aria-hidden="true"></span>
               <span>Codex 深色</span>
@@ -615,6 +626,11 @@
               <input class="sr-only" type="radio" name="appearance-theme" value="codex-light">
               <span class="theme-swatch" data-preview="codex-light" aria-hidden="true"></span>
               <span>Codex 浅色</span>
+            </label>
+            <label class="theme-option">
+              <input class="sr-only" type="radio" name="appearance-theme" value="claude-dark">
+              <span class="theme-swatch" data-preview="claude-dark" aria-hidden="true"></span>
+              <span>Claude 深色</span>
             </label>
             <label class="theme-option">
               <input class="sr-only" type="radio" name="appearance-theme" value="fjord">
