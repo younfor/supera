@@ -6,6 +6,7 @@ import { open, readdir, readlink, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { agySample, agyUsage } from './chat-usage.mjs';
 import { agyForeground } from './antigravity.mjs';
 import { matchesImagePrompt } from './image-submit.mjs';
 
@@ -267,6 +268,7 @@ async function readLog({ root, path, id, legacy }, { labels, cwd, created_ms }, 
     const last = harness === 'pi' && rows.findLast(row => row?.type === 'message')?.message;
     const failed = last?.role === 'assistant' && last.stopReason === 'error';
     const record = { id, turns, failed };
+    if (harness === 'antigravity') record.sample = agySample(rows);
     if (readImage) return record;
     if (cache.size >= 12) cache.delete(cache.keys().next().value);
     cache.set(stamp, record);
@@ -276,7 +278,7 @@ async function readLog({ root, path, id, legacy }, { labels, cwd, created_ms }, 
   }
 }
 
-export function createTerminalHistory({ env = process.env, descriptors = openFiles, readScreen } = {}) {
+export function createTerminalHistory({ env = process.env, descriptors = openFiles, readScreen, cachedModels } = {}) {
   const cache = new Map();
   const verified = new Map();
   return async function read(terminal, recheck, { inbox = false, detail = false, readImage = false } = {}) {
@@ -344,7 +346,8 @@ export function createTerminalHistory({ env = process.env, descriptors = openFil
       promptId: id, answerId: messages.findLast(m => m.role === 'assistant')?.id,
       steps, startedAt, completedAt, durationMs, status,
     }));
-    return { ...view, messages: timeline.flatMap(turn => turn.messages), trace };
+    const usage = record?.sample && agyUsage(record.sample, await cachedModels?.());
+    return { ...view, messages: timeline.flatMap(turn => turn.messages), trace, ...(usage && { usage }) };
   };
 }
 

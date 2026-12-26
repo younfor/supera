@@ -54,7 +54,7 @@ async function check(page, width, language) {
       status: 'ready', threadId: path, messages: path.includes('/t2/') ? claudeMessages : messages, trace,
       usage: path.includes('/t1/') ? { used: 234331, limit: 258400, rate: 28.14, output: 1829,
         timing: { kind: 'message', tokens: 750, ms: 5000 } } :
-        path.includes('/t2/') ? { used: 8800, output: 450, timing: { kind: 'request', tokens: 450, ms: 6000 } } :
+        path.includes('/t2/') ? { used: 8800, reference: 512000, parts: { input: 350, cached: 8000, generated: 450 }, output: 450, timing: { kind: 'request', tokens: 450, ms: 6000 } } :
           { used: 12000, output: 650, rate: 10 },
     });
     errors.push(path);
@@ -67,12 +67,17 @@ async function check(page, width, language) {
   assert.equal(await stamp.getAttribute('datetime'), new Date(now).toISOString());
   assert.match(await stamp.textContent(), language === 'en' ? / · 1m 5s/ : / · 1 分 5 秒/);
   const speed = stats.locator('.chat-speed');
-  assert.equal(await speed.innerText(), '≈150 token/s');
+  assert.equal(await speed.innerText(), '150 t/s');
   const detail = await speed.getAttribute('title');
   assert.ok(detail.includes('750 tokens / 5 s'));
   assert.ok(detail.includes((language === 'en' ? 'Turn average ' : '整轮均速 ') + '≈28.1 token/s'));
-  assert.match(await stats.innerText(), /234K \/ 258K · 91%/);
-  assert.match(await stats.innerText(), language === 'en' ? /Context/ : /上下文/);
+  assert.match(await stats.innerText(), /234K \/ 258K/);
+  await stats.click();
+  const usagePanel = page.locator('#usage-detail');
+  await usagePanel.waitFor();
+  assert.match(await usagePanel.innerText(), /91%/);
+  await page.keyboard.press('Escape');
+  assert.match(await stats.getAttribute('aria-label'), language === 'en' ? /Context/ : /上下文/);
   const box = await stats.boundingBox();
   const editor = await page.locator('#route-draft').boundingBox();
   assert.ok(box.y > editor.y + editor.height && box.x >= 0 && box.x + box.width <= width && box.y + box.height <= 820);
@@ -84,18 +89,23 @@ async function check(page, width, language) {
     await page.locator('.session-row[data-session-id=' + id + ']').click();
   };
   await select('t2');
-  await stats.filter({ hasText: '8.8K tokens' }).waitFor();
+  await stats.filter({ hasText: '8.8K' }).waitFor();
   const prompts = page.locator('#chat-history .chat-message.user');
   assert.deepEqual(await prompts.locator('.chat-message-body').allTextContents(), ['What changed?', 'And the tests?']);
   const times = await prompts.locator('time').allTextContents();
   assert.equal(times.length, 2);
   assert.notEqual(times[0], times[1], 'A mid-turn follow-up has its own submission time');
   assert.doesNotMatch(await stats.innerText(), /28.1|91%/);
-  assert.equal(await speed.innerText(), (language === 'en' ? 'Request ' : '调用 ') + '≈75 token/s');
+  assert.equal(await speed.innerText(), '75 t/s');
   assert.match(await speed.getAttribute('title'), language === 'en' ? /first-token/ : /首字/);
+  assert.match(await stats.innerText(), /8.8K \/ ≈512K/);
+  await stats.click();
+  assert.match(await usagePanel.innerText(), language === 'en' ? /Published maximum/ : /模型标称上限/);
+  assert.match(await usagePanel.innerText(), /8,000/);
+  await page.keyboard.press('Escape');
   await select('t3');
-  await stats.filter({ hasText: '12K tokens' }).waitFor();
-  assert.equal(await speed.innerText(), (language === 'en' ? 'Turn ' : '整轮 ') + '≈10 token/s');
+  await stats.filter({ hasText: '12K' }).waitFor();
+  assert.equal(await speed.innerText(), '10 t/s');
   assert.match(await speed.getAttribute('title'), language === 'en' ? /tools and waiting/ : /工具和等待/);
   assert.deepEqual(errors, []);
 }
