@@ -249,6 +249,7 @@ export const english = {
   "Codex 风格": "Codex style",
   "Claude 风格": "Claude style",
   "SuperA 原版": "SuperA classic",
+  "回到底部": "Scroll to bottom",
   "峡湾蓝": "Fjord",
   "石墨": "Graphite",
   "松针绿": "Pine",
