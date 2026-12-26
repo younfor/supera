@@ -45,6 +45,7 @@ async function check(browser, url, lang, labelsOnly = false) {
     id: 't' + (i + 1), title: ['登录流程回归', '优化会话搜索', '工作区整理'][i], cwd: '/demo', harness, state: 'done', chat: true,
     createdAt: Date.now() - 10000, updatedAt: Date.now() - i * 1000,
   }));
+  let agyModel = { model: 'Neon', effort: 'high' };
   sessions.push({ id: 't4', title: 'Antigravity 模型切换', cwd: '/demo', harness: 'antigravity', state: 'done', chat: true,
     createdAt: Date.now() - 4000, updatedAt: Date.now() - 4000 });
   page.on('pageerror', e => errors.push(e.message));
@@ -74,6 +75,11 @@ async function check(browser, url, lang, labelsOnly = false) {
         fast = req.postDataJSON().fast;
         return ok({ fast });
       }
+      if (path === '/api/sessions/t4/antigravity-models') {
+        const { model } = req.postDataJSON();
+        agyModel = { model: model.startsWith('carbon') ? 'Carbon' : 'Neon', effort: model.split('-')[1] };
+        return ok({ model, source: 'current' });
+      }
       if (path === '/api/sessions/t2/model') effort = req.postDataJSON().effort;
       return ok({ model: req.postDataJSON().model, effort, source: 'current' });
     }
@@ -83,9 +89,10 @@ async function check(browser, url, lang, labelsOnly = false) {
     if (path === '/api/sessions/t1/model') return ok({
       model: 'remote/claude/claude-sonnet-5-5', source: 'recent', display: models[3],
     });
-    if (path === '/api/sessions/t4/model') return ok({ model: 'Neon', effort: 'high', source: 'current' });
+    if (path === '/api/sessions/t4/model') return ok({ ...agyModel, source: 'current' });
     if (path === '/api/sessions/t4/antigravity-models') return ok({ models: [
-      { id: 'neon-high', label: 'Neon (High)' }, { id: 'carbon-high', label: 'Carbon (High)' },
+      { id: 'neon-high', label: 'Neon (High)' }, { id: 'neon-xhigh', label: 'Neon (XHigh)' },
+      { id: 'carbon-medium', label: 'Carbon (Medium)' }, { id: 'carbon-high', label: 'Carbon (High)' },
     ], revision: 'agy' });
     if (path.endsWith('/model')) return ok({ model: models[1].id, source: 'recent' });
     if (path === '/api/pi/models') return ok({ models: [
@@ -626,13 +633,24 @@ async function check(browser, url, lang, labelsOnly = false) {
     await click('#active-model-toggle');
     await page.locator('#quick-options [role=option]').first().waitFor();
     assert.equal(await page.locator('#quick-options [aria-disabled=true]').count(), 0);
-    assert.equal(await page.locator('#quick-options [aria-selected=true] .quick-label').textContent(), 'Neon (High)');
+    assert.equal(await page.locator('#quick-options [role=option]').count(), 2);
+    assert.equal(await page.locator('#quick-options [aria-selected=true] .quick-label').textContent(), 'Neon');
     assert.equal(await page.locator('#model-terminal').isVisible(), false);
     await capture('agy-switch');
-    await page.locator('#quick-options .quick-row').filter({ hasText: 'Carbon (High)' }).click();
-    await page.locator('#active-model-name').filter({ hasText: 'Carbon (High)' }).waitFor();
+    await page.locator('#quick-options .quick-row').filter({ hasText: 'Carbon' }).click();
+    await page.locator('#active-model-name').filter({ hasText: 'Carbon' }).waitFor();
     assert.deepEqual(writes.at(-1), ['/api/sessions/t4/antigravity-models', { model: 'carbon-high', revision: 'agy' }]);
-    assert.equal(writes.length, 6);
+    await click('#model-effort');
+    const levels = page.locator('#quick-models [aria-current]');
+    await levels.first().waitFor();
+    assert.equal(await levels.count(), 2);
+    assert.equal(await levels.last().getAttribute('aria-current'), 'true');
+    await levels.first().click();
+    await page.locator('#model-picker').waitFor({ state: 'hidden' });
+    assert.deepEqual(writes.at(-1), ['/api/sessions/t4/antigravity-models', { model: 'carbon-medium', revision: 'agy' }]);
+    assert.match(await page.locator('#model-effort').innerText(), /中|medium/i);
+    assert.equal(await modelName.innerText(), 'Carbon');
+    assert.equal(writes.length, 7);
     assert.deepEqual(errors, []);
   } catch (error) {
     await capture('failure');

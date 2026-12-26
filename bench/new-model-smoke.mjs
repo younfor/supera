@@ -19,7 +19,8 @@ const catalogs = {
     { id: 'codex-demo', label: 'GPT-6.3 Astra', efforts: ['medium', 'xhigh'], defaultEffort: 'medium', supportsFast: true },
     { id: 'simple', label: 'Simple' },
   ],
-  antigravity: [{ id: 'neon-high', label: 'Gemini Neon (High)' }],
+  antigravity: [{ id: 'neon-high', label: 'Gemini Neon (High)' },
+    { id: 'neon-xhigh', label: 'Gemini Neon (XHigh)' }],
 };
 const server = await serve();
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -118,9 +119,14 @@ try {
   assert.deepEqual(reads.at(-1), ['pi', '/demo/project', '1']);
   await tool('antigravity');
   assert.match(await name.innerText(), /默认模型/);
-  await choose('Gemini Neon (High)');
+  await choose('Gemini Neon');
+  assert.equal(await page.locator('#model-effort').innerText(), '高');
+  await page.click('#model-effort');
+  await page.getByRole('button', { name: '极高', exact: true }).click();
+  assert.equal(await page.locator('#model-effort').innerText(), '极高');
+  assert.equal(await name.innerText(), 'Gemini Neon');
   await submit('#launch');
-  assert.deepEqual(writes[3], ['/api/sessions', { harness: 'antigravity', antigravityModel: 'neon-high', cwd: '/demo/project' }]);
+  assert.deepEqual(writes[3], ['/api/sessions', { harness: 'antigravity', antigravityModel: 'neon-xhigh', cwd: '/demo/project' }]);
   await tool('codex');
   await page.locator('#model-fast[data-fast="false"]').waitFor();
   assert.equal(await name.innerText(), 'GPT-6.3 Astra');

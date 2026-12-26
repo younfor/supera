@@ -208,6 +208,7 @@ export const english = {
   "可用": "Available",
   "收藏": "Favorites",
   "最近使用": "Recent",
+  "此模型暂无可选推理等级。": "No reasoning options available for this model.",
   "推理等级": "Reasoning effort",
   "应用到此会话": "Apply to this session",
   "默认模型": "Default model",
