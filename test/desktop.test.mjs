@@ -74,6 +74,45 @@ test('only explicit Mac input starts a share, pairing consumes the QR and quitti
   assert.deepEqual(calls, [options, 'revoke', options, 'revoke', 'exit']);
 });
 
+test('Mac distinguishes the string VPN flag, advertises the tunnel and revokes on password changes', async () => {
+  const input = new PassThrough();
+  const grant = new AbortController();
+  let verifier = null;
+  const closed = [];
+  const done = runDesktop({
+    input, interfaces, app: { url: 'http://127.0.0.1:43180', close() {} },
+    emit: event => input.emit('event', event),
+    readAndroid: async () => null,
+    password: async () => verifier,
+    async connect({ address, password }) {
+      assert.equal(password, verifier ?? undefined);
+      return { url: 'http://' + address + ':47632/', paired: () => false,
+        expiresAt: Date.now() + 60000, close: () => closed.push(address) };
+    },
+  });
+  async function command(message) {
+    const event = once(input, 'event');
+    input.write(JSON.stringify(message) + '\n');
+    return (await event)[0];
+  }
+  try {
+    assert.equal((await command({ action: 'start', address: local.address, vpn: '0' })).type, 'qr');
+    await command({ action: 'stop' });
+    assert.equal((await command({ action: 'start', vpn: '1' })).type, 'error');
+    verifier = { signal: grant.signal };
+    const status = await command({ action: 'start', vpn: '1' });
+    assert.equal(status.type, 'paired');
+    assert.equal(status.url, 'http://10.2.3.4:47632/');
+    assert.deepEqual(await command({ action: 'list' }), status);
+    grant.abort();
+    assert.deepEqual(closed, [local.address, '10.2.3.4']);
+    assert.equal((await command({ action: 'list' })).type, 'choices');
+  } finally {
+    input.end();
+    await done;
+  }
+});
+
 test('Mac offers a download-only QR separately from pairing and revokes on close', async () => {
   const input = new PassThrough();
   const manifest = { versionName: '0.2.0', size: 420000, sha256: 'b'.repeat(64) };

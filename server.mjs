@@ -817,6 +817,7 @@ export async function createSuperA({
   // Start a separate empty assistant session only for a newly accepted scheduled job.
   const training = trainingControl(home, body => launch(body, { separateCategory: true }));
   const passwords = accessPassword(home);
+  let passwordGrant = new AbortController();
   const recentIndex = createRecentIndex();
   const writeCategory = (id, labels) => query('terminal.label', { terminal: id, labels }, 2000);
   async function categoryAction(terminal, body, read, review) {
@@ -1877,11 +1878,13 @@ export async function createSuperA({
         try { body = await readJson(request); } catch { throw new RequestError(400, '无效的请求。'); }
         if (body?.action === 'clear') {
           await passwords.clear();
-          return sendJson(response, 200, { configured: false });
+        } else {
+          try { await passwords.set(body?.password); }
+          catch { throw new RequestError(400, '密码需要 8 到 128 个字符，且不含控制字符。'); }
         }
-        try { await passwords.set(body?.password); }
-        catch { throw new RequestError(400, '密码需要 8 到 128 个字符，且不含控制字符。'); }
-        return sendJson(response, 200, { configured: true });
+        passwordGrant.abort();
+        passwordGrant = new AbortController();
+        return sendJson(response, 200, { configured: body?.action !== 'clear' });
       }
       throw new RequestError(405, '不支持的请求方法。');
     }
@@ -2372,6 +2375,11 @@ export async function createSuperA({
   return {
     url: 'http://' + loopback + ':' + server.address().port,
     warmup: terminalReads.warmup,
+    async accessVerifier() {
+      const { signal } = passwordGrant;
+      if (!await passwords.configured() || signal.aborted) return null;
+      return { verify: passwords.verify, signal };
+    },
     async close() {
       stopTrainingClock();
       desktopWindow?.close();
