@@ -25,6 +25,7 @@ import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { claudeDefaultLabel, claudeDirectory, codexDiscovery } from './src/native/model-directory.mjs';
 import { trainingControl } from './src/workspace/training.mjs';
 import { readPersonalModel } from './src/workspace/personal-model.mjs';
+import { accessPassword } from './src/workspace/access-password.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
 import { agyCatalog, agyForeground, agyIdleDraft, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, chooseAgyModel, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
 import { imageCaptionAllowed, imagePlan, isPiProcess, matchesImagePrompt, submitNativeInput } from './src/native/image-submit.mjs';
@@ -814,6 +815,7 @@ export async function createSuperA({
   const { env, notes } = await coreSetup(home);
   // Start a separate empty assistant session only for a newly accepted scheduled job.
   const training = trainingControl(home, body => launch(body, { separateCategory: true }));
+  const passwords = accessPassword(home);
   const recentIndex = createRecentIndex();
   const writeCategory = (id, labels) => query('terminal.label', { terminal: id, labels }, 2000);
   async function categoryAction(terminal, body, read, review) {
@@ -1852,6 +1854,30 @@ export async function createSuperA({
         throw new RequestError(422, '本机汇总不可用，请检查数据格式和文件权限。');
       });
       return sendJson(response, 200, { summary });
+    }
+    if (pathname === '/api/access-password') {
+      // Only the loopback workspace may read or change the access password.
+      if (request.headers['x-supera-local'] !== '1' ||
+          (request.method !== 'GET' && request.headers.origin !== origin)) {
+        throw new RequestError(403, '请从本机工作区操作。');
+      }
+      if (request.method === 'GET') {
+        if (searchParams.size) throw new RequestError(400, '不接受查询参数。');
+        return sendJson(response, 200, { configured: await passwords.configured() });
+      }
+      if (request.method === 'POST') {
+        if (searchParams.size) throw new RequestError(400, '不接受查询参数。');
+        let body;
+        try { body = await readJson(request); } catch { throw new RequestError(400, '无效的请求。'); }
+        if (body?.action === 'clear') {
+          await passwords.clear();
+          return sendJson(response, 200, { configured: false });
+        }
+        try { await passwords.set(body?.password); }
+        catch { throw new RequestError(400, '密码需要 8 到 128 个字符，且不含控制字符。'); }
+        return sendJson(response, 200, { configured: true });
+      }
+      throw new RequestError(405, '不支持的请求方法。');
     }
     if (request.method === 'GET' && pathname === '/api/subscription') {
       if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
