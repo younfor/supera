@@ -12,8 +12,8 @@ const now = Date.now();
 const readAt = new Date(now - 5000).toISOString();
 const resetsAt = new Date(now + 3600000).toISOString();
 const window = { name: '5 hours', remaining: 38, used: 62, resetsAt, holds: { private: true } };
-const card = { name: 'Claude Code · Remote', provider: 'remote/claude', readAt,
-  user: 'private@example.invalid', pin: 'private', plan: 'max', from: 'private',
+const card = { name: 'Claude Code', provider: 'remote/claude', readAt,
+  user: 'private@example.invalid', pin: 'private', plan: 'max',
   windows: [window, { name: '7 days · Fable', used: 0, resetsAt }] };
 
 test('Magpie cards keep distinct provider windows, limits, counts and non-identifying badges', () => {
@@ -21,7 +21,7 @@ test('Magpie cards keep distinct provider windows, limits, counts and non-identi
     { name: '每日额度包（model_1）', used: 10, remaining: 90, display: '已用 8 / 80；剩余 72；正在消耗', holdsWhy: 'private', resetsAt },
     { name: 'Limit', unlimited: true, remaining: 100 },
   ] }], now);
-  assert.deepEqual(result.groups[0], { name: card.name, plan: 'max', remote: true, checkedAt: now - 5000,
+  assert.deepEqual(result.groups[0], { name: card.name, plan: 'max', checkedAt: now - 5000,
     windows: [{ minutes: 300, remaining: 38, resetsAt: now + 3600000 },
       { name: '7 days · Fable', remaining: 100, resetsAt: now + 3600000 }] });
   assert.equal(result.groups[1].recent, true);
@@ -30,6 +30,20 @@ test('Magpie cards keep distinct provider windows, limits, counts and non-identi
     { name: 'Limit', unlimited: true }]);
   assert.doesNotMatch(JSON.stringify(result), /private|holds|email|pin/);
   assert.deepEqual(currentGroups(result, now + 3600000)[0].windows, [{ name: 'Limit', unlimited: true }]);
+});
+
+test('a first-party MiniMax card becomes a local account and remote proxies stay out of the Magpie tab', () => {
+  const result = magpieLimits([
+    { name: 'traex-cn', provider: 'traex', readAt, windows: [window] },
+    { name: 'MiniMax (China)', provider: 'minimax-cn', readAt, last: true, windows: [{ name: '7 days', used: 1, resetsAt }] },
+    { name: 'Remote magpie', provider: 'vps', from: 'Remote magpie', readAt, windows: [{ name: 'Limit', unlimited: true }] },
+  ], now);
+  assert.deepEqual(result.groups.map(g => g.name), ['traex-cn']);
+  assert.equal(result.magpie, undefined);
+  assert.equal(result.minimax.groups[0].name, 'MiniMax (China)');
+  assert.equal(result.minimax.groups[0].recent, true);
+  assert.equal(result.minimax.groups[0].windows[0].remaining, 99);
+  assert.doesNotMatch(JSON.stringify(result), /Remote/);
 });
 
 test('missing and expired readings do not become synthetic 0% windows or expose error messages', () => {
