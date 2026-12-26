@@ -5443,6 +5443,51 @@ modelPicker.addEventListener('click', event => {
 window.addEventListener('resize', placeModelPicker);
 window.visualViewport?.addEventListener('resize', placeModelPicker);
 byId('open-settings').addEventListener('click', () => settingsDialog.showModal());
+
+// The VPN access password is set here and stored only on this Mac.
+const accessPasswordForm = byId('access-password-form');
+const accessPasswordInput = byId('access-password-input');
+const accessPasswordState = byId('access-password-state');
+const accessPasswordClear = byId('access-password-clear');
+const accessPasswordSave = byId('access-password-save');
+const accessPasswordHeaders = { 'X-SuperA-Local': '1' };
+async function loadAccessPassword() {
+  try {
+    const { configured } = await request('/api/access-password', { headers: accessPasswordHeaders });
+    ui(accessPasswordState, configured ? '已设置' : '未设置');
+    accessPasswordClear.hidden = !configured;
+  } catch {
+    ui(accessPasswordState, '无法读取');
+  }
+}
+accessPasswordForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const password = accessPasswordInput.value;
+  accessPasswordSave.disabled = true;
+  try {
+    await request('/api/access-password', { method: 'POST', headers: accessPasswordHeaders,
+      body: JSON.stringify({ password }) });
+    accessPasswordInput.value = '';
+    await loadAccessPassword();
+  } catch (error) {
+    ui(accessPasswordState, error.message || '保存失败');
+  } finally {
+    accessPasswordSave.disabled = false;
+  }
+});
+accessPasswordClear.addEventListener('click', async () => {
+  accessPasswordClear.disabled = true;
+  try {
+    await request('/api/access-password', { method: 'POST', headers: accessPasswordHeaders,
+      body: JSON.stringify({ action: 'clear' }) });
+    await loadAccessPassword();
+  } catch (error) {
+    ui(accessPasswordState, error.message || '清除失败');
+  } finally {
+    accessPasswordClear.disabled = false;
+  }
+});
+settingsDialog.addEventListener('toggle', () => { if (settingsDialog.open) void loadAccessPassword(); });
 let savedAppearanceTheme;
 try { savedAppearanceTheme = localStorage.getItem(appearanceThemeKey); } catch { /* The default still applies. */ }
 applyAppearanceTheme(savedAppearanceTheme);
