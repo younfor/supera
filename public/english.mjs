@@ -15,6 +15,7 @@ export const english = {
   "已设置": "Set",
   "未设置": "Not set",
   "无法读取": "Unavailable",
+  "密码需要 8 到 128 个字符": "The password needs 8 to 128 characters.",
   "在「连接手机」里勾选「允许 VPN 访问」后，同一 VPN 内的设备可用此密码登录，有效期 7 天。密码只保存在这台 Mac 上。":
     "After you turn on \"Allow VPN access\" in Connect Phone, devices on the same VPN can sign in with this password for 7 days. The password is stored only on this Mac.",
   "回看需求": "View request",

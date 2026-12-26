@@ -3775,18 +3775,14 @@ async function planRoute(resume = false, chosen, choiceTicket) {
   endWait();
   const fresh = composingNew;
   const unified = !fresh && !selected && !followsTask();
-  const current = !fresh && (selected?.temporary || routeHarness.value === 'current');
-  let target = replyTarget || chosen || (resume && routeDraftSession) || (current && selected);
-  // Never ask a routing model which session a message belongs to. A message
-  // goes to the open session, a reply target or a manually chosen session.
-  if (!target && !fresh && !handoffUI.pending && selected && !selected.temporary && availableTarget(selected)) {
-    target = selected;
-  }
+  // An open session is always the destination. A reply target or a manually
+  // chosen session may still override it, but nothing else may replace it.
+  let target = replyTarget || chosen || (resume && routeDraftSession) || (!fresh && selected);
   if ((selected?.temporary || target?.temporary) && !sameRecipient(selected, target)) {
     showRouteFeedback('临时对话只能直接发送，请重新选择会话。', 'notice');
     return;
   }
-  if ((current && !target) || (target && !availableTarget(target))) {
+  if (target && !availableTarget(target)) {
     showRouteFeedback('会话已变化，原文未发送。请重新点击「追问」或取消追问。', 'notice');
     return;
   }
