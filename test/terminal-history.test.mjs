@@ -37,7 +37,8 @@ test('Antigravity reads the exact live conversation, excluding tools, metadata a
   const question = (step_index, text) => ({ step_index, created_at: start, type: 'USER_INPUT',
     source: 'USER_EXPLICIT', content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST><ADDITIONAL_METADATA>private' });
   const answer = { step_index: 4, type: 'PLANNER_RESPONSE', source: 'MODEL', created_at: end,
-    content: 'Answer', thinking: 'private', tool_calls: [{ args: 'private' }] };
+    content: 'Answer', thinking: 'private', tool_calls: [{ args: 'private' }],
+    input_tokens: 2000, cache_read_tokens: 18000, output_tokens: 250 };
   await save(path, question(0, 'A'), { ...question(1, 'private'), source: 'SYSTEM' },
     { ...answer, step_index: 2, type: 'GENERIC', content: 'private' }, question(3, 'B'), answer);
   f.open.push(join(root, 'conversations', id + '.db'));
@@ -50,6 +51,12 @@ test('Antigravity reads the exact live conversation, excluding tools, metadata a
   const view = await f.history();
   assert.deepEqual(view.messages.map(m => m.text), ['A', 'B', 'Answer']);
   assert.equal(view.trace[1].durationMs, 5000);
+  assert.deepEqual(view.usage, {
+    timing: { kind: 'request', tokens: 250, ms: 5000 },
+    used: 20250,
+    output: 250,
+    rate: 50,
+  });
   assert.ok(!JSON.stringify(view).includes('private'));
   assert.deepEqual((await f.history({ inbox: true })).timeline.flatMap(turn => turn.messages), view.messages);
   assert.deepEqual((await f.history({}, { ...f.terminal, pid: 76 })).messages, []);

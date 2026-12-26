@@ -838,7 +838,8 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
 #route-panel[data-new-shell] :is(#route-draft, #route-images, #route-image-status, #route-resize),
 #route-panel[data-shell] :is(#route-resize, #route-form),
 #route-panel[data-shell] .route-status > :not(#route-direct) { display: none; }
-#route-panel[data-shell] { display: none; }
+#route-panel[data-shell],
+#route-panel[data-terminal-mode] { display: none; }
 #route-panel[data-new-shell] .route-entry { display: block; }
 #route-panel[data-new-shell] #route-toolbar { padding: 6px; }
 #route-panel[data-new-shell] #launch { background: var(--ink); color: var(--shell); }

@@ -1570,55 +1570,154 @@ html[data-theme="mint"] .codex-ui[data-chat-style="claude"] .route-entry:focus-w
   border: 1px solid rgba(217, 119, 87, 0.38);
 }
 
-/* 3. Antigravity Composer: exact dark double-shell tray (#0d0c11 outer frame, #16151b inner editor card)
-   with context strip spacing, subtle 1px hairline border, pill toolbar controls, and circular send button */
+/* 3. Antigravity Composer: exact dark double-shell tray (#0e0d15 outer frame with top context strip,
+   #1c1b23 inner editor card), subtle top light sheen, left-aligned + & model/effort, right-aligned tool & send */
+.codex-ui[data-chat-style="antigravity"] .route-panel {
+  grid-template-rows: 8px minmax(0, 1fr) auto;
+  padding-top: 0;
+}
+.codex-ui[data-chat-style="antigravity"] #route-fold[aria-expanded="true"] {
+  opacity: 0;
+  pointer-events: none;
+}
 .codex-ui[data-chat-style="antigravity"] .route-composer {
-  background: #0d0c11;
-  border: 1px solid rgba(255, 255, 255, 0.055);
-  border-radius: 22px;
-  padding: 6px;
-  box-shadow: 0 14px 40px -12px rgba(0, 0, 0, 0.65);
+  background: #0e0d15;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 20px;
+  padding: 0 5px 5px;
+  gap: 0;
+  box-shadow:
+    inset 0 1px 0 rgba(218, 228, 245, 0.14),
+    0 14px 40px -12px rgba(0, 0, 0, 0.7);
+}
+.codex-ui[data-chat-style="antigravity"] .route-composer:focus-within {
+  box-shadow:
+    inset 0 1px 0 rgba(218, 228, 245, 0.2),
+    0 14px 42px -12px rgba(0, 0, 0, 0.75);
+}
+.ag-composer-context {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 12px 7px;
+  min-width: 0;
+  color: #9e9da5;
+  font-size: 12px;
+  line-height: 16px;
+}
+.ag-composer-context[hidden] { display: none; }
+.ag-ctx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 45%;
+  white-space: nowrap;
+}
+.ag-ctx-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ag-ctx-chip svg {
+  flex: none;
+  opacity: 0.78;
 }
 .codex-ui[data-chat-style="antigravity"] .route-entry {
-  border-radius: 16px;
-  background: #16151b;
-  border: 1px solid rgba(255, 255, 255, 0.085);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
-  padding: 8px 10px 8px;
+  border-radius: 15px;
+  background: #1c1b23;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  padding: 10px 10px 8px;
+  gap: 8px;
 }
 .codex-ui[data-chat-style="antigravity"] .route-entry:focus-within {
-  border-color: rgba(106, 159, 203, 0.36);
+  border-color: rgba(145, 180, 225, 0.34);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 0 0 1px rgba(106, 159, 203, 0.16);
+    0 0 0 1px rgba(145, 180, 225, 0.14);
 }
 .codex-ui[data-chat-style="antigravity"] #route-draft {
-  padding: 8px 10px 12px;
-  min-height: 46px;
+  padding: 2px 6px 8px;
+  min-height: 44px;
   font-size: 14.5px;
+  color: #e6e7ec;
+}
+.codex-ui[data-chat-style="antigravity"] #route-draft::placeholder {
+  color: #7c7e89;
 }
 .codex-ui[data-chat-style="antigravity"] #route-toolbar {
   padding: 2px 2px 0;
   gap: 6px;
 }
-.codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model-control {
+.codex-ui[data-chat-style="antigravity"] #route-image-pick {
+  display: inline-flex;
+  order: 1;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.055);
+  color: #b7bac6;
+}
+.codex-ui[data-chat-style="antigravity"] #route-image-pick .route-image-icon { display: none; }
+.codex-ui[data-chat-style="antigravity"] #route-image-pick .route-plus-icon { display: block; }
+.codex-ui[data-chat-style="antigravity"] #route-image-pick:hover {
+  background: rgba(255, 255, 255, 0.11);
+  color: #ffffff;
+}
+.codex-ui[data-chat-style="antigravity"] #active-model-control {
+  order: 2;
+  margin-left: 2px;
+  margin-right: auto;
+  max-width: 66%;
+  gap: 4px;
   background: transparent;
   border-radius: 999px;
 }
+.codex-ui[data-chat-style="antigravity"] #active-tool {
+  order: 3;
+  margin-right: 0;
+  margin-left: 4px;
+  height: 28px;
+  padding-inline: 10px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.055);
+  color: #b7bac6;
+  font-size: 12px;
+}
+.codex-ui[data-chat-style="antigravity"] #hub-route { order: 3; }
+.codex-ui[data-chat-style="antigravity"] #route-cancel,
+.codex-ui[data-chat-style="antigravity"] #codex-stop,
+.codex-ui[data-chat-style="antigravity"] #route-send {
+  order: 4;
+}
 .codex-ui[data-chat-style="antigravity"] #route-toolbar #session-model-field,
 .codex-ui[data-chat-style="antigravity"] #route-toolbar #model-effort,
-.codex-ui[data-chat-style="antigravity"] #route-toolbar #model-fast,
-.codex-ui[data-chat-style="antigravity"] #route-toolbar #active-tool {
+.codex-ui[data-chat-style="antigravity"] #route-toolbar #model-fast {
   border-radius: 9999px;
   font-size: 12.5px;
 }
+.codex-ui[data-chat-style="antigravity"] #route-toolbar #session-model-field {
+  padding: 0 8px;
+}
+.codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model {
+  line-height: 28px;
+}
+.codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name {
+  color: #d6d8e0;
+  font-weight: 500;
+}
+.codex-ui[data-chat-style="antigravity"] #route-toolbar #model-effort {
+  min-height: 28px;
+  padding: 0 8px;
+  color: #b7bac6;
+}
 .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop) {
   border-radius: 9999px;
-  color: var(--secondary);
+  color: #b7bac6;
 }
 .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover {
-  background: rgba(255, 255, 255, 0.075);
-  color: var(--ink);
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
 }
 .codex-ui[data-chat-style="antigravity"] .route-status {
   padding-top: 6px;
@@ -1630,9 +1729,17 @@ html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] .r
 html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] .route-composer,
 html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] .route-composer,
 html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] .route-composer {
-  background: #f4f6f9;
-  border-color: rgba(15, 23, 42, 0.06);
-  box-shadow: 0 10px 28px -10px rgba(15, 23, 42, 0.07);
+  background: #eff2f6;
+  border-color: rgba(15, 23, 42, 0.08);
+  box-shadow: 0 10px 28px -10px rgba(15, 23, 42, 0.08);
+}
+html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] .ag-composer-context,
+html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] .ag-composer-context,
+html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] .ag-composer-context,
+html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] .ag-composer-context,
+html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] .ag-composer-context,
+html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] .ag-composer-context {
+  color: #5b6472;
 }
 html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] .route-entry,
 html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] .route-entry,
@@ -1641,8 +1748,50 @@ html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] .route-entry
 html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] .route-entry,
 html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] .route-entry {
   background: #ffffff;
-  border: 1px solid rgba(15, 23, 42, 0.08);
+  border: 1px solid rgba(15, 23, 42, 0.1);
   box-shadow: inset 0 1px 0 #ffffff;
+}
+html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] #route-draft,
+html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] #route-draft,
+html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] #route-draft,
+html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] #route-draft,
+html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] #route-draft,
+html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] #route-draft {
+  color: var(--ink);
+}
+html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name,
+html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name,
+html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name,
+html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name,
+html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name,
+html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name {
+  color: var(--ink);
+}
+html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool),
+html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool),
+html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool),
+html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool),
+html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool),
+html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool) {
+  background: rgba(15, 23, 42, 0.055);
+  color: var(--secondary);
+}
+html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop),
+html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop),
+html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop),
+html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop),
+html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop),
+html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop) {
+  color: var(--secondary);
+}
+html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover,
+html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover,
+html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover,
+html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover,
+html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover,
+html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover {
+  background: rgba(15, 23, 42, 0.08);
+  color: var(--ink);
 }
 html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] .route-entry:focus-within,
 html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] .route-entry:focus-within,
@@ -1669,8 +1818,8 @@ html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] .route-entry:fo
   background: #ffffff;
 }
 .codex-ui[data-chat-style="antigravity"] #route-send:disabled {
-  background: rgba(255, 255, 255, 0.09);
-  color: rgba(226, 228, 233, 0.35);
+  background: #272731;
+  color: rgba(226, 228, 233, 0.38);
 }
 html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] #route-send:enabled,
 html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] #route-send:enabled,
