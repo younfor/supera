@@ -830,6 +830,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 }
 #route-fold[aria-expanded="true"] span, #route-fold-status:empty,
 #route-panel[data-new-shell] #route-fold, #route-panel[data-shell] #route-fold { display: none; }
+.route-panel[data-terminal] { display: none; }
 .route-panel:has(> #route-form[hidden]) {
   grid-template-rows: auto;
   margin-top: 0;

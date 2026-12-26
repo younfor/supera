@@ -2555,6 +2555,9 @@ function renderMode() {
     tab.tabIndex = active ? 0 : -1;
   }
   byId('terminal-find').hidden = mode !== 'terminal';
+  // The native prompt already accepts input in the terminal tab. Hide the
+  // shared composer there so it never competes with the terminal's own line.
+  routePanel.toggleAttribute('data-terminal', mode === 'terminal');
   document.querySelector('.chat-footer').hidden = mode === 'terminal';
   chatCount.hidden = mode === 'terminal' || !chatCount.textContent;
   if (mode === 'terminal') chatUsage.hidden = true;
