@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { agyForeground } from './antigravity.mjs';
+import { turnUsage } from './chat-usage.mjs';
 import { matchesImagePrompt } from './image-submit.mjs';
 import { antigravityRichTurns } from './rich-thread.mjs';
 
@@ -277,6 +278,50 @@ async function readLog({ root, path, id, legacy }, { labels, cwd, created_ms }, 
   }
 }
 
+function antigravityUsageSample(rows) {
+  let sample;
+  let lastBoundary = null;
+  let timedTokens = 0;
+  let timedMs = 0;
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  for (const row of rows || []) {
+    if (!row || !Number.isSafeInteger(row.step_index)) continue;
+    const ts = Date.parse(row.created_at) || null;
+    if (row.type === 'USER_INPUT' && row.source === 'USER_EXPLICIT' && typeof row.content === 'string' &&
+        /^\s*<USER_REQUEST>[\s\S]*?<\/USER_REQUEST>/.test(row.content)) {
+      sample = undefined;
+      lastBoundary = ts;
+      timedTokens = 0;
+      timedMs = 0;
+      continue;
+    }
+    if (row.type === 'PLANNER_RESPONSE' && row.source === 'MODEL') {
+      const input = row.input_tokens;
+      const cacheRead = row.cache_read_tokens ?? 0;
+      const cacheWrite = row.cache_creation_tokens ?? 0;
+      const output = row.output_tokens;
+      if (!count(output)) {
+        lastBoundary = ts ?? lastBoundary;
+        continue;
+      }
+      const used = [input, cacheRead, cacheWrite].every(count) ? input + cacheRead + cacheWrite + output : null;
+      if (lastBoundary && ts && ts > lastBoundary && output > 0) {
+        timedTokens += output;
+        timedMs += ts - lastBoundary;
+      }
+      sample = {
+        used,
+        output: (sample?.output || 0) + output,
+        ...(timedMs > 0 && timedTokens > 0 ? { timing: { kind: 'request', tokens: timedTokens, ms: timedMs } } : {}),
+      };
+      lastBoundary = ts ?? lastBoundary;
+      continue;
+    }
+    if (ts && (!lastBoundary || ts >= lastBoundary)) lastBoundary = ts;
+  }
+  return sample;
+}
+
 export function createTerminalHistory({ env = process.env, descriptors = openFiles, readScreen } = {}) {
   const cache = new Map();
   const verified = new Map();
@@ -345,10 +390,19 @@ export function createTerminalHistory({ env = process.env, descriptors = openFil
       promptId: id, answerId: messages.findLast(m => m.role === 'assistant')?.id,
       steps, startedAt, completedAt, durationMs, status,
     }));
+    const usage = harness === 'antigravity' && record?.rows
+      ? turnUsage(antigravityUsageSample(record.rows), timeline.at(-1))
+      : undefined;
     const richTurns = rich && harness === 'antigravity' && record?.rows
       ? antigravityRichTurns(record.rows, { cwd: terminal.cwd || '', isBusy: status === 'busy' })
       : undefined;
-    return { ...view, messages: timeline.flatMap(turn => turn.messages), trace, ...(richTurns && { richTurns }) };
+    return {
+      ...view,
+      messages: timeline.flatMap(turn => turn.messages),
+      trace,
+      ...(usage && { usage }),
+      ...(richTurns && { richTurns }),
+    };
   };
 }
 

@@ -350,6 +350,10 @@
             <div id="route-kept" hidden></div>
           </div>
           <div id="codex-request-deck" hidden></div>
+          <div id="ag-composer-context" class="ag-composer-context" hidden>
+            <span class="ag-ctx-chip"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span id="ag-ctx-host">本机</span></span>
+            <span id="ag-ctx-folder-chip" class="ag-ctx-chip" hidden><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span id="ag-ctx-folder"></span></span>
+          </div>
           <div class="route-entry">
             <div id="route-editor" class="route-editor">
               <div id="handoff-preview" hidden>
@@ -369,7 +373,7 @@
               <p id="route-image-status" class="route-image-status" role="status" hidden></p>
             </div>
             <div id="route-toolbar" class="route-toolbar">
-              <button id="route-image-pick" class="button subtle icon-button" type="button" aria-label="添加图片" title="添加图片"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3.5" width="18" height="17" rx="3"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 18 4-4 3 3 5-6 5 5"/></svg></button>
+              <button id="route-image-pick" class="button subtle icon-button" type="button" aria-label="添加图片" title="添加图片"><svg class="route-image-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3.5" width="18" height="17" rx="3"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 18 4-4 3 3 5-6 5 5"/></svg><svg class="route-plus-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
               <input id="route-image-file" type="file" accept="image/*" multiple hidden>
               <button type="button" id="active-tool" hidden popovertarget="picker-tools" aria-controls="picker-tools" aria-haspopup="menu" aria-expanded="false" aria-label="选择执行工具">
                 <span id="active-symbol" aria-hidden="true"></span><span id="active-harness"></span>
