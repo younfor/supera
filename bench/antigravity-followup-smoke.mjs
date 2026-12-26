@@ -10,7 +10,8 @@ const server = await serve();
 let browser;
 try {
   browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-background-networking'] });
-  for (const scenario of ['done', 'idle', 'queued', 'image', 'image-only', 'cancel', 'edit', 'blocked', 'replaced', 'uncertain']) {
+  for (const scenario of ['done', 'idle', 'queued', 'image', 'image-only', 'image-fail', 'image-next',
+    'cancel', 'edit', 'blocked', 'replaced', 'uncertain']) {
     const page = await browser.newPage({ serviceWorkers: 'block', reducedMotion: 'reduce' });
     try { await check(page, scenario); }
     finally { await page.close(); }
@@ -22,7 +23,10 @@ try {
 }
 
 async function check(page, scenario) {
-  const image = scenario === 'image' || scenario === 'image-only';
+  const image = scenario.startsWith('image');
+  const failed = scenario === 'image-fail' || scenario === 'image-next';
+  let release;
+  const receipt = new Promise(resolve => { release = resolve; });
   const queued = scenario === 'queued' || image;
   const target = { id: 't1', title: 'Follow-up', harness: 'antigravity', state: 'working', chat: true,
     cwd: '/demo', updatedAt: Date.now(), createdAt: Date.now() - 60000 };
@@ -37,7 +41,7 @@ async function check(page, scenario) {
     socket.onMessage(data => { if (typeof data !== 'string') errors.push('terminal input'); });
     socket.send(JSON.stringify({ type: 'status', status: 'attached' }));
   });
-  await page.route('**/*', route => {
+  await page.route('**/*', async route => {
     const req = route.request();
     if (!req.url().startsWith(server.url)) return route.abort();
     const path = new URL(req.url()).pathname;
@@ -57,6 +61,8 @@ async function check(page, scenario) {
     if (path === '/api/route/dispatch') {
       writes.push(req.postDataJSON().routeId);
       if (image && req.postDataJSON().images?.length !== 1) errors.push('missing attachment');
+      if (image) await receipt;
+      if (failed) return route.fulfill({ status: 503, json: { delivery: 'not_sent', error: 'Test failure' } });
       if (queued || writes.length > 1) return ok({ delivery: 'sent', queued, session: target });
       return ok({ delivery: 'draft', session: target, fillUnknown: scenario === 'uncertain', waitingFor: 'antigravity-idle' });
     }
@@ -78,6 +84,7 @@ async function check(page, scenario) {
   };
   if (scenario === 'image-only') await editor.focus();
   else await editor.fill('second');
+  let submitted;
   if (image) {
     const png = await readFile(new URL('../public/icon-180.png', import.meta.url), 'base64');
     await editor.evaluate((field, data) => {
@@ -86,11 +93,31 @@ async function check(page, scenario) {
       field.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
     }, png);
     await page.locator('#route-images img').waitFor();
+    submitted = await editor.inputValue();
+    const dispatch = page.waitForRequest(r => new URL(r.url()).pathname === '/api/route/dispatch');
     await page.keyboard.press('Enter');
+    await dispatch;
+    try {
+      assert.ok(await editor.isVisible());
+      assert.equal(await editor.inputValue(), '');
+      assert.equal(await page.locator('#route-images img').count(), 0);
+      if (scenario === 'image-next') await editor.fill('next');
+    } finally {
+      release();
+    }
   } else await editor.press('Enter');
   await page.waitForFunction(() => !document.querySelector('#new-session').disabled);
   assert.deepEqual(errors, []);
   assert.equal(writes.length, 1);
+  if (failed) {
+    if (scenario === 'image-next') {
+      assert.equal(await editor.inputValue(), 'next');
+      await page.locator('#route-kept .route-kept-row button').first().click();
+    }
+    assert.equal(await editor.inputValue(), submitted);
+    assert.equal(await page.locator('#route-images img').count(), 1);
+    return;
+  }
   if (scenario === 'image-only') {
     assert.equal(plans[0].text, '');
     assert.equal(plans[0].imageCount, 1);

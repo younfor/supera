@@ -35,6 +35,27 @@ test('Antigravity groups only actual effort variants, preferring the live level 
   assert.deepEqual(rows('', 'Gemini Neon', 'high'), ['opaque-b', 'carbon-high', 'fixed', 'other', 'dup', 'dup2']);
   assert.deepEqual(rows('opaque-a', 'opaque-b', 'high'), ['opaque-a']);
   assert.deepEqual(rows('carbon', 'opaque-a', 'xhigh'), ['carbon-low']);
+
+  // Channel-qualified Magpie/Antigravity labels place `(High)` after ` · <channel>`.
+  // Strip effort from the channel segment and collapse variants cleanly.
+  const qualified = [
+    ['flux-1-low', 'gemini-4-neon-fast 261118 · AI治理-控制面&平台 (Low)'],
+    ['flux-1-high', 'gemini-4-neon-fast 261118 · AI治理-控制面&平台 (High)'],
+    ['flux-2-low', 'GPT-6.1 Sol · AgentPlan (Low)'],
+    ['flux-2-max', 'GPT-6.1 Sol · AgentPlan (Max)'],
+    ['flux-3-high', 'DeepSeek V4.1 · Ark Beijing · cn76t (High)'],
+    ['flux-3-low', 'DeepSeek V4.1 · Ark Beijing · cn76t (Low)'],
+  ].map(([id, label]) =>
+    ({ id, label, provider: 'Antigravity CLI', source: modelSource({ harness: 'antigravity', provider: 'Antigravity CLI' }, { label }) }));
+  const qCatalog = agyEffortCatalog(new Map(qualified.map(item => [item.id, item])));
+  assert.equal(qCatalog.get('flux-1-high').source.title, 'gemini-4-neon-fast 261118');
+  assert.equal(qCatalog.get('flux-1-high').source.name, 'AI治理-控制面&平台');
+  assert.deepEqual(qCatalog.get('flux-1-high').efforts, ['low', 'high']);
+  assert.equal(qCatalog.get('flux-2-max').source.name, 'AgentPlan');
+  assert.deepEqual(qCatalog.get('flux-2-max').efforts, ['low', 'max']);
+  assert.equal(qCatalog.get('flux-3-high').source.detail, 'cn76t');
+  assert.deepEqual(qCatalog.get('flux-3-high').efforts, ['low', 'high']);
+  assert.deepEqual(agyModelRows([...qCatalog.values()], '', [], null, 'high').map(m => m.id), ['flux-1-high', 'flux-2-low', 'flux-3-high']);
 });
 
 test('quick selection pins current, favorite and recent IDs once, ignoring stale history', () => {

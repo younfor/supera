@@ -1442,7 +1442,7 @@ function renderQuickCatalog(view) {
   byId('directory-cache').hidden = alternate;
   const ids = new Map(entries.map(m => [m.targetId, m.id]));
   const priority = [view.model, ...favorites, ...recent].filter(Boolean).map(id => ids.get(id)).filter(Boolean);
-  const variants = view.directory === 'antigravity' && view.harness === 'antigravity' && !view.route;
+  const variants = !view.route && entries.some(item => item.variants);
   const choices = variants
     ? modelChoices(agyModelRows(entries, quickSearch.value, priority, view.model, view.effort))
     : modelChoices(entries, quickSearch.value, priority);
@@ -1773,7 +1773,12 @@ function normalizeCatalog(harness, data) {
 function showDirectory(view, data) {
   const directory = view.directory;
   const foreign = directory !== view.harness;
-  const entries = foreign ? [...normalizeCatalog(directory, data).values()] : view.models;
+  let foreignCatalog;
+  if (foreign) {
+    foreignCatalog = normalizeCatalog(directory, data);
+    if (directory !== 'codex') agyEffortCatalog(foreignCatalog);
+  }
+  const entries = foreign ? [...foreignCatalog.values()] : view.models;
   view.entries = catalogRows(view.harness, view.models, directory, entries);
   for (const option of data.discovered || []) {
     if (!validModelValue(option?.id) || !validModelValue(option.label) || !Object.hasOwn(originLabels, option.origin)) continue;
@@ -1832,6 +1837,7 @@ async function readModelCatalog(view) {
     view.ownerUnavailable = !data;
     const catalog = normalizeCatalog(view.harness, data ?? {});
     if (view.harness === 'antigravity' && (native || launching)) agyEffortCatalog(catalog);
+    else if (view.harness !== 'codex') agyEffortCatalog(catalog);
     view.provider = validModelValue(data?.provider) ? data.provider : null;
     view.models = [...catalog.values()];
     if (launching) syncLaunchCatalog(view, catalog, data);
@@ -2371,7 +2377,10 @@ function openSession(session, source, { animate = true, flight, created = false,
   byId('empty').hidden = true;
   byId('active-workspace').hidden = false;
   if (mode !== 'terminal') startChat(launch);
-  else attachTerminal(session);
+  else {
+    syncCodexUiClass();
+    attachTerminal(session);
+  }
   const flying = flight && conversation.flight?.play({
     text: flight, title: session.title, departure, color: categoryColor(session.category || ''),
     input: inlineDraft.field(), row: findSessionRow(session.id),
@@ -2641,6 +2650,7 @@ function switchMode(next, moveFocus = false) {
     else if (mode === 'chat') restoreChatPosition(activeChat);
   } else {
     stopChat();
+    syncCodexUiClass();
     if (attachment) fitTerminal(attachment);
     else attachTerminal(selected);
   }
@@ -3480,11 +3490,14 @@ function clearLaunchPreview(adopt = false) {
   byId('new-intro').hidden = chooseDirectory.hidden = false;
 }
 
-function restorePendingText(text, editorRevision, recipient) {
+function restorePendingDraft(text, images, editorRevision, recipient) {
   if (editorRevision !== routeEditorRevision || routeComposing ||
       (editorRecipient() && !sameRecipient(editorRecipient(), recipient))) return;
-  if (!routeInput.value) routeInput.value = text;
+  if (routeInput.value || routeImages.length) return;
+  routeInput.value = text;
+  routeImages = images.slice();
   if (recipient && !editorRecipient()) restoreRecipient(recipient);
+  if (images.length) renderRouteImages();
 }
 
 async function dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, recipient) {
@@ -3530,7 +3543,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
         if (images.length) removeRouteImages(images);
         showRouteFeedback('消息已送达原会话，当前会话已变化。', 'notice');
       } else {
-        restorePendingText(text, editorRevision, recipient);
+        restorePendingDraft(text, images, editorRevision, recipient);
         keepDraft(text, images, recipient, '原会话的草稿');
         showRouteFeedback('会话已变化，原文未发送。请重新选择会话。', 'notice');
       }
@@ -3564,7 +3577,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
       showRouteResult(result, text, plan, target, images.length);
     } else if (!unified || delivery === 'draft') showRouteFeedback('');
     if (delivery === 'draft') {
-      restorePendingText(text, editorRevision, recipient);
+      restorePendingDraft(text, images, editorRevision, recipient);
       const reason = result.starting ? '目标 Codex 尚未启动完成，原文已保留。'
         : !images.length && !session.chat && !['codex', 'antigravity', 'claude'].includes(session.harness) && plan.action === 'create' ? '' : result.message;
       saveRouteOriginal(text, session, images, result.nativeInput, reason, recipient, result.fillUnknown, result.waitingFor, editorRevision);
@@ -3612,7 +3625,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
       conversation.deliveryReview?.remember(text, recipient || plannedSession || { title: plan.title }, images);
     }
     if (unified) inbox.cancel();
-    restorePendingText(text, editorRevision, recipient);
+    restorePendingDraft(text, images, editorRevision, recipient);
     clearRouteOriginal(text, plan.sessionId, images);
     keepDraft(text, images, recipient, error.delivery === 'not_sent' ? '未发送' : '待核对', deliveryNotice(error));
   }
@@ -3831,16 +3844,14 @@ async function planRoute(resume = false, chosen) {
   if (unified) inbox.begin(body.text, images.length, body, localImages);
   let prompt;
   let confirmed = false;
-  // Free the text editor immediately, even for direct sends. The submitted
-  // revision is restored separately on failure without overwriting new typing.
+  // The pending preview owns the submitted text and images together. Reset
+  // without an input event so a failed send can still restore this revision.
   const recipient = replyTarget || draftRecipient(target);
-  if (!images.length) {
-    routeInput.value = '';
-    pinnedDraft = null;
-    // The explicit recipient applies to the submitted message only. Any
-    // typing while it is in flight starts a separate draft.
-    if (replyTarget) inbox.restoreReply(null);
-  }
+  routeInput.value = '';
+  routeImages = [];
+  pinnedDraft = null;
+  if (replyTarget) inbox.restoreReply(null);
+  if (images.length) renderRouteImages();
   try {
     const request = routeRequest('plan', body);
     if (fresh || chat) {
@@ -3866,7 +3877,7 @@ async function planRoute(resume = false, chosen) {
     confirmed = Boolean(delivered);
   } catch (error) {
     if (unified) inbox.cancel();
-    restorePendingText(text, editorRevision, recipient);
+    restorePendingDraft(text, images, editorRevision, recipient);
     if (!routeDraftSession) keepDraft(text, images, recipient, fresh ? '未创建会话 · 上条原文' : '上条未发送的原文');
     showRouteFeedback(fresh ? (error.message || '创建失败，原文已保留。') : target ? '当前会话无法接收消息，原文已保留。' : '暂时无法发送，原文已保留。', 'error', null, fresh ? '' : error.message);
   } finally {
@@ -3946,11 +3957,10 @@ codexStopButton?.addEventListener('click', async () => {
 function syncCodexUiClass() {
   const root = document.querySelector('.workspace');
   const showRich = Boolean(activeChat?.rich && mode === 'chat');
-  const style = showRich ? activeChatStyle(activeChat.session) : 'classic';
   if (!root) return;
-  const nativeUi = showRich && style !== 'classic';
-  root.classList.toggle('codex-ui', nativeUi);
-  if (nativeUi) root.dataset.chatStyle = style;
+  const style = activeChatStyle(showRich ? activeChat.session : selected);
+  root.classList.toggle('codex-ui', showRich && style !== 'classic');
+  if (style !== 'classic') root.dataset.chatStyle = style;
   else delete root.dataset.chatStyle;
 }
 

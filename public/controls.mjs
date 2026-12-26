@@ -120,22 +120,35 @@ export function matchingModels(models, query, priority = []) {
 export function agyEffortCatalog(catalog) {
   const groups = new Map();
   const order = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+  const effortSuffix = /^(.+?)\s+\((none|low|medium|high|xhigh|max)\)$/i;
   for (const item of catalog.values()) {
     const { title, name, detail, magpie } = item.source;
-    const match = /^(.+?)\s+\((\w+)\)$/i.exec(title);
-    const effort = match?.[2].toLowerCase();
+    let nextTitle = title, nextName = name, nextDetail = detail, effort;
+    const titleMatch = effortSuffix.exec(title);
+    const detailMatch = !titleMatch && effortSuffix.exec(detail);
+    const nameMatch = !titleMatch && !detailMatch && effortSuffix.exec(name);
+    if (titleMatch) {
+      nextTitle = titleMatch[1].trim();
+      effort = titleMatch[2].toLowerCase();
+    } else if (detailMatch) {
+      nextDetail = detailMatch[1].trim();
+      effort = detailMatch[2].toLowerCase();
+    } else if (nameMatch) {
+      nextName = nameMatch[1].trim();
+      effort = nameMatch[2].toLowerCase();
+    } else continue;
     if (!order.includes(effort)) continue;
-    const key = JSON.stringify([match[1], item.provider, name, detail, magpie]);
-    if (!groups.has(key)) groups.set(key, { title: match[1], variants: new Map() });
+    const key = JSON.stringify([nextTitle, item.provider, nextName, nextDetail, magpie]);
+    if (!groups.has(key)) groups.set(key, { title: nextTitle, name: nextName, detail: nextDetail, variants: new Map() });
     const group = groups.get(key);
     if (group.variants.has(effort)) group.ambiguous = true;
     group.variants.set(effort, item);
   }
-  for (const { title, variants, ambiguous } of groups.values()) {
+  for (const { title, name, detail, variants, ambiguous } of groups.values()) {
     if (ambiguous) continue;
     const efforts = order.filter(level => variants.has(level));
     for (const [defaultEffort, item] of variants) {
-      catalog.set(item.id, { ...item, source: { ...item.source, title }, variants, efforts, defaultEffort });
+      catalog.set(item.id, { ...item, source: { ...item.source, title, name, detail }, variants, efforts, defaultEffort });
     }
   }
   return catalog;
