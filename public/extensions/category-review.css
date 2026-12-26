@@ -1,7 +1,6 @@
-#review-categories { position: relative; margin-top: 9px; }
-#review-categories::before {
-  content: ''; position: absolute; top: -5px; height: 1px; left: 6px; right: 6px; background: var(--line);
-}
+.rail-reclassify { width: 26px; height: 26px; border-radius: 6px; color: var(--muted); }
+.rail-reclassify:hover { color: var(--ink); background: var(--hover); }
+.rail-reclassify svg { width: 15px; height: 15px; }
 .category-review { width: min(470px, var(--overlay-width)); padding: 20px; }
 .category-review[open] { display: flex; flex-direction: column; }
 .category-review h2 { font-size: 16px; font-weight: 580; margin: 0 0 8px; }

@@ -12,7 +12,7 @@ export function agyTrustChoice(screen) {
   return null;
 }
 
-const modelFooter = /^(?:\? for shortcuts)? {2,}(auto · )?((?:Gemini|Claude|GPT)[\w .+()-]{1,64}?) · (none|low|medium|high|xhigh|max)$/i;
+const modelFooter = /^(?:\? for shortcuts)? {2,}(auto · )?((?:Gemini|Claude|GPT|DeepSeek|GLM)[\p{L}\p{N} _.,()+&·-]{1,84}?) · (none|low|medium|high|xhigh|max)$/iu;
 
 // The shortcut hint disappears while composing. During generation the
 // full-width editor can also outlive the cancel hint while tools are busy.

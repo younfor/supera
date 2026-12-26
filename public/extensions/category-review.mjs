@@ -172,7 +172,9 @@ function openReview({ host, invoke, signal }) {
   dialog.onclose = () => {
     controller.abort();
     dialog.remove();
-    if (!document.querySelector('dialog[open]')) document.getElementById('rail-view').focus({ preventScroll: true });
+    if (!document.querySelector('dialog[open]')) {
+      (document.getElementById('review-categories') || document.getElementById('rail-view'))?.focus({ preventScroll: true });
+    }
   };
   signal.addEventListener('abort', () => dialog.close(), { signal: controller.signal });
   update();
@@ -184,25 +186,40 @@ export function activate(context) {
   const { signal } = context;
   const hint = document.getElementById('category-review-hint');
   const menu = document.getElementById('rail-choices');
+  const search = document.getElementById('list-search');
   const css = node('link');
   css.rel = 'stylesheet';
   css.href = '/extensions/category-review.css';
-  const option = node('button', 'choice-row');
-  option.id = 'review-categories';
-  option.type = 'button';
-  option.role = 'menuitem';
-  option.setAttribute('aria-haspopup', 'dialog');
-  option.append(icon('folder'), ui(node('span', ''), '重新分类'));
-  option.addEventListener('click', () => {
-    menu.hidePopover();
+  const trigger = node('button', 'button subtle icon-button rail-reclassify');
+  trigger.id = 'review-categories';
+  trigger.type = 'button';
+  trigger.setAttribute('aria-haspopup', 'dialog');
+  ui(trigger, '重新分类', 'title');
+  ui(trigger, '重新分类', 'aria-label');
+  const glyph = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  glyph.setAttribute('viewBox', '0 0 24 24');
+  glyph.setAttribute('width', '15');
+  glyph.setAttribute('height', '15');
+  glyph.setAttribute('fill', 'none');
+  glyph.setAttribute('stroke', 'currentColor');
+  glyph.setAttribute('stroke-width', '1.75');
+  glyph.setAttribute('stroke-linecap', 'round');
+  glyph.setAttribute('stroke-linejoin', 'round');
+  glyph.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(glyph.namespaceURI, 'path');
+  path.setAttribute('d', 'M3 18V6a1.5 1.5 0 0 1 1.5-1.5h5l2 2h8A1.5 1.5 0 0 1 21 8v3m-18 0h18M15 16l2 2 4-4');
+  glyph.append(path);
+  trigger.append(glyph);
+  trigger.addEventListener('click', () => {
     openReview(context);
   }, { signal });
   document.head.append(css);
-  menu.append(option);
-  hint.hidden = false;
+  if (search) search.before(trigger);
+  else menu?.after(trigger);
+  if (hint) hint.hidden = false;
   signal.addEventListener('abort', () => {
-    option.remove();
+    trigger.remove();
     css.remove();
-    hint.hidden = true;
+    if (hint) hint.hidden = true;
   }, { once: true });
 }
