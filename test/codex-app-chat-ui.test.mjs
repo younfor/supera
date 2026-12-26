@@ -26,7 +26,7 @@ import {
   reconcilePendingPrompts,
   resolveChatStyle,
 } from '../public/codex-thread.mjs';
-import { appearanceTheme } from '../public/workspace.mjs';
+import { appearanceTheme, QUICK_THEME_PRESETS, quickThemeMode } from '../public/workspace.mjs';
 
 test('codexRichTurns preserves reasoning, explore, full command output, file diffs, plan, subagent and final answer', () => {
   const diff = '--- a/src/a.mjs\n+++ b/src/a.mjs\n@@ -1,2 +1,3 @@\n const x = 1;\n-const y = 2;\n+const y = 3;\n+const z = 4;';
@@ -381,6 +381,19 @@ test('frontend diff, timeline grouping and Codex themes work cleanly', () => {
   assert.equal(appearanceTheme('codex-dark'), 'codex-dark');
   assert.equal(appearanceTheme('codex-light'), 'codex-light');
   assert.equal(appearanceTheme('claude-dark'), 'claude-dark');
+  assert.equal(appearanceTheme('claude-light'), 'claude-light');
+  assert.equal(appearanceTheme('antigravity-dark'), 'antigravity-dark');
+  assert.equal(appearanceTheme('antigravity-light'), 'antigravity-light');
+  assert.deepEqual(QUICK_THEME_PRESETS, { dark: 'codex-warm', black: 'codex-dark', yellow: 'herdr-yellow' });
+  assert.equal(quickThemeMode('codex-warm'), 'dark');
+  assert.equal(quickThemeMode('dsh'), 'dark');
+  assert.equal(quickThemeMode('claude-dark'), 'dark');
+  assert.equal(quickThemeMode('codex-dark'), 'black');
+  assert.equal(quickThemeMode('antigravity-dark'), 'black');
+  assert.equal(quickThemeMode('herdr-yellow'), 'yellow');
+  assert.equal(quickThemeMode('codex-light'), '');
+  assert.equal(quickThemeMode('claude-light'), '');
+  assert.equal(quickThemeMode('antigravity-light'), '');
 
   const claudeGrouped = groupClaudeBlocks([
     { id: 'r0', type: 'reasoning', summary: 'Planning first command', status: 'completed' },

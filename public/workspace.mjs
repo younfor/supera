@@ -53,12 +53,32 @@ export function chatReadDelay({ pending, status, unchanged, failed }) {
   return 1500;
 }
 
-const appearanceThemes = new Set(['dsh', 'codex-warm', 'codex-dark', 'codex-light', 'claude-dark', 'fjord', 'graphite', 'pine', 'dusk', 'gallery', 'herdr-yellow', 'mint']);
+const appearanceThemes = new Set([
+  'dsh',
+  'codex-warm', 'codex-dark', 'codex-light',
+  'claude-dark', 'claude-light',
+  'antigravity-dark', 'antigravity-light',
+  'fjord', 'graphite', 'pine', 'dusk', 'gallery', 'herdr-yellow', 'mint',
+]);
 
 export function appearanceTheme(value) {
   // Keep stored legacy values intact; the old Codex/black setting now renders as graphite.
   if (value === 'black') return 'graphite';
   return appearanceThemes.has(value) ? value : 'dsh';
+}
+
+export const QUICK_THEME_PRESETS = Object.freeze({
+  dark: 'codex-warm',
+  black: 'codex-dark',
+  yellow: 'herdr-yellow',
+});
+
+export function quickThemeMode(theme) {
+  const t = appearanceTheme(theme);
+  if (t === 'herdr-yellow' || t === 'gallery') return 'yellow';
+  if (t === 'codex-dark' || t === 'antigravity-dark' || t === 'graphite') return 'black';
+  if (t === 'dsh' || t === 'codex-warm' || t === 'claude-dark' || t === 'fjord' || t === 'pine' || t === 'dusk') return 'dark';
+  return '';
 }
 
 export function visualFrame(viewport, compact) {

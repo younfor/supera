@@ -12,7 +12,8 @@ import { installLanguage, ui, original, t, translateLabel } from './i18n.mjs';
 import {
   compactWorkspaceQuery, pendingDraftState, chatReadDelay, visualFrame, drawerAction, atChatEnd,
   cancelLatestJump, jumpToLatest, sessionTabs,
-  filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
+  filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines,
+  appearanceTheme, QUICK_THEME_PRESETS, quickThemeMode,
 } from './workspace.mjs';
 import { imageComposer, imageMarker, withoutImages } from './image-composer.mjs';
 
@@ -117,6 +118,7 @@ const renameSave = byId('rename-save');
 const archiveNotices = byId('archive-notices');
 const settingsDialog = byId('settings-dialog');
 const appearanceThemeChoices = settingsDialog.querySelectorAll('input[type="radio"][name="appearance-theme"]');
+const quickThemeButtons = [...document.querySelectorAll('[data-quick-theme]')];
 const archiveToggle = byId('toggle-archives');
 let createHarness = '';
 let launchTarget = null;
@@ -2429,6 +2431,10 @@ function applyAppearanceTheme(value) {
   const root = document.documentElement;
   root.dataset.theme = theme;
   for (const choice of appearanceThemeChoices) choice.checked = choice.value === theme;
+  const activeQuick = quickThemeMode(theme);
+  for (const btn of quickThemeButtons) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.quickTheme === activeQuick));
+  }
   themeMeta.content = getComputedStyle(root).getPropertyValue('--status-bar').trim();
   if (attachment) attachment.terminal.options.theme = terminalTheme();
 }
@@ -5817,6 +5823,12 @@ for (const choice of appearanceThemeChoices) choice.addEventListener('change', (
   if (!choice.checked) return;
   applyAppearanceTheme(choice.value);
   try { localStorage.setItem(appearanceThemeKey, choice.value); } catch { /* Keep the current theme for this page. */ }
+});
+for (const btn of quickThemeButtons) btn.addEventListener('click', () => {
+  const preset = QUICK_THEME_PRESETS[btn.dataset.quickTheme];
+  if (!preset) return;
+  applyAppearanceTheme(preset);
+  try { localStorage.setItem(appearanceThemeKey, preset); } catch { /* Keep the current theme for this page. */ }
 });
 window.addEventListener('storage', event => {
   if (event.key === appearanceThemeKey) applyAppearanceTheme(event.newValue);
