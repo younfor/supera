@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { readBounded, readClaudeRegistration, readClaudeSession } from './native-model.mjs';
 import { forwardClaudePermissionRequest } from './claude-approval-bridge.mjs';
 import {
-  aggregateTurnDiff, buildSimpleDiff, clampText, cleanPath, countDiffStats,
+  aggregateTurnDiff, buildSimpleDiff, clampText, cleanPath, countDiffStats, humanizeCommand,
   MAX_ARGS_CHARS, MAX_COMMAND_CHARS, MAX_DIFF_CHARS, MAX_ITEMS_PER_TURN, MAX_OUTPUT_CHARS, MAX_REASONING_CHARS,
   normalizePlanSteps, structuredPatchToDiff,
 } from './rich-thread.mjs';
@@ -341,11 +341,14 @@ function claudeToolItem(part, cwd) {
     return { id, type: 'explore', action: 'open', target: String(input.url || '').slice(0, 240), status: 'inProgress' };
   }
   if (name === 'Bash') {
+    const command = clampText(typeof input.command === 'string' ? input.command : '', MAX_COMMAND_CHARS).text;
+    const description = typeof input.description === 'string' ? input.description.slice(0, 240) : '';
     return {
       id,
       type: 'command',
-      command: clampText(typeof input.command === 'string' ? input.command : '', MAX_COMMAND_CHARS).text,
-      description: typeof input.description === 'string' ? input.description.slice(0, 240) : '',
+      command,
+      description,
+      label: humanizeCommand(command, description),
       cwd: cwd || '',
       output: '',
       truncated: false,
