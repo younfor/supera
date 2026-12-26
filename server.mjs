@@ -1304,8 +1304,9 @@ export async function createSuperA({
               await readClaudeModel(foreground.pid, terminal.cwd, { history: readClaudeHistory }));
             if (!current) source = 'recent';
             if (model) {
+              const gatewayName = routes.displayName(model);
               const display = claudeModelDisplay(model, await readClaudeChoices()) ||
-                (routes.displayName(model) ? { id: model, label: routes.displayName(model) } : undefined);
+                (gatewayName ? { id: model, label: gatewayName } : undefined);
               return { model, source, ...(display && { display }) };
             }
             if (local) {

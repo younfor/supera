@@ -56,7 +56,8 @@ export async function runDesktop({ app, input, emit, interfaces = networkInterfa
     }
     if (servingApk) return emit({ type: 'download', expiresAt: active.expiresAt, url: active.url, android: androidInfo });
     const paired = active.paired();
-    emit({ type: paired ? 'paired' : 'qr', expiresAt: active.expiresAt, ...(paired ? {} : { url: active.url }) });
+    // Keep the address on a paired panel so it can still be copied.
+    emit({ type: paired ? 'paired' : 'qr', expiresAt: active.expiresAt, url: active.url });
   };
   try {
     emit({ type: 'ready', url: app.url });
