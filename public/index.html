@@ -101,6 +101,11 @@
         </span>
         <span>本地工作区</span>
         <div class="rail-actions">
+          <div id="theme-quick-switch" class="theme-quick-switch" role="group" aria-label="快捷切换主题">
+            <button type="button" class="theme-quick-btn" data-quick-theme="dark" aria-pressed="false" title="暗色" aria-label="切换暗色主题">暗</button>
+            <button type="button" class="theme-quick-btn" data-quick-theme="black" aria-pressed="false" title="纯黑" aria-label="切换纯黑主题">黑</button>
+            <button type="button" class="theme-quick-btn" data-quick-theme="yellow" aria-pressed="false" title="琥珀黄" aria-label="切换琥珀黄主题">黄</button>
+          </div>
           <button id="open-settings" class="button subtle icon-button" type="button" aria-label="设置" aria-haspopup="dialog" aria-controls="settings-dialog" title="设置">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.7 2.5 2 .9 2.3-1.2 2 3.5-1.9 1.8v2.3l1.9 1.8-2 3.5-2.3-1.2-2 .9L14 21h-4l-.7-2.5-2-.9-2.3 1.2-2-3.5 1.9-1.8v-2.3L3 8.7l2-3.5 2.3 1.2 2-.9z"/><circle cx="12" cy="12" r="3"/></svg>
           </button>
@@ -608,67 +613,102 @@
         </details>
         <fieldset class="theme-settings">
           <legend>界面主题</legend>
-          <div class="theme-options">
-            <label class="theme-option">
-              <input class="sr-only" type="radio" name="appearance-theme" value="dsh" checked>
-              <span class="theme-swatch" data-preview="dsh" aria-hidden="true"></span>
-              <span>曜石黑</span>
-            </label>
-            <label class="theme-option">
-              <input class="sr-only" type="radio" name="appearance-theme" value="codex-warm">
-              <span class="theme-swatch" data-preview="codex-warm" aria-hidden="true"></span>
-              <span>Codex 暖炭</span>
-            </label>
-            <label class="theme-option">
-              <input class="sr-only" type="radio" name="appearance-theme" value="codex-dark">
-              <span class="theme-swatch" data-preview="codex-dark" aria-hidden="true"></span>
-              <span>Codex 深色</span>
-            </label>
-            <label class="theme-option">
-              <input class="sr-only" type="radio" name="appearance-theme" value="codex-light">
-              <span class="theme-swatch" data-preview="codex-light" aria-hidden="true"></span>
-              <span>Codex 浅色</span>
-            </label>
-            <label class="theme-option">
-              <input class="sr-only" type="radio" name="appearance-theme" value="claude-dark">
-              <span class="theme-swatch" data-preview="claude-dark" aria-hidden="true"></span>
-              <span>Claude 深色</span>
-            </label>
-            <label class="theme-option">
-              <input class="sr-only" type="radio" name="appearance-theme" value="fjord">
-              <span class="theme-swatch" data-preview="fjord" aria-hidden="true"></span>
-              <span>峡湾蓝</span>
-            </label>
-            <label class="theme-option">
-              <input class="sr-only" type="radio" name="appearance-theme" value="graphite">
-              <span class="theme-swatch" data-preview="graphite" aria-hidden="true"></span>
-              <span>石墨</span>
-            </label>
-            <label class="theme-option">
-              <input class="sr-only" type="radio" name="appearance-theme" value="pine">
-              <span class="theme-swatch" data-preview="pine" aria-hidden="true"></span>
-              <span>松针绿</span>
-            </label>
-            <label class="theme-option">
-              <input class="sr-only" type="radio" name="appearance-theme" value="dusk">
-              <span class="theme-swatch" data-preview="dusk" aria-hidden="true"></span>
-              <span>暮紫</span>
-            </label>
-            <label class="theme-option">
-              <input class="sr-only" type="radio" name="appearance-theme" value="gallery">
-              <span class="theme-swatch" data-preview="gallery" aria-hidden="true"></span>
-              <span>画册白</span>
-            </label>
-            <label class="theme-option">
-              <input class="sr-only" type="radio" name="appearance-theme" value="herdr-yellow">
-              <span class="theme-swatch" data-preview="herdr-yellow" aria-hidden="true"></span>
-              <span>琥珀黄</span>
-            </label>
-            <label class="theme-option">
-              <input class="sr-only" type="radio" name="appearance-theme" value="mint">
-              <span class="theme-swatch" data-preview="mint" aria-hidden="true"></span>
-              <span>浅绿</span>
-            </label>
+          <div class="theme-groups">
+            <div class="theme-group">
+              <div class="theme-group-title">Codex 色系</div>
+              <div class="theme-options">
+                <label class="theme-option">
+                  <input class="sr-only" type="radio" name="appearance-theme" value="codex-warm">
+                  <span class="theme-swatch" data-preview="codex-warm" aria-hidden="true"></span>
+                  <span>Codex 暖炭</span>
+                </label>
+                <label class="theme-option">
+                  <input class="sr-only" type="radio" name="appearance-theme" value="codex-dark">
+                  <span class="theme-swatch" data-preview="codex-dark" aria-hidden="true"></span>
+                  <span>Codex 深色</span>
+                </label>
+                <label class="theme-option">
+                  <input class="sr-only" type="radio" name="appearance-theme" value="codex-light">
+                  <span class="theme-swatch" data-preview="codex-light" aria-hidden="true"></span>
+                  <span>Codex 浅色</span>
+                </label>
+              </div>
+            </div>
+            <div class="theme-group">
+              <div class="theme-group-title">Claude 色系</div>
+              <div class="theme-options">
+                <label class="theme-option">
+                  <input class="sr-only" type="radio" name="appearance-theme" value="claude-dark">
+                  <span class="theme-swatch" data-preview="claude-dark" aria-hidden="true"></span>
+                  <span>Claude 深色</span>
+                </label>
+                <label class="theme-option">
+                  <input class="sr-only" type="radio" name="appearance-theme" value="claude-light">
+                  <span class="theme-swatch" data-preview="claude-light" aria-hidden="true"></span>
+                  <span>Claude 浅色</span>
+                </label>
+              </div>
+            </div>
+            <div class="theme-group">
+              <div class="theme-group-title">Antigravity 色系</div>
+              <div class="theme-options">
+                <label class="theme-option">
+                  <input class="sr-only" type="radio" name="appearance-theme" value="antigravity-dark">
+                  <span class="theme-swatch" data-preview="antigravity-dark" aria-hidden="true"></span>
+                  <span>Antigravity 深色</span>
+                </label>
+                <label class="theme-option">
+                  <input class="sr-only" type="radio" name="appearance-theme" value="antigravity-light">
+                  <span class="theme-swatch" data-preview="antigravity-light" aria-hidden="true"></span>
+                  <span>Antigravity 浅色</span>
+                </label>
+              </div>
+            </div>
+            <div class="theme-group">
+              <div class="theme-group-title">SuperA 经典色系</div>
+              <div class="theme-options">
+                <label class="theme-option">
+                  <input class="sr-only" type="radio" name="appearance-theme" value="dsh" checked>
+                  <span class="theme-swatch" data-preview="dsh" aria-hidden="true"></span>
+                  <span>曜石黑</span>
+                </label>
+                <label class="theme-option">
+                  <input class="sr-only" type="radio" name="appearance-theme" value="herdr-yellow">
+                  <span class="theme-swatch" data-preview="herdr-yellow" aria-hidden="true"></span>
+                  <span>琥珀黄</span>
+                </label>
+                <label class="theme-option">
+                  <input class="sr-only" type="radio" name="appearance-theme" value="gallery">
+                  <span class="theme-swatch" data-preview="gallery" aria-hidden="true"></span>
+                  <span>画册白</span>
+                </label>
+                <label class="theme-option">
+                  <input class="sr-only" type="radio" name="appearance-theme" value="fjord">
+                  <span class="theme-swatch" data-preview="fjord" aria-hidden="true"></span>
+                  <span>峡湾蓝</span>
+                </label>
+                <label class="theme-option">
+                  <input class="sr-only" type="radio" name="appearance-theme" value="graphite">
+                  <span class="theme-swatch" data-preview="graphite" aria-hidden="true"></span>
+                  <span>石墨</span>
+                </label>
+                <label class="theme-option">
+                  <input class="sr-only" type="radio" name="appearance-theme" value="pine">
+                  <span class="theme-swatch" data-preview="pine" aria-hidden="true"></span>
+                  <span>松针绿</span>
+                </label>
+                <label class="theme-option">
+                  <input class="sr-only" type="radio" name="appearance-theme" value="dusk">
+                  <span class="theme-swatch" data-preview="dusk" aria-hidden="true"></span>
+                  <span>暮紫</span>
+                </label>
+                <label class="theme-option">
+                  <input class="sr-only" type="radio" name="appearance-theme" value="mint">
+                  <span class="theme-swatch" data-preview="mint" aria-hidden="true"></span>
+                  <span>浅绿</span>
+                </label>
+              </div>
+            </div>
           </div>
         </fieldset>
         <div class="setting-block">
