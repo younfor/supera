@@ -31,6 +31,7 @@ export function lanChoices(interfaces) {
 
 export async function runDesktop({ app, input, emit, interfaces = networkInterfaces,
   connect = async options => (await import('./lan.mjs')).startLan(options),
+  password = async () => null,
   readAndroid = async () => (await import('./android.mjs')).readAndroid(),
   download = async options => (await import('./android.mjs')).startAndroidDownload(options) }) {
   const lines = createInterface({ input, terminal: false });
@@ -74,8 +75,11 @@ export async function runDesktop({ app, input, emit, interfaces = networkInterfa
           emit({ type: 'choices', items: lanChoices(interfaces()), ...(androidInfo && { android: androidInfo }) });
         }
       } else if (['start', 'download'].includes(message?.action) && !connection) {
-        const { address } = message;
-        if (!lanChoices(interfaces()).some(item => item.address === address)) {
+        const { address, vpn } = message;
+        const chosen = lanChoices(interfaces()).some(item => item.address === address);
+        // VPN mode listens on every interface, so any listed address is only
+        // used for display. It still requires a password set on this Mac.
+        if (!chosen && !(vpn && address)) {
           emit({ type: 'error', message: '网络地址已变化，请重新选择。' });
           continue;
         }
@@ -90,7 +94,13 @@ export async function runDesktop({ app, input, emit, interfaces = networkInterfa
             connection = await download({ address, android });
             servingApk = true;
           } else {
-            connection = await connect({ origin: app.url, address, ...(android && { android }) });
+            const verifier = vpn ? await password() : null;
+            if (vpn && !verifier) {
+              emit({ type: 'error', message: '请先在设置中设置访问密码。' });
+              continue;
+            }
+            connection = await connect({ origin: app.url, address, ...(android && { android }),
+              ...(verifier && { password: verifier }) });
           }
           timer = setInterval(status, 1000);
           status();
@@ -120,7 +130,13 @@ if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === imp
     });
     // Overlap the first read-only handshake with WebKit loading the UI.
     void app.warmup?.();
-    await runDesktop({ app, input: process.stdin, emit });
+    await runDesktop({ app, input: process.stdin, emit,
+      password: async () => {
+        const { accessPassword } = await import('../src/workspace/access-password.mjs');
+        const store = accessPassword(process.env.SUPERA_HOME ||
+          join(homedir(), '.local', 'state', 'supera'));
+        return await store.configured() ? store : null;
+      } });
     process.exit(0);
   } catch {
     emit({ type: 'fatal' });
