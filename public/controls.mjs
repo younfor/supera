@@ -115,6 +115,46 @@ export function matchingModels(models, query, priority = []) {
   return [...models].sort((a, b) => rank(a) - rank(b));
 }
 
+// Antigravity exposes effort as separate catalog IDs. Only combine unambiguous
+// variants from the same source. Never manufacture an ID from a display name.
+export function agyEffortCatalog(catalog) {
+  const groups = new Map();
+  const order = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+  for (const item of catalog.values()) {
+    const { title, name, detail, magpie } = item.source;
+    const match = /^(.+?)\s+\((\w+)\)$/i.exec(title);
+    const effort = match?.[2].toLowerCase();
+    if (!order.includes(effort)) continue;
+    const key = JSON.stringify([match[1], item.provider, name, detail, magpie]);
+    if (!groups.has(key)) groups.set(key, { title: match[1], variants: new Map() });
+    const group = groups.get(key);
+    if (group.variants.has(effort)) group.ambiguous = true;
+    group.variants.set(effort, item);
+  }
+  for (const { title, variants, ambiguous } of groups.values()) {
+    if (ambiguous) continue;
+    const efforts = order.filter(level => variants.has(level));
+    for (const [defaultEffort, item] of variants) {
+      catalog.set(item.id, { ...item, source: { ...item.source, title }, variants, efforts, defaultEffort });
+    }
+  }
+  return catalog;
+}
+
+// Match before collapsing so exact IDs remain searchable. Prefer the current
+// selection, then the same effort on a different model, then catalog order.
+export function agyModelRows(entries, query, priority, current, effort) {
+  const rows = new Map();
+  const exact = query.trim();
+  const rank = item => item.id === exact ? 3 : item.id === current ? 2 : item.defaultEffort === effort ? 1 : 0;
+  for (const item of matchingModels(entries, query, priority)) {
+    const key = item.variants || item;
+    const previous = rows.get(key);
+    if (!previous || rank(item) > rank(previous)) rows.set(key, item);
+  }
+  return [...rows.values()];
+}
+
 // A title only groups rows visually. Keep the original objects so that
 // selecting a source can never fall back to a different route or profile.
 export function modelChoices(entries, query = '', priority = []) {

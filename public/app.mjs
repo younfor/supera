@@ -25,7 +25,7 @@ import { createRequestDeck } from './codex-requests.mjs';
 import { installLegacyHistory } from './legacy-history.mjs';
 import { installSessionBrief } from './session-brief.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
-import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, catalogRows, alternateModels, modelGroups, modelChoices, modelSource, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows, unavailableConfigured } from './controls.mjs';
+import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, agyEffortCatalog, agyModelRows, catalogRows, alternateModels, modelGroups, modelChoices, modelSource, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows, unavailableConfigured } from './controls.mjs';
 import { createInbox, categoryColor, deliveryNotice, directRoute, draftKeyFor, draftRecipient, explainRoute, readChatSnapshot, readReplyStream, recentChats, routeIdentity, sameRecipient, sameSession, sessionKey } from './inbox.mjs';
 
 installLanguage();
@@ -749,6 +749,7 @@ function pickerModelId(state) {
 }
 
 function modelLabel(state) {
+  if (state.display?.variants) return state.display.source.title;
   return (state.display?.label || state.model)?.split(' · ')[0].replace(
     /^(?:codex\/)?gpt-(\d+\.\d+)-(astra|sol|luna|terra)$/i,
     (_, number, family) => 'GPT-' + number + ' ' + family[0].toUpperCase() + family.slice(1));
@@ -789,7 +790,7 @@ function paintSessionModel() {
   const tool = tools.get(selected?.harness)?.label;
   if (original(activeModelName) !== text) ui(activeModelName, text, '', model || hint ? text : undefined);
   if (original(activeModelSource) !== source) ui(activeModelSource, source);
-  activeModelSource.hidden = !source || (!hint && modelPickerKind() === 'managed');
+  activeModelSource.hidden = !source || (!hint && (modelPickerKind() === 'managed' || selected?.harness === 'antigravity'));
   ui(activeModel, tool ? tool + ' · ' + label : label, 'title');
   ui(activeModel, original(activeModel, 'title'), 'aria-label');
 }
@@ -801,7 +802,8 @@ function renderActiveModel() {
   if (view?.kind === 'native' && modelPickerOwns(view) && view.id === activeModelState.id) {
     const { recent } = activeModelState;
     const pickerId = pickerModelId(activeModelState);
-    if (view.page === 'home' && view.model === pickerId && view.recent === recent) return;
+    if (view.model === pickerId && view.recent === recent && view.effort === activeModelState.effort) return;
+    view.effort = activeModelState.effort;
     view.model = pickerId;
     view.recent = recent;
     renderModelPicker(view);
@@ -894,8 +896,9 @@ function renderModelTrigger() {
   const kind = launchTarget ? (readableCatalogs.has(launchTarget.harness) ? 'launch' : '') : modelPickerKind();
   modelField.hidden = !kind && Boolean(launchTarget || !activeModelState);
   activeModelControl.hidden = modelField.hidden;
+  const agy = kind === 'native' && selected.harness === 'antigravity';
   const state = launchTarget ? launchModelState()
-    : kind === 'managed' && activeModelState?.id === selected.id ? activeModelState : null;
+    : (kind === 'managed' || agy) && activeModelState?.id === selected.id ? activeModelState : null;
   const pending = Boolean(modelAction || (launchTarget && (routeBusy || creating)));
   modelFast.hidden = typeof state?.fast !== 'boolean';
   modelFast.dataset.fast = String(state?.fast === true);
@@ -905,9 +908,10 @@ function renderModelTrigger() {
   }
   const effort = effortLabels.get(state?.effort) || state?.effort || '默认';
   modelEffort.hidden = !state?.model || (!state.effort && !state.efforts?.length);
-  modelEffort.disabled = pending || !state?.efforts?.length;
+  // Native variants are looked up on demand, never on every session poll.
+  modelEffort.disabled = pending || (!agy && !state?.efforts?.length);
   ui(modelEffort, effort);
-  ui(modelEffort, modelEffort.disabled ? 'Codex 暂未提供此模型的可选推理等级。' : '推理等级', 'title');
+  ui(modelEffort, !agy && modelEffort.disabled ? 'Codex 暂未提供此模型的可选推理等级。' : '推理等级', 'title');
   ui(modelEffort, '推理等级 · ' + effort, 'aria-label', 'Reasoning effort · ' + translateLabel(effort));
   modelFast.disabled = pending;
   if (launchTarget) {
@@ -940,7 +944,7 @@ function renderModelTrigger() {
 function placeModelPicker() {
   if (!modelPicker.open) return;
   const launch = modelPickerView?.kind === 'launch';
-  const trigger = modelPickerView?.route?.trigger || activeModelToggle;
+  const trigger = modelPickerView?.trigger || activeModelToggle;
   const anchor = trigger.getBoundingClientRect();
   const viewport = window.visualViewport;
   const edge = (viewport?.offsetTop || 0) + 8;
@@ -1442,7 +1446,10 @@ function renderQuickCatalog(view) {
   byId('directory-cache').hidden = alternate;
   const ids = new Map(entries.map(m => [m.targetId, m.id]));
   const priority = [view.model, ...favorites, ...recent].filter(Boolean).map(id => ids.get(id)).filter(Boolean);
-  const choices = modelChoices(entries, quickSearch.value, priority);
+  const variants = view.directory === 'antigravity' && view.harness === 'antigravity' && !view.route;
+  const choices = variants
+    ? modelChoices(agyModelRows(entries, quickSearch.value, priority, view.model, view.effort))
+    : modelChoices(entries, quickSearch.value, priority);
   const drill = choices.find(choice => choice.key === view.drill && choice.options.length > 1);
   if (!drill) view.drill = null;
   modelPicker.dataset.drill = String(Boolean(drill));
@@ -1516,7 +1523,10 @@ function renderQuickModels(view, busy) {
     rows.push(button);
     return button;
   }
-  const current = view.kind === 'launch' ? launchModelState() : view.models.find(option => option.id === view.model);
+  const agy = view.harness === 'antigravity';
+  const current = view.kind === 'launch' ? launchModelState()
+    : agy ? view.models.find(option => option.variants && agyModelMatches(option, view))
+    : view.models.find(option => option.id === view.model);
   if (view.page === 'home') {
     const link = (key, title, value, disabled) => {
       const button = row(key, title, () => quickModelPage(view, key), disabled);
@@ -1566,12 +1576,24 @@ function renderQuickModels(view, busy) {
     const back = row('back', '推理等级', () => quickModelPage(view, 'home', view.page));
     back.prepend(element('span', 'quick-chevron'));
     if (!current?.efforts.length) {
-      row('unavailable', busy ? '正在读取可用模型…' : 'Codex 暂未提供此模型的可选推理等级。', null, true);
+      const unavailable = agy ? view.catalogError || '此模型暂无可选推理等级。' : 'Codex 暂未提供此模型的可选推理等级。';
+      row('unavailable', busy ? '正在读取可用模型…' : unavailable, null, true);
     }
     for (const [index, effort] of (current?.efforts || []).entries()) {
       const active = effort === view.effort;
       const button = row('option-' + index, effortLabels.get(effort) || effort, trigger => {
         if (active) return closeModelPicker();
+        if (current.variants) {
+          const variant = current.variants.get(effort);
+          if (view.kind === 'launch') {
+            // agy takes only the variant ID. initialEffort belongs to Codex.
+            initialModel = { ...variant, source: current.source, variants: current.variants,
+              efforts: current.efforts, defaultEffort: effort };
+            clearLaunchModelError();
+            return closeModelPicker();
+          }
+          return void applySessionModel(view, { model: variant.id }, trigger);
+        }
         if (view.kind === 'launch') return setLaunchPreference(view, { effort });
         void applySessionModel(view, { model: view.model, effort }, trigger);
       });
@@ -1665,7 +1687,8 @@ function renderModelPicker(view) {
   modelPicker.dataset.native = String(native);
   const browse = view.kind === 'browse';
   const launch = view.kind === 'launch' ? launchModelState() : null;
-  const showControls = view.kind === 'managed' || launch?.efforts.length || typeof launch?.fast === 'boolean';
+  const showControls = view.harness === 'antigravity' ? view.page === 'effort'
+    : view.kind === 'managed' || launch?.efforts.length || typeof launch?.fast === 'boolean';
   const catalogOnly = !showControls || view.directory !== view.harness;
   modelTerminal.hidden = !browse;
   quickManage.hidden = view.kind === 'launch' || catalogOnly;
@@ -1674,7 +1697,7 @@ function renderModelPicker(view) {
   modelPickerBack.disabled = Boolean(modelAction);
   quickModels.hidden = !quick || catalogOnly;
   modelPickerManaged.hidden = quick || native;
-  modelPickerNative.hidden = !native;
+  modelPickerNative.hidden = !native || view.page === 'effort';
   if (catalogOnly && quick) {
     modelPickerNativeOpen.disabled = Boolean(view.read || modelAction);
     renderQuickCatalog(view);
@@ -1815,6 +1838,7 @@ async function readModelCatalog(view) {
     if (!modelPickerOwns(view) || view.read !== pending) return;
     view.ownerUnavailable = !data;
     const catalog = normalizeCatalog(view.harness, data ?? {});
+    if (view.harness === 'antigravity' && (native || launching)) agyEffortCatalog(catalog);
     view.provider = validModelValue(data?.provider) ? data.provider : null;
     view.models = [...catalog.values()];
     if (launching) syncLaunchCatalog(view, catalog, data);
@@ -1984,7 +2008,8 @@ async function applySessionModel(view, body, trigger) {
       if (state.model !== result.model) resetModelControls(state);
       state.model = result.model;
       state.display = view.models.find(option => option.id === result.model);
-      state.effort = validModelValue(result.effort) ? result.effort : null;
+      state.effort = agy ? state.display?.defaultEffort ?? null
+        : validModelValue(result.effort) ? result.effort : null;
       state.recent = false;
       rememberModelLabel(state);
       renderActiveModel();
@@ -5306,7 +5331,9 @@ function syncLaunchCatalog(view, catalog, data) {
   if (data.refreshing) return;
   launchDefaults = catalog.get(data.defaultModel) || null;
   const refreshed = catalog.get(initialModel?.id);
-  if (refreshed) initialModel = { ...initialModel, ...refreshed };
+  if (view.harness === 'antigravity' && initialModel) {
+    initialModel = refreshed || { ...initialModel, variants: null, efforts: [] };
+  } else if (refreshed) initialModel = { ...initialModel, ...refreshed };
   const state = launchModelState();
   view.effort = state?.effort;
   view.fast = state?.fast;
@@ -5650,8 +5677,11 @@ activeModelToggle.addEventListener('keydown', event => {
 for (const [button, page] of [[modelEffort, 'effort'], [modelFast, 'speed']]) {
   button.addEventListener('click', () => {
     if (launchTarget) return openLaunchPicker(button, page);
-    if (modelAction || modelPickerView || modelPickerKind() !== 'managed' || button.hidden) return;
-    openModelPicker('managed', selected.harness, page);
+    const kind = modelPickerKind();
+    if (modelAction || modelPickerView || button.hidden) return;
+    if (kind === 'managed' || (kind === 'native' && selected.harness === 'antigravity' && page === 'effort')) {
+      openModelPicker(kind, selected.harness, page);
+    }
   });
 }
 activeModelToggle.addEventListener('click', () => {
