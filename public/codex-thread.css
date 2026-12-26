@@ -180,15 +180,21 @@ html[data-theme="codex-light"] .primary:enabled {
    to hunt for a separate global Settings theme. Light themes stay light. */
 html:not([data-theme="gallery"]):not([data-theme="herdr-yellow"]):not([data-theme="mint"]):not([data-theme="codex-light"]) .workspace.codex-ui[data-chat-style="codex"] {
   --shell: #211f1d;
+  --rail: #191715;
   --toolbar: #211f1d;
+  --status-bar: #191715;
+  --terminal: #1a1816;
   --panel: #2b2926;
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.14);
   --ink: #ecebe8;
   --secondary: rgba(236, 235, 232, 0.74);
   --muted: rgba(236, 235, 232, 0.50);
+  --muted-surface: rgba(236, 235, 232, 0.08);
   --accent: #b7a386;
   --accent-ink: #cbb89d;
+  --hub-accent: #cbb89d;
+  --working: #b7a386;
   --accent-surface: rgba(183, 163, 134, 0.16);
   --chat-bubble: #32302d;
   --composer: #2c2a27;
@@ -203,15 +209,21 @@ html:not([data-theme="gallery"]):not([data-theme="herdr-yellow"]):not([data-them
 
 html:not([data-theme="gallery"]):not([data-theme="herdr-yellow"]):not([data-theme="mint"]):not([data-theme="codex-light"]) .workspace.codex-ui[data-chat-style="claude"] {
   --shell: #1a1a19;
+  --rail: #141413;
   --toolbar: #1a1a19;
+  --status-bar: #141413;
+  --terminal: #131312;
   --panel: #232321;
   --line: rgba(255, 255, 255, 0.09);
   --line-strong: rgba(255, 255, 255, 0.14);
   --ink: #ecece8;
   --secondary: #b8b8b3;
   --muted: #8c8c87;
+  --muted-surface: rgba(236, 236, 232, 0.08);
   --accent: #d97757;
   --accent-ink: #e59376;
+  --hub-accent: #d97757;
+  --working: #d97757;
   --accent-surface: rgba(217, 119, 87, 0.15);
   --chat-bubble: #2b2b28;
   --composer: #242422;
@@ -230,6 +242,15 @@ html:not([data-theme="gallery"]):not([data-theme="herdr-yellow"]):not([data-them
 .workspace.codex-ui #session-bar,
 .workspace.codex-ui #chat-panel {
   background: var(--shell);
+}
+html .workspace.codex-ui .rail {
+  background: var(--rail);
+}
+html .workspace.codex-ui #hub-side {
+  background: color-mix(in srgb, var(--rail) 66%, var(--shell));
+}
+.workspace.codex-ui .session-row[aria-current="true"] {
+  color: var(--ink);
 }
 .workspace.codex-ui[data-chat-style="claude"] .turn-nav {
   display: none;

@@ -406,3 +406,16 @@ test('frontend diff, timeline grouping and Codex themes work cleanly', () => {
   assert.equal(agg.totalAdded, 3);
   assert.equal(agg.totalRemoved, 1);
 });
+
+test('native Codex and Claude chat styles also theme the sidebar rail and detail panel', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const css = await readFile(new URL('../public/codex-thread.css', import.meta.url), 'utf8');
+  const codexBlock = css.match(/\.workspace\.codex-ui\[data-chat-style="codex"\]\s*\{([\s\S]*?)\}/)?.[1] || '';
+  const claudeBlock = css.match(/\.workspace\.codex-ui\[data-chat-style="claude"\]\s*\{([\s\S]*?)\}/)?.[1] || '';
+  for (const token of ['--rail:', '--hub-accent:', '--working:', '--muted-surface:']) {
+    assert.ok(codexBlock.includes(token), `codex dark palette missing ${token}`);
+    assert.ok(claudeBlock.includes(token), `claude dark palette missing ${token}`);
+  }
+  assert.match(css, /html\s+\.workspace\.codex-ui\s+\.rail\s*\{\s*background:\s*var\(--rail\);/);
+  assert.match(css, /html\s+\.workspace\.codex-ui\s+#hub-side\s*\{/);
+});

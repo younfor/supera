@@ -37,6 +37,33 @@ test('Antigravity groups only actual effort variants, preferring the live level 
   assert.deepEqual(rows('carbon', 'opaque-a', 'xhigh'), ['carbon-low']);
 });
 
+test('Antigravity groups channel-suffixed and colon-suffixed effort variants cleanly', () => {
+  const items = [
+    ['flux-low', 'gemini-4-neon 261118 · AI治理-控制面&平台 (Low)'],
+    ['flux-high', 'gemini-4-neon 261118 · AI治理-控制面&平台 (High)'],
+    ['flux-xhigh', 'gemini-4-neon 261118 · AI治理-控制面&平台 (XHigh)'],
+    ['magpie/codex/gpt-6.3-astra', 'magpie/codex/gpt-6.3-astra'],
+    ['magpie/codex/gpt-6.3-astra:low', 'magpie/codex/gpt-6.3-astra:low'],
+    ['magpie/codex/gpt-6.3-astra:high', 'magpie/codex/gpt-6.3-astra:high'],
+    ['magpie/codex/gpt-6.3-astra:max', 'magpie/codex/gpt-6.3-astra:max'],
+    ['magpie/ark/ep-1', 'magpie/ark/ep-1'],
+  ].map(([id, label]) => ({ id, label, source: modelSource({ harness: 'antigravity' }, { label }) }));
+  const catalog = agyEffortCatalog(new Map(items.map(item => [item.id, item])));
+  const flux = catalog.get('flux-high');
+  assert.equal(flux.source.title, 'gemini-4-neon 261118');
+  assert.equal(flux.source.name, 'AI治理-控制面&平台');
+  assert.deepEqual(flux.efforts, ['low', 'high', 'xhigh']);
+  assert.equal(flux.variants.get('xhigh').id, 'flux-xhigh');
+  const magpie = catalog.get('magpie/codex/gpt-6.3-astra:high');
+  assert.equal(magpie.source.title, 'magpie/codex/gpt-6.3-astra');
+  assert.deepEqual(magpie.efforts, ['default', 'low', 'high', 'max']);
+  assert.equal(magpie.variants.get('default').id, 'magpie/codex/gpt-6.3-astra');
+  assert.equal(catalog.get('magpie/ark/ep-1').variants, undefined);
+  assert.deepEqual(agyModelRows([...catalog.values()], '', [], null, 'high').map(m => m.id), [
+    'flux-high', 'magpie/codex/gpt-6.3-astra:high', 'magpie/ark/ep-1',
+  ]);
+});
+
 test('quick selection pins current, favorite and recent IDs once, ignoring stale history', () => {
   const priority = ['other/luna', 'missing', 'gpt-5.4-mini', 'other/luna', 'lab/luna'];
   const result = matchingModels(catalog, '', priority);
