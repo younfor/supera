@@ -379,13 +379,24 @@ test('frontend diff, timeline grouping and Codex themes work cleanly', () => {
   assert.equal(appearanceTheme('claude-dark'), 'claude-dark');
 
   const claudeGrouped = groupClaudeBlocks([
+    { id: 'r0', type: 'reasoning', summary: 'Planning first command', status: 'completed' },
     { id: 'c1', type: 'command', label: 'Checked status', status: 'completed', exitCode: 0 },
+    { id: 'r1', type: 'reasoning', summary: 'Checking activity next', status: 'completed' },
     { id: 'c2', type: 'command', label: 'Check activity', status: 'failed', exitCode: 1 },
+    { id: 'r2', type: 'reasoning', summary: 'Reading file', status: 'completed' },
     { id: 'e1', type: 'explore', action: 'read', target: 'a.mjs', status: 'completed' },
   ]);
   assert.equal(claudeGrouped.length, 1);
   assert.equal(claudeGrouped[0].type, 'claudeGroup');
+  assert.equal(claudeGrouped[0].entries.length, 3);
   assert.equal(formatClaudeGroupSummary(claudeGrouped[0].entries), 'Ran 2 commands, read 1 file, 1 failed');
+
+  // Pure-thinking segment with no tool calls still preserves reasoning disclosure
+  const pureThinking = groupClaudeBlocks([
+    { id: 'r-only', type: 'reasoning', summary: 'Thinking through answer', status: 'completed' },
+  ]);
+  assert.equal(pureThinking.length, 1);
+  assert.equal(pureThinking[0].type, 'reasoning');
 
   const agg = aggregateTurnDiff([
     { type: 'fileChange', changes: [{ path: 'a.js', kind: 'update', added: 2, removed: 1, diff: '+a\n+b\n-c' }] },
