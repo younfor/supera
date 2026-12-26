@@ -175,9 +175,12 @@ html[data-theme="codex-light"] .primary:enabled {
   --cx-tok-attr: #f472b6;
 }
 
-/* Automatic native palette on all dark SuperA themes (including default `dsh`), so switching
-   to Claude / Codex style immediately switches off SuperA's cold navy-blue without needing
-   to hunt for a separate global Settings theme. Light themes stay light. */
+/* Automatic native palette on all dark SuperA themes (including default `dsh`).
+   - Codex: warm charcoal (`#211f1d`, warm sand accent `#b7a386`) — 暖色系
+   - Claude: warm dark graphite (`#1a1a19`, terracotta clay `#d97757`) — 暖炭陶土色系
+   - Antigravity: cool onyx (`#101010`, cool electric blue `#007acc` / `#6a9fcb`) — 冷色系
+   Light/yellow themes (`gallery`, `herdr-yellow`, `mint`, `codex-light`) preserve SuperA's
+   signature yellow/light surface while subtly tinting per-harness accents and bubbles! */
 html:not([data-theme="gallery"]):not([data-theme="herdr-yellow"]):not([data-theme="mint"]):not([data-theme="codex-light"]) .workspace.codex-ui[data-chat-style="codex"] {
   --shell: #211f1d;
   --toolbar: #211f1d;
@@ -226,23 +229,92 @@ html:not([data-theme="gallery"]):not([data-theme="herdr-yellow"]):not([data-them
   --cx-code-head: #282826;
 }
 
+html:not([data-theme="gallery"]):not([data-theme="herdr-yellow"]):not([data-theme="mint"]):not([data-theme="codex-light"]) .workspace.codex-ui[data-chat-style="antigravity"] {
+  --shell: #101010;
+  --toolbar: #101010;
+  --panel: #191919;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --ink: #d4d4d4;
+  --secondary: #9d9d9d;
+  --muted: #6e6e6e;
+  --accent: #007acc;
+  --accent-ink: #6a9fcb;
+  --accent-surface: rgba(0, 122, 204, 0.16);
+  --chat-bubble: #232325;
+  --composer: #191919;
+  --code-surface: #151515;
+  --hover: rgba(255, 255, 255, 0.05);
+  --success: #7aae66;
+  --danger: #de5555;
+  --cx-surface: #101010;
+  --cx-elevated: #191919;
+  --cx-bubble: #232325;
+  --cx-border: rgba(255, 255, 255, 0.08);
+  --cx-border-strong: rgba(255, 255, 255, 0.14);
+  --cx-code-bg: #151515;
+  --cx-code-head: #1c1c1e;
+  --cx-diff-add-fg: #7aae66;
+  --cx-diff-del-fg: #de5555;
+}
+
+/* Light & SuperA Yellow themes: preserve each harness's temperature (warm Codex/Claude vs cool Antigravity)
+   while staying completely native to light/yellow surfaces! */
+html[data-theme="gallery"] .workspace.codex-ui[data-chat-style="codex"],
+html[data-theme="herdr-yellow"] .workspace.codex-ui[data-chat-style="codex"],
+html[data-theme="codex-light"] .workspace.codex-ui[data-chat-style="codex"] {
+  --cx-surface: var(--shell);
+  --cx-elevated: #ffffff;
+  --cx-bubble: color-mix(in srgb, #b7a386 18%, var(--shell));
+  --cx-code-bg: #f6f4ef;
+  --cx-code-head: #efece5;
+}
+html[data-theme="gallery"] .workspace.codex-ui[data-chat-style="claude"],
+html[data-theme="herdr-yellow"] .workspace.codex-ui[data-chat-style="claude"],
+html[data-theme="codex-light"] .workspace.codex-ui[data-chat-style="claude"],
+html[data-theme="mint"] .workspace.codex-ui[data-chat-style="claude"] {
+  --accent: #d97757;
+  --accent-ink: #b85839;
+  --accent-surface: rgba(217, 119, 87, 0.13);
+  --cx-surface: var(--shell);
+  --cx-elevated: #ffffff;
+  --cx-bubble: #f0eee7;
+  --cx-code-bg: #f7f5f0;
+  --cx-code-head: #efece5;
+}
+html[data-theme="gallery"] .workspace.codex-ui[data-chat-style="antigravity"],
+html[data-theme="herdr-yellow"] .workspace.codex-ui[data-chat-style="antigravity"],
+html[data-theme="codex-light"] .workspace.codex-ui[data-chat-style="antigravity"],
+html[data-theme="mint"] .workspace.codex-ui[data-chat-style="antigravity"] {
+  --accent: #007acc;
+  --accent-ink: #0066ad;
+  --accent-surface: rgba(0, 122, 204, 0.11);
+  --cx-surface: var(--shell);
+  --cx-elevated: #ffffff;
+  --cx-bubble: #eef2f6;
+  --cx-code-bg: #f4f6f9;
+  --cx-code-head: #ebeef3;
+}
+/* SuperA Amber Yellow (`herdr-yellow`) keeps its signature warm honey tint for Codex */
+html[data-theme="herdr-yellow"] .workspace.codex-ui[data-chat-style="codex"] {
+  --cx-bubble: #f6ebd1;
+  --composer: #fdfbf6;
+}
+
 .workspace.codex-ui .main-area,
 .workspace.codex-ui #session-bar,
 .workspace.codex-ui #chat-panel {
   background: var(--shell);
 }
-.workspace.codex-ui[data-chat-style="claude"] .turn-nav {
+.workspace.codex-ui #chat-live {
+  display: none !important;
+}
+.workspace.codex-ui[data-chat-style="claude"] .turn-nav,
+.workspace.codex-ui[data-chat-style="antigravity"] .turn-nav {
   display: none;
 }
 
-/* Light-theme overrides when viewing Codex / Claude styles on a light SuperA theme */
-.codex-ui[data-chat-style="codex"] {
-  --cx-bubble: var(--chat-bubble);
-}
-.codex-ui[data-chat-style="claude"] {
-  --cx-bubble: var(--chat-bubble);
-}
-
+/* Light-theme overrides when viewing Codex / Claude / Antigravity styles on a light SuperA theme */
 html[data-theme="codex-light"] .codex-ui,
 html[data-theme="gallery"] .codex-ui,
 html[data-theme="herdr-yellow"] .codex-ui,
@@ -351,6 +423,13 @@ html[data-theme="mint"] .codex-ui {
   gap: 14px;
   min-width: 0;
 }
+.cx-turn-pending {
+  animation: cx-turn-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes cx-turn-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 
 /* ==================== USER BUBBLES ==================== */
 .cx-user-row {
@@ -375,9 +454,15 @@ html[data-theme="mint"] .codex-ui {
   text-align: start;
 }
 .cx-turn[data-style="claude"] .cx-user-bubble {
-  border-radius: 12px;
-  padding: 9px 14px;
+  border-radius: 14px;
+  padding: 9px 15px;
   font-size: 14.5px;
+}
+.cx-turn[data-style="antigravity"] .cx-user-bubble {
+  border-radius: 14px;
+  padding: 9px 15px;
+  font-size: 14.5px;
+  border: 1px solid var(--cx-border);
 }
 .cx-user-bubble .chat-line { margin: 0; white-space: pre-wrap; }
 .cx-ref-tag { font-size: 11px; color: var(--cx-fg-3); }
@@ -592,7 +677,7 @@ html[data-theme="mint"] .codex-ui {
 }
 .cl-step-detail {
   border-top: 1px solid var(--cx-border);
-  background: color-mix(in srgb, var(--shell) 86%, #000);
+  background: var(--cx-code-bg);
 }
 .cl-step-meta {
   padding: 8px 14px;
@@ -630,6 +715,213 @@ html[data-theme="mint"] .codex-ui {
 }
 .cl-changes-bar[open] > .cl-changes-summary .cx-chevron { transform: rotate(90deg); }
 
+/* ==================== ANTIGRAVITY NATIVE STEP CARDS & THOUGHTS ==================== */
+.cx-timeline-ag {
+  gap: 8px;
+}
+.ag-thought {
+  min-width: 0;
+}
+.ag-thought-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--cx-fg-3);
+  font-size: 13px;
+  line-height: 20px;
+  user-select: none;
+  padding: 2px 0;
+}
+.ag-thought-head::-webkit-details-marker { display: none; }
+.ag-thought-head:hover { color: var(--cx-fg-2); }
+.ag-thought[open] > .ag-thought-head .cx-chevron { transform: rotate(90deg); }
+.ag-thought-body {
+  border-left-color: color-mix(in srgb, var(--accent) 45%, var(--cx-border-strong));
+}
+.ag-step-card {
+  border: 1px solid var(--cx-border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--cx-elevated);
+  transition: border-color 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.ag-step-card:hover {
+  border-color: var(--cx-border-strong);
+}
+.ag-step-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  cursor: pointer;
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--cx-fg-2);
+  user-select: none;
+}
+.ag-step-head::-webkit-details-marker { display: none; }
+.ag-step-head:hover { background: var(--hover); color: var(--cx-fg); }
+.ag-step-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ag-step-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--success);
+}
+.ag-step-dot[data-status="failed"] { background: var(--danger); }
+.ag-step-dot[data-status="running"] {
+  background: var(--accent);
+  animation: ag-state-dot 1.4s ease-in-out infinite;
+}
+.ag-step-err { color: var(--danger); font-size: 12px; font-weight: 500; }
+.ag-step-card[open] > .ag-step-head .cx-chevron { transform: rotate(90deg); }
+.ag-step-body {
+  border-top: 1px solid var(--cx-border);
+  background: var(--cx-code-bg);
+}
+.ag-explored-list {
+  margin: 0;
+  padding: 8px 12px 10px 26px;
+  border-top: 1px solid var(--cx-border);
+  background: var(--cx-code-bg);
+}
+.cx-turn[data-style="antigravity"] .cx-assistant-body :not(pre) > code {
+  color: #d7ba7d;
+  background: rgba(255, 255, 255, 0.06);
+}
+html[data-theme="codex-light"] .cx-turn[data-style="antigravity"] .cx-assistant-body :not(pre) > code,
+html[data-theme="gallery"] .cx-turn[data-style="antigravity"] .cx-assistant-body :not(pre) > code,
+html[data-theme="herdr-yellow"] .cx-turn[data-style="antigravity"] .cx-assistant-body :not(pre) > code,
+html[data-theme="mint"] .cx-turn[data-style="antigravity"] .cx-assistant-body :not(pre) > code {
+  color: inherit;
+}
+
+/* ==================== EXACT PER-APP LIVE THINKING ANIMATIONS ==================== */
+.cx-live-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  padding: 4px 0;
+  color: var(--cx-fg-3);
+}
+.cx-live-indicator[data-style="claude"] {
+  gap: 10px;
+  padding: 6px 2px;
+}
+
+/* Claude Desktop 3 terracotta clay dots (`• ● •  8s`) matched to ion-dist.asar cds-dot-pulse + clay */
+.cl-thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 16px;
+}
+.cl-thinking-dots .cl-dot {
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 9999px;
+  background: #d97757;
+  opacity: 0.2857;
+  animation: cl-dot-pulse 1.8s linear infinite;
+  will-change: transform, opacity;
+}
+.cl-thinking-dots .cl-dot:nth-child(2) {
+  width: 6px;
+  height: 6px;
+  animation-delay: 0.2s;
+}
+.cl-thinking-dots .cl-dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+@keyframes cl-dot-pulse {
+  0%, 5% {
+    opacity: 0.2857;
+    transform: scale(0.84);
+    animation-timing-function: cubic-bezier(0.165, 0.84, 0.44, 1);
+  }
+  15%, 25% {
+    opacity: 1;
+    transform: scale(1.12);
+    animation-timing-function: cubic-bezier(0.165, 0.84, 0.44, 1);
+  }
+  65%, 100% {
+    opacity: 0.2857;
+    transform: scale(0.84);
+  }
+}
+
+/* Antigravity App agentStateDot (`compiled_tailwind.css`) + shimmer-text-mask (`1.9s linear`) */
+.ag-thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 16px;
+}
+.ag-thinking-dots .ag-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: var(--accent);
+  animation: ag-state-dot 1.4s ease-in-out infinite;
+}
+.ag-thinking-dots .ag-dot:nth-child(2) { animation-delay: 0.2s; }
+.ag-thinking-dots .ag-dot:nth-child(3) { animation-delay: 0.4s; }
+@keyframes ag-state-dot {
+  0%, 100% { opacity: 0.2; }
+  30% { opacity: 1; }
+}
+.ag-shimmer {
+  background: linear-gradient(90deg, var(--cx-fg-3) 0%, var(--cx-fg) 37.5%, var(--cx-fg-3) 75%);
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: ag-shimmer-sweep 1.9s linear infinite;
+  font-weight: 500;
+}
+@keyframes ag-shimmer-sweep {
+  0% { background-position: 120% 0; }
+  70%, 100% { background-position: -120% 0; }
+}
+
+/* Codex dot + breathing shimmer (webview.asar loading-shimmer 2s + token-pulsing-dot) */
+.cx-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent, var(--cx-fg));
+  animation: cx-pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+@keyframes cx-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.22); }
+}
+.cx-live-elapsed {
+  font-size: 13px;
+  color: var(--cx-fg-3);
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cl-thinking-dots .cl-dot,
+  .ag-thinking-dots .ag-dot,
+  .cx-live-dot,
+  .cx-shimmer,
+  .ag-shimmer,
+  .cx-turn-pending { animation: none !important; }
+  .cx-shimmer, .ag-shimmer { color: var(--cx-fg-2); background: none; }
+}
+
 /* ==================== SHIMMER & REASONING ==================== */
 /* Breathing shimmer curve matched to ion-dist.asar cds-shimmer-text-shine & webview.asar 2s */
 .cx-shimmer {
@@ -648,8 +940,9 @@ html[data-theme="mint"] .codex-ui {
 
 details[open] > .cx-act-panel,
 details[open] > .cl-step-detail,
+details[open] > .ag-step-body,
 details[open] > .cx-turn-diff-list {
-  animation: cx-reveal 150ms cubic-bezier(.22, .68, .32, 1);
+  animation: cx-reveal 160ms cubic-bezier(.22, .68, .32, 1);
 }
 @keyframes cx-reveal {
   from { opacity: 0; transform: translateY(-3px); }
@@ -911,20 +1204,6 @@ details[open] > .cx-turn-diff-list {
 }
 .cx-divider::before, .cx-divider::after { content: ""; flex: 1; height: 1px; background: var(--cx-border); }
 
-.cx-live-indicator { display: flex; align-items: center; gap: 8px; font-size: 14px; padding: 2px 0; }
-.cx-live-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--cx-fg);
-  animation: cx-pulse 1.3s ease-in-out infinite;
-}
-@keyframes cx-pulse {
-  0%, 100% { opacity: 0.3; transform: scale(0.85); }
-  50% { opacity: 1; transform: scale(1.1); }
-}
-.cx-live-elapsed { font-size: 12.5px; color: var(--cx-fg-3); font-variant-numeric: tabular-nums; }
-
 /* ==================== ASSISTANT PROSE & CODE BLOCKS ==================== */
 .cx-assistant-row { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .cx-assistant-body {
@@ -1000,7 +1279,7 @@ details[open] > .cx-turn-diff-list {
 .cx-tok-add { color: var(--cx-diff-add-fg); }
 .cx-tok-del { color: var(--cx-diff-del-fg); }
 
-/* ==================== COMPOSER (CODEX BORDERLESS WARM vs CLAUDE RINGED) ==================== */
+/* ==================== COMPOSERS (EXACT CODEX, CLAUDE, ANTIGRAVITY) ==================== */
 .codex-ui .route-panel {
   background: transparent;
   border-top: 0;
@@ -1011,42 +1290,206 @@ details[open] > .cx-turn-diff-list {
   max-width: var(--cx-max-w);
   margin: 0 auto;
 }
-/* Codex style: borderless elevated pill-card matching webview.asar --elevation-composer-dark (inset 0 0 1px #fff3) */
+.codex-ui .route-entry {
+  transition: box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease, background-color 180ms ease;
+}
+.codex-ui #route-draft {
+  font-family: var(--cx-font);
+  font-size: 15px;
+  line-height: 1.5;
+  padding: 10px 12px 6px;
+  color: var(--cx-fg);
+}
+.codex-ui #route-draft::placeholder {
+  color: var(--cx-fg-3);
+}
+.codex-ui #route-toolbar {
+  padding: 4px 6px 2px;
+  gap: 4px;
+}
+.codex-ui #route-toolbar button:not(#route-send):not(#codex-stop) {
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+/* 1. Codex Composer: borderless warm elevated 22px pill-card (--elevation-composer-dark) + circular send */
 .codex-ui[data-chat-style="codex"] .route-entry {
   border-radius: 22px;
   background: var(--composer);
   border: 0;
-  box-shadow: inset 0 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 24px rgba(0, 0, 0, 0.18);
+  box-shadow: inset 0 0 1px 0 rgba(255, 255, 255, 0.16), 0 4px 24px rgba(0, 0, 0, 0.22);
   padding: 6px 8px 8px;
 }
 html[data-theme="codex-light"] .codex-ui[data-chat-style="codex"] .route-entry,
-html[data-theme="gallery"] .codex-ui[data-chat-style="codex"] .route-entry {
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 2px 8px rgba(0, 0, 0, 0.05), 0 4px 36px 4px rgba(0, 0, 0, 0.04);
+html[data-theme="gallery"] .codex-ui[data-chat-style="codex"] .route-entry,
+html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="codex"] .route-entry,
+html[data-theme="mint"] .codex-ui[data-chat-style="codex"] .route-entry {
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 2px 8px rgba(0, 0, 0, 0.05), 0 4px 36px 4px rgba(0, 0, 0, 0.04);
 }
 .codex-ui[data-chat-style="codex"] .route-entry:focus-within {
-  box-shadow: inset 0 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 28px rgba(0, 0, 0, 0.22);
+  box-shadow: inset 0 0 1px 0 rgba(255, 255, 255, 0.26), 0 6px 28px rgba(0, 0, 0, 0.28);
 }
-/* Claude style: --cds-radius-composer (14px) with subtle --cds-composer-ring */
+html[data-theme="codex-light"] .codex-ui[data-chat-style="codex"] .route-entry:focus-within,
+html[data-theme="gallery"] .codex-ui[data-chat-style="codex"] .route-entry:focus-within,
+html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="codex"] .route-entry:focus-within,
+html[data-theme="mint"] .codex-ui[data-chat-style="codex"] .route-entry:focus-within {
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.14), 0 4px 16px rgba(0, 0, 0, 0.08);
+}
+.codex-ui[data-chat-style="codex"] #route-send,
+.codex-ui[data-chat-style="codex"] #codex-stop {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+}
+.codex-ui[data-chat-style="codex"] #route-send:enabled {
+  background: #ecebe8;
+  color: #191715;
+}
+.codex-ui[data-chat-style="codex"] #route-send:disabled {
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(236, 235, 232, 0.35);
+}
+html[data-theme="codex-light"] .codex-ui[data-chat-style="codex"] #route-send:enabled,
+html[data-theme="gallery"] .codex-ui[data-chat-style="codex"] #route-send:enabled,
+html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="codex"] #route-send:enabled,
+html[data-theme="mint"] .codex-ui[data-chat-style="codex"] #route-send:enabled {
+  background: #1b1b1e;
+  color: #ffffff;
+}
+html[data-theme="codex-light"] .codex-ui[data-chat-style="codex"] #route-send:disabled,
+html[data-theme="gallery"] .codex-ui[data-chat-style="codex"] #route-send:disabled,
+html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="codex"] #route-send:disabled,
+html[data-theme="mint"] .codex-ui[data-chat-style="codex"] #route-send:disabled {
+  background: rgba(0, 0, 0, 0.08);
+  color: rgba(0, 0, 0, 0.28);
+}
+
+/* 2. Claude Composer: 16px ringed popover card (_card_2kd32) + terracotta rounded-square send button */
 .codex-ui[data-chat-style="claude"] .route-entry {
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--composer);
-  border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
-  box-shadow: 0 2px 12px var(--shadow);
+  border: 0;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.10), 0 4px 20px rgba(0, 0, 0, 0.22);
   padding: 6px 8px 8px;
 }
 .codex-ui[data-chat-style="claude"] .route-entry:focus-within {
-  border-color: color-mix(in srgb, var(--ink) 18%, transparent);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.20), 0 6px 24px rgba(0, 0, 0, 0.34);
+}
+html[data-theme="codex-light"] .codex-ui[data-chat-style="claude"] .route-entry,
+html[data-theme="gallery"] .codex-ui[data-chat-style="claude"] .route-entry,
+html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="claude"] .route-entry,
+html[data-theme="mint"] .codex-ui[data-chat-style="claude"] .route-entry {
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.10), 0 4px 20px rgba(0, 0, 0, 0.04);
+}
+html[data-theme="codex-light"] .codex-ui[data-chat-style="claude"] .route-entry:focus-within,
+html[data-theme="gallery"] .codex-ui[data-chat-style="claude"] .route-entry:focus-within,
+html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="claude"] .route-entry:focus-within,
+html[data-theme="mint"] .codex-ui[data-chat-style="claude"] .route-entry:focus-within {
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18), 0 6px 22px rgba(0, 0, 0, 0.08);
+}
+.codex-ui[data-chat-style="claude"] #route-send,
+.codex-ui[data-chat-style="claude"] #codex-stop {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+.codex-ui[data-chat-style="claude"] #route-send:enabled {
+  background: #d97757;
+  color: #ffffff;
+}
+.codex-ui[data-chat-style="claude"] #route-send:enabled:hover {
+  background: #ba5b3c;
+}
+.codex-ui[data-chat-style="claude"] #route-send:disabled {
+  background: rgba(217, 119, 87, 0.26);
+  color: rgba(255, 255, 255, 0.45);
+}
+.codex-ui[data-chat-style="claude"] #codex-stop {
+  background: rgba(217, 119, 87, 0.18);
+  color: #d97757;
+  border: 1px solid rgba(217, 119, 87, 0.38);
+}
+
+/* 3. Antigravity Composer: frosted glass 20px card with double-frame onyx ring (`body[data-agy-theme].dark .surface-composer`) */
+.codex-ui[data-chat-style="antigravity"] .route-entry {
+  border-radius: 20px;
+  background: rgba(21, 21, 26, 0.94);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  backdrop-filter: blur(24px) saturate(1.6);
+  border: 0;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 0 0 1px rgba(255, 255, 255, 0.075),
+    0 0 0 4px #0d0d11,
+    0 0 0 5px rgba(255, 255, 255, 0.065),
+    0 18px 40px -12px rgba(0, 0, 0, 0.36),
+    0 2px 8px -2px rgba(0, 0, 0, 0.25);
+  padding: 6px 8px 8px;
+}
+.codex-ui[data-chat-style="antigravity"] .route-entry:focus-within {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.10),
+    0 0 0 1px rgba(0, 122, 204, 0.45),
+    0 0 0 4px #0d0d11,
+    0 0 0 5px rgba(0, 122, 204, 0.35),
+    0 18px 40px -12px rgba(0, 0, 0, 0.42),
+    0 2px 8px -2px rgba(0, 0, 0, 0.28);
+}
+html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] .route-entry,
+html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] .route-entry,
+html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] .route-entry,
+html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] .route-entry {
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 0 0 1px rgba(10, 10, 12, 0.06),
+    0 0 0 4px #f9f9f9,
+    0 0 0 5px rgba(10, 10, 12, 0.065),
+    0 12px 28px -10px rgba(10, 10, 12, 0.05);
+}
+html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] .route-entry:focus-within,
+html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] .route-entry:focus-within,
+html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] .route-entry:focus-within,
+html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] .route-entry:focus-within {
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 0 0 1px rgba(0, 122, 204, 0.38),
+    0 0 0 4px #f9f9f9,
+    0 0 0 5px rgba(0, 122, 204, 0.24),
+    0 12px 28px -10px rgba(10, 10, 12, 0.08);
+}
+.codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]) {
+  border-radius: 9999px;
+}
+.codex-ui[data-chat-style="antigravity"] #route-send,
+.codex-ui[data-chat-style="antigravity"] #codex-stop {
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+}
+.codex-ui[data-chat-style="antigravity"] #route-send:enabled {
+  background: #007acc;
+  color: #ffffff;
+}
+.codex-ui[data-chat-style="antigravity"] #route-send:enabled:hover {
+  background: #1488d8;
+}
+.codex-ui[data-chat-style="antigravity"] #route-send:disabled {
+  background: rgba(0, 122, 204, 0.22);
+  color: rgba(255, 255, 255, 0.45);
 }
 
 .codex-ui #route-send,
 .codex-ui #codex-stop {
-  width: 30px;
-  height: 30px;
-  border-radius: 999px;
   padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, opacity 140ms ease;
+}
+.codex-ui #route-send:enabled:active,
+.codex-ui #codex-stop:active {
+  transform: scale(0.93);
 }
 #codex-stop {
   background: var(--cx-fg);

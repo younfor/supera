@@ -6,6 +6,7 @@ import { test } from 'node:test';
 
 import {
   aggregateTurnDiff,
+  antigravityRichTurns,
   buildSimpleDiff,
   codexRichTurns,
   countDiffStats,
@@ -22,6 +23,7 @@ import {
   formatExploreSummary,
   groupClaudeBlocks,
   groupTimelineItems,
+  reconcilePendingPrompts,
   resolveChatStyle,
 } from '../public/codex-thread.mjs';
 import { appearanceTheme } from '../public/workspace.mjs';
@@ -371,6 +373,8 @@ test('frontend diff, timeline grouping and Codex themes work cleanly', () => {
   assert.equal(formatElapsedZh(42000), '42秒');
   assert.equal(resolveChatStyle('auto', 'codex'), 'codex');
   assert.equal(resolveChatStyle('auto', 'claude'), 'claude');
+  assert.equal(resolveChatStyle('auto', 'antigravity'), 'antigravity');
+  assert.equal(resolveChatStyle('antigravity', 'codex'), 'antigravity');
   assert.equal(resolveChatStyle('codex', 'claude'), 'codex');
   assert.equal(resolveChatStyle('classic', 'codex'), 'classic');
   assert.equal(appearanceTheme('codex-warm'), 'codex-warm');
@@ -405,4 +409,53 @@ test('frontend diff, timeline grouping and Codex themes work cleanly', () => {
   assert.equal(agg.files.length, 1);
   assert.equal(agg.totalAdded, 3);
   assert.equal(agg.totalRemoved, 1);
+
+  const agyTurns = antigravityRichTurns([
+    { step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', created_at: '2026-12-26T15:00:00Z', content: '<USER_REQUEST>\n检查一下状态\n</USER_REQUEST>' },
+    {
+      step_index: 2,
+      type: 'PLANNER_RESPONSE',
+      source: 'MODEL',
+      created_at: '2026-12-26T15:00:02Z',
+      thinking: '先看 git status 并读 app.mjs',
+      tool_calls: [
+        { name: 'run_command', args: { CommandLine: '"git status"', toolSummary: '"Check git status"' } },
+        { name: 'read_file', args: { Path: '"/repo/public/app.mjs"' } },
+      ],
+    },
+    { step_index: 3, type: 'GENERIC', source: 'MODEL', exit_code: 0, content: 'On branch main' },
+    { step_index: 4, type: 'GENERIC', source: 'MODEL', content: 'file content' },
+    { step_index: 5, type: 'PLANNER_RESPONSE', source: 'MODEL', created_at: '2026-12-26T15:00:05Z', content: '工作区干净。' },
+  ], { cwd: '/repo', isBusy: false });
+  assert.equal(agyTurns.length, 1);
+  assert.equal(agyTurns[0].userMessages[0].text, '检查一下状态');
+  assert.equal(agyTurns[0].items.some(i => i.type === 'reasoning'), true);
+  assert.equal(agyTurns[0].items.find(i => i.type === 'command')?.label, 'Check git status');
+  assert.equal(agyTurns[0].items.find(i => i.type === 'explore')?.target, 'public/app.mjs');
+  assert.equal(agyTurns[0].finalMessage?.text, '工作区干净。');
+  assert.equal(agyTurns[0].durationMs, 5000);
+
+  // Rapid multi-send queue reconciliation: sending "你好" 3 times rapidly while transcript only has 1
+  const q = [
+    { text: '你好', baselineCount: 1, echoed: false },
+    { text: '你好', baselineCount: 2, echoed: false },
+    { text: '再看看', baselineCount: 0, echoed: false },
+  ];
+  const r1 = reconcilePendingPrompts([{ userMessages: [{ text: '你好' }] }], q);
+  assert.equal(r1.echoed.length, 0);
+  assert.equal(r1.pending.length, 3);
+  const r2 = reconcilePendingPrompts([
+    { userMessages: [{ text: '你好' }] },
+    { userMessages: [{ text: '你好' }] },
+  ], q);
+  assert.deepEqual(r2.echoed.map(x => x.baselineCount), [1]);
+  assert.deepEqual(r2.pending.map(x => x.text), ['你好', '再看看']);
+  const r3 = reconcilePendingPrompts([
+    { userMessages: [{ text: '你好' }] },
+    { userMessages: [{ text: '你好' }] },
+    { userMessages: [{ text: '你好' }] },
+    { userMessages: [{ text: '再看看' }] },
+  ], q);
+  assert.equal(r3.echoed.length, 3);
+  assert.equal(r3.pending.length, 0);
 });

@@ -387,3 +387,191 @@ export function codexRichTurns(turns, { cwd = '', originalPrompt = s => s, attac
   }
   return result;
 }
+
+function parseAgyArg(value) {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+    try { return JSON.parse(trimmed); } catch {}
+  }
+  return trimmed;
+}
+
+function agyToolItem(call, id, cwd, resultRow) {
+  const name = String(call?.name || '').trim();
+  const rawArgs = call?.args && typeof call.args === 'object' ? call.args : {};
+  const arg = key => parseAgyArg(rawArgs[key]);
+  const exitCode = Number.isInteger(resultRow?.exit_code) ? resultRow.exit_code : null;
+  const failed = (Number.isInteger(exitCode) && exitCode !== 0) || resultRow?.status === 'ERROR' || resultRow?.status === 'FAILED';
+  const status = failed ? 'failed' : (resultRow ? 'completed' : 'inProgress');
+  const rawOut = typeof resultRow?.content === 'string' ? resultRow.content : '';
+  const outClamped = clampText(rawOut, MAX_OUTPUT_CHARS);
+
+  if (name === 'run_command') {
+    const command = String(arg('CommandLine') || '');
+    const summary = String(arg('toolSummary') || '');
+    return {
+      id,
+      type: 'command',
+      command: clampText(command, MAX_COMMAND_CHARS).text,
+      description: summary,
+      label: humanizeCommand(command, summary),
+      cwd,
+      output: outClamped.text,
+      truncated: outClamped.truncated,
+      exitCode,
+      durationMs: null,
+      status,
+    };
+  }
+  if (name === 'read_file') {
+    const target = cleanPath(String(arg('Path') || ''), cwd);
+    return { id, type: 'explore', action: 'read', target, detail: '', status };
+  }
+  if (name === 'search_web') {
+    return { id, type: 'explore', action: 'search', target: String(arg('query') || ''), detail: '', status };
+  }
+  if (name === 'edit_file' || name === 'write_file') {
+    const filePath = cleanPath(String(arg('Path') || ''), cwd) || 'file';
+    const edits = Array.isArray(arg('Edits')) ? arg('Edits') : null;
+    let diff = '';
+    if (name === 'write_file') {
+      diff = buildSimpleDiff(filePath, '', String(arg('Content') || ''), 'add');
+    } else if (edits?.length) {
+      diff = edits.map(e => buildSimpleDiff(filePath, String(e?.Target || ''), String(e?.Replacement || ''), 'update')).join('\n');
+    } else {
+      diff = buildSimpleDiff(filePath, String(arg('Target') || ''), String(arg('Replacement') || ''), 'update');
+    }
+    const clampedDiff = clampText(diff, MAX_DIFF_CHARS);
+    const stats = countDiffStats(clampedDiff.text);
+    return {
+      id,
+      type: 'fileChange',
+      status,
+      changes: [{
+        path: filePath,
+        kind: name === 'write_file' ? 'add' : 'update',
+        diff: clampedDiff.text,
+        truncated: clampedDiff.truncated,
+        added: stats.added,
+        removed: stats.removed,
+      }],
+    };
+  }
+  if (name === 'update_steps') {
+    const steps = normalizePlanSteps(arg('steps'));
+    if (steps.length) return { id, type: 'plan', steps, status: 'completed' };
+  }
+  if (name === 'invoke_subagent') {
+    return {
+      id,
+      type: 'subAgent',
+      tool: String(arg('TypeName') || 'subagent'),
+      title: String(arg('Role') || arg('TypeName') || '子任务'),
+      model: String(arg('Model') || ''),
+      prompt: clampText(String(arg('Prompt') || ''), 1200).text,
+      output: outClamped.text,
+      status,
+    };
+  }
+  return {
+    id,
+    type: 'tool',
+    server: '',
+    tool: name || 'tool',
+    args: summarizeArgs(rawArgs),
+    output: outClamped.text,
+    durationMs: null,
+    status,
+  };
+}
+
+export function antigravityRichTurns(rows, { cwd = '', isBusy = false } = {}) {
+  const turns = [];
+  let current = null;
+  let pendingToolItems = [];
+
+  for (const row of rows || []) {
+    if (!row || !Number.isSafeInteger(row.step_index)) continue;
+    const stepId = String(row.step_index);
+    const ts = Date.parse(row.created_at) || null;
+
+    if (row.type === 'USER_INPUT' && row.source === 'USER_EXPLICIT' && typeof row.content === 'string') {
+      const match = /^\s*<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(row.content);
+      if (!match) continue;
+      const count = Array.isArray(row.media) ? row.media.length : 0;
+      const text = (count ? `[图片 ×${count}] ` : '') + match[1].trim();
+      if (!text.trim()) continue;
+      current = {
+        id: stepId,
+        status: 'completed',
+        startedAt: ts,
+        completedAt: null,
+        durationMs: null,
+        userMessages: [{ id: stepId, role: 'user', text, startedAt: ts }],
+        items: [],
+        finalMessage: null,
+      };
+      pendingToolItems = [];
+      turns.push(current);
+      if (turns.length > 24) turns.shift();
+      continue;
+    }
+
+    if (!current) continue;
+
+    if (row.type === 'PLANNER_RESPONSE' && row.source === 'MODEL') {
+      pendingToolItems = [];
+      if (typeof row.thinking === 'string' && row.thinking.trim() && current.items.length < MAX_ITEMS_PER_TURN) {
+        const clamped = clampText(row.thinking.trim(), MAX_REASONING_CHARS);
+        current.items.push({ id: `${stepId}:think`, type: 'reasoning', summary: clamped.text, status: 'completed' });
+      }
+      const calls = Array.isArray(row.tool_calls) ? row.tool_calls : [];
+      if (typeof row.content === 'string' && row.content.trim()) {
+        if (calls.length > 0) {
+          if (current.items.length < MAX_ITEMS_PER_TURN) {
+            current.items.push({ id: `${stepId}:c`, type: 'commentary', text: row.content.trim() });
+          }
+        } else {
+          if (current.finalMessage && current.items.length < MAX_ITEMS_PER_TURN) {
+            current.items.push({ id: current.finalMessage.id, type: 'commentary', text: current.finalMessage.text });
+          }
+          current.finalMessage = { id: stepId, text: row.content.trim() };
+          if (ts && current.startedAt && ts >= current.startedAt) {
+            current.completedAt = ts;
+            current.durationMs = ts - current.startedAt;
+          }
+        }
+      }
+      for (const [idx, call] of calls.entries()) {
+        if (current.items.length >= MAX_ITEMS_PER_TURN) break;
+        const item = agyToolItem(call, `${stepId}:tc${idx}`, cwd, null);
+        item.status = 'completed';
+        current.items.push(item);
+        pendingToolItems.push({ item, call });
+      }
+      continue;
+    }
+
+    if (row.type === 'GENERIC' && row.source === 'MODEL' && pendingToolItems.length > 0) {
+      const next = pendingToolItems.shift();
+      const updated = agyToolItem(next.call, next.item.id, cwd, row);
+      Object.assign(next.item, updated);
+    }
+  }
+
+  return turns.map((turn, idx) => {
+    const isLast = idx === turns.length - 1;
+    const status = isLast && isBusy ? 'inProgress' : 'completed';
+    return {
+      id: turn.id,
+      status,
+      startedAt: turn.startedAt,
+      durationMs: status === 'inProgress' ? null : turn.durationMs,
+      userMessages: turn.userMessages,
+      items: turn.items,
+      finalMessage: turn.finalMessage,
+      diffSummary: aggregateTurnDiff(turn.items),
+    };
+  });
+}
