@@ -375,7 +375,9 @@ export function activate({ activeSession, invoke, signal }) {
   style.href = '/extensions/changes.css';
   document.head.append(style);
   let dialog;
-  const triggers = ['session-menu', 'hub-side-close'].map(id => {
+  const triggers = ['hub-side-close'].map(id => {
+    const anchor = document.getElementById(id);
+    if (!anchor) return null;
     const trigger = button('button subtle icon-button workspace-changes', '查看工作区改动');
     const glyph = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     glyph.setAttribute('viewBox', '0 0 24 24');
@@ -391,9 +393,9 @@ export function activate({ activeSession, invoke, signal }) {
         if (dialog === viewer) dialog = null;
       }, { once: true });
     });
-    document.getElementById(id).before(trigger);
+    anchor.before(trigger);
     return trigger;
-  });
+  }).filter(Boolean);
   signal.addEventListener('abort', () => {
     dialog?.close();
     style.remove();
