@@ -178,6 +178,7 @@ export function installSessionBrief({ current, active, snapshots, model, request
   };
   return {
     close,
+    open: () => { if (!trigger.hidden) void open(); },
     sync() {
       const session = current();
       trigger.hidden = !session?.chat || Boolean(session.temporary || session.archived);

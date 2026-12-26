@@ -150,6 +150,7 @@ const assets = new Map([
   ['/subscription.mjs', ['public/subscription.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-links.mjs', ['public/terminal-links.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-ime.mjs', ['public/terminal-ime.mjs', 'text/javascript; charset=utf-8']],
+  ['/terminal-touch.mjs', ['public/terminal-touch.mjs', 'text/javascript; charset=utf-8']],
   ['/codex-startup.mjs', ['public/codex-startup.mjs', 'text/javascript; charset=utf-8']],
   ['/i18n.mjs', ['public/i18n.mjs', 'text/javascript; charset=utf-8']],
   ['/english.mjs', ['public/english.mjs', 'text/javascript; charset=utf-8']],
