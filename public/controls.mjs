@@ -119,23 +119,44 @@ export function matchingModels(models, query, priority = []) {
 // variants from the same source. Never manufacture an ID from a display name.
 export function agyEffortCatalog(catalog) {
   const groups = new Map();
-  const order = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+  const order = ['default', 'none', 'low', 'medium', 'high', 'xhigh', 'max'];
+  const explicit = new Set(['none', 'low', 'medium', 'high', 'xhigh', 'max']);
+  const bases = new Map();
+  const parseParen = value => {
+    const match = /^(.+?)\s+\((\w+)\)$/i.exec(value || '');
+    const effort = match?.[2].toLowerCase();
+    return match && explicit.has(effort) ? { base: match[1], effort } : null;
+  };
   for (const item of catalog.values()) {
     const { title, name, detail, magpie } = item.source;
-    const match = /^(.+?)\s+\((\w+)\)$/i.exec(title);
-    const effort = match?.[2].toLowerCase();
-    if (!order.includes(effort)) continue;
-    const key = JSON.stringify([match[1], item.provider, name, detail, magpie]);
-    if (!groups.has(key)) groups.set(key, { title: match[1], variants: new Map() });
+    const fromDetail = parseParen(detail);
+    const fromName = !fromDetail ? parseParen(name) : null;
+    const fromTitle = !fromDetail && !fromName ? parseParen(title) : null;
+    const colon = !fromDetail && !fromName && !fromTitle ? /^(.+?):(none|low|medium|high|xhigh|max)$/i.exec(title || '') : null;
+    if (!fromDetail && !fromName && !fromTitle && !colon) {
+      const baseKey = JSON.stringify([title, item.provider, name, detail, magpie]);
+      bases.set(baseKey, bases.has(baseKey) ? null : item);
+      continue;
+    }
+    const baseTitle = fromTitle ? fromTitle.base : colon ? colon[1] : title;
+    const baseName = fromName ? fromName.base : name;
+    const baseDetail = fromDetail ? fromDetail.base : detail;
+    const effort = (fromDetail || fromName || fromTitle)?.effort || colon[2].toLowerCase();
+    const key = JSON.stringify([baseTitle, item.provider, baseName, baseDetail, magpie]);
+    if (!groups.has(key)) groups.set(key, { title: baseTitle, name: baseName, detail: baseDetail, colon: Boolean(colon), variants: new Map() });
     const group = groups.get(key);
     if (group.variants.has(effort)) group.ambiguous = true;
     group.variants.set(effort, item);
   }
-  for (const { title, variants, ambiguous } of groups.values()) {
+  for (const [key, { title, name, detail, colon, variants, ambiguous }] of groups) {
     if (ambiguous) continue;
+    if (colon) {
+      const baseItem = bases.get(key);
+      if (baseItem) variants.set('default', baseItem);
+    }
     const efforts = order.filter(level => variants.has(level));
     for (const [defaultEffort, item] of variants) {
-      catalog.set(item.id, { ...item, source: { ...item.source, title }, variants, efforts, defaultEffort });
+      catalog.set(item.id, { ...item, source: { ...item.source, title, name, detail }, variants, efforts, defaultEffort });
     }
   }
   return catalog;

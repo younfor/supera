@@ -201,7 +201,7 @@ const maxModelScopes = 12;
 const maxModelFavorites = 24;
 const maxRecentModels = 12;
 const effortLabels = new Map([
-  ['none', '无'], ['minimal', '最低'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '极高'], ['max', '最高'], ['ultra', '超高'],
+  ['default', '默认'], ['none', '无'], ['minimal', '最低'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '极高'], ['max', '最高'], ['ultra', '超高'],
 ]);
 const folderStates = new Map();
 let showArchives = false;
@@ -845,13 +845,17 @@ async function refreshActiveModel() {
     state.launchLabel = validModelValue(launchLabel) ? launchLabel.split(' · ')[0] : null;
     state.configuredLabel = validModelValue(configuredLabel) ? configuredLabel.split(' · ')[0] : null;
     if (!validModelValue(next) || /^(unknown|none|no-model|synthetic)$/i.test(next)) return;
+    const nextEffort = validModelValue(effort) ? effort : null;
     if (selected?.harness === 'claude') {
       state.display = validModelValue(display?.id) && validModelValue(display.label) ? display : null;
+    } else if (selected?.harness === 'antigravity' && state.display &&
+        agyModelMatches(state.display, { model: next, effort: nextEffort || state.display.defaultEffort })) {
+      if (nextEffort && state.display.variants?.has(nextEffort)) state.display = state.display.variants.get(nextEffort);
     } else if (state.model !== next) state.display = null;
     if (state.model !== next || selected?.state === 'working') resetModelControls(state);
     state.model = next;
     state.recent = source === 'recent';
-    state.effort = validModelValue(effort) ? effort : null;
+    state.effort = nextEffort || (selected?.harness === 'antigravity' && state.display?.defaultEffort) || null;
     observed = true;
     rememberModelLabel(state);
     if (controls && selected?.state !== 'working') {
@@ -907,7 +911,8 @@ function renderModelTrigger() {
     ui(modelFast, '响应速度 · ' + speed, attr, 'Response speed · ' + translateLabel(speed));
   }
   const effort = effortLabels.get(state?.effort) || state?.effort || '默认';
-  modelEffort.hidden = !state?.model || (!state.effort && !state.efforts?.length);
+  const agyHasEffort = agy && (!state?.display || Boolean(state.display.efforts?.length));
+  modelEffort.hidden = !state?.model || (!state.effort && !state.efforts?.length && !agyHasEffort);
   // Native variants are looked up on demand, never on every session poll.
   modelEffort.disabled = pending || (!agy && !state?.efforts?.length);
   ui(modelEffort, effort);
@@ -1351,7 +1356,8 @@ function catalogOption(view, choice, index, favorites, recent) {
   const multiple = options.length > 1;
   // agy reports the model name in its footer and the catalog ID after a switch.
   const isCurrent = item => view.harness === 'antigravity'
-    ? agyModelMatches(item, { model: view.model, effort: view.effort })
+    ? agyModelMatches(item, { model: view.model, effort: view.effort }) ||
+      (!view.effort && Boolean(item.variants) && agyModelMatches(item, { model: view.model, effort: item.defaultEffort }))
     : item.targetId === view.model;
   const selected = options.find(item => (choice.follow || item.targetId) && isCurrent(item));
   const { source, id, targetId, origin, ambiguous } = selected || options[0];
@@ -1525,7 +1531,8 @@ function renderQuickModels(view, busy) {
   }
   const agy = view.harness === 'antigravity';
   const current = view.kind === 'launch' ? launchModelState()
-    : agy ? view.models.find(option => option.variants && agyModelMatches(option, view))
+    : agy ? (view.models.find(option => option.variants && agyModelMatches(option, view)) ||
+      (!view.effort && view.models.find(option => option.variants && agyModelMatches(option, { model: view.model, effort: option.defaultEffort }))))
     : view.models.find(option => option.id === view.model);
   if (view.page === 'home') {
     const link = (key, title, value, disabled) => {

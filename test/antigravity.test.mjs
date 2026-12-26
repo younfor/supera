@@ -135,10 +135,22 @@ test('agy empty output is distinguishable from a failure and retryable immediate
 
 test('agy model discovery only accepts catalog rows, and reads the active model from its footer', async () => {
   assert.deepEqual(await agyCatalog(null, '.')(), { models: [], issue: 'unavailable' });
-  const output = ['m1\tGemini 4 Neon (High)', 'm1\tDuplicate', 'Warning: login', '--option\tBad',
-    'm2\tone\ttwo', 'm3\ta@example.org', 'm4\t\x1b[32m'].join('\r\n');
-  assert.deepEqual(parseAgyModels(output), [{ id: 'm1', label: 'Gemini 4 Neon (High)' }]);
+  const output = ['m1\tGemini 4 Neon (High)', 'm1\tDuplicate', 'flux-high\tgemini-4-neon 261118 · AI治理-控制面&平台 (High)',
+    'Warning: login', '--option\tBad', 'm2\tone\ttwo', 'm3\ta@example.org', 'm4\t\x1b[32m'].join('\r\n');
+  assert.deepEqual(parseAgyModels(output), [
+    { id: 'm1', label: 'Gemini 4 Neon (High)' },
+    { id: 'flux-high', label: 'gemini-4-neon 261118 · AI治理-控制面&平台 (High)' },
+  ]);
   assert.deepEqual(readAgyModel(screen()), { model: 'Gemini 4 Neon', effort: 'medium' });
+  assert.deepEqual(readAgyModel(screen('>', '? for shortcuts    auto · gemini-4-neon 261118 · AI治理-控制面&平台 · high')),
+    { model: 'gemini-4-neon 261118 · AI治理-控制面&平台', effort: 'high' });
+  assert.deepEqual(readAgyModel(screen('>', 'esc to cancel    auto · gemini-4-neon 261118 · AI治理-控制面&平台')),
+    { model: 'gemini-4-neon 261118 · AI治理-控制面&平台' });
+  assert.deepEqual(readAgyModel(screen('>', '? for shortcuts    auto · deepseek-v4-1-flash-1214 261214 · AI治理-控制面&平台 · max')),
+    { model: 'deepseek-v4-1-flash-1214 261214 · AI治理-控制面&平台', effort: 'max' });
+  assert.deepEqual(readAgyModel(screen('>', '? for shortcuts    auto · magpie/codex/gpt-6.3-astra:high')),
+    { model: 'magpie/codex/gpt-6.3-astra:high', effort: 'high' });
+  assert.equal(readAgyModel(screen('>', '? for shortcuts   login')), null);
   assert.equal(readAgyModel(screen('>', 'Gemini 4 Neon · high')), null);
   assert.equal(readAgyModel({ ...screen(), complete: false }), null);
   const trust = screen('>', 'Do you trust the contents of this project?\n  ↑/↓ Navigate · enter Confirm\n    Gemini 4 Neon · high');
@@ -428,6 +440,15 @@ test('Antigravity model receipts accept the footer name or the catalog ID', () =
   assert.equal(agyModelMatches(option, { model: 'Gemini Neon' }), false);
   assert.equal(agyModelMatches({ id: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)' },
     { model: 'Orchestrator (Carbon)', effort: 'high' }), true);
+  const flux = { id: 'flux-high', label: 'gemini-4-neon 261118 · AI治理-控制面&平台 (High)' };
+  assert.equal(agyModelMatches(flux, { model: 'gemini-4-neon 261118 · AI治理-控制面&平台', effort: 'high' }), true);
+  assert.equal(agyModelMatches(flux, { model: 'gemini-4-neon 261118 · AI治理-控制面&平台', effort: 'low' }), false);
+  const colonHigh = { id: 'magpie/codex/gpt-6.3-astra:high', label: 'magpie/codex/gpt-6.3-astra:high' };
+  const colonBase = { id: 'magpie/codex/gpt-6.3-astra', label: 'magpie/codex/gpt-6.3-astra' };
+  assert.equal(agyModelMatches(colonHigh, { model: 'magpie/codex/gpt-6.3-astra', effort: 'high' }), true);
+  assert.equal(agyModelMatches(colonHigh, { model: 'magpie/codex/gpt-6.3-astra:high', effort: 'high' }), true);
+  assert.equal(agyModelMatches(colonBase, { model: 'magpie/codex/gpt-6.3-astra:high', effort: 'high' }), false);
+  assert.equal(agyModelMatches(colonBase, { model: 'magpie/codex/gpt-6.3-astra' }), true);
   assert.equal(agyModelCommand('gemini-4-neon-high'), '/model gemini-4-neon-high');
   assert.equal(agyModelCommand('neon; rm -rf /'), null);
 });

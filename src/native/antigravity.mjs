@@ -17,7 +17,7 @@ export function parseAgyModels(output) {
   for (const line of output.split(/\r?\n/)) {
     const [id, label, extra] = line.split('\t');
     if (extra !== undefined || !modelId.test(id) || !label || label.length > 96 ||
-        !/^[\p{L}\p{N}][\p{L}\p{N} _.,()·/+:-]*$/u.test(label) || models.has(id)) continue;
+        !/^[\p{L}\p{N}][\p{L}\p{N} _.,()·/+:&-]*$/u.test(label) || models.has(id)) continue;
     models.set(id, { id, label });
     if (models.size === 128) break;
   }
@@ -128,8 +128,10 @@ export async function agyQueueReceipt(terminal, history, current, text, count = 
 }
 
 export function readAgyModel(screen) {
-  const match = agyFooter(screen, true);
-  return match ? { model: match[2].trim(), effort: match[3].toLowerCase() } : null;
+  const match = agyFooter(screen, true) || agyFooter(screen, true, false, true);
+  if (!match) return null;
+  const effort = match[3]?.toLowerCase() || null;
+  return effort ? { model: match[2].trim(), effort } : { model: match[2].trim() };
 }
 
 // agy applies `/model <id>` in place, so the switch needs no new session and
