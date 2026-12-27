@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { attachTerminalTouch } from '../public/terminal-touch.mjs';
 
-function makeHarness({ alternate = false, mouseMode = 'none', rows = 20, screenHeight = 320 } = {}) {
+function makeHarness({
+  alternate = false,
+  mouseMode = 'none',
+  rows = 20,
+  screenHeight = 320,
+  baseY = 100,
+  viewportY = 50,
+} = {}) {
   const listeners = new Map();
   const scrolled = [];
   const wheels = [];
@@ -17,6 +24,11 @@ function makeHarness({ alternate = false, mouseMode = 'none', rows = 20, screenH
       Object.assign(this, init);
     }
   }
+
+  const rowsEl = {
+    isConnected: true,
+    style: { transform: '', willChange: '' },
+  };
 
   const view = {
     WheelEvent: FakeWheelEvent,
@@ -35,6 +47,7 @@ function makeHarness({ alternate = false, mouseMode = 'none', rows = 20, screenH
     ownerDocument: { defaultView: view },
     querySelector(selector) {
       if (selector === '.xterm-screen') return { clientHeight: screenHeight };
+      if (selector === '.xterm-screen > .xterm-rows' || selector === '.xterm-rows') return rowsEl;
       if (selector === '.xterm-rows > div') return { getBoundingClientRect: () => ({ height: screenHeight / rows }) };
       return null;
     },
@@ -53,12 +66,23 @@ function makeHarness({ alternate = false, mouseMode = 'none', rows = 20, screenH
     },
   };
 
+  const activeBuffer = {
+    type: alternate ? 'alternate' : 'normal',
+    baseY,
+    viewportY,
+  };
+
   const terminal = {
     element,
     rows,
     modes: { mouseTrackingMode: mouseMode },
-    buffer: { active: { type: alternate ? 'alternate' : 'normal' } },
-    scrollLines(n) { scrolled.push(n); },
+    buffer: { active: activeBuffer },
+    scrollLines(n) {
+      scrolled.push(n);
+      if (activeBuffer.type === 'normal') {
+        activeBuffer.viewportY = Math.max(0, Math.min(activeBuffer.baseY, activeBuffer.viewportY + n));
+      }
+    },
     clearSelection() { cleared++; },
   };
 
@@ -87,38 +111,63 @@ function makeHarness({ alternate = false, mouseMode = 'none', rows = 20, screenH
     }
   }
 
-  return { scrolled, wheels, get cleared() { return cleared; }, fire, stepFrames, detach };
+  return { scrolled, wheels, rowsEl, activeBuffer, get cleared() { return cleared; }, fire, stepFrames, detach };
 }
 
-test('touch scrolling uses natural direction: drag up reveals newer output (+), drag down reveals history (-)', () => {
-  const h = makeHarness({ rows: 20, screenHeight: 320 }); // 16px per row
+test('touch scrolling uses natural direction, rAF coalescing, and sub-row transform', () => {
+  const h = makeHarness({ rows: 20, screenHeight: 320, baseY: 100, viewportY: 50 }); // 16px per row
   h.fire('touchstart', { y: 300, timeStamp: 100 });
-  // Drag finger UP by 48px -> dy = +48 -> +3 lines (toward bottom / newer output).
-  const up = h.fire('touchmove', { y: 252, timeStamp: 120 });
+  // Drag finger UP by 54px -> +3 lines (48px) + 6px sub-row transform on rAF.
+  const up = h.fire('touchmove', { y: 246, timeStamp: 120 });
   assert.equal(up.prevented, true);
+  assert.deepEqual(h.scrolled, []);
+  h.stepFrames(1, 16, 120);
   assert.deepEqual(h.scrolled, [3]);
+  assert.equal(h.rowsEl.style.transform, 'translate3d(0, -6px, 0)');
 
-  // Drag finger DOWN by 64px -> dy = -64 -> -4 lines (toward top / earlier history).
+  // Drag finger DOWN by 70px (net -64px from 6px remainder) -> -4 lines, 0px remainder.
   h.fire('touchmove', { y: 316, timeStamp: 150 });
+  h.stepFrames(1, 16, 150);
   assert.deepEqual(h.scrolled, [3, -4]);
+  assert.equal(h.rowsEl.style.transform, '');
 
   h.fire('touchend', { y: 316, timeStamp: 300 }); // stationary release -> no momentum
   assert.equal(h.cleared, 1);
+  assert.equal(h.rowsEl.style.transform, '');
   h.stepFrames(5);
   assert.deepEqual(h.scrolled, [3, -4]);
   h.detach();
 });
 
-test('fast flick continues scrolling smoothly with momentum and stops cleanly on next touch', () => {
-  const h = makeHarness({ rows: 20, screenHeight: 320 });
+test('sub-row transform clamps to zero at scrollback boundaries and stops momentum', () => {
+  const h = makeHarness({ rows: 20, screenHeight: 320, baseY: 20, viewportY: 18 });
   h.fire('touchstart', { y: 400, timeStamp: 100 });
-  h.fire('touchmove', { y: 352, timeStamp: 116 }); // +3 lines, velocity ~3 px/ms
-  h.fire('touchmove', { y: 304, timeStamp: 132 }); // +3 lines
-  h.fire('touchend', { y: 304, timeStamp: 140 });
+  h.fire('touchmove', { y: 340, timeStamp: 116 }); // +3 lines hits bottom (viewportY -> 20)
+  h.fire('touchend', { y: 340, timeStamp: 120 });
+  assert.equal(h.activeBuffer.viewportY, 20);
+  assert.equal(h.rowsEl.style.transform, '');
+  const before = h.scrolled.length;
+  h.stepFrames(10, 16, 120);
+  // Momentum stops cleanly at the bottom boundary with zero lingering offset.
+  assert.equal(h.rowsEl.style.transform, '');
+  assert.ok(h.scrolled.length <= before + 2);
+  h.detach();
+});
+
+test('fast flick uses sliding-window velocity for smooth momentum and stops on next touch', () => {
+  const h = makeHarness({ rows: 20, screenHeight: 320, baseY: 500, viewportY: 100 });
+  h.fire('touchstart', { y: 400, timeStamp: 100 });
+  h.fire('touchmove', { y: 352, timeStamp: 116 });
+  h.stepFrames(1, 16, 116);
+  h.fire('touchmove', { y: 304, timeStamp: 132 });
+  h.stepFrames(1, 16, 132);
+  // Simulate iOS tiny last-frame jitter right before finger lifts: sliding window still preserves flick speed.
+  h.fire('touchmove', { y: 303, timeStamp: 136 });
+  h.fire('touchend', { y: 303, timeStamp: 140 });
   const beforeMomentum = h.scrolled.reduce((a, b) => a + b, 0);
-  h.stepFrames(10, 16, 140);
+  h.stepFrames(12, 16, 140);
   const afterMomentum = h.scrolled.reduce((a, b) => a + b, 0);
-  assert.ok(afterMomentum > beforeMomentum + 5, 'expected positive momentum scroll');
+  assert.ok(afterMomentum > beforeMomentum + 10, `expected strong momentum, got ${afterMomentum - beforeMomentum}`);
 
   // Touching again cancels remaining momentum immediately.
   h.fire('touchstart', { y: 200, timeStamp: 400 });
@@ -128,23 +177,27 @@ test('fast flick continues scrolling smoothly with momentum and stops cleanly on
   h.detach();
 });
 
-test('alternate screen with mouse tracking forwards wheel lines instead of calling scrollLines', () => {
+test('alternate screen with mouse tracking forwards wheel lines without sub-row transform', () => {
   const h = makeHarness({ alternate: true, mouseMode: 'any', rows: 20, screenHeight: 320 });
   h.fire('touchstart', { x: 120, y: 300, timeStamp: 10 });
-  h.fire('touchmove', { x: 120, y: 268, timeStamp: 26 }); // +2 lines
+  h.fire('touchmove', { x: 120, y: 264, timeStamp: 26 }); // +2 lines + 4px remainder
+  h.stepFrames(1, 16, 26);
   assert.deepEqual(h.scrolled, []);
   assert.equal(h.wheels.length, 2);
   assert.deepEqual(h.wheels.map(w => w.deltaY), [1, 1]);
-  h.fire('touchend', { x: 120, y: 268, timeStamp: 200 });
+  assert.equal(h.rowsEl.style.transform, '');
+  h.fire('touchend', { x: 120, y: 264, timeStamp: 200 });
   h.detach();
 });
 
 test('slow vertical drag does not break after 400ms once scrolling has started', async () => {
-  const h = makeHarness({ rows: 20, screenHeight: 320 });
+  const h = makeHarness({ rows: 20, screenHeight: 320, baseY: 100, viewportY: 50 });
   h.fire('touchstart', { y: 300, timeStamp: 10 });
   h.fire('touchmove', { y: 280, timeStamp: 30 }); // starts scrolling, cancels long-press timer
+  h.stepFrames(1, 16, 30);
   await new Promise(resolve => setTimeout(resolve, 430));
   h.fire('touchmove', { y: 248, timeStamp: 460 });
+  h.stepFrames(1, 16, 460);
   assert.equal(h.scrolled.reduce((a, b) => a + b, 0), 3);
   h.detach();
 });

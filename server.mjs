@@ -535,13 +535,54 @@ export function relayTerminal(ws, client, terminal, size, prefill, resolveTarget
 
 // Each entry point must authorize its own target before streaming bytes.
 function pipeTerminal(ws, client, terminal, size, prefill, authorize) {
+  const REPLAY_QUIET_MS = 28;
+  const REPLAY_MAX_MS = 180;
+  const REPLAY_MAX_BYTES = 512 * 1024;
   let stream;
   let closed = false;
   let outstanding = 0;
   let inputRevision = 0;
+  let hydrating = true;
+  let replayChunks = [];
+  let replayBytes = 0;
+  let pendingReplayCredit = 0;
+  let replayQuietTimer = null;
+  let replayMaxTimer = null;
+  function clearReplayTimers() {
+    if (replayQuietTimer) { clearTimeout(replayQuietTimer); replayQuietTimer = null; }
+    if (replayMaxTimer) { clearTimeout(replayMaxTimer); replayMaxTimer = null; }
+  }
+  function creditReplay(bytes) {
+    if (!bytes) return;
+    if (stream && typeof stream.credit === 'function') {
+      stream.credit(bytes);
+    } else {
+      pendingReplayCredit += bytes;
+    }
+  }
+  function flushReplay() {
+    if (!hydrating) return;
+    hydrating = false;
+    clearReplayTimers();
+    const chunks = replayChunks;
+    const total = replayBytes;
+    replayChunks = [];
+    replayBytes = 0;
+    if (closed || ws.readyState !== WebSocket.OPEN) return;
+    if (total > 0) {
+      const merged = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, total);
+      ws.send(merged, { binary: true });
+    }
+    event('status', { status: 'hydrated' });
+  }
   function cleanup() {
     if (closed) return;
     closed = true;
+    hydrating = false;
+    clearReplayTimers();
+    replayChunks = [];
+    replayBytes = 0;
+    pendingReplayCredit = 0;
     try { stream?.close(); } catch { /* Disconnecting also detaches the stream. */ }
     client.close();
   }
@@ -560,6 +601,7 @@ function pipeTerminal(ws, client, terminal, size, prefill, authorize) {
     if (!stream || closed || ws.readyState !== WebSocket.OPEN) return;
     try {
       if (binary) {
+        if (hydrating) flushReplay();
         inputRevision++;
         stream.send(payload);
         return;
@@ -601,11 +643,28 @@ function pipeTerminal(ws, client, terminal, size, prefill, authorize) {
       ...size, verify,
       onData(data) {
         if (closed || ws.readyState !== WebSocket.OPEN) return;
-        outstanding += data.length;
-        ws.send(data, { binary: true });
+        const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data);
+        if (hydrating) {
+          replayChunks.push(chunk);
+          replayBytes += chunk.length;
+          // Credit herdr-core locally during the initial history replay burst
+          // so the entire scrollback drains in milliseconds instead of waiting
+          // for 10+ client round-trips over mobile/VPN links.
+          creditReplay(chunk.length);
+          if (replayBytes >= REPLAY_MAX_BYTES) {
+            flushReplay();
+            return;
+          }
+          if (replayQuietTimer) clearTimeout(replayQuietTimer);
+          replayQuietTimer = setTimeout(flushReplay, REPLAY_QUIET_MS);
+          return;
+        }
+        outstanding += chunk.length;
+        ws.send(chunk, { binary: true });
       },
       onClose(details) {
         if (closed) return;
+        if (hydrating) flushReplay();
         if (details?.reason === 'disconnected') {
           fail(new Error('终端连接已中断。可以重新连接。'));
           return;
@@ -620,7 +679,16 @@ function pipeTerminal(ws, client, terminal, size, prefill, authorize) {
       return;
     }
     stream = attachment;
-    event('status', { status: 'attached' });
+    if (pendingReplayCredit > 0) {
+      const bytes = pendingReplayCredit;
+      pendingReplayCredit = 0;
+      if (typeof stream.credit === 'function') stream.credit(bytes);
+    }
+    event('status', { status: 'attached', replayCoalesced: true });
+    if (hydrating) {
+      if (!replayMaxTimer) replayMaxTimer = setTimeout(flushReplay, REPLAY_MAX_MS);
+      if (!replayQuietTimer) replayQuietTimer = setTimeout(flushReplay, REPLAY_QUIET_MS);
+    }
   })().catch(fail);
 }
 

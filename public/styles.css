@@ -698,6 +698,7 @@ html[data-theme="dsh"] .rail {
 .terminal-surface { width: 100%; height: 100%; touch-action: none; overscroll-behavior: contain; }
 .terminal-surface[data-hydrating="true"] { opacity: 0; }
 .terminal-surface .xterm { height: 100%; touch-action: none; }
+.terminal-surface .xterm-screen { overflow: hidden; }
 .terminal-fold-frame {
   position: absolute;
   inset: 0;
