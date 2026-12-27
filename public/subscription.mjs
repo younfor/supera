@@ -194,13 +194,19 @@ export function subscriptionGroups(snapshot, gemini, tools, now) {
   }
   // Only deduplicate matching local readings. Independent accounts, numbered
   // subscriptions and remote balances must retain their own reset windows.
-  const signature = group => group.windows.map(w =>
-    JSON.stringify([w.minutes, w.name, w.resetsAt, w.remaining, w.unlimited])).sort().join('|');
+  const canonicalAlias = value => {
+    const lower = value.toLowerCase();
+    return lower === 'chatgpt' || lower === 'openai' ? 'codex' : lower;
+  };
+  const windowSignature = group => group.windows.map(w =>
+    JSON.stringify([w.minutes, w.name, w.resetsAt, w.unlimited])).sort().join('|');
   for (const group of currentGroups(snapshot?.magpie, now)) {
     const name = group.name.replace(/\bmagpie\b/ig, '').replace(/^[ /·:-]+|[ /·:-]+$/g, '').trim();
     if (!name) continue;
-    const match = !group.remote && groups.find(g => !g.remote && g.name.toLowerCase() === name.toLowerCase() &&
-      (!group.plan || !g.plan || group.plan === g.plan) && signature(g) === signature(group));
+    const match = !group.remote && groups.find(g => !g.remote &&
+      canonicalAlias(g.name) === canonicalAlias(name) &&
+      (!group.plan || !g.plan || group.plan === g.plan) &&
+      windowSignature(g) === windowSignature(group));
     if (match) {
       match.plan ||= group.plan;
       match.checkedAt = Math.max(match.checkedAt, group.checkedAt);
