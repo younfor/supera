@@ -416,11 +416,19 @@ export function createTerminalHistory({ env = process.env, descriptors = openFil
       promptId: id, answerId: messages.findLast(m => m.role === 'assistant')?.id,
       steps, startedAt, completedAt, durationMs, status,
     }));
-    const sample = harness === 'antigravity' && record?.rows && antigravityUsageSample(record.rows);
+    const sample = harness === 'antigravity' && record?.rows && (record.agyUsageSample ??= antigravityUsageSample(record.rows));
     const usage = sample && agyUsage(sample, await cachedModels?.(), timeline.at(-1));
-    const richTurns = rich && harness === 'antigravity' && record?.rows
-      ? antigravityRichTurns(record.rows, { cwd: terminal.cwd || '', isBusy: status === 'busy' })
-      : undefined;
+    let richTurns;
+    if (rich && harness === 'antigravity' && record?.rows) {
+      const cacheKey = `${terminal.cwd || ''}:${status === 'busy' ? 1 : 0}`;
+      record.richTurnsCache ??= new Map();
+      richTurns = record.richTurnsCache.get(cacheKey);
+      if (!richTurns) {
+        richTurns = antigravityRichTurns(record.rows, { cwd: terminal.cwd || '', isBusy: status === 'busy' });
+        if (record.richTurnsCache.size >= 4) record.richTurnsCache.clear();
+        record.richTurnsCache.set(cacheKey, richTurns);
+      }
+    }
     return {
       ...view,
       messages: timeline.flatMap(turn => turn.messages),
