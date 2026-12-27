@@ -1479,7 +1479,7 @@ html[data-theme="mint"] .codex-ui[data-chat-style="claude"] .route-entry:focus-w
 }
 
 /* 3. Antigravity Composer & Snowfall: exact dark double-shell tray (#0e0d15 outer frame with top context strip,
-   #1c1b23 inner editor card), soft winter frost cap on top edge, gentle snowfall canvas, interactive folder selector */
+   #1c1b23 inner editor card), AGW organic snow drift + landing snowflakes on top rim, interactive folder selector */
 .main-area {
   position: relative;
 }
@@ -1492,6 +1492,17 @@ html[data-theme="mint"] .codex-ui[data-chat-style="claude"] .route-entry:focus-w
   z-index: 1;
 }
 .ag-snow-canvas[hidden] { display: none; }
+.ag-snow-cap-canvas {
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  top: -86px;
+  width: calc(100% + 4px);
+  height: 108px;
+  pointer-events: none;
+  z-index: 4;
+}
+.ag-snow-cap-canvas[hidden] { display: none; }
 .workspace[data-chat-style="antigravity"] .main-area > :not(.ag-snow-canvas) {
   position: relative;
   z-index: 2;
@@ -1504,6 +1515,10 @@ html[data-theme="mint"] .codex-ui[data-chat-style="claude"] .route-entry:focus-w
 .workspace[data-chat-style="antigravity"] .route-panel {
   grid-template-rows: 10px minmax(0, 1fr) auto;
   padding-top: 0;
+  overflow: visible;
+}
+.workspace[data-chat-style="antigravity"] #route-form {
+  overflow: visible;
 }
 .workspace[data-chat-style="antigravity"] #route-fold[aria-expanded="true"] {
   opacity: 0;
@@ -1511,37 +1526,15 @@ html[data-theme="mint"] .codex-ui[data-chat-style="claude"] .route-entry:focus-w
 }
 .workspace[data-chat-style="antigravity"] .route-composer {
   position: relative;
+  overflow: visible;
   background: #0e0d15;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 20px;
   padding: 0 5px 5px;
   gap: 0;
   box-shadow:
-    inset 0 1px 0 rgba(218, 228, 245, 0.16),
+    inset 0 1px 0 rgba(218, 228, 245, 0.14),
     0 14px 40px -12px rgba(0, 0, 0, 0.72);
-}
-/* Subtle AGW winter snow-cap crest along the top rim of the Antigravity composer */
-.workspace[data-chat-style="antigravity"] .route-composer::before {
-  content: "";
-  position: absolute;
-  top: -3px;
-  left: 16px;
-  right: 16px;
-  height: 4px;
-  border-radius: 999px;
-  background: linear-gradient(
-    90deg,
-    rgba(218, 228, 245, 0.35) 0%,
-    rgba(226, 234, 248, 0.92) 14%,
-    rgba(214, 224, 242, 0.78) 42%,
-    rgba(232, 239, 252, 0.94) 68%,
-    rgba(222, 231, 246, 0.85) 88%,
-    rgba(218, 228, 245, 0.35) 100%
-  );
-  box-shadow:
-    0 1px 6px rgba(214, 228, 250, 0.28),
-    0 0 1px rgba(255, 255, 255, 0.45);
-  pointer-events: none;
 }
 .workspace[data-chat-style="antigravity"] .route-composer:focus-within {
   box-shadow:

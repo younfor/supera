@@ -4038,14 +4038,16 @@ let agSnowState = null;
 
 function syncAgSnow() {
   const canvas = byId('ag-snow-canvas');
-  if (!canvas) return;
+  const capCanvas = byId('ag-snow-cap-canvas');
+  if (!canvas && !capCanvas) return;
   const root = document.querySelector('.workspace');
   const active = Boolean(
     root?.dataset.chatStyle === 'antigravity' &&
     mode !== 'terminal' &&
     !reducedMotion.matches
   );
-  canvas.hidden = !active;
+  if (canvas) canvas.hidden = !active;
+  if (capCanvas) capCanvas.hidden = !active;
   if (!active) {
     if (agSnowState) {
       cancelAnimationFrame(agSnowState.frame);
@@ -4055,58 +4057,153 @@ function syncAgSnow() {
     return;
   }
   if (agSnowState) return;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  const ctx = canvas?.getContext('2d') || null;
+  const capCtx = capCanvas?.getContext('2d') || null;
+  if (!ctx && !capCtx) return;
+
+  // Compute the composer top border y-offset inside the 108px cap canvas
+  // (capCanvas sits at top: -86px, left: -2px over a 20px-radius composer).
+  const CAP_TOP_OFFSET = 86;
+  const CAP_RADIUS = 20;
+  const rimY = (x, w) => {
+    const leftEdge = 2;
+    const rightEdge = w - 2;
+    const r = Math.min(CAP_RADIUS, (rightEdge - leftEdge) * 0.25);
+    if (x < leftEdge || x > rightEdge) return CAP_TOP_OFFSET + r;
+    if (x < leftEdge + r) {
+      const dx = leftEdge + r - x;
+      return CAP_TOP_OFFSET + r - Math.sqrt(Math.max(0, r * r - dx * dx));
+    }
+    if (x > rightEdge - r) {
+      const dx = x - (rightEdge - r);
+      return CAP_TOP_OFFSET + r - Math.sqrt(Math.max(0, r * r - dx * dx));
+    }
+    return CAP_TOP_OFFSET;
+  };
+
+  // Multi-harmonic organic drift base + live landing mound array
+  const DRIFT_BINS = 180;
+  const baseDrift = new Float32Array(DRIFT_BINS);
+  const liveDrift = new Float32Array(DRIFT_BINS);
+  for (let i = 0; i < DRIFT_BINS; i++) {
+    const u = i / (DRIFT_BINS - 1);
+    const edgeFade = Math.min(1, Math.min(u, 1 - u) / 0.055);
+    const smoothEdge = edgeFade * edgeFade * (3 - 2 * edgeFade);
+    const mounds =
+      2.6 +
+      0.85 * Math.sin(u * Math.PI * 6.3 + 0.5) +
+      0.65 * Math.sin(u * Math.PI * 15.1 + 1.9) +
+      0.48 * Math.sin(u * Math.PI * 29.7 + 0.8) +
+      0.32 * Math.cos(u * Math.PI * 53.0 + 2.4) +
+      0.22 * Math.sin(u * Math.PI * 87.0 + 1.1);
+    baseDrift[i] = Math.max(0.8, mounds) * smoothEdge;
+    liveDrift[i] = 0;
+  }
+
   const state = agSnowState = {
     frame: 0,
     width: 0,
     height: 0,
+    capW: 0,
+    capH: 0,
     dpr: 1,
     flakes: [],
+    capFlakes: [],
     lastTime: 0,
     resizeObserver: null,
   };
+
+  const spawnCapFlake = (w, randomY = false) => {
+    const depth = Math.random();
+    return {
+      x: 10 + Math.random() * Math.max(20, w - 20),
+      y: randomY ? Math.random() * CAP_TOP_OFFSET : -4 - Math.random() * 14,
+      r: 0.9 + depth * 1.45,
+      vy: 14 + depth * 20,
+      vx: (Math.random() - 0.5) * 6,
+      phase: Math.random() * Math.PI * 2,
+      freq: 0.7 + Math.random() * 1.1,
+      amp: 4 + depth * 8,
+      alpha: 0.45 + depth * 0.48,
+      sparkle: Math.random() * Math.PI * 2,
+    };
+  };
+
   const initFlakes = (w, h) => {
-    const count = Math.max(28, Math.min(68, Math.round((w * h) / 26000)));
+    const count = Math.max(22, Math.min(48, Math.round((w * h) / 36000)));
     const flakes = [];
     for (let i = 0; i < count; i++) {
       const depth = Math.random();
       flakes.push({
         x: Math.random() * w,
         y: Math.random() * h,
-        r: 0.75 + depth * 1.55,
-        vy: 14 + depth * 26,
-        vx: (Math.random() - 0.5) * 8,
+        r: 0.75 + depth * 1.35,
+        vy: 13 + depth * 22,
+        vx: (Math.random() - 0.5) * 7,
         phase: Math.random() * Math.PI * 2,
-        freq: 0.5 + Math.random() * 0.9,
-        amp: 6 + depth * 12,
-        alpha: 0.16 + depth * 0.44,
+        freq: 0.5 + Math.random() * 0.85,
+        amp: 5 + depth * 10,
+        alpha: 0.14 + depth * 0.34,
       });
     }
     state.flakes = flakes;
   };
+
+  const initCapFlakes = w => {
+    const count = Math.max(18, Math.min(34, Math.round(w / 26)));
+    const arr = [];
+    for (let i = 0; i < count; i++) arr.push(spawnCapFlake(w, true));
+    state.capFlakes = arr;
+  };
+
   const resize = () => {
-    const parent = canvas.parentElement;
-    if (!parent) return;
-    const rect = parent.getBoundingClientRect();
-    const w = Math.max(1, Math.floor(rect.width));
-    const h = Math.max(1, Math.floor(rect.height));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    if (w === state.width && h === state.height && dpr === state.dpr) return;
-    state.width = w;
-    state.height = h;
     state.dpr = dpr;
-    canvas.width = Math.floor(w * dpr);
-    canvas.height = Math.floor(h * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (!state.flakes.length) initFlakes(w, h);
+    if (canvas && ctx && canvas.parentElement) {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const w = Math.max(1, Math.floor(rect.width));
+      const h = Math.max(1, Math.floor(rect.height));
+      if (w !== state.width || h !== state.height || canvas.width !== Math.floor(w * dpr)) {
+        state.width = w;
+        state.height = h;
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (!state.flakes.length) initFlakes(w, h);
+      }
+    }
+    if (capCanvas && capCtx) {
+      const rect = capCanvas.getBoundingClientRect();
+      const w = Math.max(1, Math.floor(rect.width));
+      const h = Math.max(1, Math.floor(rect.height));
+      if (w !== state.capW || h !== state.capH || capCanvas.width !== Math.floor(w * dpr)) {
+        state.capW = w;
+        state.capH = h;
+        capCanvas.width = Math.floor(w * dpr);
+        capCanvas.height = Math.floor(h * dpr);
+        capCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (!state.capFlakes.length) initCapFlakes(w);
+      }
+    }
   };
   resize();
   state.resizeObserver = new ResizeObserver(resize);
-  if (canvas.parentElement) state.resizeObserver.observe(canvas.parentElement);
+  if (canvas?.parentElement) state.resizeObserver.observe(canvas.parentElement);
+  if (capCanvas?.parentElement) state.resizeObserver.observe(capCanvas.parentElement);
 
   const isLightTheme = () => ['codex-light', 'claude-light', 'antigravity-light', 'gallery', 'herdr-yellow', 'mint']
     .includes(document.documentElement.dataset.theme || '');
+
+  const drawSoftFlake = (c, x, y, r, rgb, alpha) => {
+    const grad = c.createRadialGradient(x, y, 0, x, y, r * 1.45);
+    grad.addColorStop(0, `rgba(${rgb}, ${Math.min(1, alpha).toFixed(3)})`);
+    grad.addColorStop(0.55, `rgba(${rgb}, ${(alpha * 0.72).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(${rgb}, 0)`);
+    c.fillStyle = grad;
+    c.beginPath();
+    c.arc(x, y, r * 1.45, 0, Math.PI * 2);
+    c.fill();
+  };
 
   const tick = now => {
     if (agSnowState !== state) return;
@@ -4117,24 +4214,119 @@ function syncAgSnow() {
     }
     const dt = state.lastTime ? Math.min(0.05, (now - state.lastTime) / 1000) : 0.016;
     state.lastTime = now;
-    const { width: w, height: h } = state;
-    ctx.clearRect(0, 0, w, h);
     const light = isLightTheme();
-    const rgb = light ? '110, 145, 190' : '220, 232, 248';
+    const rgb = light ? '115, 148, 192' : '226, 236, 250';
     const timeSec = now * 0.001;
-    for (const f of state.flakes) {
-      f.y += f.vy * dt;
-      f.x += (f.vx + Math.sin(timeSec * f.freq + f.phase) * f.amp) * dt;
-      if (f.y > h + 6) {
-        f.y = -6;
-        f.x = Math.random() * w;
+
+    // 1. Ambient background snowfall
+    if (ctx && state.width > 1 && state.height > 1) {
+      const { width: w, height: h } = state;
+      ctx.clearRect(0, 0, w, h);
+      for (const f of state.flakes) {
+        f.y += f.vy * dt;
+        f.x += (f.vx + Math.sin(timeSec * f.freq + f.phase) * f.amp) * dt;
+        if (f.y > h + 6) {
+          f.y = -6;
+          f.x = Math.random() * w;
+        }
+        if (f.x < -8) f.x = w + 8;
+        else if (f.x > w + 8) f.x = -8;
+        drawSoftFlake(ctx, f.x, f.y, f.r, rgb, light ? f.alpha * 0.55 : f.alpha);
       }
-      if (f.x < -8) f.x = w + 8;
-      else if (f.x > w + 8) f.x = -8;
-      ctx.beginPath();
-      ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(${rgb}, ${(light ? f.alpha * 0.55 : f.alpha).toFixed(3)})`;
-      ctx.fill();
+    }
+
+    // 2. AGW composer snow drift + landing snowflakes along the curved top rim
+    if (capCtx && state.capW > 40 && state.capH > 20) {
+      const w = state.capW;
+      const h = state.capH;
+      capCtx.clearRect(0, 0, w, h);
+
+      // Gentle decay & neighbor diffusion of live landing mounds so the snow stays organic
+      const decay = Math.exp(-dt * 0.06);
+      for (let i = 0; i < DRIFT_BINS; i++) liveDrift[i] *= decay;
+
+      // Update & draw snowflakes falling into the composer top edge
+      for (const f of state.capFlakes) {
+        f.y += f.vy * dt;
+        f.x += (f.vx + Math.sin(timeSec * f.freq + f.phase) * f.amp) * dt;
+        if (f.x < 8) f.x = w - 8;
+        else if (f.x > w - 8) f.x = 8;
+
+        const bin = Math.max(0, Math.min(DRIFT_BINS - 1, Math.round(((f.x - 2) / Math.max(1, w - 4)) * (DRIFT_BINS - 1))));
+        const surfaceY = rimY(f.x, w) - (baseDrift[bin] + liveDrift[bin]) + 1.0;
+
+        if (f.y >= surfaceY) {
+          // Deposit a tiny soft bump where the snowflake lands
+          for (let d = -3; d <= 3; d++) {
+            const bi = bin + d;
+            if (bi > 3 && bi < DRIFT_BINS - 4) {
+              const weight = Math.exp(-(d * d) / 3.8);
+              liveDrift[bi] = Math.min(2.2, liveDrift[bi] + f.r * 0.22 * weight);
+            }
+          }
+          Object.assign(f, spawnCapFlake(w, false));
+          continue;
+        }
+        // Fade in gently from top of the 86px zone so flakes materialize cleanly above the composer
+        const fadeIn = Math.min(1, Math.max(0, (f.y + 4) / 28));
+        const twinkle = 0.85 + 0.15 * Math.sin(timeSec * 2.1 + f.sparkle);
+        const alpha = (light ? f.alpha * 0.65 : f.alpha) * fadeIn * twinkle;
+        drawSoftFlake(capCtx, f.x, f.y, f.r, light ? '110, 145, 195' : '234, 242, 255', alpha);
+      }
+
+      // Build organic snow drift polygon hugging the curved top corners of .route-composer
+      const leftStart = 6;
+      const rightEnd = w - 6;
+      const span = Math.max(1, rightEnd - leftStart);
+      const topPts = [];
+      const botPts = [];
+      for (let i = 0; i < DRIFT_BINS; i++) {
+        const u = i / (DRIFT_BINS - 1);
+        const x = leftStart + u * span;
+        const baseY = rimY(x, w);
+        const thickness = baseDrift[i] + liveDrift[i];
+        // Slight underside cling (1.2px) onto the rim, tapering to 0 at corners
+        const edgeTap = Math.min(1, Math.min(u, 1 - u) / 0.045);
+        topPts.push([x, baseY - thickness]);
+        botPts.push([x, baseY + 1.15 * edgeTap]);
+      }
+
+      // Soft icy glow halo behind the snow bank
+      capCtx.save();
+      capCtx.beginPath();
+      capCtx.moveTo(topPts[0][0], topPts[0][1]);
+      for (let i = 1; i < topPts.length; i++) capCtx.lineTo(topPts[i][0], topPts[i][1]);
+      for (let i = botPts.length - 1; i >= 0; i--) capCtx.lineTo(botPts[i][0], botPts[i][1]);
+      capCtx.closePath();
+
+      const snowGrad = capCtx.createLinearGradient(0, CAP_TOP_OFFSET - 6, 0, CAP_TOP_OFFSET + 3);
+      if (light) {
+        snowGrad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
+        snowGrad.addColorStop(0.65, 'rgba(224, 236, 252, 0.92)');
+        snowGrad.addColorStop(1, 'rgba(180, 204, 235, 0.72)');
+        capCtx.shadowColor = 'rgba(120, 155, 205, 0.35)';
+      } else {
+        snowGrad.addColorStop(0, 'rgba(236, 243, 255, 0.98)');
+        snowGrad.addColorStop(0.58, 'rgba(218, 228, 246, 0.92)');
+        snowGrad.addColorStop(1, 'rgba(176, 192, 220, 0.55)');
+        capCtx.shadowColor = 'rgba(212, 228, 252, 0.32)';
+      }
+      capCtx.shadowBlur = 4;
+      capCtx.shadowOffsetY = 0.5;
+      capCtx.fillStyle = snowGrad;
+      capCtx.fill();
+
+      // Crisp powdery crest highlight dots along the snow peaks
+      capCtx.shadowBlur = 0;
+      capCtx.fillStyle = light ? 'rgba(255, 255, 255, 0.85)' : 'rgba(245, 250, 255, 0.75)';
+      for (let i = 4; i < topPts.length - 4; i += 3) {
+        if (topPts[i][1] <= topPts[i - 1][1] && topPts[i][1] <= topPts[i + 1][1]) {
+          capCtx.beginPath();
+          capCtx.arc(topPts[i][0], topPts[i][1] + 0.6, 0.75, 0, Math.PI * 2);
+          capCtx.fill();
+        }
+      }
+      capCtx.restore();
     }
   };
   state.frame = requestAnimationFrame(tick);
