@@ -166,7 +166,7 @@ export function installSessionBrief({ current, active, snapshots, model, request
     }
   }
 
-  bindPopover(trigger, panel, 'brief', open);
+  const position = bindPopover(trigger, panel, 'brief', open);
   panel.addEventListener('beforetoggle', event => {
     if (event.newState === 'closed') cancelRead();
   });
@@ -178,7 +178,13 @@ export function installSessionBrief({ current, active, snapshots, model, request
   };
   return {
     close,
-    open: () => { if (!trigger.hidden) void open(); },
+    get hidden() { return trigger.hidden; },
+    open(anchor) {
+      if (trigger.hidden) return;
+      if (popoverOpen(panel)) { close(); return; }
+      panel.showPopover(anchor || trigger);
+      position?.();
+    },
     sync() {
       const session = current();
       trigger.hidden = !session?.chat || Boolean(session.temporary || session.archived);

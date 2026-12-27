@@ -21,11 +21,14 @@ export function activate({ signal }) {
   document.documentElement.classList.add('show-directory');
 
   let anchor;
+  const fallbackAnchor = () => document.querySelector('#session-menu > summary');
+  const visibleAnchor = () => (anchor?.getClientRects().length ? anchor : fallbackAnchor());
   const resize = new ResizeObserver(position);
   function position() {
     if (!popoverOpen(panel)) return;
-    if (!anchor?.getClientRects().length) return panel.hidePopover();
-    const box = anchor.getBoundingClientRect();
+    const host = visibleAnchor();
+    if (!host?.getClientRects().length) return panel.hidePopover();
+    const box = host.getBoundingClientRect();
     const frame = window.visualViewport;
     const x = (frame?.offsetLeft || 0) + 8;
     const y = (frame?.offsetTop || 0) + 8;
@@ -47,7 +50,8 @@ export function activate({ signal }) {
     resize.disconnect();
     if (event.newState === 'closed') { anchor = null; return; }
     if (!anchor) return event.preventDefault();
-    resize.observe(anchor);
+    const host = visibleAnchor();
+    if (host) resize.observe(host);
     resize.observe(panel);
     requestAnimationFrame(position);
   });
