@@ -373,12 +373,15 @@ export function codexRichTurns(turns, { cwd = '', originalPrompt = s => s, attac
     const status = normalizeState(turn.status) || 'completed';
     const startedAt = Number.isFinite(turn.startedAt) && turn.startedAt > 0 && turn.startedAt < 1e11
       ? Math.floor(turn.startedAt * 1000) : null;
+    const completedAt = Number.isFinite(turn.completedAt) && turn.completedAt > 0 && turn.completedAt < 1e11
+      ? Math.floor(turn.completedAt * 1000) : null;
     const durationMs = Number.isSafeInteger(turn.durationMs) && turn.durationMs >= 0 ? turn.durationMs : null;
     if (!userMessages.length && !items.length && !finalMessage) continue;
     result.push({
       id: turn.id,
       status,
       startedAt,
+      completedAt: status === 'inProgress' ? null : (completedAt ?? (startedAt && durationMs !== null ? startedAt + durationMs : null)),
       durationMs,
       userMessages,
       items,
@@ -569,6 +572,7 @@ export function antigravityRichTurns(rows, { cwd = '', isBusy = false } = {}) {
       id: turn.id,
       status,
       startedAt: turn.startedAt,
+      completedAt: status === 'inProgress' ? null : turn.completedAt,
       durationMs: status === 'inProgress' ? null : turn.durationMs,
       userMessages: turn.userMessages,
       items: turn.items,
