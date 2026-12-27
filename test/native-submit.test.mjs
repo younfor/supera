@@ -342,6 +342,70 @@ test('the attached stream distinguishes a resize from newer keyboard input durin
   }
 });
 
+test('relayTerminal coalesces initial replay chunks on the server and enforces credit for live frames', async () => {
+  const ws = new EventEmitter();
+  const frames = [];
+  const credits = [];
+  let onDataCb;
+  const hydrated = Promise.withResolvers();
+  const liveFrame = Promise.withResolvers();
+
+  const stream = {
+    send() {},
+    resize() {},
+    credit(bytes) {
+      credits.push(bytes);
+      // Simulate herdr-core pushing the second replay chunk only after the first is credited.
+      if (credits.length === 1) onDataCb(Buffer.from('chunk-2-'));
+      if (credits.length === 2) onDataCb(Buffer.from('chunk-3'));
+    },
+    close() {},
+  };
+
+  ws.readyState = WebSocket.OPEN;
+  ws.send = (data, opts) => {
+    if (opts?.binary) {
+      frames.push({ binary: true, text: Buffer.from(data).toString('utf8') });
+      if (frames.filter(f => f.binary).length === 2) liveFrame.resolve();
+      return;
+    }
+    const message = JSON.parse(data);
+    frames.push({ binary: false, message });
+    if (message.type === 'status' && message.status === 'hydrated') hydrated.resolve();
+  };
+
+  relayTerminal(ws, {
+    async connect() {},
+    async request() { return terminal; },
+    async attach(_address, opts) {
+      onDataCb = opts.onData;
+      // First replay chunk may fire synchronously before attach() resolves.
+      onDataCb(Buffer.from('chunk-1-'));
+      return stream;
+    },
+    close() {},
+  }, terminal.address, { cols: 113, rows: 32 }, null);
+
+  await hydrated.promise;
+
+  // All three replay chunks were pre-credited locally and delivered in a single binary frame before 'hydrated'.
+  assert.deepEqual(credits, [8, 8, 7]);
+  assert.deepEqual(frames, [
+    { binary: false, message: { type: 'status', status: 'attached', replayCoalesced: true } },
+    { binary: true, text: 'chunk-1-chunk-2-chunk-3' },
+    { binary: false, message: { type: 'status', status: 'hydrated' } },
+  ]);
+
+  // Live frames after hydration stream immediately and wait for client credit.
+  onDataCb(Buffer.from('live!'));
+  await liveFrame.promise;
+  assert.equal(frames[frames.length - 1].text, 'live!');
+  assert.deepEqual(credits, [8, 8, 7]);
+  ws.emit('message', JSON.stringify({ type: 'credit', bytes: 5 }), false);
+  assert.deepEqual(credits, [8, 8, 7, 5]);
+  ws.emit('close');
+});
+
 test('Claude prefill verifies the latest prompt after the terminal is resized', async () => {
   const done = { ...terminal, status: { ...terminal.status, state: 'done' } };
   const resized = { ...done, cols: 120, rows: 30 };

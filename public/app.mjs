@@ -2641,9 +2641,10 @@ function attachTerminal(session) {
   let revealFrame = 0;
   let hydrateChunks = [];
   let hydrateBytes = 0;
-  const hydrateStartedAt = performance.now();
-  const MAX_HYDRATE_MS = 650;
-  const MAX_HYDRATE_BYTES = 512 * 1024;
+  let hydrateStartedAt = 0;
+  let serverCoalesced = false;
+  const MAX_HYDRATE_MS = 1800;
+  const MAX_HYDRATE_BYTES = 1024 * 1024;
   const flushHydrate = () => {
     clearTimeout(revealTimer);
     revealTimer = 0;
@@ -2676,6 +2677,10 @@ function attachTerminal(session) {
       return out;
     })();
     terminal.write(merged, () => {
+      // Snap synchronously inside xterm's write completion callback before the
+      // next paint, then clear opacity:0 on the following frame so the user
+      // lands at the final position in one step with zero visible scrolling.
+      restoreTerminalPosition(view);
       revealFrame = requestAnimationFrame(finishReveal);
     });
   };
@@ -2684,7 +2689,8 @@ function attachTerminal(session) {
   };
   const scheduleReveal = (delay = 110) => {
     clearTimeout(revealTimer);
-    const remaining = Math.max(0, MAX_HYDRATE_MS - (performance.now() - hydrateStartedAt));
+    const elapsed = hydrateStartedAt ? performance.now() - hydrateStartedAt : 0;
+    const remaining = hydrateStartedAt ? Math.max(0, MAX_HYDRATE_MS - elapsed) : delay;
     const wait = Math.min(delay, remaining);
     if (wait === 0 || hydrateBytes >= MAX_HYDRATE_BYTES) {
       flushHydrate();
@@ -2709,8 +2715,12 @@ function attachTerminal(session) {
     },
   };
   surface.dataset.hydrating = 'true';
-  // Never stay hidden if an idle shell has no initial replay bytes.
-  scheduleReveal(260);
+  // Generous fallback only: wait for server 'attached' + 'hydrated' so mobile
+  // / VPN handshake latency never reveals an empty terminal mid-replay.
+  revealTimer = setTimeout(() => {
+    revealTimer = 0;
+    flushHydrate();
+  }, 2500);
   attachment = view;
   renderTerminalInput();
 
@@ -2746,16 +2756,17 @@ function attachTerminal(session) {
     if (event.data instanceof ArrayBuffer) {
       const data = new Uint8Array(event.data);
       if (view.hydrating) {
-        // Return credit immediately during initial replay so herdr-core can
-        // finish pushing all buffered history chunks without stalling on the
-        // flow-control window while we coalesce them into one paint.
-        control(view, { type: 'credit', bytes: data.length });
+        if (!hydrateStartedAt) hydrateStartedAt = performance.now();
+        // When the server coalesces the initial replay burst, it already
+        // credited herdr-core locally; only send credit for legacy servers.
+        if (!serverCoalesced) control(view, { type: 'credit', bytes: data.length });
         hydrateChunks.push(data);
         hydrateBytes += data.length;
-        // Hold back initial replay chunks briefly and write as a single batch
-        // so the user lands directly at the latest (or saved) position instead
-        // of watching history stream down line-by-line over mobile/VPN links.
-        scheduleReveal(90);
+        if (serverCoalesced) {
+          scheduleReveal(900);
+        } else {
+          scheduleReveal(90);
+        }
         return;
       }
       terminal.write(data, () => {
@@ -2779,11 +2790,15 @@ function attachTerminal(session) {
       stopRoutePrefill(view);
     } else if (message.type === 'status' && message.status === 'attached') {
       view.attached = true;
+      serverCoalesced = Boolean(message.replayCoalesced);
+      if (!hydrateStartedAt) hydrateStartedAt = performance.now();
       setConnection('attached');
       fitTerminal(view);
-      if (view.hydrating) scheduleReveal(120);
+      if (view.hydrating) scheduleReveal(serverCoalesced ? 1200 : 180);
       if (document.activeElement === surface && canUseTerminal(view)) terminal.focus();
       tryRoutePrefill(view);
+    } else if (message.type === 'status' && message.status === 'hydrated') {
+      revealSurface();
     } else if (message.type === 'status' && message.status === 'closed') {
       view.attached = false;
       revealSurface();
