@@ -186,6 +186,7 @@ const modes = new Map([['chat', chatTab], ['terminal', terminalTab]]);
 const tabs = sessionTabs();
 const chatSnapshots = recentChats();
 const chatPositions = new Map();
+const terminalPositions = new Map();
 const chatLabels = {
   ready: '会话就绪',
   starting: '正在启动聊天',
@@ -2273,6 +2274,37 @@ function showDetailTerminal(session, focus = false) {
   }
 }
 
+function rememberTerminalPosition(view = attachment) {
+  if (!view?.terminal || view.setup || view.hydrating) return;
+  const buf = view.terminal.buffer?.active;
+  if (!buf) return;
+  const key = view.sessionId;
+  if (buf.type === 'alternate') {
+    terminalPositions.delete(key);
+    return;
+  }
+  const offsetFromBottom = Math.max(0, buf.baseY - buf.viewportY);
+  if (offsetFromBottom === 0) {
+    terminalPositions.delete(key);
+    return;
+  }
+  terminalPositions.set(key, { offsetFromBottom, createdAt: view.createdAt });
+  if (terminalPositions.size > 64) terminalPositions.delete(terminalPositions.keys().next().value);
+}
+
+function restoreTerminalPosition(view) {
+  const buf = view?.terminal?.buffer?.active;
+  if (!buf) return;
+  if (buf.type === 'alternate') return;
+  const saved = terminalPositions.get(view.sessionId);
+  if (saved && saved.createdAt === view.createdAt && saved.offsetFromBottom > 0) {
+    const targetLine = Math.max(0, buf.baseY - saved.offsetFromBottom);
+    view.terminal.scrollToLine(targetLine);
+  } else {
+    view.terminal.scrollToBottom();
+  }
+}
+
 function stopTerminal() {
   legacyHistory.reset();
   cancelSwitchMotion();
@@ -2285,6 +2317,7 @@ function stopTerminal() {
   }
   const old = attachment;
   if (old) {
+    rememberTerminalPosition(old);
     stopRoutePrefill(old);
     old.cancelReveal?.();
   }
@@ -2606,21 +2639,61 @@ function attachTerminal(session) {
   ws.binaryType = 'arraybuffer';
   let revealTimer = 0;
   let revealFrame = 0;
-  const revealSurface = () => {
+  let hydrateChunks = [];
+  let hydrateBytes = 0;
+  const hydrateStartedAt = performance.now();
+  const MAX_HYDRATE_MS = 650;
+  const MAX_HYDRATE_BYTES = 512 * 1024;
+  const flushHydrate = () => {
     clearTimeout(revealTimer);
     revealTimer = 0;
     cancelAnimationFrame(revealFrame);
     revealFrame = 0;
     if (attachment !== view || !view.hydrating) return;
-    view.hydrating = false;
-    delete surface.dataset.hydrating;
+    const chunks = hydrateChunks;
+    const total = hydrateBytes;
+    hydrateChunks = [];
+    hydrateBytes = 0;
+    const finishReveal = () => {
+      if (attachment !== view || !view.hydrating) return;
+      restoreTerminalPosition(view);
+      view.hydrating = false;
+      delete surface.dataset.hydrating;
+      if (routeDraftSession) renderDraftActions();
+      tryRoutePrefill(view);
+    };
+    if (!chunks.length) {
+      revealFrame = requestAnimationFrame(finishReveal);
+      return;
+    }
+    const merged = chunks.length === 1 ? chunks[0] : (() => {
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        out.set(chunk, offset);
+        offset += chunk.length;
+      }
+      return out;
+    })();
+    terminal.write(merged, () => {
+      revealFrame = requestAnimationFrame(finishReveal);
+    });
   };
-  const scheduleReveal = (delay = 36) => {
+  const revealSurface = () => {
+    flushHydrate();
+  };
+  const scheduleReveal = (delay = 110) => {
     clearTimeout(revealTimer);
+    const remaining = Math.max(0, MAX_HYDRATE_MS - (performance.now() - hydrateStartedAt));
+    const wait = Math.min(delay, remaining);
+    if (wait === 0 || hydrateBytes >= MAX_HYDRATE_BYTES) {
+      flushHydrate();
+      return;
+    }
     revealTimer = setTimeout(() => {
       revealTimer = 0;
-      revealFrame = requestAnimationFrame(revealSurface);
-    }, delay);
+      flushHydrate();
+    }, wait);
   };
   const view = { sessionId: session.id, createdAt, setup, terminal, fit, search, detachLinks, detachIme, detachTouch, ws, cols, rows,
     attached: false, error: '', resizeFrame: 0, resize: null, folded: routeForm.hidden, foldFrame: null,
@@ -2630,12 +2703,14 @@ function attachTerminal(session) {
       revealTimer = 0;
       cancelAnimationFrame(revealFrame);
       revealFrame = 0;
+      hydrateChunks = [];
+      hydrateBytes = 0;
       view.hydrating = false;
     },
   };
   surface.dataset.hydrating = 'true';
   // Never stay hidden if an idle shell has no initial replay bytes.
-  scheduleReveal(180);
+  scheduleReveal(260);
   attachment = view;
   renderTerminalInput();
 
@@ -2670,10 +2745,21 @@ function attachTerminal(session) {
     if (attachment !== view) return;
     if (event.data instanceof ArrayBuffer) {
       const data = new Uint8Array(event.data);
-      if (view.hydrating) scheduleReveal(28);
+      if (view.hydrating) {
+        // Return credit immediately during initial replay so herdr-core can
+        // finish pushing all buffered history chunks without stalling on the
+        // flow-control window while we coalesce them into one paint.
+        control(view, { type: 'credit', bytes: data.length });
+        hydrateChunks.push(data);
+        hydrateBytes += data.length;
+        // Hold back initial replay chunks briefly and write as a single batch
+        // so the user lands directly at the latest (or saved) position instead
+        // of watching history stream down line-by-line over mobile/VPN links.
+        scheduleReveal(90);
+        return;
+      }
       terminal.write(data, () => {
         control(view, { type: 'credit', bytes: data.length });
-        if (view.hydrating) scheduleReveal(24);
         if (attachment === view && routeDraftSession) renderDraftActions();
         tryRoutePrefill(view);
       });
@@ -2695,7 +2781,7 @@ function attachTerminal(session) {
       view.attached = true;
       setConnection('attached');
       fitTerminal(view);
-      if (view.hydrating) scheduleReveal(48);
+      if (view.hydrating) scheduleReveal(120);
       if (document.activeElement === surface && canUseTerminal(view)) terminal.focus();
       tryRoutePrefill(view);
     } else if (message.type === 'status' && message.status === 'closed') {
