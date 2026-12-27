@@ -3,8 +3,6 @@
 const grants = new Map([
   ['codex-auto-review',  { setting: 'local' }],
   ['codex-http',         { setting: 'paired' }],
-  ['workspace-routing',  { setting: 'paired' }],
-  ['retrieval',          { setting: 'paired' }],
   ['temporary',          { setting: 'paired' }],
   ['shared-context',     { setting: 'paired' }],
   ['relay-notes',        { setting: 'paired' }],
@@ -14,7 +12,6 @@ const grants = new Map([
   ['subtasks',           { setting: 'paired', operation: 'paired' }],
   ['permissions',        { setting: 'paired', operation: 'paired' }],
   ['approvals',          { setting: 'paired', operation: 'paired' }],
-  ['changes',            { setting: 'paired', operation: 'paired' }],
   ['project-files',      { setting: 'local', operation: 'local' }],
   ['worktrees',          { setting: 'local', operation: 'local' }],
 ]);

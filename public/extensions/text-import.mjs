@@ -107,8 +107,8 @@ export function activate({ signal, currentEditor, draftState }) {
     const block = node('pre', '');
     block.textContent = quote;
     block.tabIndex = 0;
-    const info = node('p', '', '插入后仍可编辑。发送时，摘录将随草稿一起发出，也可能用于自动路由。',
-      'You can edit this excerpt before sending. It goes with your message and may be used for automatic routing.');
+    const info = node('p', '', '插入后仍可编辑。发送时，摘录将随草稿一起发出。',
+      'You can edit this excerpt before sending. It goes with your message.');
     const actions = node('div', 'dialog-actions');
     const cancel = node('button', 'button subtle', '取消', 'Cancel');
     const insert = node('button', 'button primary', '插入草稿', 'Insert into draft');

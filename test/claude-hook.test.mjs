@@ -350,13 +350,13 @@ test('Claude times and usage follow the current turn and deduplicate streamed bl
   });
   await writeFile(log, line('user', 'u', 'go') + block('a', 'private-id', 10) + block('b', 'private-id', 20));
   const live = await read('working');
-  assert.deepEqual(live.usage, { used: 600, output: 20, timing: { kind: 'request', tokens: 20, ms: 5000 } });
+  assert.deepEqual(live.usage, { used: 600, parts: { input: 30, cached: 500, written: 50, generated: 20 }, output: 20, timing: { kind: 'request', tokens: 20, ms: 5000 } });
   assert.equal(live.trace[0].completedAt, undefined);
   await appendFile(log, block('c', 'other-id', 30) + block('d', 'agent', 800, { isSidechain: true }) +
     JSON.stringify({ sessionId: id, type: 'system', subtype: 'turn_duration', durationMs: 6250,
       timestamp: '2026-12-15T01:00:07Z' }) + '\n');
   const result = await read('done');
-  assert.deepEqual(result.usage, { used: 610, output: 50, rate: 8, timing: { kind: 'request', tokens: 20, ms: 5000 } });
+  assert.deepEqual(result.usage, { used: 610, parts: { input: 30, cached: 500, written: 50, generated: 30 }, output: 50, rate: 8, timing: { kind: 'request', tokens: 20, ms: 5000 } });
   assert.equal(result.trace[0].durationMs, 6250);
   assert.equal(result.trace[0].completedAt, Date.parse('2026-12-15T01:00:07Z'));
   assert.doesNotMatch(JSON.stringify(result), /private-id|other-id/);
@@ -381,9 +381,9 @@ test('Claude times each response once and excludes the wait for the final tool r
   assert.deepEqual((await read('working')).usage, first.usage);
   await appendFile(log, block('c', 'two', 31, 30, 'finished'));
   assert.deepEqual((await read('done')).usage, {
-    output: 150, used: 130, rate: 150000 / 31000, timing: { kind: 'request', tokens: 150, ms: 3000 },
+    output: 150, used: 130, parts: { input: 100, cached: 0, written: 0, generated: 30 }, rate: 150000 / 31000, timing: { kind: 'request', tokens: 150, ms: 3000 },
   });
   await appendFile(log, line('user', 'again', 'next', { timestamp: timestamp(50) }) +
     block('d', 'three', 49, 90, 'backwards'));
-  assert.deepEqual((await read('working')).usage, { output: 90, used: 190 });
+  assert.deepEqual((await read('working')).usage, { output: 90, used: 190, parts: { input: 100, cached: 0, written: 0, generated: 90 } });
 });

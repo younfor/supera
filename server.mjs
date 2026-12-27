@@ -27,12 +27,12 @@ import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { claudeDefaultLabel, claudeDirectory, codexDiscovery } from './src/native/model-directory.mjs';
 import { trainingControl } from './src/workspace/training.mjs';
 import { readPersonalModel } from './src/workspace/personal-model.mjs';
+import { accessPassword } from './src/workspace/access-password.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
 import { agyCatalog, agyForeground, agyIdleDraft, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, chooseAgyModel, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
 import { imageCaptionAllowed, imagePlan, isPiProcess, matchesImagePrompt, submitNativeInput } from './src/native/image-submit.mjs';
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
-import { createRecentIndex, retrieveRecent } from './src/routing/recent-routes.mjs';
 import { createRouteControl, validInitialModel } from './src/routing/route-control.mjs';
 import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from './src/native/native-model.mjs';
 import { chooseClaudeModel, claudeLaunchModel, claudeModelDisplay, claudePickerReceipt, readClaudeChoices } from './src/native/claude-picker.mjs';
@@ -69,11 +69,8 @@ const assets = new Map([
   ['/extensions/route-flight.mjs', ['public/extensions/route-flight.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/desktop.mjs', ['public/extensions/desktop.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/suggestions.mjs', ['public/extensions/suggestions.mjs', 'text/javascript; charset=utf-8']],
-  ['/extensions/route-learning.mjs', ['public/extensions/route-learning.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/temporary.mjs', ['public/extensions/temporary.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/temporary.css', ['public/extensions/temporary.css', 'text/css; charset=utf-8']],
-  ['/extensions/changes.mjs', ['public/extensions/changes.mjs', 'text/javascript; charset=utf-8']],
-  ['/extensions/changes.css', ['public/extensions/changes.css', 'text/css; charset=utf-8']],
   ['/extensions/worktrees.mjs', ['public/extensions/worktrees.mjs', 'text/javascript; charset=utf-8']],
   ['/extensions/worktrees.css', ['public/extensions/worktrees.css', 'text/css; charset=utf-8']],
   ['/extensions/project-files.mjs', ['public/extensions/project-files.mjs', 'text/javascript; charset=utf-8']],
@@ -396,7 +393,7 @@ function nativeModelShortcut(terminal) {
       (!status || (status.app === 'claude-code' && ['idle', 'done'].includes(status.state)))) return 'alt+p';
   if (harness === 'pi' && ['pi', 'node', 'node.exe'].includes(foreground.name) &&
       (!status || ['idle', 'done'].includes(status.state))) return 'ctrl+l';
-  if (harness === 'antigravity' && agyForeground(terminal) && agyReadyState(status?.state)) return 'agy-model';
+  if (harness === 'antigravity' && agyForeground(terminal) && (agyReadyState(status?.state) || status?.state === 'working')) return 'agy-model';
   return null;
 }
 
@@ -822,7 +819,8 @@ export async function createSuperA({
   const { env, notes } = await coreSetup(home);
   // Start a separate empty assistant session only for a newly accepted scheduled job.
   const training = trainingControl(home, body => launch(body, { separateCategory: true }));
-  const recentIndex = createRecentIndex();
+  const passwords = accessPassword(home);
+  let passwordGrant = new AbortController();
   const writeCategory = (id, labels) => query('terminal.label', { terminal: id, labels }, 2000);
   async function categoryAction(terminal, body, read, review) {
     if (body?.action !== 'apply') return review(terminal);
@@ -833,8 +831,6 @@ export async function createSuperA({
     } finally { renamingCategory = false; }
   }
   const extensions = await workspaceExtensions(home, {
-    retrieval: null,
-    'workspace-routing': null,
     async 'category-review'(terminal, body, signal, read) {
       const { reviewCategory } = await import('./src/sessions/category-review.mjs');
       return categoryAction(terminal, body, read, current => reviewCategory(current, body, signal, {
@@ -926,6 +922,7 @@ export async function createSuperA({
   const claudeApprovals = createClaudeApprovalBridge(env.XDG_RUNTIME_DIR);
   await claudeApprovals.start().catch(() => {});
   const readTerminalHistory = createTerminalHistory({
+    cachedModels: async () => (await agyModels({ cachedOnly: true })).models,
     readScreen: t => query('terminal.read', { terminal: t.address, lines: 0 }, 1000),
   });
   const agyInputReceipt = createAgyInputReceipt();
@@ -1163,6 +1160,7 @@ export async function createSuperA({
       return terminal;
     },
     unavailable: id => archiving.has(id) || renamingCategory || handoff.busy(id),
+    readScreen: terminal => query('terminal.read', { terminal, lines: 0 }, 1000),
     discard: terminal => query('terminal.kill', { terminal }),
     label: (terminal, labels) => query('terminal.label', { terminal, labels }),
     launch: (source, nativeId) => launch({ harness: source.labels['supera.harness'], cwd: source.cwd },
@@ -1301,8 +1299,9 @@ export async function createSuperA({
               await readClaudeModel(foreground.pid, terminal.cwd, { history: readClaudeHistory }));
             if (!current) source = 'recent';
             if (model) {
+              const gatewayName = routes.displayName(model);
               const display = claudeModelDisplay(model, await readClaudeChoices()) ||
-                (routes.displayName(model) ? { id: model, label: routes.displayName(model) } : undefined);
+                (gatewayName ? { id: model, label: gatewayName } : null);
               return { model, source, ...(display && { display }) };
             }
             if (local) {
@@ -1541,7 +1540,7 @@ export async function createSuperA({
   }
 
   const routing = createRouteControl({
-    workspaceRouting: () => extensions.preferences()['workspace-routing'],
+    explicitTargetsOnly: true,
     canCreateTemporary,
     canReference: () => extensions.preferences()['shared-context'],
     async readReference(source) {
@@ -1561,14 +1560,10 @@ export async function createSuperA({
       // Recheck the source after reading, before delivery checks the receiver.
       if (await current()) return snapshot;
     },
-    recordTurn(session, text, image) {
-      if (extensions.preferences().retrieval) recentIndex.record(session, text, image);
-    },
-    sampleRetrieval: (text, sessions) => extensions.preferences().retrieval ? retrieveRecent(text, sessions) : undefined,
     router, alternatives, primaryProvider: routes.current().provider,
     harnesses,
     readProject: readProject && (cwd => readProject(cwd || localCwd)),
-    async inventory({ currentSessionId, currentOnly, includeRecaps = false } = {}) {
+    async inventory({ currentSessionId, currentOnly } = {}) {
       const inventory = await ownedTerminals();
       const reserved = startupIdentity(inventory);
       const terminals = inventory.filter(terminal => {
@@ -1590,30 +1585,7 @@ export async function createSuperA({
           terminal.labels?.['supera.lastDelivered']].filter(Boolean).join(' · ');
         return { ...session, summary };
       });
-      let retrieve, currentContext, readCurrent;
-      if (extensions.preferences().retrieval) {
-        const byId = new Map(terminals.map(t => [t.address, t]));
-        currentContext = (session, text) => recentIndex.context(session, byId.get(session.id), text);
-        readCurrent = async (session, signal) => {
-          const terminal = byId.get(session.id);
-          if (!terminal || terminal.link || session.temporary || !extensions.preferences().retrieval) return;
-          // Never wait for the current turn to finish. Fall back to confirmed
-          // composer questions if verified public history is not ready.
-          const timeout = AbortSignal.timeout(450);
-          const bound = signal ? AbortSignal.any([signal, timeout]) : timeout;
-          const snapshot = await Promise.race([
-            verifiedHistory(terminal, bound, { inbox: true }).catch(() => null),
-            new Promise(resolve => bound.addEventListener('abort', () => resolve(null), { once: true })),
-          ]);
-          if (!bound.aborted && extensions.preferences().retrieval) return snapshot;
-        };
-        retrieve = (text, eligible) => retrieveRecent(text, eligible, s => recentIndex.lookup(byId.get(s.id)));
-      }
-      if (!includeRecaps || !router.canGenerateTitle) return { sessions, retrieve, currentContext, readCurrent };
-      return { sessions, retrieve, currentContext, readCurrent, loadRecaps(ids) {
-        const candidates = terminals.filter(t => ids.has(t.address) && !isTemporary(t) && !archiving.has(t.address) && claudeRecapCandidate(t));
-        if (candidates.length) return withCore(check => readClaudeRoutingRecaps(candidates, currentSessionId, check));
-      } };
+      return { sessions };
     },
     launch,
     async deliver(session, text, images = [], { created = false, reference, startupThreadId } = {}) {
@@ -1867,6 +1839,32 @@ export async function createSuperA({
       });
       return sendJson(response, 200, { summary });
     }
+    if (pathname === '/api/access-password') {
+      // Only the loopback workspace may read or change the access password.
+      if (request.headers['x-supera-local'] !== '1' ||
+          (request.method !== 'GET' && request.headers.origin !== origin)) {
+        throw new RequestError(403, '请从本机工作区操作。');
+      }
+      if (request.method === 'GET') {
+        if (searchParams.size) throw new RequestError(400, '不接受查询参数。');
+        return sendJson(response, 200, { configured: await passwords.configured() });
+      }
+      if (request.method === 'POST') {
+        if (searchParams.size) throw new RequestError(400, '不接受查询参数。');
+        let body;
+        try { body = await readJson(request); } catch { throw new RequestError(400, '无效的请求。'); }
+        if (body?.action === 'clear') {
+          await passwords.clear();
+        } else {
+          try { await passwords.set(body?.password); }
+          catch { throw new RequestError(400, '密码需要 8 到 128 个字符，且不含控制字符。'); }
+        }
+        passwordGrant.abort();
+        passwordGrant = new AbortController();
+        return sendJson(response, 200, { configured: body?.action !== 'clear' });
+      }
+      throw new RequestError(405, '不支持的请求方法。');
+    }
     if (request.method === 'GET' && pathname === '/api/subscription') {
       if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
       const limits = await readSubscription(searchParams.get('refresh') === '1', searchParams.get('source'));
@@ -1972,7 +1970,6 @@ export async function createSuperA({
       }
       if (extension.id === 'relay-notes') await notes.configure(enabled);
       else await extensions.configure(extension.id, enabled);
-      if (!extensions.preferences().retrieval) recentIndex.clear();
       if (!extensions.preferences().subtasks) {
         subtaskEvents?.close();
         for (const ws of childSockets) ws.close(4001, 'Extension disabled');
@@ -2075,7 +2072,7 @@ export async function createSuperA({
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       return sendJson(response, 200, await routes.refresh());
     }
-    if (request.method === 'POST' && ['/api/route/plan', '/api/route/dispatch', '/api/route/probe'].includes(pathname)) {
+    if (request.method === 'POST' && ['/api/route/plan', '/api/route/dispatch'].includes(pathname)) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
       const body = await readJson(request, pathname === '/api/route/dispatch' ? IMAGE_DISPATCH_LIMIT : 256 * 1024);
       if (pathname === '/api/route/dispatch') {
@@ -2090,7 +2087,7 @@ export async function createSuperA({
       if (pathname === '/api/route/plan' && body.cwd !== undefined) {
         body.cwd = await resolveWorkingDirectory(body.cwd);
       }
-      const result = await (pathname === '/api/route/probe' ? routing.probe : routing.plan)(body, controller.signal);
+      const result = await routing.plan(body, controller.signal);
       if (!response.destroyed) sendJson(response, 200, result);
       return;
     }
@@ -2262,7 +2259,7 @@ export async function createSuperA({
       if (request.method === 'POST' && handoff.busy(chatRoute[1])) throw new RequestError(409, '会话正在接续。');
       if (archiveState(terminal) || archiving.has(chatRoute[1])) throw new RequestError(409, '请先恢复已归档的会话。');
       const view = searchParams.get('view');
-      function observe(snapshot, tag) {
+      function observe(snapshot) {
         if (snapshot.threadId && !handoff.linkOf(terminal)) {
           void recovery.remember(terminal, snapshot.threadId).catch(() => {});
         }
@@ -2272,11 +2269,14 @@ export async function createSuperA({
             startup = null;
           } else if (snapshot.threadId) startup.threadId = snapshot.threadId;
         }
-        if (!isTemporary(terminal) && extensions.preferences().retrieval) recentIndex.observe(terminal, snapshot, tag);
       }
       const historyOptions = { inbox: view === 'inbox' || view === 'detail', detail: view === 'detail', rich: view === 'rich' };
       if (request.method === 'GET') {
         const snapshot = await sessionHistory(terminal, historyOptions);
+        if (view === 'usage') {
+          // Terminal view needs counters only. Do not serialize chat history or collect images.
+          return sendJson(response, 200, { usage: snapshot.usage, status: snapshot.status });
+        }
         sendHistory(request, response, chatImages.history(terminal, snapshot), terminal.link ? undefined : observe);
         return;
       }
@@ -2417,11 +2417,15 @@ export async function createSuperA({
   return {
     url: 'http://' + loopback + ':' + server.address().port,
     warmup: terminalReads.warmup,
+    async accessVerifier() {
+      const { signal } = passwordGrant;
+      if (!await passwords.configured() || signal.aborted) return null;
+      return { verify: passwords.verify, signal };
+    },
     async close() {
       stopTrainingClock();
       desktopWindow?.close();
       await claudeApprovals.close().catch(() => {});
-      recentIndex.clear();
       terminalReads.close();
       titles.close();
       subtaskEvents?.close();

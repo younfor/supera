@@ -8,7 +8,7 @@ import { lanPeers, startLan } from '../mac/lan.mjs';
 const loopback = '127.0.0.1';
 const local = host => ip => host === loopback && host === ip;
 
-async function fixture(t) {
+async function fixture(t, password) {
   const requests = [];
   const app = createServer(async (req, res) => {
     requests.push(req);
@@ -40,7 +40,7 @@ async function fixture(t) {
   app.listen(0, loopback);
   await once(app, 'listening');
   const origin = 'http://' + loopback + ':' + app.address().port;
-  const lan = await startLan({ origin, address: loopback }, local);
+  const lan = await startLan({ origin, address: loopback, password, port: 0 }, local);
   const url = new URL(lan.url);
   const site = url.origin;
   const key = url.hash.slice('#pair='.length);
@@ -198,6 +198,33 @@ test('WS checks pairing and origin before upgrade, relays terminal frames and re
   assert.equal(lan.paired(), false);
   await Promise.all(closed);
   await assert.rejects(fetch(site), /fetch failed/);
+});
+
+test('password sharing outlasts QR expiry and serves the phone guard and connection stream after login', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000_000 });
+  const { call, site, lan } = await fixture(t, { verify: value => value === 'test-passphrase' });
+  t.mock.timers.tick(121000);
+  assert.match((await call('/')).data, /访问密码/);
+  assert.equal((await call('/_phone.mjs')).status, 403);
+  const login = password => call('/_login', { Origin: site, 'Content-Type': 'application/json' },
+    'POST', JSON.stringify({ password }));
+  assert.equal((await login('wrong')).status, 401);
+  const response = await login('test-passphrase');
+  assert.equal(response.status, 204);
+  const headers = { Cookie: response.headers['set-cookie'][0].split(';')[0] };
+  assert.equal(lan.expiresAt - Date.now(), 604800000);
+  assert.match((await call('/', headers)).data, /_phone\.mjs/);
+  assert.match((await call('/_phone.mjs', headers)).data, /EventSource/);
+  assert.equal((await call('/api/access-password', headers)).status, 403);
+  const streamRequest = request(site + '/_connection', { headers });
+  streamRequest.end();
+  const [stream] = await once(streamRequest, 'response');
+  const [first] = await once(stream, 'data');
+  assert.match(first.toString(), /data: paired/);
+  stream.destroy();
+  t.mock.timers.tick(604800000);
+  assert.equal(lan.paired(), false);
+  await assert.rejects(call('/'));
 });
 
 test('a code expires in two minutes, pairing restarts the clock for one hour', async t => {

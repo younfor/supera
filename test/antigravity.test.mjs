@@ -34,6 +34,8 @@ test('agy catalogs share slow lookups, refresh older previews and never launch f
     now: () => time,
     run: (_, args, options) => new Promise((resolve, reject) => reads.push({ args, options, resolve, reject })),
   });
+  assert.deepEqual(await catalog({ cachedOnly: true }), { models: [] });
+  assert.equal(reads.length, 0);
   const first = catalog({ browse: true });
   const second = catalog();
   assert.equal(reads.length, 1);
@@ -44,6 +46,7 @@ test('agy catalogs share slow lookups, refresh older previews and never launch f
   const models = [{ id: 'neon', label: 'Gemini Neon' }];
   assert.deepEqual(await first, { models });
   assert.deepEqual(await second, { models });
+  assert.deepEqual(await catalog({ cachedOnly: true }), { models });
   time += 59000;
   assert.deepEqual(await catalog(), { models });
   assert.equal(reads.length, 1);
@@ -147,6 +150,15 @@ test('agy model discovery only accepts catalog rows, and reads the active model 
     { model: 'gemini-4-neon-fast 261118 · AI治理-控制面&平台', effort: 'high' });
   assert.deepEqual(readAgyModel(screen('>', '? for shortcuts     deepseek-v4-1-flash-1214 261214 · AI治理-控制面&平台 · max')),
     { model: 'deepseek-v4-1-flash-1214 261214 · AI治理-控制面&平台', effort: 'max' });
+  assert.deepEqual(readAgyModel(screen('>', '? for shortcuts    auto · gemini-4-neon 261118 · AI治理-控制面&平台 · high')),
+    { model: 'gemini-4-neon 261118 · AI治理-控制面&平台', effort: 'high' });
+  assert.deepEqual(readAgyModel(screen('>', 'esc to cancel    auto · gemini-4-neon 261118 · AI治理-控制面&平台')),
+    { model: 'gemini-4-neon 261118 · AI治理-控制面&平台' });
+  assert.deepEqual(readAgyModel(screen('>', '? for shortcuts    auto · deepseek-v4-1-flash-1214 261214 · AI治理-控制面&平台 · max')),
+    { model: 'deepseek-v4-1-flash-1214 261214 · AI治理-控制面&平台', effort: 'max' });
+  assert.deepEqual(readAgyModel(screen('>', '? for shortcuts    auto · magpie/codex/gpt-6.3-astra:high')),
+    { model: 'magpie/codex/gpt-6.3-astra:high', effort: 'high' });
+  assert.equal(readAgyModel(screen('>', '? for shortcuts   login')), null);
   assert.equal(readAgyModel(screen('>', 'Gemini 4 Neon · high')), null);
   assert.equal(readAgyModel({ ...screen(), complete: false }), null);
   const trust = screen('>', 'Do you trust the contents of this project?\n  ↑/↓ Navigate · enter Confirm\n    Gemini 4 Neon · high');
@@ -436,6 +448,15 @@ test('Antigravity model receipts accept the footer name or the catalog ID', () =
   assert.equal(agyModelMatches(option, { model: 'Gemini Neon' }), false);
   assert.equal(agyModelMatches({ id: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)' },
     { model: 'Orchestrator (Carbon)', effort: 'high' }), true);
+  const flux = { id: 'flux-high', label: 'gemini-4-neon 261118 · AI治理-控制面&平台 (High)' };
+  assert.equal(agyModelMatches(flux, { model: 'gemini-4-neon 261118 · AI治理-控制面&平台', effort: 'high' }), true);
+  assert.equal(agyModelMatches(flux, { model: 'gemini-4-neon 261118 · AI治理-控制面&平台', effort: 'low' }), false);
+  const colonHigh = { id: 'magpie/codex/gpt-6.3-astra:high', label: 'magpie/codex/gpt-6.3-astra:high' };
+  const colonBase = { id: 'magpie/codex/gpt-6.3-astra', label: 'magpie/codex/gpt-6.3-astra' };
+  assert.equal(agyModelMatches(colonHigh, { model: 'magpie/codex/gpt-6.3-astra', effort: 'high' }), true);
+  assert.equal(agyModelMatches(colonHigh, { model: 'magpie/codex/gpt-6.3-astra:high', effort: 'high' }), true);
+  assert.equal(agyModelMatches(colonBase, { model: 'magpie/codex/gpt-6.3-astra:high', effort: 'high' }), false);
+  assert.equal(agyModelMatches(colonBase, { model: 'magpie/codex/gpt-6.3-astra' }), true);
   assert.equal(agyModelCommand('gemini-4-neon-high'), '/model gemini-4-neon-high');
   assert.equal(agyModelCommand('neon; rm -rf /'), null);
 });
@@ -924,4 +945,21 @@ test('SuperA launches agy with a Gemini model even after retiring the Gemini CLI
   for (let n = 0; n < 2; n++) assert.equal((await api('route/dispatch', { routeId: idlePlan.routeId })).delivery, 'sent');
   assert.deepEqual(writes, []);
   assert.deepEqual(sends, ['看一下测试', 'asi 和 rsi 的区别', '下一步']);
+});
+
+test('a background task strip preserves effort without allowing writes to drafts or active turns', async () => {
+  const view = (prompt, hint = '? for shortcuts', task = '● [11:36:40] build running') => ({
+    how: 'screen', complete: true, text: [rule, prompt, rule, task, rule,
+      hint + '     auto · Gemini Neon · high · 1 task(s) · /tasks', ''].join('\n'),
+  });
+  const working = { ...terminal, status: { ...terminal.status, state: 'working' } };
+  assert.deepEqual(readAgyModel(view('>')), { model: 'Gemini Neon', effort: 'high' });
+  const writes = [];
+  for (const frame of [view('> unsent'), view('>', 'esc to cancel'), view('>', '? for shortcuts', 'approval?'), screen()]) {
+    assert.equal((await chooseAgyModel({ terminal: working, read: async () => frame,
+      send: async params => writes.push(params) })).status, 'unavailable');
+  }
+  assert.equal((await chooseAgyModel({ terminal: working, read: async () => view('>'),
+    send: async params => writes.push(params) })).status, 'requested');
+  assert.deepEqual(writes, [{ text: '/model', if: 'working', force: false, wait: false }]);
 });
