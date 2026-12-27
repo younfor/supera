@@ -1511,7 +1511,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 .theme-option:hover, .theme-option:has(input:checked) { color: var(--ink); }
 .theme-swatch {
   box-sizing: border-box; width: 34px; height: 34px; border-radius: 50%;
-  background: linear-gradient(135deg, var(--rail) 50%, var(--accent) 50%);
+  background: linear-gradient(135deg, var(--rail) 48.5%, var(--accent) 51.5%);
   border: 1px solid var(--line-strong);
 }
 .theme-option:hover .theme-swatch { outline: 1px solid var(--line-strong); outline-offset: 3px; }
