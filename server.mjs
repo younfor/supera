@@ -132,6 +132,7 @@ const assets = new Map([
   ['/markdown.mjs', ['public/markdown.mjs', 'text/javascript; charset=utf-8']],
   ['/codex-diff.mjs', ['public/codex-diff.mjs', 'text/javascript; charset=utf-8']],
   ['/codex-highlight.mjs', ['public/codex-highlight.mjs', 'text/javascript; charset=utf-8']],
+  ['/codex-flow.mjs', ['public/codex-flow.mjs', 'text/javascript; charset=utf-8']],
   ['/codex-thread.mjs', ['public/codex-thread.mjs', 'text/javascript; charset=utf-8']],
   ['/codex-requests.mjs', ['public/codex-requests.mjs', 'text/javascript; charset=utf-8']],
   ['/codex-thread.css', ['public/codex-thread.css', 'text/css; charset=utf-8']],

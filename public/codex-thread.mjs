@@ -1,3 +1,4 @@
+import { codexRows } from './codex-flow.mjs';
 import { renderDiffBody, renderDiffStats, parseMultiFileDiff } from './codex-diff.mjs';
 import { decorateCodeBlocks } from './codex-highlight.mjs';
 
@@ -651,27 +652,26 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     return det;
   }
 
-  function renderCodexTimeline(items, keyPrefix, liveOutputMap) {
-    const wrap = el('div', 'cx-timeline cx-timeline-codex');
-    for (const block of groupTimelineItems(items)) {
-      if (block.type === 'exploreGroup') wrap.append(renderCodexExploreGroup(block, keyPrefix));
-      else if (block.type === 'reasoning') wrap.append(renderCodexReasoning(block, keyPrefix));
-      else if (block.type === 'commentary') wrap.append(renderMarkdownNode(block.text, 'cx-commentary'));
-      else if (block.type === 'command') wrap.append(renderCodexCommand(block, keyPrefix, liveOutputMap));
-      else if (block.type === 'fileChange') wrap.append(renderCodexFileChange(block, keyPrefix));
-      else if (block.type === 'plan') wrap.append(renderPlan(block));
-      else if (block.type === 'subAgent' || block.type === 'tool') wrap.append(renderCodexSubAgentOrTool(block, keyPrefix));
-      else if (block.type === 'image') {
+  function renderCodexBlock(block, keyPrefix, liveOutputMap) {
+    switch (block.type) {
+      case 'exploreGroup': return renderCodexExploreGroup(block, keyPrefix);
+      case 'reasoning': return renderCodexReasoning(block, keyPrefix);
+      case 'command': return renderCodexCommand(block, keyPrefix, liveOutputMap);
+      case 'fileChange': return renderCodexFileChange(block, keyPrefix);
+      case 'plan': return renderPlan(block);
+      case 'subAgent':
+      case 'tool': return renderCodexSubAgentOrTool(block, keyPrefix);
+      case 'image': {
         const row = el('div', 'cx-act-summary');
         row.append(svgIcon('file', 'cx-row-icon'), el('span', 'cx-act-label', (block.kind === 'generate' ? '生成图片 ' : '查看图片 ') + (block.path || block.prompt || '')));
-        wrap.append(row);
-      } else if (block.type === 'divider') {
+        return row;
+      }
+      case 'divider': {
         const div = el('div', 'cx-divider');
         div.append(el('span', '', block.label));
-        wrap.append(div);
+        return div;
       }
     }
-    return wrap;
   }
 
   // ==================== CLAUDE NATIVE RENDERER (matches ion-dist.asar cds) ====================
@@ -1514,28 +1514,173 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     return section;
   }
 
+  function renderUserRow(userMsg, turn, session) {
+    const row = el('article', 'cx-user-row');
+    row.dataset.msgId = userMsg.id;
+    const bubble = el('div', 'cx-user-bubble');
+    const body = chatMessageBody(userMsg.text, true, session, userMsg);
+    bubble.append(...body.childNodes);
+    if (userMsg.referenced) bubble.append(el('small', 'cx-ref-tag', '已附问答摘录'));
+    const actions = el('div', 'cx-msg-actions cx-user-actions');
+    const ts = userMsg.startedAt ?? turn.startedAt;
+    if (ts) actions.append(el('time', 'cx-time', timeFmt.format(ts)));
+    actions.append(makeCopyAction(() => userMsg.text || '', '复制消息'));
+    row.append(bubble, actions);
+    return row;
+  }
+
+  function reconcileChildren(parent, nodes) {
+    let cursor = parent.firstChild;
+    for (const target of nodes) {
+      if (cursor === target) cursor = cursor.nextSibling;
+      else parent.insertBefore(target, cursor);
+    }
+    while (cursor) {
+      const next = cursor.nextSibling;
+      cursor.remove();
+      cursor = next;
+    }
+  }
+
+  // Never rebuild a disclosure on a text delta. Details are materialized only
+  // on demand; an open timeline retains all unchanged command and tool nodes.
+  function patchWork(work, key, items, outputs, summary) {
+    if (!work) {
+      work = bindDisclosure(el('details', 'cx-worked'), key);
+      const head = el('summary', 'cx-worked-summary');
+      head.append(svgIcon('chevron', 'cx-chevron'));
+      work.append(head);
+      work._sync = () => {
+        if (!work.open) return;
+        const timeline = work._timeline ??= el('div', 'cx-timeline cx-timeline-codex');
+        const next = new Map();
+        const children = [];
+        for (const block of groupTimelineItems(work._items)) {
+          const id = block.type + ':' + block.id;
+          let entry = work._blocks?.get(id);
+          if (entry?.block !== block || block.type === 'command') {
+            const fp = JSON.stringify(block);
+            if (entry?.fp !== fp) {
+              const node = renderCodexBlock(block, key, work._outputs);
+              if (!node) continue;
+              entry = { fp, nodes: block.type === 'fileChange' ? [...node.children] : [node] };
+            }
+            entry.block = block;
+          }
+          next.set(id, entry);
+          children.push(...entry.nodes);
+        }
+        work._blocks = next;
+        reconcileChildren(timeline, children);
+        if (!timeline.parentNode) work.append(timeline);
+      };
+      work.addEventListener('toggle', work._sync);
+    }
+    work._items = items;
+    work._outputs = outputs;
+    const head = work.firstChild;
+    const chevron = head.children[head.children.length - 1];
+    reconcileChildren(head, [...summary, chevron]);
+    work._sync();
+    return work;
+  }
+
+  function patchCodexTurn(section, turn, { session, live, isLast, hasPendingBelow }) {
+    const running = isLast && turn.status === 'inProgress';
+    if (!running || (live?.turnId && live.turnId !== turn.id)) live = null;
+    section.dataset.status = turn.status;
+    const rows = codexRows(turn, live);
+    const answer = rows.at(-1)?.type === 'answer' ? rows.at(-1) : null;
+    const lastWork = rows.at(answer ? -2 : -1);
+    const active = running && !hasPendingBelow;
+    const failed = turn.status === 'failed' || turn.status === 'interrupted';
+    const badge = () => el('span', 'cx-state-pill', turn.status === 'failed' ? '执行失败' : '已中断');
+    const nodes = [];
+    const next = new Map();
+    const previous = section._rows || new Map();
+    const users = new Map();
+    let indicator = section._indicator;
+    if (active) {
+      const label = answer ? '正在回复…' : resolveLiveStatusText(lastWork?.items || [], null, false);
+      indicator ??= renderLiveIndicator('codex', label, turn.startedAt);
+      if (indicator.children[1].textContent !== label) indicator.children[1].textContent = label;
+    }
+    section._indicator = active ? indicator : null;
+
+    for (const row of rows) {
+      const key = row.type + ':' + row.id;
+      const old = previous.get(key);
+      let node = old;
+      if (row.type === 'user') {
+        const fp = JSON.stringify([row.user, turn.startedAt]);
+        if (old?._fp !== fp) {
+          node = renderUserRow(row.user, turn, session);
+          node._fp = fp;
+        }
+        users.set(row.id, { title: row.user.text, node });
+      } else if (row.type === 'work') {
+        const tail = row === lastWork;
+        const label = tail && !running && turn.durationMs ? '用时 ' + formatElapsedZh(turn.durationMs) : '查看过程';
+        const previousLabel = old?.firstChild.firstChild;
+        const stableLabel = previousLabel?.textContent === label ? previousLabel : el('span', 'cx-worked-label', label);
+        const summary = [tail && active ? indicator : stableLabel];
+        if (tail && !answer && failed) summary.push(badge());
+        node = patchWork(old, 'worked:' + turn.id + ':' + row.id, row.items, live?.commandOutputs, summary);
+      } else {
+        const final = row === answer;
+        if (!node) {
+          node = el(final ? 'article' : 'div', final ? 'cx-assistant-row' : 'cx-commentary');
+          node.dataset.msgId = row.id;
+          if (final) node.append(el('div', 'cx-assistant-body chat-message-body'), el('div', 'cx-msg-actions'));
+        }
+        const body = final ? node.firstChild : node;
+        const streaming = running && (row.streaming ?? row === rows.at(-1));
+        if (node._textValue !== row.text || node._streaming !== streaming) {
+          node._textValue = row.text;
+          node._streaming = streaming;
+          markdown(body, row.text, { streaming });
+          if (!streaming) decorateCodeBlocks(body);
+        }
+        if (final) {
+          const actions = node.children[1];
+          if (!actions.firstChild) actions.append(makeCopyAction(() => node._textValue, '复制回复'));
+          if (!running) {
+            const time = buildAssistantTimeNode(turn, { style: 'codex', running });
+            actions.replaceChildren(actions.firstChild, ...[time, failed && badge()].filter(Boolean));
+          }
+        }
+      }
+      next.set(key, node);
+      nodes.push(node);
+    }
+    if (lastWork?.type !== 'work') {
+      if (active) nodes.splice(nodes.length - Number(Boolean(answer)), 0, indicator);
+      else if (!answer && failed) nodes.push(badge());
+    }
+    const diff = resolveTurnDiffSummary(turn, live, running);
+    if (diff?.files?.length) {
+      const fp = JSON.stringify(diff);
+      if (section._diffFp !== fp) {
+        section._diff = renderTurnDiffBar(diff, turn.id, 'codex');
+        section._diffFp = fp;
+      }
+      if (section._diff) nodes.push(section._diff);
+    }
+    section._rows = next;
+    section._users = users;
+    reconcileChildren(section, nodes);
+    return section;
+  }
+
   function renderTurn(turn, { session, live, isLast, style, hasPendingBelow = false }) {
-    const isClaude = style === 'claude';
     const isAntigravity = style === 'antigravity';
     const section = el('section', 'cx-turn');
     section.dataset.turnId = turn.id;
     section.dataset.status = turn.status;
     section.dataset.style = style;
 
-    for (const userMsg of turn.userMessages || []) {
-      const row = el('article', 'cx-user-row');
-      row.dataset.msgId = userMsg.id;
-      const bubble = el('div', 'cx-user-bubble');
-      const body = chatMessageBody(userMsg.text, true, session, userMsg);
-      bubble.append(...body.childNodes);
-      if (userMsg.referenced) bubble.append(el('small', 'cx-ref-tag', '已附问答摘录'));
-      const actions = el('div', 'cx-msg-actions cx-user-actions');
-      const ts = userMsg.startedAt ?? turn.startedAt;
-      if (ts) actions.append(el('time', 'cx-time', timeFmt.format(ts)));
-      actions.append(makeCopyAction(() => userMsg.text || '', '复制消息'));
-      row.append(bubble, actions);
-      section.append(row);
-    }
+    if (style === 'codex') return patchCodexTurn(section, turn, { session, live, isLast, hasPendingBelow });
+    for (const userMsg of turn.userMessages || []) section.append(renderUserRow(userMsg, turn, session));
 
     if (isAntigravity) {
       section._agUserCount = turn.userMessages?.length || 0;
@@ -1546,36 +1691,10 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     const items = collectTurnItems(turn, live, running);
 
     const finalText = (running && live?.finalText) ? live.finalText : (turn.finalMessage?.text || '');
-    const keyPrefix = turn.id;
 
-    if (items.length > 0) {
-      if (isClaude) {
-        section.append(renderClaudeTimeline(items, keyPrefix, live?.commandOutputs, running));
-      } else {
-        // One disclosure for the entire turn, including streaming updates.
-        const sum = el('summary', 'cx-worked-summary');
-        if (running && !hasPendingBelow) {
-          sum.append(renderLiveIndicator(style, resolveLiveStatusText(items, live, false), turn.startedAt));
-        } else {
-          const label = !running && turn.durationMs ? `用时 ${formatElapsedZh(turn.durationMs)}` : '查看过程';
-          sum.append(el('span', 'cx-worked-label', label));
-        }
-        if (!finalText && (turn.status === 'failed' || turn.status === 'interrupted')) {
-          sum.append(el('span', 'cx-state-pill', turn.status === 'failed' ? '执行失败' : '已中断'));
-        }
-        sum.append(svgIcon('chevron', 'cx-chevron'));
-        const worked = el('details', 'cx-worked');
-        worked.append(sum);
-        bindLazyDisclosure(worked, `worked:${turn.id}`, false, () =>
-          renderCodexTimeline(items, keyPrefix, live?.commandOutputs),
-        );
-        section.append(worked);
-      }
-    }
-
-    if (running && !hasPendingBelow && (isClaude || !items.length)) {
-      const statusText = resolveLiveStatusText(items, live, false);
-      section.append(renderLiveIndicator(style, statusText, turn.startedAt));
+    if (items.length) section.append(renderClaudeTimeline(items, turn.id, live?.commandOutputs, running));
+    if (running && !hasPendingBelow) {
+      section.append(renderLiveIndicator(style, resolveLiveStatusText(items, live, false), turn.startedAt));
     }
 
     if (finalText) {
@@ -1633,6 +1752,8 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       let node;
       if (fp && cached && cached.fp === fp) {
         node = cached.node;
+      } else if (style === 'codex' && cached?.node) {
+        node = patchCodexTurn(cached.node, turn, opts);
       } else if (style === 'antigravity' && cached?.node) {
         node = patchAntigravityTurn(cached.node, turn, opts) || renderTurn(turn, opts);
       } else {
@@ -1640,7 +1761,9 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       }
       nextCache.set(turn.id, { fp, node });
       const firstUser = turn.userMessages?.[0];
-      if (firstUser) prompts.set(firstUser.id, { title: firstUser.text, node });
+      if (node._users) {
+        for (const [id, info] of node._users) prompts.set(id, info);
+      } else if (firstUser) prompts.set(firstUser.id, { title: firstUser.text, node });
       desiredNodes.push(node);
     }
     cachedTurnEntries = nextCache;
@@ -1682,20 +1805,7 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
 
     // Reconcile container children in-place so unchanged historical turn nodes
     // stay mounted without reflowing or repainting the whole thread.
-    let cursor = container.firstChild;
-    for (let i = 0; i < desiredNodes.length; i++) {
-      const target = desiredNodes[i];
-      if (cursor === target) {
-        cursor = cursor.nextSibling;
-        continue;
-      }
-      container.insertBefore(target, cursor);
-    }
-    while (cursor) {
-      const next = cursor.nextSibling;
-      cursor.remove();
-      cursor = next;
-    }
+    reconcileChildren(container, desiredNodes);
     if (style === 'antigravity') refreshRelativeTimes(container);
     return prompts;
   }

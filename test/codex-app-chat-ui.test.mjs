@@ -1,3 +1,4 @@
+import { applyCodexEvent, codexRows } from '../public/codex-flow.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -32,6 +33,48 @@ import {
   resolveTurnReplyTime,
 } from '../public/codex-thread.mjs';
 import { appearanceTheme } from '../public/workspace.mjs';
+
+test('Codex follows raw positions for repeated prompts, images, tools and earlier unphased replies', () => {
+  const ask = id => ({ type: 'userMessage', id, content: [{ type: 'text', text: '继续' }] });
+  const [turn] = codexRichTurns([{ id: 't', items: [
+    ask('u1'), { type: 'agentMessage', id: 'a1', text: '开始' },
+    { type: 'commandExecution', id: 'c', command: 'pwd' },
+    ask('u2'), { type: 'userMessage', id: 'img', content: [{ type: 'image' }] },
+    { type: 'agentMessage', id: 'a2', phase: 'commentary', text: '收到' },
+    ask('u3'), { type: 'agentMessage', id: 'a3', text: '完成' },
+  ] }]);
+  assert.deepEqual(codexRows(turn).map(row => row.id), ['u1', 'a1', 'c', 'u2', 'img', 'a2', 'u3', 'a3']);
+  assert.equal(turn.finalMessage.id, 'a3');
+  assert.equal(turn.userMessages[2].text, '[图片 ×1]');
+  assert.deepEqual(codexRows({ userMessages: [{ id: 'legacy' }], items: turn.items }).map(row => row.id),
+    ['legacy', 'a1', 'c', 'a2']);
+});
+
+test('Codex reconciles interleaved live events with lagging history without moving or replaying text', () => {
+  const live = {};
+  const add = event => applyCodexEvent(live, { turnId: 't', ...event });
+  add({ id: 'a', delta: '先', commentary: true });
+  add({ kind: 'itemStarted', items: [{ type: 'tool', id: 'cmd', status: 'inProgress' }] });
+  add({ id: 'a', text: '先查', commentary: true });
+  add({ kind: 'refresh', itemId: 'follow' });
+  add({ id: 'b', delta: '再', commentary: true });
+  add({ id: 'b', delta: '试', commentary: true });
+  add({ kind: 'itemCompleted', items: [{ type: 'tool', id: 'cmd', status: 'completed' }] });
+  add({ id: 'final', delta: '答' });
+  const turn = { id: 't', userMessages: [{ id: 'u', itemIndex: 0 }, { id: 'follow', itemIndex: 1 }],
+    items: [{ type: 'commentary', id: 'a', text: '先' }] };
+  const rows = codexRows(turn, live);
+  assert.deepEqual(rows.map(row => row.id), ['u', 'a', 'cmd', 'follow', 'b', 'final']);
+  assert.equal(rows[1].text, '先查');
+  assert.equal(rows[2].items[0].status, 'completed');
+  assert.equal(rows[4].text, '再试');
+  assert.equal(turn.items[0].text, '先');
+  turn.finalMessage = { id: 'final', text: '答案' };
+  assert.equal(codexRows(turn, live).at(-1).text, '答案');
+  assert.deepEqual(codexRows({ id: 'new' }, live), []);
+  add({ turnId: 'new', id: 'a', delta: '新' });
+  assert.deepEqual(codexRows({ id: 'new' }, live).map(row => row.text), ['新']);
+});
 
 test('codexRichTurns preserves reasoning, explore, full command output, file diffs, plan, subagent and final answer', () => {
   const diff = '--- a/src/a.mjs\n+++ b/src/a.mjs\n@@ -1,2 +1,3 @@\n const x = 1;\n-const y = 2;\n+const y = 3;\n+const z = 4;';
@@ -782,6 +825,51 @@ test('createCodexThreadRenderer reuses completed turn DOM nodes and lazily build
     paint();
     assert.equal(codex.firstChild.firstChild.open, false);
     assert.equal(codex.firstChild.firstChild.firstChild.children[1].textContent, '执行失败');
+
+    // A steering message splits the work into two collapsed sections.
+    const chat = makeNode('div');
+    const turn = {
+      id: 'steer', status: 'inProgress', startedAt: Date.now(),
+      userMessages: [{ id: 'q1', itemIndex: 0, text: 'start' }, { id: 'q2', itemIndex: 2, text: 'also' }],
+      items: [{ type: 'command', id: 'cmd', command: 'pwd' },
+        { type: 'commentary', id: 'note', text: 'update' }, { type: 'tool', id: 'tool', tool: 'read' }],
+    };
+    const live = {};
+    const delta = text => applyCodexEvent(live, { id: 'answer', turnId: turn.id, delta: text });
+    const draw = () => renderer.render({ container: chat, turns: [turn], live, session, style: 'codex' });
+    delta('abc');
+    const nav = draw();
+    const section = chat.firstChild;
+    const [q1, work1, note, q2, work2, answer] = section.children;
+    assert.equal(section.children.length, 6);
+    assert.equal(nav.get('q1').node, q1);
+    assert.equal(nav.get('q2').node, q2);
+    assert.equal(note.textContent, 'update');
+    assert.equal(work1.open, false);
+    assert.equal(work2.open, false);
+    expand(work1);
+    const nested = work1.children[1].firstChild;
+    const indicator = work2.firstChild.firstChild;
+    const body = answer.firstChild;
+    const before = mdCalls;
+    delta('def');
+    draw();
+    draw();
+    assert.equal(mdCalls, before + 1);
+    assert.equal(chat.firstChild, section);
+    for (const [i, n] of [q1, work1, note, q2, work2, answer].entries()) assert.equal(section.children[i], n);
+    assert.equal(work1.children[1].firstChild, nested);
+    assert.equal(work2.firstChild.firstChild, indicator);
+    assert.equal(answer.firstChild, body);
+    assert.equal(body.textContent, 'abcdef');
+    turn.finalMessage = { id: 'answer', text: 'abcdef' };
+    turn.status = 'completed';
+    draw();
+    assert.equal(chat.firstChild, section);
+    assert.equal(section.children[5], answer);
+    assert.equal(answer.firstChild, body);
+    assert.equal(work1.open, true);
+    assert.equal(indicator.parentNode, null);
 
     // Antigravity completed turn collapses step-plan behind the `sqd` chip (`1/2 steps · 1 skipped`),
     // expanding the exact `qqd` card on click; running turn renders the `qqd` card directly.
