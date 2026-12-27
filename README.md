@@ -3,8 +3,8 @@
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/banner-dark.svg">
     <img src="docs/brand/banner-light.svg" alt="SuperA" width="452">
   </picture>
-  <p><strong>One composer. Every task keeps its own native session.</strong><br>
-  Open a Codex or Claude Code session to continue the conversation.</p>
+  <p><strong>Native chat interfaces for every coding agent, with shared terminals.</strong><br>
+  Run Codex, Claude Code, Antigravity, Pi, TRAE CLI and Shell in one workspace.</p>
   <p>
     <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.75/SuperA-arm64.dmg"><img alt="Mac · Apple Silicon" src="docs/brand/mac.svg" width="156"></a>
     <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.75/SuperA-x86_64.dmg"><img alt="Mac · Intel" src="docs/brand/intel.svg" width="106"></a>
@@ -14,7 +14,7 @@
     <a href="https://github.com/younfor/supera/releases/download/android-v0.2.4/SuperA.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
     <a href="devices/README.md#english"><img alt="iOS · PWA" src="docs/brand/ios.svg" width="101"></a>
   </p>
-  <sub>English · <a href="README.zh-CN.md">简体中文</a> &nbsp; · &nbsp; <a href="#supera-in-40-seconds">Watch film</a> &nbsp; · &nbsp; <a href="#install">Setup & ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.75">Preview 75 · All downloads</a> &nbsp; · &nbsp; <a href="https://younfor.github.io/supera/"><b>Watch all 37 demos</b></a> &nbsp; · &nbsp; <a href="#features">Features</a></sub>
+  <sub>English · <a href="README.zh-CN.md">简体中文</a> &nbsp; · &nbsp; <a href="#supera-in-40-seconds">Watch film</a> &nbsp; · &nbsp; <a href="#install">Setup & ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.75">Preview 75 · All downloads</a> &nbsp; · &nbsp; <a href="https://younfor.github.io/supera/"><b>Interactive demos</b></a> &nbsp; · &nbsp; <a href="#features">Features</a></sub>
 </div>
 
 <a id="npm"></a>
@@ -28,33 +28,32 @@ supera
 
 ## SuperA in 40 seconds
 
-https://github.com/user-attachments/assets/86388e78-c8c9-433e-ab7f-e92a437667df
+<a href="https://younfor.github.io/supera/film/"><img src="docs/tour/preview.webp" alt="SuperA 40-second product film preview" width="100%"></a>
 
-[**Watch in 1440p60**](https://younfor.github.io/supera/film/) · [37 feature demos](https://younfor.github.io/supera/) · [Animation and score](docs/tour/)
+[**Watch in 1440p60 with sound**](https://younfor.github.io/supera/film/) · [Download 1440p60 MP4](docs/tour/supera.mp4) · [Animation and score](docs/tour/)
 
 <sub>Illustrated with sample conversations, terminal output and timings.</sub>
 
 <a id="features"></a>
 
-## Switch topics without switching tabs
+## Native chat for every coding agent
 
-Ask Codex why checkout is slow. Ask Claude Code to fix dark mode. Then say **“Cache those shipping rates.”** SuperA can return to the checkout session with its files, terminal and previous answers intact.
+Every session stays in its own native thread and renders in its own tool’s native chat style. Open a **Codex**, **Claude Code** or **Antigravity** session and switch seamlessly between rich chat and the live underlying terminal.
 
-<img src="docs/brand/views.svg" alt="Follow opens one native conversation. Overview puts the selected conversation beside the results." width="100%">
+<img src="docs/brand/views.svg" alt="Native chat interfaces for Codex, Claude Code, and Antigravity alongside shared native terminals" width="100%">
 
-| Follow | Overview |
+| Native Chat | Native Terminal |
 | --- | --- |
-| The active task fills the workspace. Keep typing in the same place as the conversation changes. | See status and answers together. The side pane opens automatically. [Jump to an earlier exchange](docs/extensions.md#jump-to-original-exchange), reply or switch to the terminal. |
+| Rich per-harness threads: Codex App diffs and grouped tool calls, Claude Desktop warm thinking blocks, and Antigravity step-plan progress chips, frost/snow composer effects and collapsible plans. | Toggle to the live terminal of the exact same session at any time—Codex App Server, Claude Code hooks, Antigravity CLI, Pi, TRAE CLI or Shell—without losing scrollback or state. |
 
-- **Direct delivery** sends messages to the open session. In Combined chat, choose a recipient or select **Follow up** on a message.
-- **Automatic categories** use an independently selectable model. Rename groups or preview suggested moves before applying them.
-- **Native terminals** share a session with chat. Codex uses App Server events. Claude Code uses hooks and local transcripts. Antigravity CLI, Pi and TRAE CLI show messages from the matching native session in Chat. Shell is terminal-only.
-- **Handoff** lets you review the context before switching agents. Keep the original session and continue in the new one.
-- **Conversation references** let you bring one recent exchange into another Codex chat in the same folder. Review the excerpt and destination before sending. [Enable in Settings](docs/extensions.md#conversation-references)
-- **[RSI training](docs/personal-model.md)** below Smart chat, hidden until you turn on **Show RSI training** in Settings, shows local activity, tools, sanitized examples and evaluation comparisons from any compatible source. An optional local controller adds collection settings, manual and scheduled training, experiment chats and reviewed checkpoints.
-- **Remote workspaces** open in your browser through an [SSH alias](docs/ssh.md) or a [local pairing link](devices/README.md).
-- **[Standard features](docs/guide.md#standard-features)** include image previews, code controls and quotes. They work by default without individual switches.
-- **Optional extensions** add approval cards, subtask views and more. [Extension guide](docs/extensions.md)
+- **Per-harness themes & workspace cues** follow the active session automatically, with harness icons in the sidebar, active-session quota priority in the status bar, a compact context ring, and isolated composer drafts per session.
+- **Direct session delivery** sends each prompt straight to the open session with instant send-to-working feedback and no surprise rerouting.
+- **Session organization & optional categorization** let you search, group by directory or custom categories, rename groups, or trigger on-demand re-categorization with a preview before applying.
+- **Cross-agent handoff** lets you review the distilled context before switching agents—keep the original session intact and continue in the new one.
+- **Native approvals & conversation references** surface command approval cards inline and let you bring a recent exchange into another session in the same folder. [Extension guide](docs/extensions.md)
+- **[RSI training](docs/personal-model.md)** (hidden until you turn on **Show RSI training** in Settings) shows local activity, tools, sanitized examples and evaluation comparisons, with an optional local controller for training runs and reviewed checkpoints.
+- **Remote & mobile workspaces** open in your browser through an [SSH alias](docs/ssh.md) or a [local QR pairing link](devices/README.md) on Android and iOS PWA.
+- **[Standard features](docs/guide.md#standard-features)** include image drag-and-drop previews, code block controls and quote replies out of the box.
 
 <a id="install"></a>
 
@@ -69,7 +68,7 @@ Ask Codex why checkout is slow. Ask Claude Code to fix dark mode. Then say **“
 | **Android 8+** | [APK](https://github.com/younfor/supera/releases/download/android-v0.2.4/SuperA.apk) · [Pairing & updates](android/README.md). Release-signed. Uninstall the old debug companion once before switching. GitHub update checks are optional. |
 | **iPhone & iPad** | [Pair in Safari and add SuperA to your Home Screen](devices/README.md#english). No TestFlight required. The [iOS build](https://github.com/younfor/supera/releases/download/v0.2.0-preview.75/SuperA-iOS-simulator.zip) is for [Xcode Simulator](ios/README.md) only. |
 
-**First launch.** For English, choose **设置 → 外观与偏好 → 界面语言 → English**. Press **⌘N** to choose a project and start a separate task.
+**First launch.** For English, choose **设置 → 外观与偏好 → 界面语言 → English**. Press **⌘N** to choose a project directory and start a new session.
 
 **Preview builds.** Compare the download with [SHA256SUMS](https://github.com/younfor/supera/releases/download/v0.2.0-preview.75/SHA256SUMS). Mac previews use an ad hoc signature without notarization. See [Apple’s instructions](https://support.apple.com/102445) or [build from source](docs/mac.md). For mobile access, press **⇧⌘M** on Mac. Pairing grants terminal access over plain HTTP, so use a trusted network.
 
