@@ -28,7 +28,7 @@ import { createRequestDeck } from './codex-requests.mjs';
 import { installLegacyHistory } from './legacy-history.mjs';
 import { installSessionBrief } from './session-brief.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
-import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, agyEffortCatalog, agyModelRows, catalogRows, alternateModels, modelGroups, modelChoices, modelSource, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows, unavailableConfigured } from './controls.mjs';
+import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, agyEffortCatalog, agyModelRows, catalogRows, alternateModels, modelGroups, modelChoices, modelSource, popoverOpen, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows, unavailableConfigured } from './controls.mjs';
 import { createInbox, categoryColor, deliveryNotice, directRoute, draftKeyFor, draftRecipient, explainRoute, readChatSnapshot, readReplyStream, recentChats, routeIdentity, sameRecipient, sameSession, sessionKey } from './inbox.mjs';
 
 installLanguage();
@@ -6213,11 +6213,19 @@ byId('menu-generate-title').addEventListener('click', () => {
 });
 byId('menu-session-brief').addEventListener('click', () => {
   sessionMenu.open = false;
-  sessionBrief.open();
+  sessionBrief.open(sessionMenu.querySelector('summary'));
 });
 byId('menu-directory').addEventListener('click', () => {
   sessionMenu.open = false;
-  byId('active-title').closest('.session-identity')?.querySelector('.task-directory')?.click();
+  const dir = byId('active-title').closest('.session-identity')?.querySelector('.task-directory');
+  if (!dir) return;
+  const panel = byId('session-path');
+  if (panel?.showPopover) {
+    dir.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    if (!popoverOpen(panel)) panel.showPopover();
+  } else {
+    dir.click();
+  }
 });
 activeRename.addEventListener('click', () => {
   sessionMenu.open = false;

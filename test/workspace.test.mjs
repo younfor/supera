@@ -117,6 +117,15 @@ test('the toolbar follows the current tool and exposes just one theme shortcut',
   assert.ok(!html.includes('name="appearance-theme" value="mint"'));
 });
 
+test('desktop session menu hides phone-only duplicates and brief exposes hidden state', () => {
+  const css = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
+  const brief = readFileSync(new URL('../public/session-brief.mjs', import.meta.url), 'utf8');
+  assert.match(css, /\.session-options :is\(#menu-generate-title, #menu-session-brief, #menu-directory\) \{ display: none; \}/);
+  assert.match(css, /\.session-options :is\(#menu-generate-title, #menu-session-brief, #menu-directory\) \{ display: flex; \}/);
+  assert.match(brief, /get hidden\(\) \{ return trigger\.hidden; \}/);
+  assert.match(brief, /panel\.showPopover\(anchor \|\| trigger\)/);
+});
+
 test('compact query targets phones and landscape phones', () => {
   assert.match(compactWorkspaceQuery, /max-width:\s*768px/u);
   assert.match(compactWorkspaceQuery, /max-height:\s*500px/u);

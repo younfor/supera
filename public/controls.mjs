@@ -565,10 +565,11 @@ export function bindPopover(trigger, menu, kind, build = () => {}, signal) {
   preparePopover(menu, trigger, signal);
   const group = trigger.parentElement;
   const shown = () => popoverOpen(menu);
-  function position() {
+  function position(anchor = trigger) {
     if (!shown()) return;
-    if (!trigger.getClientRects().length) return menu.hidePopover();
-    const rect = trigger.getBoundingClientRect();
+    const host = anchor?.getClientRects().length ? anchor : trigger;
+    if (!host.getClientRects().length) return menu.hidePopover();
+    const rect = host.getBoundingClientRect();
     const alignStart = kind === 'session-tool';
     const left = kind === 'rail' ? rect.left : kind === 'view' ? group.parentElement.getBoundingClientRect().left
       : alignStart ? rect.left - 3 : rect.right - menu.offsetWidth;
@@ -582,15 +583,23 @@ export function bindPopover(trigger, menu, kind, build = () => {}, signal) {
     menu.style.top = (above ? rect.top - menu.offsetHeight - 7 : rect.bottom + 7) + 'px';
     menu.style.transformOrigin = (above ? 'bottom ' : 'top ') + (alignStart ? 'left' : 'right');
   }
+  let activeAnchor = trigger;
+  const nativeShow = menu.showPopover?.bind(menu);
+  if (nativeShow) {
+    menu.showPopover = (anchor = trigger) => {
+      activeAnchor = anchor || trigger;
+      return nativeShow();
+    };
+  }
   menu.addEventListener('beforetoggle', event => {
     const show = event.newState === 'open';
     trigger.setAttribute('aria-expanded', String(show));
-    if (!show) return;
+    if (!show) { activeAnchor = trigger; return; }
     build();
     menu.style.visibility = 'hidden';
     requestAnimationFrame(() => {
       if (!shown()) return;
-      position();
+      position(activeAnchor);
       menu.style.visibility = '';
       const current = menu.querySelector('[aria-checked="true"]') ||
         [...menu.querySelectorAll('button:enabled')].find(button => button.getClientRects().length);
@@ -624,18 +633,18 @@ export function bindPopover(trigger, menu, kind, build = () => {}, signal) {
     const next = event.key === 'ArrowDown' ? index + 1 : index < 0 ? -1 : index - 1;
     rows[event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : (next + rows.length) % rows.length]?.focus();
   });
-  window.addEventListener('resize', position, { signal });
-  window.visualViewport?.addEventListener('resize', position, { signal });
-  group.closest('dialog')?.addEventListener('scroll', position, { signal });
+  window.addEventListener('resize', () => position(activeAnchor), { signal });
+  window.visualViewport?.addEventListener('resize', () => position(activeAnchor), { signal });
+  group.closest('dialog')?.addEventListener('scroll', () => position(activeAnchor), { signal });
   const panel = group.closest('#settings-dialog [role="tabpanel"]');
   panel?.addEventListener('scroll', () => {
     if (!shown()) return;
     const bounds = panel.getBoundingClientRect();
-    const triggerRect = trigger.getBoundingClientRect();
+    const triggerRect = (activeAnchor?.getClientRects().length ? activeAnchor : trigger).getBoundingClientRect();
     if (triggerRect.bottom <= bounds.top || triggerRect.top >= bounds.bottom) menu.hidePopover();
-    else position();
+    else position(activeAnchor);
   }, { passive: true, signal });
-  return position;
+  return anchor => position(anchor || activeAnchor);
 }
 
 // The usable space excludes the main composer and changes with the software keyboard.
