@@ -54,23 +54,48 @@ export function formatElapsedZh(ms) {
   return rem ? `${mins}分钟 ${rem}秒` : `${mins}分钟`;
 }
 
+export function normalizePendingPromptText(text) {
+  return String(text || '')
+    .replace(/^\s*[\[［]图片\s*[×xX]\s*\d+[\]］]\s*/gu, '')
+    .replace(/[\[［]图片\s*[1-9]\d*[\]］]\s*/gu, '')
+    .replace(/\[Image\s*#\d+\]\s*/giu, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
+function userMessageImageCount(msg) {
+  if (Array.isArray(msg?.images) && msg.images.length) return msg.images.length;
+  const m = /^\s*[\[［]图片\s*[×xX]\s*(\d+)[\]］]/u.exec(msg?.text || '');
+  return m ? Number(m[1]) || 0 : 0;
+}
+
 export function reconcilePendingPrompts(richTurns, queue) {
   const counts = new Map();
+  const imageCounts = new Map();
   for (const turn of richTurns || []) {
     for (const msg of turn.userMessages || []) {
-      const key = (msg.text || '').trim();
+      const key = normalizePendingPromptText(msg.text);
       if (key) counts.set(key, (counts.get(key) || 0) + 1);
+      const ic = userMessageImageCount(msg);
+      if (ic > 0) imageCounts.set(ic, (imageCounts.get(ic) || 0) + 1);
     }
   }
   const echoed = [];
   const pending = [];
   for (const item of queue || []) {
     if (!item || item.echoed) continue;
-    const text = (item.text || '').trim();
+    const text = normalizePendingPromptText(item.text);
     if (text) {
       const seenCount = counts.get(text) || 0;
       const targetCount = Number.isInteger(item.baselineCount) ? item.baselineCount + 1 : 1;
       if (seenCount >= targetCount) {
+        echoed.push(item);
+        continue;
+      }
+    } else if (item.imageCount > 0) {
+      const seenImages = imageCounts.get(item.imageCount) || 0;
+      const targetImages = Number.isInteger(item.baselineImageCount) ? item.baselineImageCount + 1 : 1;
+      if (seenImages >= targetImages) {
         echoed.push(item);
         continue;
       }
@@ -198,6 +223,60 @@ function claudeRowTitle(item) {
   if (item.type === 'tool') return item.server ? `${item.server} · ${item.tool}` : (item.tool || 'Used tool');
   if (item.type === 'image') return item.path ? `Viewed ${item.path}` : 'Viewed image';
   return 'Step';
+}
+
+// Antigravity (AGW) groups consecutive execution steps (commands, reads, edits, subagents, tools)
+// into a single sleek "Progress Updates" container per segment, matching real AGW instead of
+// rendering 10+ heavy standalone rounded boxes.
+export function groupAntigravityBlocks(items) {
+  const list = items || [];
+  const blocks = [];
+  let run = null;
+  const pushToRun = entry => {
+    if (!run) {
+      run = { type: 'agGroup', id: entry.id, entries: [entry] };
+      blocks.push(run);
+    } else {
+      run.entries.push(entry);
+    }
+  };
+  for (const block of groupTimelineItems(list)) {
+    if (block.type === 'reasoning' || block.type === 'commentary' || block.type === 'plan' || block.type === 'divider') {
+      run = null;
+      blocks.push(block);
+    } else {
+      pushToRun(block);
+    }
+  }
+  return blocks;
+}
+
+export function formatAntigravityGroupSummary(entries) {
+  let steps = 0;
+  let cmds = 0;
+  let explores = 0;
+  let edits = 0;
+  let failed = 0;
+  for (const e of entries || []) {
+    if (e.type === 'exploreGroup') {
+      const n = e.entries?.length || 1;
+      steps += n;
+      explores += n;
+      continue;
+    }
+    steps += 1;
+    const isFail = e.status === 'failed' || (e.type === 'command' && Number.isInteger(e.exitCode) && e.exitCode !== 0);
+    if (isFail) failed++;
+    if (e.type === 'command') cmds++;
+    else if (e.type === 'explore') explores++;
+    else if (e.type === 'fileChange') edits += (e.changes?.length || 1);
+  }
+  const parts = [];
+  if (cmds) parts.push(`${cmds} 条命令`);
+  if (explores) parts.push(`${explores} 次检索`);
+  if (edits) parts.push(`${edits} 处编辑`);
+  if (failed) parts.push(`${failed} 项失败`);
+  return parts.length ? `${parts.join(' · ')}` : `${steps} 个步骤`;
 }
 
 function makeCopyAction(getText, title = '复制') {
@@ -481,16 +560,42 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     return wrap;
   }
 
-  // ==================== ANTIGRAVITY NATIVE RENDERER (matches compiled_tailwind.css) ====================
+  // ==================== ANTIGRAVITY (AGW) NATIVE RENDERER ====================
 
-  function renderAntigravityStepCard(item, keyPrefix, liveOutputMap) {
+  function agStepIcon(item) {
+    if (item.type === 'command') return 'terminal';
+    if (item.type === 'fileChange') return 'file';
+    if (item.type === 'explore' || item.type === 'exploreGroup') return 'search';
+    if (item.type === 'subAgent') return 'agent';
+    return 'tool';
+  }
+
+  function renderAntigravityStepRow(item, keyPrefix, liveOutputMap) {
+    if (item.type === 'exploreGroup') {
+      const running = item.entries.some(e => e.status === 'inProgress');
+      const det = bindDisclosure(el('details', 'ag-step-row'), `${keyPrefix}:agexp:${item.id}`, false);
+      const sum = el('summary', 'ag-step-head');
+      sum.append(
+        svgIcon('search', 'ag-step-icon'),
+        el('span', running ? 'ag-step-title ag-shimmer' : 'ag-step-title', formatExploreSummary(item.entries)),
+        svgIcon('chevron', 'cx-chevron ag-hover-chevron'),
+      );
+      const list = el('ul', 'cx-explored-list ag-explored-list');
+      for (const e of item.entries) {
+        const li = el('li', 'cx-explored-item');
+        li.append(el('span', 'cx-explored-verb', EXPLORE_VERBS[e.action] || '查看'));
+        if (e.target) li.append(el('code', 'cx-explored-target', e.target));
+        if (e.detail) li.append(el('span', 'cx-explored-detail', e.detail));
+        list.append(li);
+      }
+      det.append(sum, list);
+      return det;
+    }
     const failed = item.status === 'failed' || (item.type === 'command' && Number.isInteger(item.exitCode) && item.exitCode !== 0);
     const running = item.status === 'inProgress';
-    const det = bindDisclosure(el('details', 'ag-step-card'), `${keyPrefix}:ag:${item.id}`, running);
+    const det = bindDisclosure(el('details', 'ag-step-row'), `${keyPrefix}:ag:${item.id}`, running);
     if (failed) det.dataset.failed = 'true';
     const sum = el('summary', 'ag-step-head');
-    const dot = el('span', 'ag-step-dot');
-    dot.dataset.status = running ? 'running' : failed ? 'failed' : 'completed';
     const title = item.type === 'command'
       ? (item.label || item.description || item.command || 'Run command')
       : item.type === 'explore'
@@ -500,14 +605,18 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
           : item.type === 'subAgent'
             ? (item.title || item.tool || '子代理')
             : (item.server ? `${item.server} · ${item.tool}` : (item.tool || '工具调用'));
-    sum.append(dot, el('span', running ? 'ag-step-title ag-shimmer' : 'ag-step-title', title));
+    sum.append(
+      svgIcon(agStepIcon(item), 'ag-step-icon'),
+      el('span', running ? 'ag-step-title ag-shimmer' : 'ag-step-title', title),
+    );
     if (item.type === 'fileChange' && item.changes?.length) {
       const add = item.changes.reduce((s, c) => s + (c.added || 0), 0);
       const del = item.changes.reduce((s, c) => s + (c.removed || 0), 0);
       sum.append(renderDiffStats(add, del));
     }
-    if (failed) sum.append(el('span', 'ag-step-err', '失败'));
-    sum.append(svgIcon('chevron', 'cx-chevron'));
+    if (running) sum.append(el('span', 'cx-spinner'));
+    else if (failed) sum.append(el('span', 'ag-step-err', '失败'));
+    sum.append(svgIcon('chevron', 'cx-chevron ag-hover-chevron'));
     const body = el('div', 'ag-step-body');
     if (item.type === 'command') {
       body.append(renderCommandDetailBody(item, liveOutputMap));
@@ -525,33 +634,55 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     return det;
   }
 
-  function renderAntigravityTimeline(items, keyPrefix, liveOutputMap) {
+  function renderAntigravityTimeline(items, keyPrefix, liveOutputMap, isRunning = false, hasFinal = false) {
     const wrap = el('div', 'cx-timeline cx-timeline-ag');
-    for (const block of groupTimelineItems(items)) {
+    for (const block of groupAntigravityBlocks(items)) {
       if (block.type === 'reasoning') {
         const det = bindDisclosure(el('details', 'ag-thought'), `${keyPrefix}:agth:${block.id}`, false);
         const sum = el('summary', 'ag-thought-head');
         const running = block.status === 'inProgress';
+        const label = running ? 'Thinking…' : (block.durationMs ? `Thought for ${formatElapsed(block.durationMs)}` : 'Thought');
         sum.append(
-          el('span', running ? 'ag-shimmer' : 'ag-thought-label', running ? 'Thinking…' : 'Thought'),
+          el('span', running ? 'ag-shimmer' : 'ag-thought-label', label),
           svgIcon('chevron', 'cx-chevron'),
         );
         det.append(sum, renderMarkdownNode(block.summary || block.text || '', 'cx-thought-body ag-thought-body'));
         wrap.append(det);
-      } else if (block.type === 'exploreGroup') {
-        const det = bindDisclosure(el('details', 'ag-step-card'), `${keyPrefix}:agexp:${block.id}`, false);
-        const sum = el('summary', 'ag-step-head');
-        const running = block.entries.some(e => e.status === 'inProgress');
+      } else if (block.type === 'agGroup') {
+        const running = block.entries.some(e =>
+          e.type === 'exploreGroup' ? e.entries.some(x => x.status === 'inProgress') : e.status === 'inProgress',
+        );
+        const defaultOpen = isRunning || running || (!hasFinal && block.entries.length <= 6);
+        const det = bindDisclosure(el('details', 'ag-progress-group'), `${keyPrefix}:agg:${block.id}`, defaultOpen);
+        const sum = el('summary', 'ag-progress-summary');
         const dot = el('span', 'ag-step-dot');
-        dot.dataset.status = running ? 'running' : 'completed';
-        sum.append(dot, el('span', running ? 'ag-step-title ag-shimmer' : 'ag-step-title', formatExploreSummary(block.entries)), svgIcon('chevron', 'cx-chevron'));
-        const list = el('ul', 'cx-explored-list ag-explored-list');
-        for (const e of block.entries) {
-          const li = el('li', 'cx-explored-item');
-          li.append(el('span', 'cx-explored-verb', EXPLORE_VERBS[e.action] || '查看'));
-          if (e.target) li.append(el('code', 'cx-explored-target', e.target));
-          if (e.detail) li.append(el('span', 'cx-explored-detail', e.detail));
-          list.append(li);
+        const anyFailed = block.entries.some(e => e.status === 'failed' || (e.type === 'command' && Number.isInteger(e.exitCode) && e.exitCode !== 0));
+        dot.dataset.status = (running || isRunning) ? 'running' : anyFailed ? 'failed' : 'completed';
+        sum.append(
+          dot,
+          el('span', (running || isRunning) ? 'ag-progress-label ag-shimmer' : 'ag-progress-label', formatAntigravityGroupSummary(block.entries)),
+          svgIcon('chevron', 'cx-chevron'),
+        );
+        const list = el('div', 'ag-progress-list');
+        // When there are many entries (>5) and the turn is still running without a final answer,
+        // fold older entries into a clean toggle so the user sees recent live steps instead of a 20-row wall.
+        const maxTail = 5;
+        if (block.entries.length > maxTail + 1 && (isRunning || running)) {
+          const earlier = block.entries.slice(0, block.entries.length - maxTail);
+          const recent = block.entries.slice(-maxTail);
+          const olderDet = bindDisclosure(el('details', 'ag-older-steps'), `${keyPrefix}:agold:${block.id}`, false);
+          const olderSum = el('summary', 'ag-older-summary');
+          olderSum.append(
+            el('span', '', `展开更早的 ${earlier.length} 项步骤`),
+            svgIcon('chevron', 'cx-chevron'),
+          );
+          const olderList = el('div', 'ag-older-list');
+          for (const e of earlier) olderList.append(renderAntigravityStepRow(e, keyPrefix, liveOutputMap));
+          olderDet.append(olderSum, olderList);
+          list.append(olderDet);
+          for (const e of recent) list.append(renderAntigravityStepRow(e, keyPrefix, liveOutputMap));
+        } else {
+          for (const e of block.entries) list.append(renderAntigravityStepRow(e, keyPrefix, liveOutputMap));
         }
         det.append(sum, list);
         wrap.append(det);
@@ -563,8 +694,6 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
         const div = el('div', 'cx-divider');
         div.append(el('span', '', block.label));
         wrap.append(div);
-      } else {
-        wrap.append(renderAntigravityStepCard(block, keyPrefix, liveOutputMap));
       }
     }
     return wrap;
@@ -705,7 +834,7 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       if (isClaude) {
         section.append(renderClaudeTimeline(items, keyPrefix, live?.commandOutputs, running));
       } else if (isAntigravity) {
-        section.append(renderAntigravityTimeline(items, keyPrefix, live?.commandOutputs));
+        section.append(renderAntigravityTimeline(items, keyPrefix, live?.commandOutputs, running, Boolean(finalText)));
       } else if (!running && finalText) {
         // Codex App exact X1Rl ghost button: "用时 1分钟 1秒 >" (no horizontal line, no box)
         const worked = bindDisclosure(el('details', 'cx-worked'), `worked:${turn.id}`, false);
