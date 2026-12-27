@@ -1574,7 +1574,6 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 .tool-theme .theme-option { gap: 6px; font-size: 12px; }
 .tool-theme .theme-swatch { width: 28px; height: 28px; }
 .tool-theme input[value$="-yellow"] + .theme-swatch { --rail: #ffe4a3; }
-.theme-settings .theme-charcoal { padding: 12px 0; font-size: 13px; }
 .theme-settings .theme-group { display: block; border-top: 1px solid var(--line); }
 .theme-settings summary { cursor: pointer; font-size: 13px; padding-block: 12px; }
 .theme-settings .theme-options { padding: 8px 0; }

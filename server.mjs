@@ -862,8 +862,8 @@ export async function createSuperA({
         signal, verify: async () => codexControl(await read(), body) === socket,
       });
     },
-  }, {
     'codex-auto-review': null,
+  }, {
     async 'session-message'(terminal, body, signal, read) {
       const { sessionMessage } = await import('./src/sessions/session-message.mjs');
       return sessionMessage(terminal, body, signal, {

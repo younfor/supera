@@ -164,9 +164,11 @@ test('workspace opt-in accepts managed hooks and rechecks each new Codex launch'
   const toggle = enabled => call('settings/extensions/codex-http', 'PATCH', { enabled });
   const launch = (harness, cwd = home) => call('sessions', 'POST', { harness, cwd });
   assert.equal((await call('sessions', 'GET')).extensions['codex-http'], false);
+  assert.equal((await call('sessions', 'GET')).extensions['codex-auto-review'], true);
   assert.equal((await launch('codex')).status, 201);
   const review = (enabled, local = true) => call('settings/extensions/codex-auto-review', 'PATCH', { enabled }, local);
-  assert.equal((await review(true, false)).status, 403);
+  assert.equal((await review(false, false)).status, 403);
+  assert.equal((await review(false))['codex-auto-review'], false);
   assert.equal((await review(true))['codex-auto-review'], true);
   process.env.HTTPS_PROXY = 'http://private.invalid/';
   assert.equal((await toggle(true)).status, 409);
@@ -181,7 +183,7 @@ test('workspace opt-in accepts managed hooks and rechecks each new Codex launch'
   assert.equal((await toggle(false))['codex-http'], false);
   assert.equal((await launch('codex', project)).status, 201);
   assert.deepEqual(launches.map(args => args.includes('--openai-http')), [false, false, true, false]);
-  assert.deepEqual(launches.map(args => args.includes('--auto-review')), [false, false, true, true]);
+  assert.deepEqual(launches.map(args => args.includes('--auto-review')), [true, false, true, true]);
   assert.equal((await review(false))['codex-auto-review'], false);
   assert.equal((await launch('codex')).status, 201);
   assert.equal(launches.at(-1).includes('--auto-review'), false);

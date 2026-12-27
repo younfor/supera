@@ -85,12 +85,12 @@ test('the moon toggles only the active tool between dark and warm yellow light',
 
 test('a tool cannot inherit another tool’s palette or a malformed preference', () => {
   const codex = themePair('codex', null, 'codex-warm');
-  assert.equal(codex.dark, 'codex-warm');
+  assert.equal(codex.dark, 'codex-dark');
   const yellow = selectTheme('codex', codex, 'codex-yellow');
   const claude = themePair('claude', yellow);
   assert.deepEqual(claude, { mode: 'light', dark: 'claude-dark', light: 'claude-yellow' });
   assert.equal(selectTheme('claude', claude, 'codex-dark'), claude);
-  assert.equal(selectTheme('codex', yellow).dark, 'codex-warm');
+  assert.equal(selectTheme('codex', yellow).dark, 'codex-dark');
   assert.deepEqual(themePair('antigravity', { light: '__proto__', mode: 'bad' }, 'gallery'),
     { mode: 'light', dark: 'antigravity-dark', light: 'antigravity-yellow' });
   for (const id of ['', undefined, 'pi', 'shell', 'constructor', '__proto__']) assert.equal(themeFamily(id), 'classic');
@@ -104,7 +104,7 @@ test('the toolbar follows the current tool and exposes just one theme shortcut',
   const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../public/app.mjs', import.meta.url), 'utf8');
   assert.equal(html.match(/id="theme-toggle"/g)?.length, 1);
-  assert.doesNotMatch(html, /chat-style-select|data-quick-theme|route-harness|hub-provider|settings-provider/);
+  assert.doesNotMatch(html, /chat-style-select|data-quick-theme|route-harness|hub-provider|settings-provider|codex-charcoal|id="builtins"/);
   assert.doesNotMatch(app, /supera\.chat-style|supera\.route-provider/);
   for (const family of ['codex', 'claude', 'antigravity']) {
     for (const tone of ['dark', 'yellow']) {

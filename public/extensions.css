@@ -278,19 +278,14 @@
 }
 .child-row:not([data-state=working],[data-state=blocked]) .row-title::before { opacity: .7; }
 
-#builtins { margin: 12px 0; border-bottom: 1px solid var(--line); }
-#builtins summary { padding: 8px 0 14px; font-weight: 500; cursor: pointer; }
-#builtin-count { margin-left: 5px; color: var(--muted); font-size: 12px; }
 [data-scope=workspace] .feature-impact::before { content: '共享 · '; }
 .feature-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0 9px; }
 .feature-head .feature-impact { font-size: 11px; color: var(--muted); cursor: help; }
-.feature-head :is(.feature-move, .feature-action) {
-  margin-left: auto; background: none; border: 0; font-size: 12px; min-height: 27px;
-  color: var(--accent-ink); padding: 0 5px; border-radius: 6px;
+.feature-head .feature-action {
+  margin-left: 0; background: var(--muted-surface); border: 0; font-size: 12px; min-height: 27px;
+  color: var(--ink); padding: 0 9px; border-radius: 6px;
 }
-.feature-head .feature-action { margin-left: 0; color: var(--ink); background: var(--muted-surface); padding-inline: 9px; }
-.feature-head :is(.feature-move, .feature-action):hover { background: var(--hover); }
-#extensions-settings .feature-head:not(:has(input:enabled:checked)) .feature-move { display: none; }
+.feature-head .feature-action:hover { background: var(--hover); }
 #extensions-settings [role=group]:not(:has(.setting-block:not([hidden]))) { display: none; }
 
 html:lang(en) [data-scope=workspace] .feature-impact::before { content: 'Shared · '; }
