@@ -2400,6 +2400,7 @@ function showLatestTask(animate = true) {
 
 function clearSessionSelection() {
   if (switchTemporaryDraft(false) === false) return;
+  switchComposerDraft(null);
   temporaryReturn = null;
   if (!routeBusy) endWait();
   handoffUI.reset();
@@ -2428,6 +2429,7 @@ function openSession(session, source, { animate = true, flight, created = false,
   if (sessionIsArchived(session)) return;
   if (source || created) personalModel?.close();
   if (switchTemporaryDraft(session.temporary ? session : false, created) === false) return;
+  if (!session.temporary) switchComposerDraft(session, created);
   if (!session.temporary) temporaryReturn = null;
   else if (selected && !selected.temporary) temporaryReturn = selected;
   if (!routeBusy) endWait();
@@ -2823,6 +2825,68 @@ let pinnedDraft;
 // Ordinary conversations share one editor. A temporary chat has its own
 // in-memory buffer, including attachments, failed sends and their recipients.
 // Even with the extension turned off, never put that buffer in tab storage.
+// Keep per-session composer drafts and feedback isolated when switching sessions
+// or entering/leaving New Session, while keeping temporary-session drafts out of tab storage.
+const sessionDrafts = new Map();
+let activeDraftKey = '';
+function composerDraftKey(target) {
+  if (target === 'new') return 'new';
+  if (target && typeof target === 'object' && target.id) return 'session:' + draftKeyFor(target);
+  return 'inbox';
+}
+function saveComposerDraft(key) {
+  if (!key || routeDraftSession || routeBusy || creating || routeComposing) return;
+  const hasFeedback = !routeFeedback.hidden && Boolean(original(routeFeedbackText));
+  const hasContent = Boolean(routeInput.value || routeImages.length || routeKept.childElementCount || routeFeedback.dataset.delivery || hasFeedback);
+  if (!hasContent) {
+    sessionDrafts.delete(key);
+    return;
+  }
+  sessionDrafts.set(key, {
+    text: routeInput.value,
+    images: routeImages.slice(),
+    kept: [...routeKept.children],
+    pin: pinnedDraft,
+    delivery: routeFeedback.dataset.delivery || '',
+    feedbackText: hasFeedback ? original(routeFeedbackText) : '',
+    feedbackTone: hasFeedback ? (routeFeedback.dataset.tone || '') : '',
+    feedbackReason: hasFeedback && !routeReason.hidden ? original(routeReason.querySelector('p')) : '',
+    feedbackPreview: hasFeedback && !routePreview.hidden ? routePreview.textContent : '',
+  });
+}
+function switchComposerDraft(nextTarget, created = false) {
+  const nextKey = composerDraftKey(nextTarget);
+  if (nextKey === activeDraftKey) return;
+  // Don't swap out an active submission or prefill; keep existing delivery safety intact.
+  if (routeDraftSession || routeBusy || creating || routeComposing || routeImages.some(image => !image.url)) return;
+  if (created && activeDraftKey === 'new') {
+    sessionDrafts.delete('new');
+    activeDraftKey = nextKey;
+    return;
+  }
+  if (activeDraftKey) saveComposerDraft(activeDraftKey);
+  activeDraftKey = nextKey;
+  const saved = sessionDrafts.get(nextKey);
+  sessionDrafts.delete(nextKey);
+  ++routeEditorRevision;
+  routeHistoryCursor = null;
+  routeInput.value = saved?.text ?? '';
+  routeImages = saved?.images ?? [];
+  routeKept.replaceChildren(...(saved?.kept ?? []));
+  routeKept.hidden = !routeKept.childElementCount;
+  pinnedDraft = saved?.pin ?? null;
+  if (saved?.delivery) {
+    draftWarning(saved.feedbackText, saved.delivery);
+  } else if (saved?.feedbackText) {
+    showRouteFeedback(saved.feedbackText, saved.feedbackTone, null, saved.feedbackReason, saved.feedbackPreview);
+  } else {
+    showRouteFeedback('');
+  }
+  showRouteImageStatus('');
+  notifyAgComposerTextChange(routeInput.value.length);
+  renderRouteImages();
+}
+
 const parkedDrafts = new Map();
 let draftScope = '';
 function switchTemporaryDraft(next, created = false) {
@@ -3680,7 +3744,7 @@ function previewPrompt(view, text, localImages, launch = false) {
 // draft, tool, folder and editor revision intact until dispatch succeeds.
 function previewNewChat(text, localImages) {
   cancelSwitchMotion();
-  launchPreview = { readError: '' };
+  launchPreview = { readError: '', session: { harness: createHarness } };
   workspace.removeAttribute('data-new');
   workspace.setAttribute('data-launching', '');
   byId('new-intro').hidden = chooseDirectory.hidden = true;
@@ -5633,7 +5697,8 @@ function renderChatStatus(view) {
   const preview = (phase === 'ready' || (phase === 'starting' && view.pendingPrompt?.launch)) && view.pendingPrompt;
   const isNativeRich = Boolean(view.rich && activeChatStyle(view.session) !== 'classic');
   const richRendered = Boolean(isNativeRich && Array.isArray(snapshot?.richTurns));
-  const supportsRichStream = view.session.harness === 'codex' || view.session.harness === 'claude';
+  const harness = view.session?.harness;
+  const supportsRichStream = harness === 'codex' || harness === 'claude';
   if (codexStopButton) codexStopButton.hidden = !(view.rich && supportsRichStream && mode === 'chat' && active);
   if (view.rich) {
     ensureCodexChatModules();
@@ -5642,7 +5707,7 @@ function renderChatStatus(view) {
       view.richStream.abort();
       view.richStream = null;
     }
-    const checkRequests = mode === 'chat' && (phase === 'approval' || (view.session.harness === 'claude' && active));
+    const checkRequests = mode === 'chat' && (phase === 'approval' || (harness === 'claude' && active));
     void codexRequests.inspect(view.session, checkRequests);
   }
   live.hidden = isNativeRich || (!active && !preview);
@@ -5690,7 +5755,7 @@ function renderChatStatus(view) {
       view.latestProgress = view.processUpdates = view.processSteps = view.processPrompt = null;
     }
   }
-  const card = !view.rich && phase === 'approval' && view.session.harness === 'codex' && conversation.approval;
+  const card = !view.rich && phase === 'approval' && harness === 'codex' && conversation.approval;
   // Both new launches and targeted replies can be blocked before the chat
   // snapshot reports a prompt. Only show it for the actual draft recipient.
   const setupGate = selected?.harness === 'codex' && ['blocked', 'waiting'].includes(selected.state) &&
@@ -6537,6 +6602,7 @@ function showCreate(harness, category = '') {
   endWait();
   handoffUI.reset();
   if (!composingNew) {
+    switchComposerDraft('new');
     if (selected && !selected.temporary) temporaryReturn = selected;
     const context = (selected?.temporary ? temporaryReturn : selected) || sessions.find(s => s.id === inbox.selectedId());
     const preferred = [harness, newSessionHarness, context?.harness, 'codex']
