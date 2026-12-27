@@ -2,7 +2,7 @@
 
 [**Play the film**](https://younfor.github.io/supera/film/) · [1440p60 master](supera.mp4) · [Silent loop](preview.webp) · [41 individual demos](../demos/)
 
-A 40-second product film drawn frame by frame in JavaScript. One checkout project moves between Codex and Claude Code. All prompts, results, file changes and timings are scripted examples. No personal sessions, credentials, screenshots or audio samples are used.
+A 40-second product film drawn frame by frame in JavaScript. One checkout project moves across Codex, Claude Code and Antigravity native chat interfaces, shared terminals, approvals, handoff and mobile pairing. All prompts, results, file changes and timings are scripted examples. No personal sessions, credentials, screenshots or audio samples are used.
 
 ## Rebuild
 
@@ -28,12 +28,12 @@ The build writes the H.264 master with a fast-start header, a JPEG poster and a 
 | 秒 | 画面 | 主要函数 |
 | --- | --- | --- |
 | 0–4 | 鸟标与开场 | `brand`、`silk` |
-| 4–10 | 从深色主题的讨论切回运费缓存 | `tasks`、`follow` |
-| 10–14 | 跟随模式切回另一个会话 | `follow`、`conversation` |
-| 14–20 | 汇总模式自动展开子会话，在右栏追问 | `overview` |
-| 20–26 | 切到同一会话的原生终端，确认一次测试 | `consoleScreen`、`approval` |
-| 26–30 | 回看产物和工作区 Git 变更 | `files` |
-| 30–36 | 局域网连接，手机接着聊 | `devices`、`phone` |
+| 4–10 | Codex 原生聊天界面（思维链、工具分组、变更摘要与独立草稿） | `nativeChats`、`codexView` |
+| 10–14 | 切换到 Claude Code 原生暖色主题与思维过程卡片 | `nativeChats`、`claudeView` |
+| 14–20 | 切换到 Antigravity 原生界面（步骤计划进度环、雪花动效、切终端） | `nativeChats`、`antigravityView` |
+| 20–26 | 切到同一会话的原生终端，确认一次测试命令 | `consoleScreen`、`approval` |
+| 26–30 | 跨 Agent 预览上下文并无损接续到 Claude Code | `handoffCard` |
+| 30–36 | 局域网扫码连接，手机接着看进度和回复 | `devices`、`phone` |
 | 36–40 | 片尾与项目地址 | `brand` |
 
 ## 发布

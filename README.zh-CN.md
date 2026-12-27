@@ -3,8 +3,8 @@
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/banner-dark.svg">
     <img src="docs/brand/banner-light.svg" alt="SuperA" width="452">
   </picture>
-  <p><strong>一个输入框，每个任务保留独立的原生会话。</strong><br>
-  打开 Codex 或 Claude Code 会话，直接接着聊。</p>
+  <p><strong>把各家编程助手的原生聊天界面与原生终端装进同一个工作台。</strong><br>
+  在一个窗口里并行驱动 Codex、Claude Code、Antigravity、Pi、TRAE CLI 与 Shell。</p>
   <p>
     <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.75/SuperA-arm64.dmg"><img alt="Mac · Apple Silicon" src="docs/brand/mac.svg" width="156"></a>
     <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.75/SuperA-x86_64.dmg"><img alt="Mac · Intel" src="docs/brand/intel.svg" width="106"></a>
@@ -14,7 +14,7 @@
     <a href="https://github.com/younfor/supera/releases/download/android-v0.2.4/SuperA.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
     <a href="devices/README.md#iphone--ipad"><img alt="iOS · PWA" src="docs/brand/ios.svg" width="101"></a>
   </p>
-  <sub><a href="README.md">English</a> · 简体中文 &nbsp; · &nbsp; <a href="#40-秒看懂-supera">看视频</a> &nbsp; · &nbsp; <a href="#install">安装说明与 ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.75">预览版 75 · 全部下载</a> &nbsp; · &nbsp; <a href="https://younfor.github.io/supera/"><b>在线体验 37 项功能</b></a> &nbsp; · &nbsp; <a href="#features">功能</a></sub>
+  <sub><a href="README.md">English</a> · 简体中文 &nbsp; · &nbsp; <a href="#40-秒看懂-supera">看视频</a> &nbsp; · &nbsp; <a href="#install">安装说明与 ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.75">预览版 75 · 全部下载</a> &nbsp; · &nbsp; <a href="https://younfor.github.io/supera/"><b>在线演示画册</b></a> &nbsp; · &nbsp; <a href="#features">功能</a></sub>
 </div>
 
 <a id="npm"></a>
@@ -28,33 +28,32 @@ supera
 
 ## 40 秒看懂 SuperA
 
-https://github.com/user-attachments/assets/86388e78-c8c9-433e-ab7f-e92a437667df
+<a href="https://younfor.github.io/supera/film/"><img src="docs/tour/preview.webp" alt="SuperA 40 秒产品短片预览" width="100%"></a>
 
-[**高清原片 · 1440p60**](https://younfor.github.io/supera/film/) · [37 项操作演示](https://younfor.github.io/supera/) · [动画与配乐源码](docs/tour/)
+[**高清原片 · 1440p60（带配乐）**](https://younfor.github.io/supera/film/) · [下载 1440p60 MP4](docs/tour/supera.mp4) · [动画与配乐源码](docs/tour/)
 
 <sub>画面使用示例对话，终端输出和耗时均为演示。</sub>
 
 <a id="features"></a>
 
-## 话题随时换，任务接着做
+## 各家编程助手，原生聊天界面一窗集成
 
-先让 Codex 查结账为什么慢，再让 Claude Code 修深色模式。接着说一句 **「把运费缓存一下」**，SuperA 就能接回结账任务。刚才的终端、文件和讨论都还在。
+每条会话保持独立上下文，并还原对应工具的原生聊天体验。在 **Codex**、**Claude Code**、**Antigravity** 之间切换时，界面风格、草稿与额度状态自动跟随，并可随时一键切到同一会话的原生终端。
 
-<img src="docs/brand/views.svg" alt="跟随模式打开正在执行的对话，汇总模式在右栏显示独立会话" width="100%">
+<img src="docs/brand/views.svg" alt="Codex、Claude Code、Antigravity 原生风格聊天界面与共享终端" width="100%">
 
-| 跟随模式 | 汇总模式 |
+| 原生聊天界面 | 共享原生终端 |
 | --- | --- |
-| 主界面直接打开正在执行的会话，输入框位置不变。适合在多个话题间来回切换。 | 主栏集中看问题、状态和结论，右栏自动展开子会话。点任务名[回到当时的问答](docs/extensions.md#jump-to-original-exchange)，继续追问或切到终端。 |
+| 按助手还原原生交互细节：Codex 的分组工具调用与变更摘要、Claude 的暖色思维链折叠卡，以及 Antigravity 的步骤计划进度环、折叠卡片与冰霜雪花输入动效。 | 随时一键切到同一条会话的底层原生终端（Codex App Server、Claude Code 钩子、Antigravity CLI、Pi、TRAE CLI 或 Shell），对话记录与终端状态实时同步。 |
 
-- **直接发送**把消息发到当前会话。在汇总页，手动选择接收会话，或点击某条消息下的「追问」。
-- **自动分类**单独选模型。可以手动改分类名，也能先预览重新分类的建议，再勾选应用。
-- **原生终端**和对话共用同一会话。Codex 读取 App Server 事件，Claude Code 通过钩子识别本地记录。Antigravity CLI、Pi 和 TRAE CLI 从对应的原生会话读取消息，在「对话」页展示。Shell 仅提供终端。
-- **跨工具接续**在切换助手前预览要带走的上下文，原会话仍可继续使用。
-- **跨会话引用**可把汇总里最近的一段问答带到同一目录的另一条 Codex 会话。确认内容和接收会话后再发送。[在设置中开启](docs/extensions.md#conversation-references)
-- **[RSI 训练](docs/personal-model.md)** 位于「智能对话」下方，默认隐藏，在设置中勾选「显示 RSI 训练入口」后显示，可按日期查看本机活动、工具分布和清洗后样本，按题集对比不同模型或方法。连接本机控制器后，可设置采集、手动或定时训练、创建训练会话，并根据评测结果采纳候选断点。
-- **多设备**支持在浏览器通过 [SSH 别名](docs/ssh.md#使用步骤) 连接远端工作区，也可直接[局域网扫码配对](devices/README.md)。
-- **[常用功能](docs/guide.zh-CN.md#常用功能)**已内置。图片拖放与预览、代码块工具和选文引用等默认可用，无需逐项开启。
-- **按需扩展**在设置里开关命令确认卡片和子任务等功能。[扩展说明](docs/extensions.md)
+- **主题、图标与独立草稿**：切换会话自动跟随对应助手的明暗主题；侧边栏标识各 Agent 图标，状态栏优先显示当前会话所属助手的剩余额度与上下文进度环，每条会话的输入框草稿彼此隔离。
+- **直接发送，所见即所得**：消息直接送达当前打开的会话，发送后即时衔接运行态反馈，不再隐式改路由。
+- **会话管理与按需分类**：支持搜索、按项目目录或自定义分组浏览，也可随时点击右上角按钮预览并应用重新分类建议。
+- **跨工具接续（Handoff）**：切换助手前先预览要带走的上下文，原会话完整保留，新会话无缝接着做。
+- **原生命令确认与跨会话引用**：敏感命令支持在对话内卡片确认；也可把同一目录另一会话中的近期问答引用过来。[扩展说明](docs/extensions.md)
+- **[RSI 训练](docs/personal-model.md)**：默认隐藏，在设置中开启「显示 RSI 训练入口」后可按日期查看本机活动、工具分布和清洗后样本，按题集对比模型，并接入本机控制器执行训练与断点评测。
+- **远端与手机接力**：浏览器支持通过 [SSH 别名](docs/ssh.md#使用步骤) 连接远端工作区，也支持在 Android / iOS PWA 上[局域网扫码配对](devices/README.md)。
+- **[常用功能](docs/guide.zh-CN.md#常用功能)**开箱即用：图片拖放预览、代码块工具和选文引用默认可用，无需逐项开启。
 
 <a id="install"></a>
 
@@ -69,7 +68,7 @@ https://github.com/user-attachments/assets/86388e78-c8c9-433e-ab7f-e92a437667df
 | **Android 8+** | [下载 APK](https://github.com/younfor/supera/releases/download/android-v0.2.4/SuperA.apk) · [配对与更新](android/README.md)。首次改用正式签名版需卸载手机上的旧调试版。可选从 GitHub 检查更新。 |
 | **iPhone 和 iPad** | [Safari 扫码后添加到主屏幕（PWA）](devices/README.md#iphone--ipad)，无需 TestFlight。[iOS 安装包](https://github.com/younfor/supera/releases/download/v0.2.0-preview.75/SuperA-iOS-simulator.zip)仅适用于 [Xcode 模拟器](ios/README.md)。 |
 
-**第一次打开**，在「设置 → 外观与偏好 → 界面语言」可切换中文和 English。按 **⌘N** 打开新对话，发送前可选项目目录。
+**第一次打开**，在「设置 → 外观与偏好 → 界面语言」可切换中文和 English。按 **⌘N** 选择项目目录并新建对话。
 
 **预览版**请核对 [SHA256SUMS](https://github.com/younfor/supera/releases/download/v0.2.0-preview.75/SHA256SUMS)。Mac 版为本地签名，未经 Apple 公证。系统提示无法验证时可查看 [Apple 指引](https://support.apple.com/zh-cn/102445)或[从源码构建](docs/mac.md)。在 Mac 按 **⇧⌘M** 可开启手机配对。配对后可以操作终端，连接为明文 HTTP，请只在可信局域网使用。
 
