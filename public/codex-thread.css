@@ -2036,6 +2036,18 @@ html[data-theme="mint"] .ag-project-path {
 .workspace[data-chat-style="antigravity"] .route-composer:focus-within {
   box-shadow: 0 14px 42px -12px rgba(0, 0, 0, 0.76);
 }
+/* Active Antigravity conversations hide the top 本机 · workspace context strip (matching real Antigravity Q8d)
+   and collapse the double-shell outer tray into a single clean rounded editor card. */
+.workspace:not([data-new])[data-chat-style="antigravity"] .route-composer {
+  background: transparent;
+  border: 0;
+  border-radius: 15px;
+  padding: 0;
+  box-shadow: 0 14px 40px -12px rgba(0, 0, 0, 0.72);
+}
+.workspace:not([data-new])[data-chat-style="antigravity"] .route-composer:focus-within {
+  box-shadow: 0 14px 42px -12px rgba(0, 0, 0, 0.76);
+}
 .ag-composer-context {
   display: flex;
   align-items: center;
@@ -2188,14 +2200,23 @@ html[data-theme="mint"] .ag-project-path {
   padding-top: 6px;
   font-size: 11.5px;
 }
-html[data-theme="codex-light"] .workspace[data-chat-style="antigravity"] .route-composer,
-html[data-theme="claude-light"] .workspace[data-chat-style="antigravity"] .route-composer,
-html[data-theme="antigravity-light"] .workspace[data-chat-style="antigravity"] .route-composer,
-html[data-theme="gallery"] .workspace[data-chat-style="antigravity"] .route-composer,
-html[data-theme="herdr-yellow"] .workspace[data-chat-style="antigravity"] .route-composer,
-html[data-theme="mint"] .workspace[data-chat-style="antigravity"] .route-composer {
+html[data-theme="codex-light"] .workspace[data-new][data-chat-style="antigravity"] .route-composer,
+html[data-theme="claude-light"] .workspace[data-new][data-chat-style="antigravity"] .route-composer,
+html[data-theme="antigravity-light"] .workspace[data-new][data-chat-style="antigravity"] .route-composer,
+html[data-theme="gallery"] .workspace[data-new][data-chat-style="antigravity"] .route-composer,
+html[data-theme="herdr-yellow"] .workspace[data-new][data-chat-style="antigravity"] .route-composer,
+html[data-theme="mint"] .workspace[data-new][data-chat-style="antigravity"] .route-composer {
   background: #eff2f6;
   border-color: rgba(15, 23, 42, 0.08);
+  box-shadow: 0 10px 28px -10px rgba(15, 23, 42, 0.08);
+}
+html[data-theme="codex-light"] .workspace:not([data-new])[data-chat-style="antigravity"] .route-composer,
+html[data-theme="claude-light"] .workspace:not([data-new])[data-chat-style="antigravity"] .route-composer,
+html[data-theme="antigravity-light"] .workspace:not([data-new])[data-chat-style="antigravity"] .route-composer,
+html[data-theme="gallery"] .workspace:not([data-new])[data-chat-style="antigravity"] .route-composer,
+html[data-theme="herdr-yellow"] .workspace:not([data-new])[data-chat-style="antigravity"] .route-composer,
+html[data-theme="mint"] .workspace:not([data-new])[data-chat-style="antigravity"] .route-composer {
+  background: transparent;
   box-shadow: 0 10px 28px -10px rgba(15, 23, 42, 0.08);
 }
 html[data-theme="codex-light"] .workspace[data-chat-style="antigravity"] .ag-composer-context,
@@ -2447,7 +2468,7 @@ html[data-theme][data-warm-paper] .workspace[data-chat-style] {
   --cx-code-bg: var(--code-surface);
   --cx-code-head: var(--rail);
 }
-html[data-theme][data-warm-paper] .codex-ui[data-chat-style="antigravity"] .route-composer {
+html[data-theme][data-warm-paper] .codex-ui[data-new][data-chat-style="antigravity"] .route-composer {
   background: var(--panel);
 }
 html[data-theme][data-warm-paper] .codex-ui[data-chat-style] .route-entry {
