@@ -5440,7 +5440,7 @@ function revealBriefTarget(view) {
   cancelLatestJump(chatScroll);
   view.follow = false;
   row.scrollIntoView({ block: 'center', behavior: reducedMotion.matches ? 'instant' : 'smooth' });
-  const body = row.querySelector('.chat-message-body');
+  const body = row.querySelector('.chat-message-body, .cx-user-bubble') || row;
   body.classList.add('brief-source');
   setTimeout(() => body.classList.remove('brief-source'), 1700);
 }
