@@ -5633,7 +5633,9 @@ function renderChatStatus(view) {
   const preview = (phase === 'ready' || (phase === 'starting' && view.pendingPrompt?.launch)) && view.pendingPrompt;
   const isNativeRich = Boolean(view.rich && activeChatStyle(view.session) !== 'classic');
   const richRendered = Boolean(isNativeRich && Array.isArray(snapshot?.richTurns));
-  const supportsRichStream = view.session.harness === 'codex' || view.session.harness === 'claude';
+  // The first prompt is previewed before the route creates a session.
+  const harness = view.session?.harness;
+  const supportsRichStream = harness === 'codex' || harness === 'claude';
   if (codexStopButton) codexStopButton.hidden = !(view.rich && supportsRichStream && mode === 'chat' && active);
   if (view.rich) {
     ensureCodexChatModules();
@@ -5642,7 +5644,7 @@ function renderChatStatus(view) {
       view.richStream.abort();
       view.richStream = null;
     }
-    const checkRequests = mode === 'chat' && (phase === 'approval' || (view.session.harness === 'claude' && active));
+    const checkRequests = mode === 'chat' && (phase === 'approval' || (harness === 'claude' && active));
     void codexRequests.inspect(view.session, checkRequests);
   }
   live.hidden = isNativeRich || (!active && !preview);
@@ -5690,7 +5692,7 @@ function renderChatStatus(view) {
       view.latestProgress = view.processUpdates = view.processSteps = view.processPrompt = null;
     }
   }
-  const card = !view.rich && phase === 'approval' && view.session.harness === 'codex' && conversation.approval;
+  const card = !view.rich && phase === 'approval' && harness === 'codex' && conversation.approval;
   // Both new launches and targeted replies can be blocked before the chat
   // snapshot reports a prompt. Only show it for the actual draft recipient.
   const setupGate = selected?.harness === 'codex' && ['blocked', 'waiting'].includes(selected.state) &&
