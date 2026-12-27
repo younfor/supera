@@ -40,7 +40,7 @@ supera
 
 每条会话保持独立上下文，并还原对应工具的原生聊天体验。在 **Codex**、**Claude Code**、**Antigravity** 之间切换时，界面风格、草稿与额度状态自动跟随，并可随时一键切到同一会话的原生终端。
 
-<img src="docs/brand/views.svg" alt="Codex、Claude Code、Antigravity 原生风格聊天界面与共享终端" width="100%">
+<img src="docs/screenshots/native-chats.png" alt="SuperA 真实截图：Codex、Claude Code 与 Antigravity 原生聊天界面" width="100%">
 
 | 原生聊天界面 | 共享原生终端 |
 | --- | --- |

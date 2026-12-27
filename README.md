@@ -40,7 +40,7 @@ supera
 
 Every session stays in its own native thread and renders in its own tool’s native chat style. Open a **Codex**, **Claude Code** or **Antigravity** session and switch seamlessly between rich chat and the live underlying terminal.
 
-<img src="docs/brand/views.svg" alt="Native chat interfaces for Codex, Claude Code, and Antigravity alongside shared native terminals" width="100%">
+<img src="docs/screenshots/native-chats.png" alt="Real SuperA native chat interfaces for Codex, Claude Code, and Antigravity" width="100%">
 
 | Native Chat | Native Terminal |
 | --- | --- |
