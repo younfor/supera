@@ -638,7 +638,8 @@ html[data-theme="mint"] .codex-ui {
 }
 .cx-act-summary::-webkit-details-marker { display: none; }
 .cx-act-summary:hover { color: var(--cx-fg-2); }
-.cx-act-label {
+.cx-act-label,
+.cx-act-summary > .cx-shimmer {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1777,6 +1778,13 @@ html[data-theme="mint"] .codex-ui[data-chat-style="codex"] .route-entry:focus-wi
   width: 30px;
   height: 30px;
   border-radius: 999px;
+}
+/* Keep context usage with the accessory controls. Only offer Send alongside
+   Stop when there is an actionable follow-up, including an image-only draft. */
+.codex-ui[data-chat-style="codex"] #route-image-pick { order: -2; }
+.codex-ui[data-chat-style="codex"] #chat-usage { order: -1; }
+.codex-ui[data-chat-style="codex"] #codex-stop:not([hidden]) ~ #route-send:disabled {
+  display: none;
 }
 .codex-ui[data-chat-style="codex"] #route-send:enabled {
   background: #ecebe8;

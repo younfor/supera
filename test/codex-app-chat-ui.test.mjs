@@ -746,6 +746,43 @@ test('createCodexThreadRenderer reuses completed turn DOM nodes and lazily build
     const pendingUserRow = pending._richNode.children.find(n => n.className === 'cx-user-row');
     assert.ok(pendingUserRow.children.some(n => n.className.includes('cx-msg-actions')));
 
+    // Codex live work stays compact even when a command has already produced output.
+    const codex = makeNode('div');
+    const active = {
+      id: 'live-codex', status: 'inProgress',
+      items: [
+        { id: 'r', type: 'reasoning', summary: 'Inspect output', status: 'completed' },
+        { id: 'c', type: 'command', command: 'echo hello', output: 'hello', status: 'inProgress' },
+      ],
+    };
+    const paint = () => renderer.render({ container: codex, turns: [active], session, style: 'codex' });
+    const expand = node => { node.open = true; node.dispatch('toggle'); };
+    paint();
+    const work = codex.firstChild.firstChild;
+    assert.equal(work.className, 'cx-worked');
+    assert.equal(work.open, false);
+    assert.equal(work.children.length, 1);
+    assert.equal(work.firstChild.firstChild.className, 'cx-live-indicator');
+    assert.equal(codex.firstChild.children.length, 1);
+    expand(work);
+    const [thought, command] = work.children[1].children;
+    assert.equal(thought.open, false);
+    assert.equal(command.open, false);
+    assert.equal(command.children.length, 1);
+    expand(command);
+    assert.equal(command.children[1].firstChild.children[2].textContent, 'hello');
+    active.items[1].output = 'updated';
+    paint();
+    const refreshed = codex.firstChild.firstChild.children[1].children[1];
+    assert.equal(refreshed.open, true);
+    assert.equal(refreshed.children[1].firstChild.children[2].textContent, 'updated');
+    active.status = 'failed';
+    active.items[1].status = 'failed';
+    active.id = 'failed-codex';
+    paint();
+    assert.equal(codex.firstChild.firstChild.open, false);
+    assert.equal(codex.firstChild.firstChild.firstChild.children[1].textContent, '执行失败');
+
     // Antigravity completed turn collapses step-plan behind the `sqd` chip (`1/2 steps · 1 skipped`),
     // expanding the exact `qqd` card on click; running turn renders the `qqd` card directly.
     const planContainer = makeNode('div');
