@@ -227,11 +227,13 @@ test('one quota list hides missing windows but keeps zero, unlimited, remote and
   const base = { name: 'Codex', windows: [{ remaining: 0, resetsAt: now + hour }] };
   const data = { codex: { checkedAt: now, groups: [base] }, geminiAvailable: true,
     claude: { groups: [{ name: 'Claude Code', windows: [{}] }] },
-    magpie: { groups: [{ ...base, checkedAt: now }, { ...base, remote: true },
+    magpie: { groups: [{ ...base, checkedAt: now }, { name: 'ChatGPT', checkedAt: now - 60_000, recent: true,
+      windows: [{ remaining: 1, resetsAt: now + hour }] }, { ...base, remote: true },
       { ...base, name: 'Codex #2' }, { name: 'Magpie · MiniMax', windows: [{ unlimited: true }] }] } };
   const groups = subscriptionGroups(data, { groups: [] }, tools, now);
   assert.deepEqual(groups.map(g => g.name), ['Codex', 'Codex', 'Codex #2', 'MiniMax']);
   assert.equal(groups[0].windows[0].remaining, 0);
+  assert.equal(groups[0].recent, true);
   assert.equal(groups[1].remote, true);
   assert.deepEqual(subscriptionGroups({}, null, tools, now), []);
 });

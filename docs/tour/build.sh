@@ -26,6 +26,6 @@ inline -pass 2 -c:a aac -b:a 128k -movflags +faststart supera-inline.mp4
 
 # Short silent loop for clients that only render images. Trim at shot boundaries.
 "$encoder" -loglevel error -i supera.mp4 -vf \
-  "select='between(t,0,1.99)+between(t,6.2,8.49)+between(t,10.6,12.79)+between(t,15.5,17.79)+between(t,20.2,22.39)+between(t,37.2,39.19)',setpts=N/60/TB,fps=20,scale=1152:648:flags=lanczos" \
+  "select='between(t,0,1.89)+between(t,5.8,8.19)+between(t,10.2,12.49)+between(t,14.8,17.59)+between(t,31.2,33.59)+between(t,37.4,39.19)',setpts=N/60/TB,fps=20,scale=1152:648:flags=lanczos" \
   "$scratch/%04d.png"
 img2webp -loop 0 -lossy -q 80 -m 4 -d 50 "$scratch"/*.png -o preview.webp
