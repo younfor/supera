@@ -204,7 +204,11 @@ test('password sharing outlasts QR expiry and serves the phone guard and connect
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000_000 });
   const { call, site, lan } = await fixture(t, { verify: value => value === 'test-passphrase' });
   t.mock.timers.tick(121000);
-  assert.match((await call('/')).data, /访问密码/);
+  const loginPageHtml = (await call('/')).data;
+  assert.match(loginPageHtml, /访问密码/);
+  assert.match(loginPageHtml, /localStorage\.setItem/);
+  assert.match(loginPageHtml, /localStorage\.getItem/);
+  assert.match(loginPageHtml, /localStorage\.removeItem/);
   assert.equal((await call('/_phone.mjs')).status, 403);
   const login = password => call('/_login', { Origin: site, 'Content-Type': 'application/json' },
     'POST', JSON.stringify({ password }));
