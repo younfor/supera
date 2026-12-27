@@ -303,12 +303,77 @@ function makeCopyAction(getText, title = '复制') {
   return btn;
 }
 
+export function formatRelativeAge(ts, now = Date.now()) {
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
+  if (diffSec < 60) return 'just now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  const weeks = Math.floor(days / 7);
+  if (days < 30) return `${weeks}w ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months}mo ago`;
+  return `${Math.floor(days / 365)}y ago`;
+}
+
+export function resolveTurnReplyTime(turn) {
+  if (Number.isFinite(turn?.completedAt) && turn.completedAt > 0) return turn.completedAt;
+  if (Number.isFinite(turn?.startedAt) && turn.startedAt > 0 && Number.isSafeInteger(turn?.durationMs) && turn.durationMs >= 0) {
+    return turn.startedAt + turn.durationMs;
+  }
+  return Number.isFinite(turn?.startedAt) && turn.startedAt > 0 ? turn.startedAt : null;
+}
+
 export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
   const openKeys = new Set();
   const timeFmt = new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const clockFmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const fullTimeFmt = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long', timeStyle: 'short', hourCycle: 'h23' });
   let cachedTurnEntries = new Map();
   let lastSessionKey = '';
   let lastStyle = '';
+
+  function buildAssistantTimeNode(turn, { style, running }) {
+    if (running || turn?.status === 'inProgress') return null;
+    const end = resolveTurnReplyTime(turn);
+    const hasDur = Number.isSafeInteger(turn?.durationMs) && turn.durationMs >= 0;
+    if (!end && !hasDur) return null;
+    const node = el(end ? 'time' : 'span', 'cx-reply-time');
+    if (end) {
+      const date = new Date(end);
+      node.dateTime = date.toISOString();
+      node.dataset.ts = String(end);
+      node.title = fullTimeFmt.format(date);
+    }
+    if (style === 'antigravity') {
+      if (!end) return null;
+      node.dataset.relative = 'true';
+      node.textContent = formatRelativeAge(end);
+      return node;
+    }
+    const parts = [];
+    if (end) parts.push(clockFmt.format(end));
+    if (hasDur && turn.durationMs >= 1000) parts.push(formatElapsedZh(turn.durationMs));
+    else if (hasDur && !end) parts.push(formatElapsedZh(turn.durationMs));
+    if (!parts.length) return null;
+    node.textContent = parts.join(' · ');
+    return node;
+  }
+
+  function refreshRelativeTimes(container) {
+    if (!container?.querySelectorAll) return;
+    const now = Date.now();
+    for (const node of container.querySelectorAll('time.cx-reply-time[data-relative="true"]')) {
+      const ts = Number(node.dataset.ts);
+      if (!Number.isFinite(ts) || ts <= 0) continue;
+      const next = formatRelativeAge(ts, now);
+      if (node.textContent !== next) node.textContent = next;
+    }
+  }
 
   function turnFingerprint(turn, { live, isLast, style, hasPendingBelow }) {
     const running = isLast && turn.status === 'inProgress';
@@ -325,7 +390,7 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       const diffFiles = turn.diffSummary?.files?.length || 0;
       const diffAdd = turn.diffSummary?.totalAdded || 0;
       const diffDel = turn.diffSummary?.totalRemoved || 0;
-      return `${style}|${turn.id}|${turn.status}|${turn.durationMs || 0}|u:${userCount}:${lastUser?.id || ''}:${lastUser?.text?.length || 0}:${lastUser?.images?.length || 0}|i:${items.length}:${lastItem?.id || ''}:${lastItem?.status || ''}|f:${finalId}:${finalLen}|d:${diffFiles}:${diffAdd}:${diffDel}|last:${isLast ? 1 : 0}`;
+      return `${style}|${turn.id}|${turn.status}|${turn.startedAt || 0}|${turn.completedAt || 0}|${turn.durationMs || 0}|u:${userCount}:${lastUser?.id || ''}:${lastUser?.text?.length || 0}:${lastUser?.images?.length || 0}|i:${items.length}:${lastItem?.id || ''}:${lastItem?.status || ''}|f:${finalId}:${finalLen}|d:${diffFiles}:${diffAdd}:${diffDel}|last:${isLast ? 1 : 0}`;
     }
     return '';
   }
@@ -1224,7 +1289,8 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
 
     // 3. Final assistant message patched only when text/status actually changed
     let assistantRow = section._agAssistantRow || null;
-    const finalFp = finalText ? `${turn.finalMessage?.id || ''}:${running ? 1 : 0}:${turn.status}:${finalText}` : '';
+    const replyTs = resolveTurnReplyTime(turn) || 0;
+    const finalFp = finalText ? `${turn.finalMessage?.id || ''}:${running ? 1 : 0}:${turn.status}:${replyTs}:${finalText}` : '';
     if (finalText) {
       if (!assistantRow || section._agFinalFp !== finalFp) {
         const nextRow = el('article', 'cx-assistant-row');
@@ -1232,6 +1298,8 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
         const body = renderMarkdownNode(finalText, 'cx-assistant-body chat-message-body');
         const actions = el('div', 'cx-msg-actions');
         actions.append(makeCopyAction(() => finalText, '复制回复'));
+        const timeNode = buildAssistantTimeNode(turn, { style, running });
+        if (timeNode) actions.append(timeNode);
         if (!running && turn.status === 'interrupted') actions.append(el('span', 'cx-state-pill', '已中断'));
         else if (!running && turn.status === 'failed') actions.append(el('span', 'cx-state-pill cx-err', '执行失败'));
         nextRow.append(body, actions);
@@ -1341,6 +1409,8 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       const body = renderMarkdownNode(finalText, 'cx-assistant-body chat-message-body');
       const actions = el('div', 'cx-msg-actions');
       actions.append(makeCopyAction(() => finalText, '复制回复'));
+      const timeNode = buildAssistantTimeNode(turn, { style, running });
+      if (timeNode) actions.append(timeNode);
       if (!running && turn.status === 'interrupted') {
         actions.append(el('span', 'cx-state-pill', '已中断'));
       } else if (!running && turn.status === 'failed') {
@@ -1446,6 +1516,7 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       cursor.remove();
       cursor = next;
     }
+    if (style === 'antigravity') refreshRelativeTimes(container);
     return prompts;
   }
 
