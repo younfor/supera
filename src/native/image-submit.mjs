@@ -243,7 +243,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
     submitted = true;
     const submittedAt = Date.now();
     stream.send(Buffer.from('\r'));
-    const deadline = Date.now() + 4000;
+    const deadline = Date.now() + (harness === 'antigravity' ? 6000 : 4000);
     do {
       await delay(100);
       const t = await current();

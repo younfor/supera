@@ -2590,8 +2590,9 @@ function attachTerminal(session) {
 }
 
 function syncTerminalComposerState() {
-  const hideForTerminal = Boolean(selected && mode === 'terminal' && !composingNew && !routeDraftSession);
+  const hideForTerminal = Boolean(selected && mode === 'terminal' && !composingNew);
   routePanel.toggleAttribute('data-terminal-mode', hideForTerminal);
+  routePanel.hidden = hideForTerminal;
 }
 
 function renderMode() {
@@ -3427,6 +3428,37 @@ function countRichUserText(view, text) {
   return count;
 }
 
+let chatProgrammaticScrollUntil = 0;
+let chatScrollPinFrame = 0;
+function scrollChatToBottom(view = activeChat, { smooth = false } = {}) {
+  if (!view || view !== activeChat || mode !== 'chat') return;
+  cancelLatestJump(chatScroll);
+  view.follow = true;
+  chatProgrammaticScrollUntil = performance.now() + (smooth ? 480 : 280);
+  const apply = behavior => {
+    if (view !== activeChat || mode !== 'chat') return;
+    const target = Math.max(0, chatScroll.scrollHeight - chatScroll.clientHeight);
+    if (behavior === 'smooth' && !reducedMotion.matches) {
+      chatScroll.scrollTo({ top: target, behavior: 'smooth' });
+    } else {
+      chatScroll.scrollTop = chatScroll.scrollHeight;
+    }
+    syncChatJump();
+  };
+  apply(smooth ? 'smooth' : 'instant');
+  cancelAnimationFrame(chatScrollPinFrame);
+  chatScrollPinFrame = requestAnimationFrame(() => {
+    chatScrollPinFrame = requestAnimationFrame(() => {
+      chatScrollPinFrame = 0;
+      if (view === activeChat && view.follow && mode === 'chat') {
+        chatProgrammaticScrollUntil = Math.max(chatProgrammaticScrollUntil, performance.now() + 180);
+        chatScroll.scrollTop = chatScroll.scrollHeight;
+        syncChatJump();
+      }
+    });
+  });
+}
+
 function previewPrompt(view, text, localImages, launch = false) {
   const isNativeRich = Boolean(view.rich && activeChatStyle(view.session) !== 'classic');
   // In Rich mode, if a previous prompt was already dispatched and hasn't echoed into
@@ -3511,7 +3543,7 @@ function previewPrompt(view, text, localImages, launch = false) {
   view.pendingPrompt = prompt;
   if (isNativeRich && view === activeChat) renderChat(view);
   else renderChatStatus(view);
-  chatScroll.scrollTop = chatScroll.scrollHeight;
+  scrollChatToBottom(view);
   return prompt;
 }
 
@@ -3660,10 +3692,9 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
         renderSessionHeader();
       }
     }
-    if (!unified && result.turnId && activeChat?.sessionId === session.id) {
-      activeChat.follow = true;
-      chatScroll.scrollTop = chatScroll.scrollHeight;
-      void followReply(activeChat, result.turnId);
+    if (!unified && activeChat?.sessionId === session.id) {
+      if (delivery === 'sent') scrollChatToBottom(activeChat);
+      if (result.turnId) void followReply(activeChat, result.turnId);
     }
     if (delivery === 'draft' && result.autoFill === true && canNavigate) {
       if (session.harness === 'claude' && mode === 'chat') switchMode('terminal', false);
@@ -3914,7 +3945,7 @@ async function planRoute(resume = false, chosen, choiceTicket) {
   const direct = fresh || Boolean(target);
   showRouteFeedback('');
   const follow = !fresh && !unified && followsTask() && selected;
-  const chat = follow && mode === 'chat' && (!target || target.id === selected.id) && activeChat;
+  const chat = !fresh && !unified && selected && mode === 'chat' && (!target || target.id === selected.id) && activeChat;
   // Follow the sending tab even when motion is disabled or Codex needs setup.
   const autoView = follow && !direct ? mode : null;
   if (!fresh && !unified && !chat && !autoView) showProgress(direct ? '正在投递…' : '正在创建 · ' + (text.trim().slice(0, 80) || '图片'));
@@ -4739,8 +4770,8 @@ function renderChat(view) {
     byId('chat-empty').hidden = view.snapshot.richTurns.length > 0 || pendingPrompts.length > 0 || !view.verified || view.snapshot.status !== 'ready';
     renderChatStatus(view);
     renderDraftActions();
-    if (pinned && mode === 'chat') chatScroll.scrollTop = chatScroll.scrollHeight;
-    syncChatJump();
+    if (pinned && mode === 'chat') scrollChatToBottom(view);
+    else syncChatJump();
     return;
   }
   const relayChanged = view.relay !== conversation.relay;
@@ -4857,8 +4888,8 @@ function renderChat(view) {
   renderChatStatus(view);
   renderDraftActions();
   restoreAnchor?.();
-  if (pinned && mode === 'chat') chatScroll.scrollTop = chatScroll.scrollHeight;
-  syncChatJump();
+  if (pinned && mode === 'chat') scrollChatToBottom(view);
+  else syncChatJump();
 }
 
 
@@ -6302,7 +6333,8 @@ new ResizeObserver(() => {
 let chatFrame = 0;
 chatScroll.addEventListener('scroll', () => {
   if (mode !== 'chat' || !activeChat) return;
-  activeChat.follow = atChatEnd(chatScroll, 40);
+  const end = atChatEnd(chatScroll, 40);
+  if (end || performance.now() >= chatProgrammaticScrollUntil) activeChat.follow = end;
   if (!chatFrame) chatFrame = requestAnimationFrame(() => {
     chatFrame = 0;
     syncChatJump();
