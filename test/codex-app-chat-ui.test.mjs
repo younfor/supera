@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -498,7 +498,13 @@ test('frontend diff, timeline grouping and Codex themes work cleanly', () => {
   assert.equal(agBlocks[0].type, 'reasoning');
   assert.equal(agBlocks[1].type, 'agGroup');
   assert.equal(agBlocks[1].entries.length, 3);
-  assert.equal(formatAntigravityGroupSummary(agBlocks[1].entries), '2 条命令 · 2 次检索 · 1 项失败');
+  assert.equal(formatAntigravityGroupSummary(agBlocks[1].entries), 'Explored files, ran commands');
+  assert.equal(formatAntigravityGroupSummary([
+    { id: 'f1', type: 'fileChange', status: 'completed', changes: [{ path: '/a/b/foo.mjs', kind: 'update', added: 2, removed: 1 }] },
+  ]), 'Edited file');
+  assert.equal(formatAntigravityGroupSummary([
+    { id: 'c3', type: 'command', label: 'Run tests', status: 'inProgress' },
+  ], { running: true }), 'Running Run tests');
   assert.equal(agBlocks[2].type, 'commentary');
 
   // Antigravity rich turns preserve uploaded media via chat-images projection
@@ -736,6 +742,51 @@ test('createCodexThreadRenderer reuses completed turn DOM nodes and lazily build
     assert.equal(agTime.dataset.relative, 'true');
     assert.equal(agTime.textContent, 'just now');
 
+    // Pending prompt row renders matching .cx-msg-actions row so Working never shifts down on echo.
+    const pendingUserRow = pending._richNode.children.find(n => n.className === 'cx-user-row');
+    assert.ok(pendingUserRow.children.some(n => n.className.includes('cx-msg-actions')));
+
+    // Antigravity step-plan renders clean `ag-plan-card` with no `执行计划` header and preserves skipped/failed statuses.
+    const planContainer = makeNode('div');
+    renderer.render({
+      container: planContainer,
+      turns: [{
+        id: 'ag-plan-turn',
+        status: 'completed',
+        userMessages: [{ id: 'up1', text: 'plan please' }],
+        items: [
+          {
+            id: 'p1',
+            type: 'plan',
+            steps: [
+              { label: 'Inspect code', status: 'completed' },
+              { label: 'Skipped step', status: 'skipped' },
+              { label: 'Remaining step', status: 'pending' },
+            ],
+          },
+          { id: 'c9', type: 'command', label: 'npm test', status: 'completed', exitCode: 0 },
+        ],
+        finalMessage: { id: 'ap1', text: 'all done' },
+      }],
+      session: { id: 's-ag-plan', createdAt: 1, revision: 1 },
+      live: null,
+      pendingPrompts: [],
+      style: 'antigravity',
+    });
+    const planTimeline = planContainer.children[0]._agTimeline;
+    const agPlanNode = planTimeline.children.find(n => n.className === 'ag-plan-card');
+    assert.ok(agPlanNode);
+    assert.equal(agPlanNode.dataset.testid, 'step-plan');
+    const agPlanList = agPlanNode.children.find(n => n.tagName === 'OL');
+    assert.equal(agPlanList.children.length, 3);
+    assert.equal(agPlanList.children[0].dataset.status, 'completed');
+    assert.equal(agPlanList.children[1].dataset.status, 'skipped');
+    // Antigravity tool group summary has NO .ag-step-dot colored circle.
+    const agGroupNode = planTimeline.children.find(n => n.className === 'ag-progress-group');
+    assert.ok(agGroupNode);
+    const agGroupSummary = agGroupNode.children[0];
+    assert.equal(agGroupSummary.children.some(n => n.className === 'ag-step-dot'), false);
+
     // Completed Codex / Claude turns render clock + duration next to copy button.
     const ccContainer = makeNode('div');
     renderer.render({
@@ -762,4 +813,35 @@ test('createCodexThreadRenderer reuses completed turn DOM nodes and lazily build
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test('new session clears stale data-terminal attribute and sidebar rows stay tap-friendly', async () => {
+  const [app, css, html] = await Promise.all([
+    readFile(new URL('../public/app.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/styles.css', import.meta.url), 'utf8'),
+    readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+  ]);
+
+  // syncTerminalComposerState must control both data-terminal and data-terminal-mode
+  // so opening New Session from Terminal mode does not leave #route-panel hidden.
+  const syncBlock = app.match(/function syncTerminalComposerState\(\)\s*\{[\s\S]*?\n\}/)?.[0] || '';
+  assert.match(syncBlock, /routePanel\.toggleAttribute\('data-terminal',\s*hideForTerminal\)/);
+  assert.match(syncBlock, /routePanel\.toggleAttribute\('data-terminal-mode',\s*hideForTerminal\)/);
+  const renderModeBlock = app.match(/function renderMode\(\)\s*\{[\s\S]*?\n\}/)?.[0] || '';
+  assert.doesNotMatch(renderModeBlock, /routePanel\.toggleAttribute\('data-terminal',\s*mode === 'terminal'\)/);
+
+  // Sidebar rail and rows disallow accidental text selection and active-scale hit drift.
+  assert.match(css, /\.rail\s*\{[^}]*user-select:\s*none;/);
+  assert.match(css, /\.folder-toggle,\s*\.session-row\s*\{[^}]*user-select:\s*none;[^}]*touch-action:\s*manipulation;/);
+  assert.match(css, /button:not\(:disabled\):not\(\.session-row\):active\s*\{\s*transform:\s*scale\(\.96\);/);
+
+  // Sidebar session rows show per-harness icon badge and pendingGrace keeps Working alive across echo.
+  assert.match(app, /element\('span',\s*'row-harness'\)/);
+  assert.match(app, /view\.pendingGrace/);
+  assert.match(css, /\.row-harness\[data-tool="antigravity"\]/);
+
+  // Inline sidebar brand bird matches the folded-wing Dock icon gradients.
+  assert.match(html, /<symbol id="route-bird" viewBox="22 76 352 284"/);
+  assert.match(html, /id="route-bird-wing"/);
+  assert.match(html, /id="route-bird-fold"/);
 });

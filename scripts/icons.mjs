@@ -83,14 +83,18 @@ function dockIcon(file, size, small = false) {
 dockIcon('icon-1024.png', 1024);
 dockIcon('icon-small.png', 128, true);
 
-// The sidebar and empty view share the same transparent, inline mark.
+// The sidebar and empty view share the same transparent, inline mark (matching the folded-wing Dock bird).
 const index = asset('index.html');
 const html = readFileSync(index, 'utf8');
 const mark = /<symbol id="route-bird"[^>]*>[\s\S]*?<\/symbol>/;
 if (!mark.test(html)) throw new Error('Missing SuperA symbol');
-const inline = [wing, ...smallTrails.split(/\n\s*/)].join('\n            ');
-writeFileSync(index, html.replace(mark, `<symbol id="route-bird" viewBox="100 161 1054 894" stroke="none">
-            ${inline}
+const dockSmallTail = 'C168 289 119 320 67 353 C118 295 177 274 226 253 C157 268 103 269 30 304 C91 239 156 267 230 231 C172 250 92 236 27 244 C101 201 179 249 248 220';
+const dockInline = [
+  '<path fill="url(#route-bird-fold)" d="M59 159 C59 194 115 215 190 224 C102 196 94 144 124 145 C97 127 65 132 59 159Z"/>',
+  `<path fill="url(#route-bird-wing)" d="M59 159 C59 114 96 80 143 82 C207 84 257 169 283 169 C301 169 307 137 332 138 C341 138 345 143 353 144 L368 146 C341 151 336 165 321 193 C300 232 273 249 230 264 ${dockSmallTail} C204 186 151 145 124 145 C98 136 67 138 59 159Z"/>`,
+].join('\n            ');
+writeFileSync(index, html.replace(mark, `<symbol id="route-bird" viewBox="22 76 352 284" stroke="none">
+            ${dockInline}
           </symbol>`));
 
 // Keep the README artwork in sync with the small, transparent app mark.

@@ -57,7 +57,7 @@ export function keepPressTarget(list, paint) {
     if (event.key === ' ' && !event.repeat) hold('space');
   }, true);
   host.addEventListener('pointerup', event => {
-    if (pressed === event.pointerId) release(event.pointerType === 'touch' ? 450 : 0);
+    if (pressed === event.pointerId) release(event.pointerType === 'touch' ? 450 : 120);
   }, true);
   host.addEventListener('keyup', event => {
     if (pressed === 'space' && event.key === ' ') release();
