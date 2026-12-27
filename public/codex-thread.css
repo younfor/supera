@@ -512,16 +512,13 @@ html[data-theme="mint"] .codex-ui {
   padding: 9px 15px;
   font-size: 14.5px;
 }
-.cx-turn[data-style="antigravity"] .cx-user-row {
-  align-items: flex-start;
-}
 .cx-turn[data-style="antigravity"] .cx-user-bubble {
-  max-width: 100%;
+  max-width: min(82%, 560px);
   width: fit-content;
   border-radius: 14px;
   padding: 10px 15px;
   font-size: 14.5px;
-  background: var(--cx-elevated);
+  background: var(--cx-bubble);
   border: 1px solid var(--cx-border);
 }
 .cx-user-bubble .chat-line { margin: 0; white-space: pre-wrap; }
@@ -1612,15 +1609,24 @@ html[data-theme="mint"] .codex-ui[data-chat-style="claude"] .route-entry:focus-w
 .ag-snow-canvas[hidden] { display: none; }
 .ag-snow-cap-canvas {
   position: absolute;
-  left: -2px;
-  right: -2px;
-  top: -86px;
-  width: calc(100% + 4px);
-  height: 108px;
+  left: -16px;
+  top: -101px;
+  width: calc(100% + 32px);
+  height: 124px;
   pointer-events: none;
   z-index: 4;
 }
 .ag-snow-cap-canvas[hidden] { display: none; }
+.ag-entry-frost-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+}
+.ag-entry-frost-canvas[hidden] { display: none; }
 .workspace[data-chat-style="antigravity"] .main-area > :not(.ag-snow-canvas) {
   position: relative;
   z-index: 2;
@@ -1701,12 +1707,18 @@ html[data-theme="mint"] .codex-ui[data-chat-style="claude"] .route-entry:focus-w
   margin-left: -1px;
 }
 .workspace[data-chat-style="antigravity"] .route-entry {
+  position: relative;
+  overflow: hidden;
   border-radius: 15px;
   background: #1c1b23;
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   padding: 10px 10px 8px;
   gap: 8px;
+}
+.workspace[data-chat-style="antigravity"] .route-entry > :not(.ag-entry-frost-canvas) {
+  position: relative;
+  z-index: 1;
 }
 .workspace[data-chat-style="antigravity"] .route-entry:focus-within {
   border-color: rgba(145, 180, 225, 0.34);

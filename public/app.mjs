@@ -2332,8 +2332,9 @@ function playSwitchMotion() {
     return;
   }
   cancelSwitchMotion();
-  const animation = frame.animate([{ opacity: .28, transform: 'translateY(9px)' }, { opacity: 1, transform: 'translateY(0)' }],
-    { duration: 260, easing: 'cubic-bezier(.2,.75,.2,1)' });
+  // Crisp opacity-only fade (110ms) avoids the sluggish 260ms transform lag on tab/session switch.
+  const animation = frame.animate([{ opacity: .78 }, { opacity: 1 }],
+    { duration: 110, easing: 'ease-out' });
   switchMotion = animation;
   animation.finished.then(() => {
     if (switchMotion === animation) switchMotion = null;
@@ -2673,6 +2674,31 @@ function renderMode() {
   renderDraftActions();
 }
 
+function pauseChat() {
+  const view = activeChat;
+  if (!view) return;
+  rememberChatPosition();
+  clearTimeout(view.timer);
+  view.timer = null;
+  view.read?.abort();
+  view.read = null;
+  view.stream?.abort();
+  view.stream = null;
+  view.richStream?.abort();
+  view.richStream = null;
+  view.paused = true;
+}
+
+function resumeChat() {
+  const view = activeChat;
+  if (!view || view.sessionId !== selected?.id) return startChat();
+  view.paused = false;
+  view.session = selected;
+  syncCodexUiClass();
+  restoreChatPosition(view);
+  void readChat(view, { initial: true });
+}
+
 function switchMode(next, moveFocus = false) {
   if (!selected || (next !== 'terminal' && !selected.chat)) return;
   // The Mac shortcuts activate the same tabs as a click. Keep automatic
@@ -2692,10 +2718,13 @@ function switchMode(next, moveFocus = false) {
     attachment?.foldFrame?.dispose();
     if (attachment?.setup) stopTerminal();
     if (!terminalSearch.hidden) setTerminalSearch(false);
-    if (!activeChat) startChat();
+    if (!activeChat || activeChat.sessionId !== selected.id) startChat();
+    else if (activeChat.paused) resumeChat();
     else if (mode === 'chat') restoreChatPosition(activeChat);
   } else {
-    stopChat();
+    // Keep the chat DOM mounted when toggling Chat -> Terminal on the same session
+    // so switching back to Chat is instantaneous without rebuilding turns.
+    pauseChat();
     if (activeModelState) activeModelState.usageAt = 0;
     void refreshTerminalUsage(activeModelState);
     syncCodexUiClass();
@@ -3935,6 +3964,7 @@ async function planRoute(resume = false, chosen) {
   // without an input event so a failed send can still restore this revision.
   const recipient = replyTarget || draftRecipient(target);
   routeInput.value = '';
+  notifyAgComposerTextChange(0);
   routeImages = [];
   pinnedDraft = null;
   if (replyTarget) inbox.restoreReply(null);
@@ -4043,312 +4073,752 @@ codexStopButton?.addEventListener('click', async () => {
 
 let agSnowState = null;
 
+// Authentic Antigravity seasonal frost & snow engine (ported from Antigravity
+// holiday-frost-overlay & holiday-snow-overlay):
+// - Inner .route-entry corner frost: deterministic Mulberry32 1300-speck 8-bucket
+//   batch fill + branching curved ice ferns + radial haze + 1px corner rim,
+//   melting smoothly as text is typed (BKc) and regrowing when empty.
+// - Top composer snow ridge: smooth 1px-binned drift (3.2..12px) cached as Path2D
+//   and gradient, 44 crisp arc() snowflakes landing onto the ridge, typing puffs
+//   (5 particles) & send burst (22 particles), throttled to 70ms (~14fps) when idle
+//   so the UI stays 100% responsive.
+const AG_FROST_SPAN = 175 * 1.36;
+const AG_FROST_DARK = {
+  hazeRgb: '196,224,255', hazeAlpha0: 0.13, hazeAlpha1: 0.05,
+  speckRgb: '230,242,255', speckAlphaScale: 1,
+  fernRgb: '226,240,255', fernAlphaScale: 1,
+  rimRgb: '235,246,255', rimAlpha: 0.42,
+};
+const AG_FROST_LIGHT = {
+  hazeRgb: '110,162,218', hazeAlpha0: 0.14, hazeAlpha1: 0.055,
+  speckRgb: '74,128,188', speckAlphaScale: 0.85,
+  fernRgb: '62,118,182', fernAlphaScale: 1.05,
+  rimRgb: '92,152,216', rimAlpha: 0.42,
+};
+const AG_SNOW_DARK = {
+  flakeRgb: '255,255,255', flakeAlphaScale: 1,
+  puffRgb: '255,255,255', puffAlphaScale: 0.85,
+  driftTopRgba: 'rgba(255,255,255,0.98)',
+  driftBottomRgba: 'rgba(206,224,246,0.95)',
+};
+const AG_SNOW_LIGHT = {
+  flakeRgb: '110,162,218', flakeAlphaScale: 0.85,
+  puffRgb: '92,152,216', puffAlphaScale: 0.78,
+  driftTopRgba: 'rgba(235,245,255,0.98)',
+  driftBottomRgba: 'rgba(168,204,240,0.92)',
+  driftStrokeRgba: 'rgba(92,152,216,0.38)',
+};
+const agFrostSpeckCache = new Map();
+const agFrostFernCache = new Map();
+
+function agClamp01(v) { return Math.max(0, Math.min(1, v)); }
+
+function agMulberry32(seed) {
+  let a = seed | 0;
+  return () => {
+    a = (a + 1831565813) | 0;
+    let c = Math.imul(a ^ (a >>> 15), 1 | a);
+    c ^= c + Math.imul(c ^ (c >>> 7), 61 | c);
+    return ((c ^ (c >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function agLruGet(map, key) {
+  const val = map.get(key);
+  if (val !== undefined) {
+    map.delete(key);
+    map.set(key, val);
+  }
+  return val;
+}
+
+function agLruSet(map, key, val) {
+  if (map.size >= 16) {
+    const first = map.keys().next().value;
+    if (first !== undefined) map.delete(first);
+  }
+  map.set(key, val);
+}
+
+function agFrostGeometry(seed, scale, radius) {
+  const baseKey = `${seed}:${scale.toFixed(3)}`;
+  let specks = agLruGet(agFrostSpeckCache, baseKey);
+  if (!specks) {
+    const maxR = 175 * scale;
+    const rand = agMulberry32(seed);
+    const count = Math.round(1300 * scale);
+    specks = [];
+    for (let i = 0; i < count; i++) {
+      const dist = Math.pow(rand(), 1.7) * maxR;
+      const angle = rand() * Math.PI / 2;
+      const p = rand();
+      const big = rand() < 0.08;
+      specks.push({
+        x: Math.cos(angle) * dist,
+        y: Math.sin(angle) * dist,
+        d: dist,
+        baseAlpha: 0.05 + p * 0.3,
+        size: big ? 1.4 : 0.8,
+      });
+    }
+    agLruSet(agFrostSpeckCache, baseKey, specks);
+  }
+  const fernKey = `${baseKey}:${radius.toFixed(1)}`;
+  let ferns = agLruGet(agFrostFernCache, fernKey);
+  if (!ferns) {
+    const rand = agMulberry32(seed + 99);
+    const raw = [];
+    for (let h = radius - 2; h < 150 * scale; h += 9 + rand() * 7) {
+      raw.push({ x: h, y: 0, a: Math.PI / 2 + (rand() - 0.5) * 0.9, d: h });
+    }
+    for (let h = radius - 2; h < 84 * scale + 12; h += 9 + rand() * 7) {
+      raw.push({ x: 0, y: h, a: (rand() - 0.5) * 0.9, d: h * 1.7 });
+    }
+    for (let h = 0; h < 2; h++) {
+      const k = Math.PI + ((h + 0.5) / 2) * (Math.PI / 2);
+      raw.push({
+        x: radius + Math.cos(k) * radius,
+        y: radius + Math.sin(k) * radius,
+        a: k + Math.PI + (rand() - 0.5) * 0.4,
+        d: 30 * scale,
+      });
+    }
+    ferns = raw.map((m, idx) => {
+      const near = 1 - agClamp01(m.d / (150 * scale));
+      const len = (5 + 24 * Math.pow(near, 1.3)) * Math.pow(scale, 0.5) * (0.6 + rand() * 0.7);
+      return { seed: seed * 13 + idx * 101, x: m.x, y: m.y, a: m.a, len, near, baseAlpha: 0.1 + 0.3 * near };
+    });
+    agLruSet(agFrostFernCache, fernKey, ferns);
+  }
+  return { specks, ferns };
+}
+
+function agDrawFrostFern(ctx, seed, x, y, angle, len, depth, alpha, progress) {
+  if (progress <= 0 || len < 2.5) return;
+  const rand = agMulberry32(seed);
+  const segs = Math.max(3, Math.round(len / 4.5));
+  const step = len / segs;
+  let cx = x;
+  let cy = y;
+  let curAngle = angle;
+  for (let i = 1; i <= segs; i++) {
+    curAngle += (rand() - 0.5) * 0.16;
+    const t = i / segs;
+    const u0 = (i - 1) / segs;
+    const r1 = rand();
+    const r2 = rand();
+    const nx = cx + Math.cos(curAngle) * step;
+    const ny = cy + Math.sin(curAngle) * step;
+    if (u0 < progress) {
+      const frac = agClamp01((progress - u0) * segs);
+      ctx.globalAlpha = agClamp01(alpha * (1 - t * 0.7));
+      ctx.lineWidth = Math.max(0.45, (1.05 - depth * 0.28) * (1 - t * 0.45));
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + (nx - cx) * frac, cy + (ny - cy) * frac);
+      ctx.stroke();
+      if ((depth < 1 || (depth < 2 && len > 13)) && i < segs && frac >= 1) {
+        const branchLen = len * 0.36 * (1 - t * 0.8) * (0.7 + r1 * 0.6);
+        const branchProg = agClamp01(((progress - t) / (1 - t + 0.001)) * 1.15);
+        const subSeed = (seed * 31 + i * 7) % 2147483000;
+        agDrawFrostFern(ctx, subSeed + 1, nx, ny, curAngle + 0.95, branchLen, depth + 1, alpha * 0.8, branchProg);
+        agDrawFrostFern(ctx, subSeed + 2, nx, ny, curAngle - 0.95, branchLen * (0.6 + r2 * 0.6), depth + 1, alpha * 0.8, branchProg);
+      }
+    }
+    cx = nx;
+    cy = ny;
+  }
+}
+
+function agDrawFrostCorner(ctx, tx, ty, sx, sy, scale, seed, grow, radius, palette) {
+  const reach = 175 * scale * (0.25 + 0.75 * grow);
+  if (reach <= 1) return;
+  const r = Math.max(1, Math.min(radius, reach));
+  const geom = agFrostGeometry(seed, scale, r);
+  ctx.save();
+  ctx.translate(tx, ty);
+  ctx.scale(sx, sy);
+
+  const haze = ctx.createRadialGradient(0, 0, 0, 0, 0, reach);
+  haze.addColorStop(0, `rgba(${palette.hazeRgb},${palette.hazeAlpha0 * grow})`);
+  haze.addColorStop(0.45, `rgba(${palette.hazeRgb},${palette.hazeAlpha1 * grow})`);
+  haze.addColorStop(1, `rgba(${palette.hazeRgb},0)`);
+  ctx.fillStyle = haze;
+  ctx.fillRect(0, 0, reach, reach);
+
+  const maxSpeckAlpha = 0.35 * palette.speckAlphaScale * grow;
+  if (maxSpeckAlpha > 0.002) {
+    const buckets = Array.from({ length: 8 }, () => []);
+    for (const sp of geom.specks) {
+      if (sp.d > reach) continue;
+      const bi = Math.min(7, Math.floor(((1 - sp.d / reach) * sp.baseAlpha * palette.speckAlphaScale * grow / maxSpeckAlpha) * 8));
+      buckets[bi].push(sp);
+    }
+    ctx.fillStyle = `rgb(${palette.speckRgb})`;
+    for (let bi = 0; bi < 8; bi++) {
+      const list = buckets[bi];
+      if (!list.length) continue;
+      ctx.globalAlpha = agClamp01(((bi + 0.5) / 8) * maxSpeckAlpha);
+      for (const sp of list) ctx.fillRect(sp.x, sp.y, sp.size, sp.size);
+    }
+  }
+
+  ctx.strokeStyle = `rgb(${palette.fernRgb})`;
+  for (const fern of geom.ferns) {
+    agDrawFrostFern(
+      ctx, fern.seed, fern.x, fern.y, fern.a, fern.len, 0,
+      fern.baseAlpha * palette.fernAlphaScale,
+      agClamp01(grow * 1.7 - (1 - fern.near) * 0.7),
+    );
+  }
+
+  ctx.globalAlpha = 1;
+  const rim = ctx.createRadialGradient(0, 0, 0, 0, 0, reach * 0.9);
+  rim.addColorStop(0, `rgba(${palette.rimRgb},${palette.rimAlpha * grow})`);
+  rim.addColorStop(1, `rgba(${palette.rimRgb},0)`);
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(reach, 0.5);
+  ctx.lineTo(r, 0.5);
+  ctx.arc(r, r, Math.max(0.5, r - 0.5), -Math.PI / 2, Math.PI, true);
+  ctx.lineTo(0.5, reach);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function agDrawFrost(ctx, width, height, grow, topRightRadius, bottomLeftRadius, palette) {
+  ctx.clearRect(0, 0, width, height);
+  if (grow < 0.01 || width <= 0 || height <= 0) return;
+  const k = Math.min(1, (width * 0.92) / AG_FROST_SPAN);
+  if (k <= 0) return;
+  agDrawFrostCorner(ctx, width, 0, -1, 1, k, 7, grow, topRightRadius, palette);
+  agDrawFrostCorner(ctx, 0, height, 1, -1, 0.36 * k, 23, grow, bottomLeftRadius, palette);
+}
+
+function agFrostTargetGrow(textLength) {
+  return 1 - Math.min(1, Math.max(0, textLength) / 24) * 0.94;
+}
+
+function createAgSnowEngine() {
+  const rand = agMulberry32(5);
+  const flakes = [];
+  const puffs = [];
+  let cw = 0;
+  let ch = 0;
+  let ridge = { x: 0, y: 0, w: 0 };
+  let contextFraction = 0.08;
+  let cornerRadius = 25;
+  let inset = 16;
+  let drift = new Float32Array(0);
+  let target = new Float32Array(0);
+  let rimDrop = new Float32Array(0);
+  let dirty = true;
+  let cachedPath = null;
+  let cachedGrad = null;
+  let cachedGradCtx = null;
+  let cachedGradPal = null;
+  let cachedGradY = -1;
+
+  const computeTarget = len => {
+    const baseHeight = 3.2 + 8.8 * Math.pow(agClamp01(contextFraction), 1.8);
+    for (let i = 0; i < len; i++) {
+      target[i] = Math.max(
+        0.3,
+        baseHeight * (0.72 + 0.16 * Math.sin(i * 0.045 + 1) + 0.08 * Math.sin(i * 0.13 + 4) + 0.04 * Math.sin(i * 0.31)),
+      ) * agClamp01((Math.min(i, len - 1 - i) - inset) / 22);
+    }
+  };
+
+  const resetFlake = (f, fromTop) => {
+    f.x = rand() * cw;
+    f.y = fromTop ? -4 : rand() * Math.max(1, ridge.y);
+    f.vy = 13 + rand() * 16;
+    f.r = 0.6 + rand();
+    f.a = 0.35 + rand() * 0.5;
+    f.sw = 0.6 + rand() * 1.2;
+    f.ph = rand() * 6.28;
+    return f;
+  };
+
+  const puff = (count, keepRatio, scaleAll = false) => {
+    const len = drift.length;
+    if (len <= 24) return;
+    for (let i = 0; i < len; i++) {
+      if (scaleAll) drift[i] *= keepRatio;
+      else if (drift[i] > target[i]) drift[i] = target[i] + (drift[i] - target[i]) * keepRatio;
+    }
+    dirty = true;
+    for (let i = 0; i < count; i++) {
+      const idx = 12 + Math.floor(rand() * (len - 24));
+      puffs.push({
+        x: ridge.x + idx,
+        y: ridge.y + rimDrop[idx] - drift[idx] - 1,
+        vx: (rand() - 0.5) * 46,
+        vy: -(8 + rand() * 30),
+        life: 0,
+        max: 0.7 + rand() * 0.6,
+        r: 0.7 + rand() * 0.9,
+      });
+    }
+  };
+
+  return {
+    resize(w, h, r) {
+      cw = w;
+      ch = h;
+      ridge = r;
+      const rad = r.cornerRadiusPx ?? 25;
+      const radChanged = rad !== cornerRadius;
+      cornerRadius = rad;
+      inset = Math.min(16, Math.max(8, Math.round(cornerRadius * 0.62)));
+      const len = Math.max(2, Math.round(ridge.w));
+      if (len !== drift.length || radChanged) {
+        drift = new Float32Array(len);
+        target = new Float32Array(len);
+        rimDrop = new Float32Array(len);
+        computeTarget(len);
+        for (let i = 0; i < len; i++) {
+          drift[i] = target[i];
+          const edge = Math.min(i, len - 1 - i);
+          if (edge >= cornerRadius) {
+            rimDrop[i] = 0;
+          } else {
+            const dx = cornerRadius - edge;
+            rimDrop[i] = cornerRadius - Math.sqrt(Math.max(0, cornerRadius * cornerRadius - dx * dx));
+          }
+        }
+      }
+      dirty = true;
+      if (!flakes.length && cw > 0 && ch > 0) {
+        for (let i = 0; i < 44; i++) flakes.push(resetFlake({ x: 0, y: 0, vy: 0, r: 0, a: 0, sw: 0, ph: 0 }, false));
+      }
+    },
+    setContextFraction(frac, snap = false) {
+      const next = agClamp01(frac);
+      if (Math.abs(next - contextFraction) < 0.01 && !snap) return;
+      contextFraction = next;
+      const len = drift.length;
+      if (len > 0) {
+        computeTarget(len);
+        if (snap) {
+          for (let i = 0; i < len; i++) drift[i] = target[i];
+          dirty = true;
+        }
+      }
+    },
+    puff,
+    clearPuffs() { puffs.length = 0; },
+    hasActivePuffs() { return puffs.length > 0; },
+    stepAndDraw(ctx, timeSec, dt, palette) {
+      const len = drift.length;
+      ctx.clearRect(0, 0, cw, ch);
+      if (cw <= 0 || ch <= 0 || len <= inset * 2) return;
+
+      if (dt > 0) {
+        const relax = Math.min(1, dt * 4);
+        let changed = false;
+        for (let i = inset; i < len - inset; i++) {
+          const base = target[i];
+          const cap = base + 2.4 * agClamp01((Math.min(i, len - 1 - i) - inset) / 22);
+          if (drift[i] < base - 0.02) {
+            drift[i] += (base - drift[i]) * relax;
+            changed = true;
+          } else if (drift[i] > cap + 0.02) {
+            drift[i] += (cap - drift[i]) * relax;
+            changed = true;
+          }
+        }
+        if (changed) dirty = true;
+
+        const activeCount = Math.min(flakes.length, Math.round(20 + 24 * Math.pow(agClamp01(contextFraction), 1.5)));
+        ctx.fillStyle = `rgb(${palette.flakeRgb})`;
+        for (let i = 0; i < activeCount; i++) {
+          const f = flakes[i];
+          const prevY = f.y;
+          f.y += f.vy * dt;
+          f.x += Math.sin(timeSec * f.sw + f.ph) * 7 * dt;
+          const idx = Math.round(f.x - ridge.x);
+          if (idx > 8 && idx < len - 8) {
+            const surfY = ridge.y + rimDrop[idx] - drift[idx];
+            if (prevY < surfY && f.y >= surfY) {
+              let grew = false;
+              for (let off = -5; off <= 5; off++) {
+                const pi = idx + off;
+                if (pi >= 0 && pi < len) {
+                  const maxH = target[pi] + 2.4 * agClamp01((Math.min(pi, len - 1 - pi) - inset) / 22);
+                  const nextH = Math.min(maxH, drift[pi] + 0.3 * f.r * Math.exp((-off * off) / 8));
+                  if (nextH > drift[pi]) {
+                    drift[pi] = nextH;
+                    grew = true;
+                  }
+                }
+              }
+              if (grew) dirty = true;
+              resetFlake(f, true);
+              continue;
+            }
+          }
+          if (f.y > ch + 4) resetFlake(f, true);
+          const alpha = f.a * palette.flakeAlphaScale * agClamp01(f.y / 22) * (f.y > ridge.y + 4 ? agClamp01(1 - (f.y - (ridge.y + 4)) / 18) : 1);
+          if (alpha > 0.01) {
+            ctx.globalAlpha = agClamp01(alpha);
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      if (dt > 0 && puffs.length > 0) {
+        ctx.fillStyle = `rgb(${palette.puffRgb})`;
+        for (let i = puffs.length - 1; i >= 0; i--) {
+          const p = puffs[i];
+          p.life += dt;
+          if (p.life > p.max) {
+            puffs.splice(i, 1);
+          } else {
+            p.vy += 70 * dt;
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            ctx.globalAlpha = agClamp01(palette.puffAlphaScale * (1 - p.life / p.max));
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      ctx.globalAlpha = 1;
+      if (dirty || !cachedPath) {
+        const path = new Path2D();
+        path.moveTo(ridge.x + inset, ridge.y + rimDrop[inset] + 0.6);
+        for (let i = inset; i < len - inset; i++) {
+          path.lineTo(ridge.x + i, ridge.y + rimDrop[i] - drift[i]);
+        }
+        for (let i = len - inset - 1; i >= inset; i--) {
+          path.lineTo(ridge.x + i, ridge.y + rimDrop[i] + 0.6);
+        }
+        path.closePath();
+        cachedPath = path;
+        dirty = false;
+      }
+      if (!cachedGrad || cachedGradCtx !== ctx || cachedGradPal !== palette || cachedGradY !== ridge.y) {
+        const grad = ctx.createLinearGradient(0, ridge.y - 14.4, 0, ridge.y + 3);
+        grad.addColorStop(0, palette.driftTopRgba);
+        grad.addColorStop(1, palette.driftBottomRgba);
+        cachedGrad = grad;
+        cachedGradCtx = ctx;
+        cachedGradPal = palette;
+        cachedGradY = ridge.y;
+      }
+      ctx.fillStyle = cachedGrad;
+      ctx.fill(cachedPath);
+      if (palette.driftStrokeRgba) {
+        ctx.strokeStyle = palette.driftStrokeRgba;
+        ctx.lineWidth = 0.75;
+        ctx.stroke(cachedPath);
+      }
+    },
+  };
+}
+
+function notifyAgComposerTextChange(len) {
+  if (!agSnowState) return;
+  agSnowState.onTextLength(len);
+}
+
 function syncAgSnow() {
-  const canvas = byId('ag-snow-canvas');
+  const bgCanvas = byId('ag-snow-canvas');
   const capCanvas = byId('ag-snow-cap-canvas');
-  if (!canvas && !capCanvas) return;
+  const frostCanvas = byId('ag-entry-frost-canvas');
+  // Real Antigravity has NO full-screen background snow canvas — keep #ag-snow-canvas hidden
+  // to avoid wasting 60fps full-viewport GPU compositing bandwidth.
+  if (bgCanvas) bgCanvas.hidden = true;
+  if (!capCanvas && !frostCanvas) return;
   const root = document.querySelector('.workspace');
   const active = Boolean(
     root?.dataset.chatStyle === 'antigravity' &&
     mode !== 'terminal' &&
     !reducedMotion.matches
   );
-  if (canvas) canvas.hidden = !active;
   if (capCanvas) capCanvas.hidden = !active;
+  if (frostCanvas) frostCanvas.hidden = !active;
   if (!active) {
     if (agSnowState) {
-      cancelAnimationFrame(agSnowState.frame);
-      agSnowState.resizeObserver?.disconnect();
+      agSnowState.dispose();
       agSnowState = null;
     }
     return;
   }
-  if (agSnowState) return;
-  const ctx = canvas?.getContext('2d') || null;
-  const capCtx = capCanvas?.getContext('2d') || null;
-  if (!ctx && !capCtx) return;
-
-  // Compute the composer top border y-offset inside the 108px cap canvas
-  // (capCanvas sits at top: -86px, left: -2px over a 20px-radius composer).
-  const CAP_TOP_OFFSET = 86;
-  const CAP_RADIUS = 20;
-  const rimY = (x, w) => {
-    const leftEdge = 2;
-    const rightEdge = w - 2;
-    const r = Math.min(CAP_RADIUS, (rightEdge - leftEdge) * 0.25);
-    if (x < leftEdge || x > rightEdge) return CAP_TOP_OFFSET + r;
-    if (x < leftEdge + r) {
-      const dx = leftEdge + r - x;
-      return CAP_TOP_OFFSET + r - Math.sqrt(Math.max(0, r * r - dx * dx));
-    }
-    if (x > rightEdge - r) {
-      const dx = x - (rightEdge - r);
-      return CAP_TOP_OFFSET + r - Math.sqrt(Math.max(0, r * r - dx * dx));
-    }
-    return CAP_TOP_OFFSET;
-  };
-
-  // Authentic AGW smooth snow drift:
-  // - Continuous, smoothly rolling snow bank hugging the curved top edge (0px at corners,
-  //   gently undulating 1.6px–4.2px tall via low-frequency Gaussian hills — zero sawtooth spikes)
-  // - Live snowflakes falling and gently building smooth local mounds where they land
-  const DRIFT_BINS = 240;
-  const baseDrift = new Float32Array(DRIFT_BINS);
-  const liveDrift = new Float32Array(DRIFT_BINS);
-  // Broad, overlapping low-frequency Gaussian hills produce a silky wind-drifted contour
-  const hills = [
-    { c: 0.09, s: 0.068, h: 1.2 },
-    { c: 0.22, s: 0.082, h: 1.9 },
-    { c: 0.37, s: 0.075, h: 1.3 },
-    { c: 0.51, s: 0.090, h: 2.1 },
-    { c: 0.67, s: 0.080, h: 1.8 },
-    { c: 0.82, s: 0.074, h: 1.5 },
-    { c: 0.92, s: 0.055, h: 1.0 },
-  ];
-  for (let i = 0; i < DRIFT_BINS; i++) {
-    const u = i / (DRIFT_BINS - 1);
-    // Smoothly taper over the 20px rounded corners
-    const edgeFade = Math.min(1, Math.min(u, 1 - u) / 0.055);
-    const smoothEdge = edgeFade * edgeFade * (3 - 2 * edgeFade);
-    let hillSum = 1.05;
-    for (const hill of hills) {
-      const d = (u - hill.c) / hill.s;
-      hillSum += hill.h * Math.exp(-0.5 * d * d);
-    }
-    // Gentle long-wave undulation only (never high-frequency sawtooth)
-    const gentleWave =
-      0.24 * Math.sin(u * Math.PI * 11 + 0.6) +
-      0.14 * Math.cos(u * Math.PI * 19 + 1.9);
-    baseDrift[i] = Math.max(0.4, hillSum + gentleWave) * smoothEdge;
-    liveDrift[i] = 0;
+  if (agSnowState) {
+    // Sync context usage fraction & theme changes without tearing down animation state
+    agSnowState.syncMeta();
+    return;
   }
 
-  const state = agSnowState = {
-    frame: 0,
-    width: 0,
-    height: 0,
-    capW: 0,
-    capH: 0,
-    dpr: 1,
-    flakes: [],
-    capFlakes: [],
-    lastTime: 0,
-    resizeObserver: null,
-  };
-
-  const spawnCapFlake = (w, randomY = false) => {
-    const depth = Math.random();
-    return {
-      x: 12 + Math.random() * Math.max(20, w - 24),
-      y: randomY ? Math.random() * CAP_TOP_OFFSET : -4 - Math.random() * 14,
-      r: 1.0 + depth * 1.6,
-      vy: 12 + depth * 18,
-      vx: (Math.random() - 0.5) * 5,
-      phase: Math.random() * Math.PI * 2,
-      freq: 0.6 + Math.random() * 0.95,
-      amp: 4 + depth * 7,
-      alpha: 0.42 + depth * 0.44,
-      sparkle: Math.random() * Math.PI * 2,
-    };
-  };
-
-  const initFlakes = (w, h) => {
-    const count = Math.max(20, Math.min(44, Math.round((w * h) / 40000)));
-    const flakes = [];
-    for (let i = 0; i < count; i++) {
-      const depth = Math.random();
-      flakes.push({
-        x: Math.random() * w,
-        y: Math.random() * h,
-        r: 0.85 + depth * 1.55,
-        vy: 11 + depth * 19,
-        vx: (Math.random() - 0.5) * 6,
-        phase: Math.random() * Math.PI * 2,
-        freq: 0.45 + Math.random() * 0.75,
-        amp: 5 + depth * 9,
-        alpha: 0.16 + depth * 0.38,
-      });
-    }
-    state.flakes = flakes;
-  };
-
-  const initCapFlakes = w => {
-    const count = Math.max(12, Math.min(24, Math.round(w / 38)));
-    const arr = [];
-    for (let i = 0; i < count; i++) arr.push(spawnCapFlake(w, true));
-    state.capFlakes = arr;
-  };
-
-  const resize = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    state.dpr = dpr;
-    if (canvas && ctx && canvas.parentElement) {
-      const rect = canvas.parentElement.getBoundingClientRect();
-      const w = Math.max(1, Math.floor(rect.width));
-      const h = Math.max(1, Math.floor(rect.height));
-      if (w !== state.width || h !== state.height || canvas.width !== Math.floor(w * dpr)) {
-        state.width = w;
-        state.height = h;
-        canvas.width = Math.floor(w * dpr);
-        canvas.height = Math.floor(h * dpr);
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        if (!state.flakes.length) initFlakes(w, h);
-      }
-    }
-    if (capCanvas && capCtx) {
-      const rect = capCanvas.getBoundingClientRect();
-      const w = Math.max(1, Math.floor(rect.width));
-      const h = Math.max(1, Math.floor(rect.height));
-      if (w !== state.capW || h !== state.capH || capCanvas.width !== Math.floor(w * dpr)) {
-        state.capW = w;
-        state.capH = h;
-        capCanvas.width = Math.floor(w * dpr);
-        capCanvas.height = Math.floor(h * dpr);
-        capCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        if (!state.capFlakes.length) initCapFlakes(w);
-      }
-    }
-  };
-  resize();
-  state.resizeObserver = new ResizeObserver(resize);
-  if (canvas?.parentElement) state.resizeObserver.observe(canvas.parentElement);
-  if (capCanvas?.parentElement) state.resizeObserver.observe(capCanvas.parentElement);
+  const capCtx = capCanvas?.getContext('2d') || null;
+  const frostCtx = frostCanvas?.getContext('2d') || null;
+  if (!capCtx && !frostCtx) return;
 
   const isLightTheme = () => ['codex-light', 'claude-light', 'antigravity-light', 'gallery', 'herdr-yellow', 'mint']
     .includes(document.documentElement.dataset.theme || '');
 
-  const drawSoftFlake = (c, x, y, r, rgb, alpha) => {
-    const grad = c.createRadialGradient(x, y, 0, x, y, r * 1.45);
-    grad.addColorStop(0, `rgba(${rgb}, ${Math.min(1, alpha).toFixed(3)})`);
-    grad.addColorStop(0.55, `rgba(${rgb}, ${(alpha * 0.72).toFixed(3)})`);
-    grad.addColorStop(1, `rgba(${rgb}, 0)`);
-    c.fillStyle = grad;
-    c.beginPath();
-    c.arc(x, y, r * 1.45, 0, Math.PI * 2);
-    c.fill();
+  const snowEngine = createAgSnowEngine();
+  let disposed = false;
+  let snowFrame = 0;
+  let snowTimer = null;
+  let snowLastTs = 0;
+  let capW = 0;
+  let capDpr = 1;
+
+  let frostFrame = 0;
+  let frostLastTs = 0;
+  let frostW = 0;
+  let frostH = 0;
+  let frostDpr = 1;
+  let frostTr = 15;
+  let frostBl = 15;
+  let frostTheme = isLightTheme();
+  let lastTextLen = routeInput?.value?.length || 0;
+  let frostTargetGrow = agFrostTargetGrow(lastTextLen);
+  let frostCurGrow = frostTargetGrow;
+  let lastPuffAt = 0;
+
+  const getContextFraction = () => {
+    const usage = activeChat?.snapshot?.usage;
+    if (usage && Number.isFinite(usage.used) && Number.isFinite(usage.limit) && usage.limit > 0) {
+      return agClamp01(usage.used / usage.limit);
+    }
+    return 0.08;
+  };
+  snowEngine.setContextFraction(getContextFraction(), true);
+
+  const drawFrost = () => {
+    if (!frostCanvas || !frostCtx || frostW <= 0 || frostH <= 0) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (dpr !== frostDpr) {
+      frostDpr = dpr;
+      frostCanvas.width = Math.max(1, Math.round(frostW * dpr));
+      frostCanvas.height = Math.max(1, Math.round(frostH * dpr));
+    }
+    frostCtx.setTransform(1, 0, 0, 1, 0, 0);
+    frostCtx.clearRect(0, 0, frostCanvas.width, frostCanvas.height);
+    frostCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    agDrawFrost(frostCtx, frostW, frostH, frostCurGrow, frostTr, frostBl, frostTheme ? AG_FROST_LIGHT : AG_FROST_DARK);
   };
 
-  const tick = now => {
-    if (agSnowState !== state) return;
-    state.frame = requestAnimationFrame(tick);
-    if (document.hidden) {
-      state.lastTime = now;
+  const stopFrostLoop = () => {
+    if (frostFrame) {
+      cancelAnimationFrame(frostFrame);
+      frostFrame = 0;
+    }
+    frostLastTs = 0;
+  };
+
+  const stepFrost = ts => {
+    frostFrame = 0;
+    if (disposed || document.hidden) {
+      frostLastTs = 0;
       return;
     }
-    const dt = state.lastTime ? Math.min(0.05, (now - state.lastTime) / 1000) : 0.016;
-    state.lastTime = now;
-    const light = isLightTheme();
-    const rgb = light ? '115, 148, 192' : '226, 236, 250';
-    const timeSec = now * 0.001;
-
-    // 1. Ambient background snowfall
-    if (ctx && state.width > 1 && state.height > 1) {
-      const { width: w, height: h } = state;
-      ctx.clearRect(0, 0, w, h);
-      for (const f of state.flakes) {
-        f.y += f.vy * dt;
-        f.x += (f.vx + Math.sin(timeSec * f.freq + f.phase) * f.amp) * dt;
-        if (f.y > h + 6) {
-          f.y = -6;
-          f.x = Math.random() * w;
-        }
-        if (f.x < -8) f.x = w + 8;
-        else if (f.x > w + 8) f.x = -8;
-        drawSoftFlake(ctx, f.x, f.y, f.r, rgb, light ? f.alpha * 0.55 : f.alpha);
+    const dt = frostLastTs > 0 ? Math.min(0.05, (ts - frostLastTs) / 1000) : 0.016;
+    frostLastTs = ts;
+    const diff = frostTargetGrow - frostCurGrow;
+    if (Math.abs(diff) > 0.003) {
+      frostCurGrow += diff * Math.min(1, dt * (diff > 0 ? 1.1 : 3.4));
+      drawFrost();
+      frostFrame = requestAnimationFrame(stepFrost);
+    } else {
+      if (frostCurGrow !== frostTargetGrow) {
+        frostCurGrow = frostTargetGrow;
+        drawFrost();
       }
-    }
-
-    // 2. AGW composer snow drift + landing snowflakes along the curved top rim
-    if (capCtx && state.capW > 40 && state.capH > 20) {
-      const w = state.capW;
-      const h = state.capH;
-      capCtx.clearRect(0, 0, w, h);
-
-      // Gentle decay & neighbor diffusion of live landing mounds so the snow stays organic
-      const decay = Math.exp(-dt * 0.06);
-      for (let i = 0; i < DRIFT_BINS; i++) liveDrift[i] *= decay;
-
-      // Update & draw snowflakes falling into the composer top edge
-      for (const f of state.capFlakes) {
-        f.y += f.vy * dt;
-        f.x += (f.vx + Math.sin(timeSec * f.freq + f.phase) * f.amp) * dt;
-        if (f.x < 8) f.x = w - 8;
-        else if (f.x > w - 8) f.x = 8;
-
-        const bin = Math.max(0, Math.min(DRIFT_BINS - 1, Math.round(((f.x - 2) / Math.max(1, w - 4)) * (DRIFT_BINS - 1))));
-        const surfaceY = rimY(f.x, w) - (baseDrift[bin] + liveDrift[bin]) + 1.0;
-
-        if (f.y >= surfaceY) {
-          // Deposit a wide, smooth mound where the snowflake lands (no sharp spikes)
-          for (let d = -8; d <= 8; d++) {
-            const bi = bin + d;
-            if (bi > 5 && bi < DRIFT_BINS - 6) {
-              const weight = Math.exp(-(d * d) / 18);
-              liveDrift[bi] = Math.min(1.6, liveDrift[bi] + f.r * 0.14 * weight);
-            }
-          }
-          Object.assign(f, spawnCapFlake(w, false));
-          continue;
-        }
-        // Fade in gently from top of the 86px zone so flakes materialize cleanly above the composer
-        const fadeIn = Math.min(1, Math.max(0, (f.y + 4) / 28));
-        const twinkle = 0.85 + 0.15 * Math.sin(timeSec * 2.1 + f.sparkle);
-        const alpha = (light ? f.alpha * 0.65 : f.alpha) * fadeIn * twinkle;
-        drawSoftFlake(capCtx, f.x, f.y, f.r, light ? '110, 145, 195' : '234, 242, 255', alpha);
-      }
-
-      // Build smooth snow drift polygon hugging the curved top corners of .route-composer
-      const leftStart = 6;
-      const rightEnd = w - 6;
-      const span = Math.max(1, rightEnd - leftStart);
-      const topPts = [];
-      const botPts = [];
-      for (let i = 0; i < DRIFT_BINS; i++) {
-        const u = i / (DRIFT_BINS - 1);
-        const x = leftStart + u * span;
-        const baseY = rimY(x, w);
-        const thickness = baseDrift[i] + liveDrift[i];
-        // Follow the curved composer border smoothly on the underside
-        const edgeTap = Math.min(1, Math.min(u, 1 - u) / 0.055);
-        const smoothBot = edgeTap * edgeTap * (3 - 2 * edgeTap);
-        topPts.push([x, baseY - thickness]);
-        botPts.push([x, baseY + 0.85 * smoothBot]);
-      }
-
-      // Draw silky anti-aliased snow bank (smooth Bezier top & bottom, zero jagged dots)
-      capCtx.save();
-      capCtx.beginPath();
-      capCtx.moveTo(topPts[0][0], topPts[0][1]);
-      for (let i = 1; i < topPts.length - 1; i++) {
-        const mx = (topPts[i][0] + topPts[i + 1][0]) * 0.5;
-        const my = (topPts[i][1] + topPts[i + 1][1]) * 0.5;
-        capCtx.quadraticCurveTo(topPts[i][0], topPts[i][1], mx, my);
-      }
-      capCtx.lineTo(topPts[topPts.length - 1][0], topPts[topPts.length - 1][1]);
-      for (let i = botPts.length - 1; i > 0; i--) {
-        const mx = (botPts[i][0] + botPts[i - 1][0]) * 0.5;
-        const my = (botPts[i][1] + botPts[i - 1][1]) * 0.5;
-        capCtx.quadraticCurveTo(botPts[i][0], botPts[i][1], mx, my);
-      }
-      capCtx.lineTo(botPts[0][0], botPts[0][1]);
-      capCtx.closePath();
-
-      const snowGrad = capCtx.createLinearGradient(0, CAP_TOP_OFFSET - 5, 0, CAP_TOP_OFFSET + 2);
-      if (light) {
-        snowGrad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
-        snowGrad.addColorStop(0.72, 'rgba(226, 236, 250, 0.92)');
-        snowGrad.addColorStop(1, 'rgba(186, 206, 234, 0.62)');
-      } else {
-        snowGrad.addColorStop(0, 'rgba(224, 233, 246, 0.96)');
-        snowGrad.addColorStop(0.74, 'rgba(214, 224, 238, 0.92)');
-        snowGrad.addColorStop(1, 'rgba(170, 182, 202, 0.50)');
-      }
-      capCtx.fillStyle = snowGrad;
-      capCtx.fill();
-      capCtx.restore();
+      frostLastTs = 0;
     }
   };
-  state.frame = requestAnimationFrame(tick);
+
+  const kickFrost = () => {
+    if (disposed || document.hidden || frostFrame) return;
+    if (Math.abs(frostTargetGrow - frostCurGrow) > 0.003) {
+      frostLastTs = 0;
+      frostFrame = requestAnimationFrame(stepFrost);
+    }
+  };
+
+  const stopSnowLoop = () => {
+    if (snowFrame) {
+      cancelAnimationFrame(snowFrame);
+      snowFrame = 0;
+    }
+    if (snowTimer !== null) {
+      clearTimeout(snowTimer);
+      snowTimer = null;
+    }
+    snowLastTs = 0;
+  };
+
+  const scheduleSnow = () => {
+    if (disposed || document.hidden) return;
+    if (snowEngine.hasActivePuffs()) {
+      if (snowTimer !== null) {
+        clearTimeout(snowTimer);
+        snowTimer = null;
+      }
+      if (!snowFrame) snowFrame = requestAnimationFrame(stepSnow);
+    } else if (!snowFrame && snowTimer === null) {
+      // Exact Antigravity 70ms (~14fps) throttle when idle — crisp gentle snow, tiny CPU cost.
+      snowTimer = setTimeout(() => {
+        snowTimer = null;
+        if (disposed || document.hidden) {
+          snowLastTs = 0;
+          return;
+        }
+        if (!snowFrame) snowFrame = requestAnimationFrame(stepSnow);
+      }, 70);
+    }
+  };
+
+  const stepSnow = ts => {
+    snowFrame = 0;
+    if (disposed || document.hidden) {
+      snowLastTs = 0;
+      return;
+    }
+    const dt = snowLastTs > 0 ? Math.min(0.1, (ts - snowLastTs) / 1000) : 0.016;
+    snowLastTs = ts;
+    if (capCanvas && capCtx && capW > 0) {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (dpr !== capDpr) resize(true);
+      capCtx.setTransform(1, 0, 0, 1, 0, 0);
+      capCtx.clearRect(0, 0, capCanvas.width, capCanvas.height);
+      capCtx.setTransform(capDpr, 0, 0, capDpr, 0, 0);
+      snowEngine.stepAndDraw(capCtx, ts / 1000, dt, frostTheme ? AG_SNOW_LIGHT : AG_SNOW_DARK);
+    }
+    scheduleSnow();
+  };
+
+  const paintSnowStatic = () => {
+    if (!capCanvas || !capCtx || capW <= 0) return;
+    capCtx.setTransform(1, 0, 0, 1, 0, 0);
+    capCtx.clearRect(0, 0, capCanvas.width, capCanvas.height);
+    capCtx.setTransform(capDpr, 0, 0, capDpr, 0, 0);
+    snowEngine.stepAndDraw(capCtx, 0, 0, frostTheme ? AG_SNOW_LIGHT : AG_SNOW_DARK);
+  };
+
+  const parseRadius = (style, prop, fallback) => {
+    const val = Number.parseFloat(style[prop]);
+    return Number.isFinite(val) && val > 0 ? val : fallback;
+  };
+
+  const resize = (force = false) => {
+    if (disposed) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const light = isLightTheme();
+    const themeChanged = light !== frostTheme;
+    frostTheme = light;
+
+    if (capCanvas && capCtx && capCanvas.parentElement) {
+      const host = capCanvas.parentElement;
+      const hostW = host.clientWidth;
+      if (hostW > 0 && (force || hostW !== capW || dpr !== capDpr)) {
+        const hostStyle = getComputedStyle(host);
+        const cornerR = parseRadius(hostStyle, 'borderTopLeftRadius', 20) + 5;
+        capW = hostW;
+        capDpr = dpr;
+        const canvasW = hostW + 32;
+        capCanvas.width = Math.max(1, Math.round(canvasW * dpr));
+        capCanvas.height = Math.max(1, Math.round(124 * dpr));
+        snowEngine.resize(canvasW, 124, { x: 11, y: 96, w: hostW + 10, cornerRadiusPx: cornerR });
+        paintSnowStatic();
+      } else if (themeChanged) {
+        paintSnowStatic();
+      }
+    }
+
+    if (frostCanvas && frostCtx && frostCanvas.parentElement) {
+      const entry = frostCanvas.parentElement;
+      const ew = entry.clientWidth;
+      const eh = entry.clientHeight;
+      if (ew > 0 && eh > 0 && (force || ew !== frostW || eh !== frostH || dpr !== frostDpr || themeChanged)) {
+        const entryStyle = getComputedStyle(entry);
+        frostTr = parseRadius(entryStyle, 'borderTopRightRadius', 15);
+        frostBl = parseRadius(entryStyle, 'borderBottomLeftRadius', 15);
+        frostW = ew;
+        frostH = eh;
+        frostDpr = dpr;
+        frostCanvas.width = Math.max(1, Math.round(ew * dpr));
+        frostCanvas.height = Math.max(1, Math.round(eh * dpr));
+        drawFrost();
+      }
+    }
+  };
+
+  const onTextLength = len => {
+    const nextLen = Math.max(0, Number(len) || 0);
+    const nextGrow = agFrostTargetGrow(nextLen);
+    if (nextGrow !== frostTargetGrow) {
+      frostTargetGrow = nextGrow;
+      kickFrost();
+    }
+    if (!disposed && !document.hidden) {
+      const now = performance.now();
+      let puffed = false;
+      if (nextLen === 0 && lastTextLen >= 2) {
+        snowEngine.puff(22, 0.04);
+        puffed = true;
+      } else if (nextLen > 0 && nextLen !== lastTextLen && now - lastPuffAt > 90) {
+        lastPuffAt = now;
+        snowEngine.puff(5, 0.74);
+        puffed = true;
+      }
+      if (puffed) scheduleSnow();
+    }
+    lastTextLen = nextLen;
+  };
+
+  const onInputEvent = () => onTextLength(routeInput?.value?.length || 0);
+  const onVisibility = () => {
+    if (document.hidden) {
+      stopSnowLoop();
+      stopFrostLoop();
+      snowEngine.clearPuffs();
+    } else {
+      resize(true);
+      scheduleSnow();
+      kickFrost();
+    }
+  };
+
+  const resizeObserver = new ResizeObserver(() => resize(false));
+  if (capCanvas?.parentElement) resizeObserver.observe(capCanvas.parentElement);
+  if (frostCanvas?.parentElement) resizeObserver.observe(frostCanvas.parentElement);
+  routeInput?.addEventListener('input', onInputEvent);
+  document.addEventListener('visibilitychange', onVisibility);
+
+  agSnowState = {
+    onTextLength,
+    syncMeta() {
+      snowEngine.setContextFraction(getContextFraction(), false);
+      const light = isLightTheme();
+      if (light !== frostTheme) {
+        frostTheme = light;
+        drawFrost();
+        paintSnowStatic();
+      }
+    },
+    dispose() {
+      disposed = true;
+      stopSnowLoop();
+      stopFrostLoop();
+      resizeObserver.disconnect();
+      routeInput?.removeEventListener('input', onInputEvent);
+      document.removeEventListener('visibilitychange', onVisibility);
+    },
+  };
+
+  resize(true);
+  scheduleSnow();
 }
 
 function syncAgComposerContext() {
@@ -4588,7 +5058,7 @@ async function followReply(view, turnId) {
 }
 
 function refreshChat() {
-  if (!activeChat || document.hidden) return;
+  if (!activeChat || activeChat.paused || document.hidden) return;
   clearTimeout(activeChat.timer);
   activeChat.unchanged = 0;
   if (activeChat.read) activeChat.refreshPending = true;
@@ -4598,7 +5068,7 @@ function refreshChat() {
 document.addEventListener('visibilitychange', refreshChat);
 
 async function readChat(view, { initial = false } = {}) {
-  if (activeChat !== view || view.read || (!initial && document.hidden)) return;
+  if (activeChat !== view || view.paused || view.read || (!initial && document.hidden)) return;
   const checking = selected;
   let changed = true;
   let arrival;
