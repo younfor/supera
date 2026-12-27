@@ -103,7 +103,12 @@ async function main(executable, socketPath) {
     if (resume !== null && !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(resume)) {
       throw new StartupError('Invalid Codex resume id');
     }
-    terminal = launch(executable, ['--remote', endpoint, ...(resume ? ['resume', resume] : model)], 'inherit');
+    // The TUI can block on an update before it connects to the app server.
+    // A provisional terminal is hidden until SuperA verifies its thread ID.
+    terminal = launch(executable, [
+      '--remote', endpoint, '-c', 'check_for_update_on_startup=false',
+      ...(resume ? ['resume', resume] : model),
+    ], 'inherit');
     const outcome = await terminal.done;
     if (outcome.failed) throw new StartupError('Could not start the native Codex terminal');
     return outcome.signal ? signalExitCode(outcome.signal) : (outcome.code ?? 1);
