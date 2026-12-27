@@ -124,6 +124,7 @@ export const english = {
   "读取会话中…": "Loading sessions…",
   "本地工作区": "Local workspace",
   "本机": "This Computer",
+  "选择项目目录": "Choose project folder",
   "重命名会话": "Rename session",
   "智能生成标题": "Suggest title",
   "智能生成分类名": "Suggest name",
