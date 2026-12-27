@@ -306,3 +306,55 @@ test('Antigravity resolves only verified user uploads inside this exact thread',
   await rm(file);
   assert.equal(await images.read(f.terminal, snapshot, key), undefined);
 });
+
+test('Antigravity hydrates truncated visible message content from transcript_full.jsonl without trusting symlinks', async t => {
+  const f = await fixture(t, 'antigravity');
+  const root = join(f.cwd, '.gemini', 'antigravity-cli'), id = randomUUID(), other = randomUUID();
+  const logsDir = join(root, 'brain', id, '.system_generated', 'logs');
+  const compactPath = join(logsDir, 'transcript.jsonl');
+  const fullPath = join(logsDir, 'transcript_full.jsonl');
+  const fullTable = [
+    '结论如下：',
+    '',
+    '| 模型 | 分数 | 备注 |',
+    '|---|---:|---|',
+    '| GPT-Live-1.2 | 91.3 | 全双工 |',
+    '| Gemini 4 Live | 88.3 | 低延迟 |',
+  ].join('\n');
+  const truncatedTable = '结论如下：\n<truncated 40 bytes>\n| Gemini 4 Live | 88.3 | 低延迟 |';
+  const fullUser = '<USER_REQUEST>\n' + '请对比这些模型：' + '详细背景'.repeat(20) + '\n</USER_REQUEST>';
+  const truncatedUser = '<USER_REQUEST>\n请对比这些模型：\n<truncated 120 bytes>\n</USER_REQUEST>';
+  const userRow = (content, extra = {}) => ({
+    step_index: 10, created_at: start, type: 'USER_INPUT', source: 'USER_EXPLICIT', content, ...extra,
+  });
+  const replyRow = (content, extra = {}) => ({
+    step_index: 11, created_at: end, type: 'PLANNER_RESPONSE', source: 'MODEL', content, ...extra,
+  });
+  await save(compactPath,
+    userRow(truncatedUser, { truncated_fields: ['content'] }),
+    replyRow(truncatedTable, { truncated_fields: ['content'] }));
+  f.open.push(join(root, 'conversations', id + '.db'), join(root, 'presence', id + '.lock'));
+
+  // Missing transcript_full.jsonl gracefully falls back to compact content.
+  const withoutFull = await f.history({ rich: true });
+  assert.equal(withoutFull.messages[1].text, truncatedTable);
+  assert.equal(withoutFull.richTurns[0].finalMessage.text, truncatedTable);
+
+  // Symlinked transcript_full.jsonl pointing at another conversation is rejected.
+  const foreignFull = join(root, 'brain', other, '.system_generated', 'logs', 'transcript_full.jsonl');
+  await save(foreignFull, userRow(fullUser), replyRow(fullTable));
+  await symlink(foreignFull, fullPath);
+  const symlinked = await f.history({ rich: true });
+  assert.equal(symlinked.messages[1].text, truncatedTable);
+
+  // Real sibling transcript_full.jsonl restores full Markdown table & user text in both plain and rich views.
+  await rm(fullPath);
+  await save(fullPath, userRow(fullUser), replyRow(fullTable));
+  // Bump compact mtime/size so cache invalidates just like a live append.
+  await appendFile(compactPath, lines({ step_index: 12, created_at: end, type: 'GENERIC', source: 'MODEL', content: 'ok' }));
+  const hydrated = await f.history({ rich: true });
+  assert.equal(hydrated.messages[0].text, '请对比这些模型：' + '详细背景'.repeat(20));
+  assert.equal(hydrated.messages[1].text, fullTable);
+  assert.equal(hydrated.richTurns[0].userMessages[0].text, '请对比这些模型：' + '详细背景'.repeat(20));
+  assert.equal(hydrated.richTurns[0].finalMessage.text, fullTable);
+});
