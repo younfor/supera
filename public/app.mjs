@@ -2253,8 +2253,12 @@ function stopTerminal() {
     if (!terminalSearch.hidden) setTerminalSearch(false);
   }
   const old = attachment;
-  if (old) stopRoutePrefill(old);
+  if (old) {
+    stopRoutePrefill(old);
+    old.cancelReveal?.();
+  }
   attachment = null;
+  delete surface.dataset.hydrating;
   conversation.runPreview?.update();
   if (!old) return;
   old.resize.disconnect();
@@ -2303,7 +2307,13 @@ function fitTerminal(view) {
   const folded = routeForm.hidden;
   if (view.attached && view.folded !== folded) keepFoldFrame(view);
   view.folded = folded;
-  fitGrid(view.terminal, view.fit);
+  const size = view.fit.proposeDimensions();
+  if (!size) return;
+  const nextCols = Math.min(500, size.cols);
+  const nextRows = Math.min(300, size.rows);
+  if (view.terminal.cols !== nextCols || view.terminal.rows !== nextRows) {
+    view.terminal.resize(nextCols, nextRows);
+  }
   const { cols, rows } = view.terminal;
   if (view.attached && (view.cols !== cols || view.rows !== rows)) {
     control(view, { type: 'resize', cols, rows });
@@ -2314,7 +2324,12 @@ function fitTerminal(view) {
 
 function fitGrid(terminal, fit) {
   const size = fit.proposeDimensions();
-  if (size) terminal.resize(Math.min(500, size.cols), Math.min(300, size.rows));
+  if (!size) return;
+  const nextCols = Math.min(500, size.cols);
+  const nextRows = Math.min(300, size.rows);
+  if (terminal.cols !== nextCols || terminal.rows !== nextRows) {
+    terminal.resize(nextCols, nextRows);
+  }
 }
 
 function cancelSwitchMotion() {
@@ -2559,8 +2574,38 @@ function attachTerminal(session) {
     ...(createdAt && { createdAt }), ...(setup && { setup }) }).toString();
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
+  let revealTimer = 0;
+  let revealFrame = 0;
+  const revealSurface = () => {
+    clearTimeout(revealTimer);
+    revealTimer = 0;
+    cancelAnimationFrame(revealFrame);
+    revealFrame = 0;
+    if (attachment !== view || !view.hydrating) return;
+    view.hydrating = false;
+    delete surface.dataset.hydrating;
+  };
+  const scheduleReveal = (delay = 36) => {
+    clearTimeout(revealTimer);
+    revealTimer = setTimeout(() => {
+      revealTimer = 0;
+      revealFrame = requestAnimationFrame(revealSurface);
+    }, delay);
+  };
   const view = { sessionId: session.id, createdAt, setup, terminal, fit, search, detachLinks, detachIme, detachTouch, ws, cols, rows,
-    attached: false, error: '', resizeFrame: 0, resize: null, folded: routeForm.hidden, foldFrame: null };
+    attached: false, error: '', resizeFrame: 0, resize: null, folded: routeForm.hidden, foldFrame: null,
+    hydrating: true,
+    cancelReveal() {
+      clearTimeout(revealTimer);
+      revealTimer = 0;
+      cancelAnimationFrame(revealFrame);
+      revealFrame = 0;
+      view.hydrating = false;
+    },
+  };
+  surface.dataset.hydrating = 'true';
+  // Never stay hidden if an idle shell has no initial replay bytes.
+  scheduleReveal(180);
   attachment = view;
   renderTerminalInput();
 
@@ -2595,8 +2640,10 @@ function attachTerminal(session) {
     if (attachment !== view) return;
     if (event.data instanceof ArrayBuffer) {
       const data = new Uint8Array(event.data);
+      if (view.hydrating) scheduleReveal(28);
       terminal.write(data, () => {
         control(view, { type: 'credit', bytes: data.length });
+        if (view.hydrating) scheduleReveal(24);
         if (attachment === view && routeDraftSession) renderDraftActions();
         tryRoutePrefill(view);
       });
@@ -2611,16 +2658,19 @@ function attachTerminal(session) {
     if (message.type === 'error') {
       view.error = message.error || '终端连接失败';
       view.attached = false;
+      revealSurface();
       setConnection('error', view.error);
       stopRoutePrefill(view);
     } else if (message.type === 'status' && message.status === 'attached') {
       view.attached = true;
       setConnection('attached');
       fitTerminal(view);
+      if (view.hydrating) scheduleReveal(48);
       if (document.activeElement === surface && canUseTerminal(view)) terminal.focus();
       tryRoutePrefill(view);
     } else if (message.type === 'status' && message.status === 'closed') {
       view.attached = false;
+      revealSurface();
       setConnection('closed');
       stopRoutePrefill(view);
     } else if (message.type === 'route-prefill') {
@@ -2629,12 +2679,14 @@ function attachTerminal(session) {
   });
   ws.addEventListener('error', () => {
     if (attachment !== view || view.error) return;
+    revealSurface();
     view.error = '无法连接本地终端服务。';
     setConnection('error', view.error);
     stopRoutePrefill(view);
   });
   ws.addEventListener('close', () => {
     if (attachment !== view) return;
+    revealSurface();
     view.attached = false;
     if (!view.error) setConnection('closed');
     stopRoutePrefill(view);
@@ -2728,10 +2780,10 @@ function switchMode(next, moveFocus = false) {
     if (activeModelState) activeModelState.usageAt = 0;
     void refreshTerminalUsage(activeModelState);
     syncCodexUiClass();
-    if (attachment) requestAnimationFrame(() => attachment && fitTerminal(attachment));
+    if (attachment) fitTerminal(attachment);
     else attachTerminal(selected);
   }
-  playSwitchMotion();
+  if (mode === 'chat') playSwitchMotion();
   if (focus) focusSessionInput(next === 'terminal');
 }
 

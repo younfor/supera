@@ -23,11 +23,13 @@ import {
   formatElapsed,
   formatElapsedZh,
   formatExploreSummary,
+  formatRelativeAge,
   groupAntigravityBlocks,
   groupClaudeBlocks,
   groupTimelineItems,
   normalizePendingPromptText,
   reconcilePendingPrompts,
+  resolveTurnReplyTime,
 } from '../public/codex-thread.mjs';
 import { appearanceTheme } from '../public/workspace.mjs';
 
@@ -374,6 +376,13 @@ test('frontend diff, timeline grouping and Codex themes work cleanly', () => {
   assert.equal(formatElapsed(65000), '1m 5s');
   assert.equal(formatElapsedZh(61000), '1分钟 1秒');
   assert.equal(formatElapsedZh(42000), '42秒');
+  const now = 1_770_000_000_000;
+  assert.equal(formatRelativeAge(now - 25_000, now), 'just now');
+  assert.equal(formatRelativeAge(now - 22 * 60_000, now), '22m ago');
+  assert.equal(formatRelativeAge(now - 3 * 3_600_000, now), '3h ago');
+  assert.equal(formatRelativeAge(now - 2 * 86_400_000, now), '2d ago');
+  assert.equal(resolveTurnReplyTime({ startedAt: 1000, completedAt: 5500, durationMs: 4500 }), 5500);
+  assert.equal(resolveTurnReplyTime({ startedAt: 1000, durationMs: 4500 }), 5500);
   assert.equal(appearanceTheme('codex-warm'), 'codex-warm');
   assert.equal(appearanceTheme('codex-dark'), 'codex-dark');
   assert.equal(appearanceTheme('codex-light'), 'codex-light');
@@ -720,6 +729,36 @@ test('createCodexThreadRenderer reuses completed turn DOM nodes and lazily build
     assert.equal(runningThought.dataset.active, 'false');
     assert.equal(runningThought.dataset.expanded, 'false');
     assert.equal(container.children[2]._agLiveNode, null);
+    // Completed Antigravity reply renders relative timestamp next to copy button.
+    const agActions = container.children[2]._agAssistantRow.children[1];
+    const agTime = agActions.children.find(n => n.className === 'cx-reply-time');
+    assert.ok(agTime);
+    assert.equal(agTime.dataset.relative, 'true');
+    assert.equal(agTime.textContent, 'just now');
+
+    // Completed Codex / Claude turns render clock + duration next to copy button.
+    const ccContainer = makeNode('div');
+    renderer.render({
+      container: ccContainer,
+      turns: [{
+        id: 'cc1',
+        status: 'completed',
+        startedAt: Date.now() - 125_000,
+        completedAt: Date.now() - 60_000,
+        durationMs: 65_000,
+        userMessages: [{ id: 'u1', text: 'hi' }],
+        items: [],
+        finalMessage: { id: 'a1', text: 'done' },
+      }],
+      session: { id: 's-cc', createdAt: 1, revision: 1 },
+      live: null,
+      pendingPrompts: [],
+      style: 'codex',
+    });
+    const ccAssistant = ccContainer.children[0].children.find(n => n.className === 'cx-assistant-row');
+    const ccTime = ccAssistant.children[1].children.find(n => n.className === 'cx-reply-time');
+    assert.ok(ccTime);
+    assert.match(ccTime.textContent, /^\d{2}:\d{2} · 1分钟 5秒$/);
   } finally {
     globalThis.document = prevDoc;
   }
