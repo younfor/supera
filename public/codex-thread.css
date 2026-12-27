@@ -291,99 +291,6 @@ html[data-theme="codex-light"] .primary:enabled {
   --cx-tok-attr: #f472b6;
 }
 
-/* Automatic native per-harness palette on the default `dsh` theme (applies to BOTH .rail and chat):
-   - Codex: warm charcoal (`#211f1d`, rail `#191715`, warm sand accent `#b7a386`) — 暖色系
-   - Claude: warm dark graphite (`#1a1a19`, rail `#1f1f1d`, terracotta clay `#d97757`) — 暖炭陶土色系
-   - Antigravity: deep cool obsidian (`#070709`, rail `#0d0c11`, composer `#16151b`, blue `#007acc`) — 冷黑系
-   Explicitly chosen dark themes (`codex-warm`, `codex-dark`, `claude-dark`, `antigravity-dark`,
-   `fjord`, `graphite`, `pine`, `dusk`) keep their own surface colors so quick-switching
-   暗 / 黑 / 黄 or picking a category theme visibly applies across both rail and chat. */
-html:not([data-theme]) .workspace[data-chat-style="codex"],
-html[data-theme="dsh"] .workspace[data-chat-style="codex"] {
-  --shell: #211f1d;
-  --rail: #191715;
-  --toolbar: #211f1d;
-  --panel: #2b2926;
-  --line: rgba(255, 255, 255, 0.08);
-  --line-strong: rgba(255, 255, 255, 0.14);
-  --ink: #ecebe8;
-  --secondary: rgba(236, 235, 232, 0.74);
-  --muted: rgba(236, 235, 232, 0.50);
-  --accent: #b7a386;
-  --accent-ink: #cbb89d;
-  --hub-accent: #cbb89d;
-  --accent-surface: rgba(183, 163, 134, 0.16);
-  --chat-bubble: #32302d;
-  --composer: #2c2a27;
-  --code-surface: #282623;
-  --hover: rgba(255, 255, 255, 0.06);
-  --cx-surface: #211f1d;
-  --cx-elevated: #2b2926;
-  --cx-bubble: #32302d;
-  --cx-code-bg: #272522;
-  --cx-code-head: #2e2c28;
-}
-
-html:not([data-theme]) .workspace[data-chat-style="claude"],
-html[data-theme="dsh"] .workspace[data-chat-style="claude"] {
-  --shell: #1a1a19;
-  --rail: #1f1f1d;
-  --toolbar: #1a1a19;
-  --panel: #232321;
-  --line: rgba(255, 255, 255, 0.09);
-  --line-strong: rgba(255, 255, 255, 0.14);
-  --ink: #ecece8;
-  --secondary: #b8b8b3;
-  --muted: #8c8c87;
-  --accent: #d97757;
-  --accent-ink: #e59376;
-  --hub-accent: #e59376;
-  --accent-surface: rgba(217, 119, 87, 0.15);
-  --chat-bubble: #2b2b28;
-  --composer: #242422;
-  --code-surface: #232321;
-  --hover: rgba(255, 255, 255, 0.05);
-  --cx-surface: #1a1a19;
-  --cx-elevated: #242422;
-  --cx-bubble: #2b2b28;
-  --cx-border: rgba(255, 255, 255, 0.09);
-  --cx-border-strong: rgba(255, 255, 255, 0.14);
-  --cx-code-bg: #222220;
-  --cx-code-head: #282826;
-}
-
-html:not([data-theme]) .workspace[data-chat-style="antigravity"],
-html[data-theme="dsh"] .workspace[data-chat-style="antigravity"] {
-  --shell: #070709;
-  --rail: #0d0c11;
-  --toolbar: #070709;
-  --panel: #16151b;
-  --line: rgba(255, 255, 255, 0.075);
-  --line-strong: rgba(255, 255, 255, 0.14);
-  --ink: #e2e4e9;
-  --secondary: #a5a8b3;
-  --muted: #767883;
-  --accent: #007acc;
-  --accent-ink: #6a9fcb;
-  --hub-accent: #6a9fcb;
-  --accent-surface: rgba(0, 122, 204, 0.16);
-  --chat-bubble: #1b1b23;
-  --composer: #16151b;
-  --code-surface: #111116;
-  --hover: rgba(255, 255, 255, 0.055);
-  --success: #7aae66;
-  --danger: #de5555;
-  --cx-surface: #070709;
-  --cx-elevated: #16151b;
-  --cx-bubble: #1b1b23;
-  --cx-border: rgba(255, 255, 255, 0.075);
-  --cx-border-strong: rgba(255, 255, 255, 0.14);
-  --cx-code-bg: #111116;
-  --cx-code-head: #181720;
-  --cx-diff-add-fg: #7aae66;
-  --cx-diff-del-fg: #de5555;
-}
-
 /* Light & SuperA Yellow themes: preserve each harness's temperature (warm Codex/Claude vs cool Antigravity)
    while staying completely native to light/yellow surfaces! Also tint .rail subtly to match. */
 html[data-theme="gallery"] .workspace[data-chat-style="codex"],
@@ -1934,20 +1841,6 @@ html[data-theme="mint"] .workspace[data-chat-style="antigravity"] #route-send:en
 #codex-stop[hidden] { display: none; }
 #codex-stop:hover { opacity: 0.85; }
 
-/* Chat style switcher pill in header */
-#chat-style-select {
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-#chat-style-select:hover { color: var(--ink); background: var(--hover); }
-#chat-style-select[hidden] { display: none; }
-
 /* ==================== FLOATING REQUEST / APPROVAL DECK ==================== */
 #codex-request-deck {
   max-width: var(--cx-max-w);
@@ -2041,3 +1934,37 @@ html[data-theme="mint"] .workspace[data-chat-style="antigravity"] #route-send:en
 .cx-req-btn:hover:enabled { background: var(--hover); }
 .cx-req-primary { border-color: transparent; background: var(--cx-fg); color: var(--cx-surface); }
 .cx-req-primary:hover:enabled { opacity: 0.88; background: var(--cx-fg); }
+
+
+/* Keep the native blue, terracotta or azure accent on a warm paper surface. */
+html[data-theme][data-warm-paper] {
+  --shell: #fff4d6;
+  --rail: #f8e9c2;
+  --toolbar: var(--shell);
+  --panel: #fff9e9;
+  --terminal: var(--shell);
+  --composer: #fffaf0;
+  --code-surface: #f9edcc;
+  --chat-bubble: #f6e6ba;
+  --ink: #282319;
+  --terminal-ink: var(--ink);
+  --muted: #70634c;
+  --secondary: #504633;
+  --line: #6f4c1724;
+  --line-strong: #6f4c1742;
+  --hover: #84570912;
+}
+html[data-theme][data-warm-paper] .workspace[data-chat-style] {
+  --rail: #f8e9c2;
+  --cx-surface: var(--shell);
+  --cx-elevated: var(--panel);
+  --cx-bubble: var(--chat-bubble);
+  --cx-code-bg: var(--code-surface);
+  --cx-code-head: var(--rail);
+}
+html[data-theme][data-warm-paper] .codex-ui[data-chat-style="antigravity"] .route-composer {
+  background: var(--panel);
+}
+html[data-theme][data-warm-paper] .codex-ui[data-chat-style] .route-entry {
+  background: var(--composer);
+}

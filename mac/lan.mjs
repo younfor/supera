@@ -8,6 +8,10 @@ import { extensionRequest } from '../src/workspace/extension-access.mjs';
 
 export const PAIR_MS = 120_000;
 const SESSION_MS = 3_600_000;
+// A password sign-in lasts longer than a QR pairing, but still expires.
+const PASSWORD_SESSION_MS = 7 * 24 * 3_600_000;
+const MAX_FAILURES = 5;
+const FAILURE_WINDOW_MS = 15 * 60_000;
 // A Home Screen icon stores the origin, including the port. SSH stays ephemeral.
 export const HOME_PORT = 47632;
 const mobileFiles = new Map([
@@ -33,6 +37,34 @@ async function home(res) {
       "frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
   }).end(page.replaceAll('@@NONCE@@', nonce));
 }
+function loginPage(res, error, attempt) {
+  const nonce = token();
+  const message = error ? '密码不正确，请重试。' : '';
+  const remaining = attempt ? '还可尝试 ' + attempt + ' 次。' : '';
+  res.writeHead(error ? 401 : 200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Security-Policy': "default-src 'none'; script-src 'nonce-" + nonce +
+      "'; style-src 'nonce-" + nonce + "'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+  }).end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>SuperA</title>
+<style nonce="${nonce}">*{box-sizing:border-box}:root{color-scheme:dark;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;color:#f7f7fa;background:#141519;--gold:#ffd065;--subtle:#aeb1bb}
+body{margin:0;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;background:radial-gradient(ellipse 80% 42% at 50% 0,#30291e66,transparent)}
+main{width:min(100%,340px);text-align:center}h1{font-size:26px;margin:0 0 8px;letter-spacing:-.4px}p{color:var(--subtle);margin:0 0 22px;font-size:15px}
+label{display:block;text-align:left;color:var(--subtle);font-size:13px;margin:0 0 6px 4px}input{width:100%;min-height:52px;font:inherit;color:inherit;background:#2a2c32;border:1px solid #ffffff1a;border-radius:14px;padding:0 16px;-webkit-text-security:disc}
+input:focus{outline:2px solid var(--gold);outline-offset:2px}button{width:100%;min-height:52px;margin-top:12px;font:inherit;font-weight:600;color:#291b04;background:var(--gold);border:0;border-radius:14px;cursor:pointer}
+button:disabled{opacity:.55}.error{color:#ffb4a8;min-height:22px;margin:10px 0 0;font-size:14px}</style>
+<main><h1>SuperA</h1><p>输入访问密码以继续</p>
+<form id="f"><label for="p">访问密码</label><input id="p" type="password" autocomplete="current-password" required maxlength="128">
+<button id="b" type="submit">登录</button></form><p class="error" id="e" role="alert">${message} ${remaining}</p></main>
+<script nonce="${nonce}">const f=document.getElementById('f'),b=document.getElementById('b'),e=document.getElementById('e');
+f.addEventListener('submit',async n=>{n.preventDefault();b.disabled=true;e.textContent='';
+try{const r=await fetch('/_login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.getElementById('p').value})});
+if(r.status===204){location.replace('/');return}
+const j=await r.json().catch(()=>({}));e.textContent=r.status===429?'尝试次数过多，请 15 分钟后再试。':j.message||'密码不正确，请重试。';}
+catch{e.textContent='无法连接，请检查网络。';}finally{b.disabled=false;}});</script></html>`);
+}
+
 const WS_PATHS = new Set(['/terminal', '/child-terminal', '/subtask-events']);
 const token = () => randomBytes(32).toString('base64url');
 const privateIp = ip => isIPv4(ip) && /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(ip);
@@ -189,10 +221,15 @@ function relayWs(req, socket, head, upstream, track) {
 }
 
 // The caller owns the listener. Plain HTTP is only appropriate on a trusted LAN.
-export async function startLan({ origin, address, android, preferredPort = privateIp(address) ? HOME_PORT : 0 }, peers = lanPeers) {
+export async function startLan({ origin, address, android, preferredPort = privateIp(address) ? HOME_PORT : 0,
+  password, port }, peers = lanPeers) {
   if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin)) throw new Error('无效的本机服务地址。');
   const target = new URL(origin);
   const upstream = { hostname: '127.0.0.1', port: Number(target.port || 80), agent: false, headers: { host: target.host, origin } };
+  // With a password the listener accepts peers from any interface, so a
+  // device on the same VPN can sign in. Without one it stays on the LAN.
+  if (password) return startPaired({ address: '0.0.0.0', android, upstream, password,
+    preferredPort: port === undefined ? HOME_PORT : port, permitted: () => true, advertised: address });
   return startPaired({ address, android, upstream, preferredPort, permitted: peers(address) });
 }
 
@@ -236,17 +273,30 @@ export async function startSshBridge({ socketPath, remotePort, alias }) {
     probe: signal => probeSsh(socketPath, remotePort, signal), permitted: ip => ip === '127.0.0.1' });
 }
 
-async function startPaired({ address, android, upstream, permitted, sshAlias, probe, preferredPort = 0 }) {
+async function startPaired({ address, android, upstream, permitted, sshAlias, probe, preferredPort = 0, password, advertised }) {
   const server = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 });
   const sockets = new Set();
   const watchers = new Set();
-  let code = token();
+  let code = password ? null : token();
   // A download URL can never be exchanged for a workspace session.
-  const updateHash = android && createHash('sha256').update('supera-android-v1:' + code).digest('hex');
+  const updateHash = android && code && createHash('sha256').update('supera-android-v1:' + code).digest('hex');
   let session;
   let timer;
   let expiresAt;
   let closing;
+  // Password mode: one signed-in device per browser, rate limited by source.
+  const failures = new Map();
+  function blocked(ip) {
+    const entry = failures.get(ip);
+    if (!entry) return false;
+    if (Date.now() - entry.at > FAILURE_WINDOW_MS) { failures.delete(ip); return false; }
+    return entry.count >= MAX_FAILURES;
+  }
+  function failed(ip) {
+    const entry = failures.get(ip);
+    if (entry && Date.now() - entry.at <= FAILURE_WINDOW_MS) entry.count++;
+    else failures.set(ip, { at: Date.now(), count: 1 });
+  }
 
   function close() {
     if (closing) return closing;
@@ -288,14 +338,23 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
   const port = server.address().port;
   const host = address + ':' + port;
   const site = 'http://' + host;
+  // In password mode peers reach us through any interface address.
+  const hostName = req => password ? req.socket.localAddress + ':' + port : host;
   const cookie = 'supera_' + port + '=';
-  expireAfter(PAIR_MS);
+  expireAfter(password ? PASSWORD_SESSION_MS : PAIR_MS);
 
   const paired = () => Boolean(session && Date.now() < expiresAt);
   function authenticated(req) {
-    if (!paired() || req.socket.remoteAddress !== session.address) return false;
+    if (!paired()) return false;
+    // A password session is bound to its key only. A VPN may route one
+    // device through several addresses, so do not pin it to one peer.
+    if (!password && req.socket.remoteAddress !== session.address) return false;
     const values = req.headers.cookie?.split(/;\s*/).filter(v => v.startsWith(cookie));
     return values?.length === 1 && matches(values[0].slice(cookie.length), session.key);
+  }
+  function sameOriginFor(req) {
+    const name = hostName(req);
+    return sameOrigin(req, name, 'http://' + name);
   }
 
   function unavailable() {
@@ -324,12 +383,49 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'DENY');
-    const deny = () => res.writeHead(403, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' }).end('请在电脑上重新配对。');
-    if (!sameOrigin(req, host, site) || closing || Date.now() >= expiresAt) return deny();
+    const deny = () => res.writeHead(403, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' })
+      .end(password ? '请重新登录。' : '请在电脑上重新配对。');
+    if (closing || Date.now() >= expiresAt || !sameOriginFor(req)) return deny();
     const { pathname: path, searchParams } = new URL(site + req.url);
+    if (password) {
+      const ip = req.socket.remoteAddress;
+      if (path === '/_login') {
+        if (req.method !== 'POST') return deny();
+        if (blocked(ip)) {
+          res.writeHead(429, { 'Content-Type': 'application/json; charset=utf-8', 'Retry-After': '900' });
+          return res.end(JSON.stringify({ message: '尝试次数过多，请 15 分钟后再试。' }));
+        }
+        let body = '';
+        req.setEncoding('utf8');
+        req.on('data', chunk => { body += chunk; if (body.length > 4096) req.destroy(); });
+        req.on('end', async () => {
+          let given = null;
+          try { given = JSON.parse(body).password; } catch { /* Rejected below. */ }
+          if (typeof given !== 'string' || !given || !(await password.verify(given))) {
+            failed(ip);
+            if (res.destroyed) return;
+            const left = MAX_FAILURES - (failures.get(ip)?.count || 0);
+            res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+            return res.end(JSON.stringify({ message: '密码不正确。', left }));
+          }
+          if (closing || res.destroyed || Date.now() >= expiresAt) return;
+          failures.delete(ip);
+          session = { key: token(), address: ip };
+          expireAfter(PASSWORD_SESSION_MS);
+          res.setHeader('Set-Cookie', cookie + session.key + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + PASSWORD_SESSION_MS / 1000);
+          res.writeHead(204).end();
+        });
+        return;
+      }
+      if (!authenticated(req)) {
+        if (req.method === 'GET' && req.url === '/') return loginPage(res, false);
+        return deny();
+      }
+    }
     const extension = extensionRequest(req.method, path);
     if (extension && extension.access !== 'paired') return deny();
     if (path === '/api/desktop/open' || path === '/_desktop/proof' || path === '/api/devices' || path === '/api/subscription' ||
+        path === '/api/access-password' ||
         (path === '/api/personal-model' || path.startsWith('/api/personal-model/')) ||
         (path === '/api/sessions' && searchParams.has('view') && searchParams.get('view') !== 'activity') ||
         /^\/api\/sessions\/t[0-9a-z]+\/legacy-history$/i.test(path) ||
@@ -378,15 +474,18 @@ async function startPaired({ address, android, upstream, permitted, sshAlias, pr
     }
     if (req.method === 'GET' && req.url === '/_connection') return void watch(req, res).catch(() => res.destroy());
     if (!['GET', 'POST', 'PATCH'].includes(req.method)) return deny();
-    relayHttp(req, res, upstream, host, track, sshAlias, unavailable);
+    relayHttp(req, res, upstream, hostName(req), track, sshAlias, unavailable);
   });
   server.on('upgrade', (req, socket, head) => {
-    if (!sameOrigin(req, host, site) || !authenticated(req)) {
+    if (!sameOriginFor(req) || !authenticated(req)) {
       return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n', () => socket.destroy());
     }
     relayWs(req, socket, head, upstream, track);
   });
 
   const closed = new Promise(resolve => server.once('close', resolve));
-  return { url: site + '/#pair=' + code, get expiresAt() { return expiresAt; }, close, closed, paired };
+  // A password gateway has no pairing code: the sign-in page is the address.
+  // It listens on every interface, so show the address the user chose.
+  const share = password ? 'http://' + advertised + ':' + port + '/' : site + '/#pair=' + code;
+  return { url: share, get expiresAt() { return expiresAt; }, close, closed, paired };
 }

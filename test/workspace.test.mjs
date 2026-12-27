@@ -1,8 +1,9 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import {
   compactWorkspaceQuery, planImageInsert, visualFrame, drawerAction, atChatEnd, sessionTransitions, sessionTabs,
-  filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme,
+  filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines, appearanceTheme, themeFamily, themePair, selectTheme,
 } from '../public/workspace.mjs';
 
 test('each task remembers its own tab across reloads without saving titles, paths or temporary tasks', () => {
@@ -57,6 +58,55 @@ test('appearance defaults to DSH dark, with graphite for explicit Codex preferen
 test('appearance preserves supported primary and classic values', () => {
   for (const theme of ['dsh', 'fjord', 'graphite', 'pine', 'dusk', 'gallery', 'mint', 'herdr-yellow']) {
     assert.equal(appearanceTheme(theme), theme);
+  }
+});
+
+test('the moon toggles only the active tool and remembers its last light palette', () => {
+  for (const family of ['codex', 'claude', 'antigravity']) {
+    assert.equal(themeFamily(family), family);
+    let pair = themePair(family);
+    assert.equal(pair.mode, 'dark');
+    assert.equal(pair.dark, family + '-dark');
+    pair = selectTheme(family, pair);
+    assert.equal(pair.mode, 'light');
+    assert.equal(pair.light, family + '-light');
+    pair = selectTheme(family, pair, family + '-yellow');
+    pair = selectTheme(family, pair);
+    assert.equal(pair.mode, 'dark');
+    pair = themePair(family, JSON.parse(JSON.stringify(pair)));
+    pair = selectTheme(family, pair);
+    assert.equal(pair.mode, 'light');
+    assert.equal(pair.light, family + '-yellow');
+    pair = selectTheme(family, pair, family + '-light');
+    assert.equal(selectTheme(family, selectTheme(family, pair)).light, family + '-light');
+  }
+});
+
+test('a tool cannot inherit another tool’s palette or a malformed preference', () => {
+  const codex = themePair('codex', null, 'codex-warm');
+  assert.equal(codex.dark, 'codex-warm');
+  const yellow = selectTheme('codex', codex, 'codex-yellow');
+  const claude = themePair('claude', yellow);
+  assert.deepEqual(claude, { mode: 'light', dark: 'claude-dark', light: 'claude-light' });
+  assert.equal(selectTheme('claude', claude, 'codex-dark'), claude);
+  assert.equal(selectTheme('codex', yellow).dark, 'codex-warm');
+  assert.deepEqual(themePair('antigravity', { light: '__proto__', mode: 'bad' }, 'gallery'),
+    { mode: 'light', dark: 'antigravity-dark', light: 'antigravity-light' });
+  for (const id of ['', undefined, 'pi', 'shell', 'constructor', '__proto__']) assert.equal(themeFamily(id), 'classic');
+  assert.equal(themePair('classic', null, 'black').dark, 'graphite');
+  assert.equal(themePair('classic', null, 'herdr-yellow').light, 'herdr-yellow');
+});
+
+test('the toolbar follows the current tool and exposes just one theme shortcut', () => {
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../public/app.mjs', import.meta.url), 'utf8');
+  assert.equal(html.match(/id="theme-toggle"/g)?.length, 1);
+  assert.doesNotMatch(html, /chat-style-select|data-quick-theme|route-harness|hub-provider|settings-provider/);
+  assert.doesNotMatch(app, /supera\.chat-style|supera\.route-provider/);
+  for (const family of ['codex', 'claude', 'antigravity']) {
+    for (const tone of ['dark', 'light', 'yellow']) {
+      assert.ok(html.includes('name="theme-' + family + '" value="' + family + '-' + tone + '"'));
+    }
   }
 });
 

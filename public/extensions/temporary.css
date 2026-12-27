@@ -36,9 +36,3 @@
   font-size: 12px;
   color: var(--hub-accent);
 }
-[data-temporary] :is(.router-info, #hub-route) { display: none; }
-[data-temporary] #route-harness-button { color: var(--muted); }
-@container main-area (max-width: 480px) and (min-height: 451px) {
-  [data-temporary] .route-harness { max-width: 40%; }
-  [data-temporary] #route-harness-button { padding-inline: 2px; }
-}

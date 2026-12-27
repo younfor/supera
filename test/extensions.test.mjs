@@ -35,6 +35,32 @@ test('workspace defaults keep both opt-ins and explicit opt-outs across restarts
   assert.equal((await open()).preferences().example, true);
 });
 
+test('workspace opt-in persists, disable cancels pending requests and rejects stale tabs', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'supera-optin-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const open = () => workspaceExtensions(home, {}, {
+    sample: async (terminal, body) => ({ cwd: terminal.cwd, echo: body.value }),
+  });
+  const init = await open();
+  const signal = new AbortController().signal;
+  assert.equal(init.preferences().sample, false);
+  await assert.rejects(init.invoke('sample', assert.fail, {}, signal), { status: 403 });
+  await assert.rejects(init.configure('other', true), { status: 404 });
+  await assert.rejects(init.configure('sample', 'true'), { status: 400 });
+  await init.configure('sample', true);
+  const next = await open();
+  assert.equal(next.preferences().sample, true);
+  const data = await next.invoke('sample', async () => ({ cwd: home }), { value: 7 }, signal);
+  assert.deepEqual(data, { cwd: home, echo: 7 });
+  const wait = Promise.withResolvers();
+  const pending = next.invoke('sample', () => wait.promise, {}, signal);
+  await next.configure('sample', false);
+  wait.resolve({ cwd: home });
+  await assert.rejects(pending, { name: 'AbortError' });
+  await assert.rejects(next.invoke('sample', assert.fail, {}, signal), { status: 403 });
+  assert.equal((await open()).preferences().sample, false);
+});
+
 test('disabled extensions do not load, late imports cannot reactivate a disabled module', async () => {
   const imports = [];
   let active = 0;

@@ -54,6 +54,7 @@ test('Antigravity reads the exact live conversation, excluding tools, metadata a
   assert.deepEqual(view.usage, {
     timing: { kind: 'request', tokens: 250, ms: 5000 },
     used: 20250,
+    parts: { input: 2000, cached: 18000, written: 0, generated: 250 },
     output: 250,
     rate: 50,
   });

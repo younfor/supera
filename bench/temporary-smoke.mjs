@@ -124,8 +124,7 @@ async function check(browser, url, mode, language) {
     defaultHarness: 'codex', cwd: normal.cwd, text: 'temporary note' });
   await page.locator('[data-folder="temporary"] [data-session-id="t3"]').waitFor();
   assert.equal(await page.locator('#temporary-label').innerText(), language === 'en' ? 'Temporary' : '临时');
-  assert.ok(await page.locator('#route-harness-button').isDisabled());
-  assert.equal(await page.locator('#route-harness').inputValue(), 'current');
+  assert.equal(await page.locator('#route-harness, #route-harness-button').count(), 0);
   await input.fill('draft for t3');
   await click('[data-session-id="t2"].session-row');
   assert.equal(await input.inputValue(), '');
@@ -151,7 +150,7 @@ async function check(browser, url, mode, language) {
   await page.locator('#temporary-label').waitFor();
   assert.equal(await page.locator('#active-title').innerText(), 'Scratch');
   assert.equal(await page.locator('#active-generate').isVisible(), false);
-  assert.ok(await page.locator('#route-harness-button').isDisabled());
+  assert.equal(await page.locator('#route-harness, #route-harness-button').count(), 0);
   assert.equal(await input.inputValue(), '');
   await send('blocked temporary note');
   await click('#hub-return');

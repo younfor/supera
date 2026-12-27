@@ -24,9 +24,8 @@ import {
   groupClaudeBlocks,
   groupTimelineItems,
   reconcilePendingPrompts,
-  resolveChatStyle,
 } from '../public/codex-thread.mjs';
-import { appearanceTheme, QUICK_THEME_PRESETS, quickThemeMode } from '../public/workspace.mjs';
+import { appearanceTheme } from '../public/workspace.mjs';
 
 test('codexRichTurns preserves reasoning, explore, full command output, file diffs, plan, subagent and final answer', () => {
   const diff = '--- a/src/a.mjs\n+++ b/src/a.mjs\n@@ -1,2 +1,3 @@\n const x = 1;\n-const y = 2;\n+const y = 3;\n+const z = 4;';
@@ -371,12 +370,6 @@ test('frontend diff, timeline grouping and Codex themes work cleanly', () => {
   assert.equal(formatElapsed(65000), '1m 5s');
   assert.equal(formatElapsedZh(61000), '1分钟 1秒');
   assert.equal(formatElapsedZh(42000), '42秒');
-  assert.equal(resolveChatStyle('auto', 'codex'), 'codex');
-  assert.equal(resolveChatStyle('auto', 'claude'), 'claude');
-  assert.equal(resolveChatStyle('auto', 'antigravity'), 'antigravity');
-  assert.equal(resolveChatStyle('antigravity', 'codex'), 'antigravity');
-  assert.equal(resolveChatStyle('codex', 'claude'), 'codex');
-  assert.equal(resolveChatStyle('classic', 'codex'), 'classic');
   assert.equal(appearanceTheme('codex-warm'), 'codex-warm');
   assert.equal(appearanceTheme('codex-dark'), 'codex-dark');
   assert.equal(appearanceTheme('codex-light'), 'codex-light');
@@ -384,16 +377,6 @@ test('frontend diff, timeline grouping and Codex themes work cleanly', () => {
   assert.equal(appearanceTheme('claude-light'), 'claude-light');
   assert.equal(appearanceTheme('antigravity-dark'), 'antigravity-dark');
   assert.equal(appearanceTheme('antigravity-light'), 'antigravity-light');
-  assert.deepEqual(QUICK_THEME_PRESETS, { dark: 'codex-warm', black: 'codex-dark', yellow: 'herdr-yellow' });
-  assert.equal(quickThemeMode('codex-warm'), 'dark');
-  assert.equal(quickThemeMode('dsh'), 'dark');
-  assert.equal(quickThemeMode('claude-dark'), 'dark');
-  assert.equal(quickThemeMode('codex-dark'), 'black');
-  assert.equal(quickThemeMode('antigravity-dark'), 'black');
-  assert.equal(quickThemeMode('herdr-yellow'), 'yellow');
-  assert.equal(quickThemeMode('codex-light'), '');
-  assert.equal(quickThemeMode('claude-light'), '');
-  assert.equal(quickThemeMode('antigravity-light'), '');
 
   const claudeGrouped = groupClaudeBlocks([
     { id: 'r0', type: 'reasoning', summary: 'Planning first command', status: 'completed' },
@@ -471,4 +454,21 @@ test('frontend diff, timeline grouping and Codex themes work cleanly', () => {
   ], q);
   assert.equal(r3.echoed.length, 3);
   assert.equal(r3.pending.length, 0);
+});
+
+test('native harness palettes drive the sidebar rail and detail panel', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const css = await readFile(new URL('../public/codex-thread.css', import.meta.url), 'utf8');
+  const inbox = await readFile(new URL('../public/inbox.css', import.meta.url), 'utf8');
+  for (const family of ['codex', 'claude', 'antigravity']) {
+    for (const mode of ['dark', 'light']) {
+      const theme = family + '-' + mode;
+      const block = css.split('html[data-theme="' + theme + '"]')[1]?.split('}')[0] || '';
+      for (const token of ['--rail:', '--accent-ink:', '--working:', '--shell:']) {
+        assert.ok(block.includes(token), theme + ' missing ' + token);
+      }
+    }
+  }
+  assert.match(css, /\.workspace\[data-chat-style\] \.rail\s*\{\s*background:\s*var\(--rail\);/);
+  assert.match(inbox, /#hub-side\s*\{[^}]*background:[^;]*var\(--rail\)[^;]*var\(--shell\)/);
 });

@@ -26,7 +26,7 @@ function openReview({ host, invoke, signal }) {
   title.id = 'review-title';
   const note = ui(node('p', 'archive-description'), model
     ? '预览时，' + model.name + ' 会逐个读取所选会话的标题、近期任务摘要和已有分类名。确认后才移动。'
-    : '请先在「智能路由」中选一个可用的分类模型。');
+    : '请先在「会话分类」中选一个可用的分类模型。');
   const toolbar = node('div', 'review-bar');
   const status = node('span');
   status.role = 'status';

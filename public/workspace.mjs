@@ -67,18 +67,36 @@ export function appearanceTheme(value) {
   return appearanceThemes.has(value) ? value : 'dsh';
 }
 
-export const QUICK_THEME_PRESETS = Object.freeze({
-  dark: 'codex-warm',
-  black: 'codex-dark',
-  yellow: 'herdr-yellow',
-});
+const themePairs = {
+  codex: { dark: ['codex-dark', 'codex-warm'], light: ['codex-light', 'codex-yellow'] },
+  claude: { dark: ['claude-dark'], light: ['claude-light', 'claude-yellow'] },
+  antigravity: { dark: ['antigravity-dark'], light: ['antigravity-light', 'antigravity-yellow'] },
+  classic: { dark: ['dsh', 'fjord', 'graphite', 'pine', 'dusk'], light: ['gallery', 'herdr-yellow', 'mint'] },
+};
 
-export function quickThemeMode(theme) {
-  const t = appearanceTheme(theme);
-  if (t === 'herdr-yellow' || t === 'gallery') return 'yellow';
-  if (t === 'codex-dark' || t === 'antigravity-dark' || t === 'graphite') return 'black';
-  if (t === 'dsh' || t === 'codex-warm' || t === 'claude-dark' || t === 'fjord' || t === 'pine' || t === 'dusk') return 'dark';
-  return '';
+export function themeFamily(harness) {
+  return Object.hasOwn(themePairs, harness) ? harness : 'classic';
+}
+
+// Preserve both sides of the toggle. A previous global theme seeds the
+// brightness of each tool, but its palette belongs only to its own family.
+export function themePair(family, saved, legacy) {
+  const options = themePairs[themeFamily(family)];
+  const old = appearanceTheme(legacy);
+  const light = Object.values(themePairs).some(pair => pair.light.includes(old));
+  const pair = { mode: saved?.mode === 'light' || saved?.mode === 'dark' ? saved.mode : light ? 'light' : 'dark' };
+  for (const side of ['dark', 'light']) {
+    const values = options[side];
+    pair[side] = values.includes(saved?.[side]) ? saved[side] : values.includes(old) ? old : values[0];
+  }
+  return pair;
+}
+
+export function selectTheme(family, pair, value) {
+  const options = themePairs[themeFamily(family)];
+  if (value === undefined) return { ...pair, mode: pair.mode === 'dark' ? 'light' : 'dark' };
+  const mode = options.light.includes(value) ? 'light' : 'dark';
+  return options[mode].includes(value) ? { ...pair, [mode]: value, mode } : pair;
 }
 
 export function visualFrame(viewport, compact) {

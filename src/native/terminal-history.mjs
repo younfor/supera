@@ -6,8 +6,8 @@ import { open, readdir, readlink, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { agySample, agyUsage } from './chat-usage.mjs';
 import { agyForeground } from './antigravity.mjs';
-import { turnUsage } from './chat-usage.mjs';
 import { matchesImagePrompt } from './image-submit.mjs';
 import { antigravityRichTurns } from './rich-thread.mjs';
 
@@ -336,7 +336,7 @@ function antigravityUsageSample(rows) {
         timedMs += ts - lastBoundary;
       }
       sample = {
-        used,
+        ...agySample([row]), used,
         output: (sample?.output || 0) + output,
         ...(timedMs > 0 && timedTokens > 0 ? { timing: { kind: 'request', tokens: timedTokens, ms: timedMs } } : {}),
       };
@@ -348,7 +348,7 @@ function antigravityUsageSample(rows) {
   return sample;
 }
 
-export function createTerminalHistory({ env = process.env, descriptors = openFiles, readScreen } = {}) {
+export function createTerminalHistory({ env = process.env, descriptors = openFiles, readScreen, cachedModels } = {}) {
   const cache = new Map();
   const verified = new Map();
   return async function read(terminal, recheck, { inbox = false, detail = false, readImage = false, rich = false } = {}) {
@@ -416,9 +416,8 @@ export function createTerminalHistory({ env = process.env, descriptors = openFil
       promptId: id, answerId: messages.findLast(m => m.role === 'assistant')?.id,
       steps, startedAt, completedAt, durationMs, status,
     }));
-    const usage = harness === 'antigravity' && record?.rows
-      ? turnUsage(antigravityUsageSample(record.rows), timeline.at(-1))
-      : undefined;
+    const sample = harness === 'antigravity' && record?.rows && antigravityUsageSample(record.rows);
+    const usage = sample && agyUsage(sample, await cachedModels?.(), timeline.at(-1));
     const richTurns = rich && harness === 'antigravity' && record?.rows
       ? antigravityRichTurns(record.rows, { cwd: terminal.cwd || '', isBusy: status === 'busy' })
       : undefined;

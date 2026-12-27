@@ -119,33 +119,41 @@ export function matchingModels(models, query, priority = []) {
 // variants from the same source. Never manufacture an ID from a display name.
 export function agyEffortCatalog(catalog) {
   const groups = new Map();
-  const order = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
-  const effortSuffix = /^(.+?)\s+\((none|low|medium|high|xhigh|max)\)$/i;
+  const order = ['default', 'none', 'low', 'medium', 'high', 'xhigh', 'max'];
+  const explicit = new Set(['none', 'low', 'medium', 'high', 'xhigh', 'max']);
+  const bases = new Map();
+  const parseParen = value => {
+    const match = /^(.+?)\s+\((\w+)\)$/i.exec(value || '');
+    const effort = match?.[2].toLowerCase();
+    return match && explicit.has(effort) ? { base: match[1], effort } : null;
+  };
   for (const item of catalog.values()) {
     const { title, name, detail, magpie } = item.source;
-    let nextTitle = title, nextName = name, nextDetail = detail, effort;
-    const titleMatch = effortSuffix.exec(title);
-    const detailMatch = !titleMatch && effortSuffix.exec(detail);
-    const nameMatch = !titleMatch && !detailMatch && effortSuffix.exec(name);
-    if (titleMatch) {
-      nextTitle = titleMatch[1].trim();
-      effort = titleMatch[2].toLowerCase();
-    } else if (detailMatch) {
-      nextDetail = detailMatch[1].trim();
-      effort = detailMatch[2].toLowerCase();
-    } else if (nameMatch) {
-      nextName = nameMatch[1].trim();
-      effort = nameMatch[2].toLowerCase();
-    } else continue;
-    if (!order.includes(effort)) continue;
-    const key = JSON.stringify([nextTitle, item.provider, nextName, nextDetail, magpie]);
-    if (!groups.has(key)) groups.set(key, { title: nextTitle, name: nextName, detail: nextDetail, variants: new Map() });
+    const fromDetail = parseParen(detail);
+    const fromName = !fromDetail ? parseParen(name) : null;
+    const fromTitle = !fromDetail && !fromName ? parseParen(title) : null;
+    const colon = !fromDetail && !fromName && !fromTitle ? /^(.+?):(none|low|medium|high|xhigh|max)$/i.exec(title || '') : null;
+    if (!fromDetail && !fromName && !fromTitle && !colon) {
+      const baseKey = JSON.stringify([title, item.provider, name, detail, magpie]);
+      bases.set(baseKey, bases.has(baseKey) ? null : item);
+      continue;
+    }
+    const baseTitle = fromTitle ? fromTitle.base : colon ? colon[1] : title;
+    const baseName = fromName ? fromName.base : name;
+    const baseDetail = fromDetail ? fromDetail.base : detail;
+    const effort = (fromDetail || fromName || fromTitle)?.effort || colon[2].toLowerCase();
+    const key = JSON.stringify([baseTitle, item.provider, baseName, baseDetail, magpie]);
+    if (!groups.has(key)) groups.set(key, { title: baseTitle, name: baseName, detail: baseDetail, colon: Boolean(colon), variants: new Map() });
     const group = groups.get(key);
     if (group.variants.has(effort)) group.ambiguous = true;
     group.variants.set(effort, item);
   }
-  for (const { title, name, detail, variants, ambiguous } of groups.values()) {
+  for (const [key, { title, name, detail, colon, variants, ambiguous }] of groups) {
     if (ambiguous) continue;
+    if (colon) {
+      const baseItem = bases.get(key);
+      if (baseItem) variants.set('default', baseItem);
+    }
     const efforts = order.filter(level => variants.has(level));
     for (const [defaultEffort, item] of variants) {
       catalog.set(item.id, { ...item, source: { ...item.source, title, name, detail }, variants, efforts, defaultEffort });
@@ -397,39 +405,27 @@ export function choiceControl(select, kind, openPicker) {
   trigger.setAttribute('aria-haspopup', openPicker ? 'dialog' : 'menu');
   trigger.setAttribute('aria-expanded', 'false');
   const name = document.createElement('span');
-  const label = kind === 'target' ? '发送方式' : kind === 'view' ? '对话显示方式'
-    : kind === 'category' ? '自动分类模型' : '自动路由模型';
+  const label = kind === 'view' ? '对话显示方式' : '自动分类模型';
   group.append(trigger);
   select.hidden = true;
 
   function englishOption(option) {
     const text = option?.textContent ?? '选择模型';
-    if (kind === 'category' && !option?.value && text.startsWith('跟随路由 · ')) {
-      return translateLabel('跟随路由') + text.slice('跟随路由'.length);
+    if (kind === 'category' && !option?.value && text.startsWith('默认模型 · ')) {
+      return translateLabel('默认模型') + text.slice('默认模型'.length);
     }
     const model = option?.value && openPicker && !option.disabled;
     return model ? text : translateLabel(text);
   }
-  function sync({ terminalInput = false } = {}) {
+  function sync() {
     const option = select.selectedOptions[0];
-    // Native input goes directly to the attached PTY. Don't change the
-    // composer's saved selection when focus moves between the two editors.
-    const native = kind === 'target' && terminalInput;
-    const text = native ? '终端直发' : option?.textContent ?? '选择模型';
-    const english = native ? translateLabel(text) : englishOption(option);
+    const text = option?.textContent ?? '选择模型';
+    const english = englishOption(option);
     ui(trigger, label + '，' + text, 'aria-label', translateLabel(label) + ', ' + english);
     trigger.disabled = select.disabled;
     if (kind === 'view') ui(name, text.slice(0, 2));
-    else {
-      const prefix = kind === 'router' ? '路由' : '';
-      ui(name, prefix ? prefix + ' · ' + text : text, '', prefix ? translateLabel(prefix) + ' · ' + english : english);
-    }
-    if (kind === 'target') {
-      ui(trigger, label + '：' + text, 'title', translateLabel(label) + ': ' + english);
-      trigger.replaceChildren(icon(native ? 'shell' : select.value.split(':')[0]));
-    } else {
-      trigger.replaceChildren(...(kind === 'settings' || kind === 'category' || kind === 'view' ? [] : [icon(native ? 'shell' : select.value.split(':')[0])]), name, icon('down'));
-    }
+    else ui(name, text, '', english);
+    trigger.replaceChildren(name, icon('down'));
   }
   select.addEventListener('change', sync);
   sync();
@@ -475,7 +471,6 @@ export function choiceControl(select, kind, openPicker) {
       row.type = 'button';
       row.tabIndex = -1;
       row.dataset.value = option.value;
-      if (kind === 'target') row.dataset.harness = option.value;
       row.setAttribute('role', 'menuitemradio');
       row.setAttribute('aria-checked', String(option.selected));
       const text = document.createElement('span');
@@ -568,7 +563,7 @@ export function bindPopover(trigger, menu, kind, build = () => {}, signal) {
     if (!shown()) return;
     if (!trigger.getClientRects().length) return menu.hidePopover();
     const rect = trigger.getBoundingClientRect();
-    const alignStart = kind === 'target' || kind === 'session-tool';
+    const alignStart = kind === 'session-tool';
     const left = kind === 'rail' ? rect.left : kind === 'view' ? group.parentElement.getBoundingClientRect().left
       : alignStart ? rect.left - 3 : rect.right - menu.offsetWidth;
     const frame = window.visualViewport;
