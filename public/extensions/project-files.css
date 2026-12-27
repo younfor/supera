@@ -3,7 +3,7 @@
 .project-shortcut svg, .project-item svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 #hub-side header .project-shortcut { margin-left: auto; }
 :root:not(.show-directory) #hub-side header .project-shortcut + #hub-side-close { margin-left: -12px; }
-#session-path button.browse-project { grid-row: 3; justify-self: start; margin: 0 0 -6px -6px; }
+#session-path button.browse-project { grid-row: 3; grid-column: 1; justify-self: start; margin: 2px 0 -2px -8px; }
 
 dialog.project-browser {
   width: min(940px, var(--overlay-width)); height: min(654px, var(--overlay-height));

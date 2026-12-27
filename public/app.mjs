@@ -2790,7 +2790,13 @@ function renderDirectRouteInput() {
   workspace.toggleAttribute('data-temporary', isTemporary());
   if (!tools.get(newSessionHarness)?.available) newSessionHarness = '';
   renderModelTrigger();
-  ui(routeInput, composingNew ? (createHarness === 'shell' ? '打开终端后输入命令' : '描述你想做的事…') : selected ? '发送到当前会话' : '说说你想做的事，或直接追问…', 'placeholder');
+  const targetFamily = composingNew ? themeFamily(createHarness) : activeChatStyle(selected);
+  const placeholder = composingNew
+    ? (createHarness === 'shell' ? '打开终端后输入命令' : targetFamily === 'antigravity' ? '提出任何问题，@ 添加上下文，/ 调用工作流' : '描述你想做的事…')
+    : selected
+      ? (targetFamily === 'antigravity' ? '提出任何问题，@ 添加上下文，/ 调用工作流' : '发送到当前会话')
+      : '说说你想做的事，或直接追问…';
+  ui(routeInput, placeholder, 'placeholder');
   if (handoffUI.pending) ui(routeInput, '交给 ' + toolLabel(handoffUI.pending.to) + ' 继续…', 'placeholder');
   const terminalOnly = selected?.harness === 'shell';
   byId('route-direct').hidden = !selected || selected.state === 'finished' || !terminalOnly;
@@ -2917,7 +2923,11 @@ function renderRouteControls() {
       setComposerFolded(false);
       activeTool.after(byId('launch'));
     } else chooseDirectory.after(byId('launch'));
-    ui(byId('new-intro').querySelector('h2'), shell ? '选择终端工作区' : '今天想做什么？');
+  }
+  const newIntroTitle = byId('new-intro')?.querySelector('h2');
+  const isAgNew = composingNew && !shell && themeFamily(createHarness) === 'antigravity';
+  if (newIntroTitle) {
+    ui(newIntroTitle, shell ? '选择终端工作区' : isAgNew ? '有什么可以帮您？' : '今天想做什么？');
   }
   routeInput.readOnly = shell || selected?.harness === 'shell';
   const editable = routeInput.readOnly ? 'false' : 'plaintext-only';
@@ -3456,28 +3466,36 @@ function scrollChatToBottom(view = activeChat, { smooth = false } = {}) {
   if (!view || view !== activeChat || mode !== 'chat') return;
   cancelLatestJump(chatScroll);
   view.follow = true;
-  chatProgrammaticScrollUntil = performance.now() + (smooth ? 480 : 280);
+  const maxTop = Math.max(0, chatScroll.scrollHeight - chatScroll.clientHeight);
+  const gap = maxTop - chatScroll.scrollTop;
+  // Skip no-op scroll writes during busy polling so streaming/CoT updates never micro-bounce.
+  if (!smooth && gap <= 1) {
+    syncChatJump();
+    return;
+  }
+  chatProgrammaticScrollUntil = performance.now() + (smooth ? 480 : 220);
   const apply = behavior => {
     if (view !== activeChat || mode !== 'chat') return;
     const target = Math.max(0, chatScroll.scrollHeight - chatScroll.clientHeight);
     if (behavior === 'smooth' && !reducedMotion.matches) {
       chatScroll.scrollTo({ top: target, behavior: 'smooth' });
-    } else {
-      chatScroll.scrollTop = chatScroll.scrollHeight;
+    } else if (Math.abs(chatScroll.scrollTop - target) > 0.5) {
+      chatScroll.scrollTop = target;
     }
     syncChatJump();
   };
   apply(smooth ? 'smooth' : 'instant');
   cancelAnimationFrame(chatScrollPinFrame);
   chatScrollPinFrame = requestAnimationFrame(() => {
-    chatScrollPinFrame = requestAnimationFrame(() => {
-      chatScrollPinFrame = 0;
-      if (view === activeChat && view.follow && mode === 'chat') {
-        chatProgrammaticScrollUntil = Math.max(chatProgrammaticScrollUntil, performance.now() + 180);
-        chatScroll.scrollTop = chatScroll.scrollHeight;
-        syncChatJump();
+    chatScrollPinFrame = 0;
+    if (view === activeChat && view.follow && mode === 'chat') {
+      const target = Math.max(0, chatScroll.scrollHeight - chatScroll.clientHeight);
+      if (target - chatScroll.scrollTop > 1) {
+        chatProgrammaticScrollUntil = Math.max(chatProgrammaticScrollUntil, performance.now() + 140);
+        chatScroll.scrollTop = target;
       }
-    });
+      syncChatJump();
+    }
   });
 }
 
@@ -4827,7 +4845,13 @@ function syncAgComposerContext() {
   const root = document.querySelector('.workspace');
   const active = Boolean(root?.dataset.chatStyle === 'antigravity' && (selected || composingNew));
   bar.hidden = !active;
-  if (!active) return;
+  const mark = byId('new-intro')?.querySelector('.ag-home-mark');
+  if (mark) mark.toggleAttribute('hidden', !(composingNew && root?.dataset.chatStyle === 'antigravity'));
+  if (!active) {
+    const folderMenu = byId('ag-folder-menu');
+    if (folderMenu?.matches?.(':popover-open')) folderMenu.hidePopover();
+    return;
+  }
   const folder = byId('ag-ctx-folder');
   const folderBtn = byId('ag-ctx-folder-btn');
   const rawCwd = composingNew ? (workingDirectory || defaultCwd) : (selected?.cwd || workingDirectory || defaultCwd);
@@ -4835,7 +4859,7 @@ function syncAgComposerContext() {
   const base = cwd ? cwd.split(/[\\/]/).filter(Boolean).at(-1) || cwd : '';
   if (folder && folderBtn) {
     folder.textContent = base || '选择目录';
-    folderBtn.title = cwd ? (composingNew ? '工作区 ' + cwd + '，点击更换' : '项目目录 ' + cwd + '，点击切换目录新建会话') : '选择项目目录';
+    folderBtn.title = cwd ? (composingNew ? '工作区 ' + cwd + '，点击切换' : '项目目录 ' + cwd + '，点击切换项目') : '选择项目目录';
     folderBtn.hidden = false;
   }
 }
@@ -4844,8 +4868,10 @@ function syncCodexUiClass() {
   const root = document.querySelector('.workspace');
   const showRich = Boolean(activeChat?.rich && mode === 'chat');
   if (!root) return;
-  const style = activeChatStyle(showRich ? activeChat.session : selected);
-  root.classList.toggle('codex-ui', showRich && style !== 'classic');
+  const style = composingNew
+    ? themeFamily(createHarness)
+    : activeChatStyle(showRich ? activeChat.session : selected);
+  root.classList.toggle('codex-ui', (showRich || composingNew) && style !== 'classic');
   if (style !== 'classic') root.dataset.chatStyle = style;
   else delete root.dataset.chatStyle;
   syncAgComposerContext();
@@ -5732,14 +5758,154 @@ function openDirectoryPicker({ startPath = workingDirectory, switchToNewSession 
 
 chooseDirectory.addEventListener('click', () => openDirectoryPicker({ startPath: workingDirectory, switchToNewSession: false }));
 
-byId('ag-ctx-folder-btn')?.addEventListener('click', () => {
-  if (creating || routeBusy || directoryDialog.open) return;
-  if (composingNew) {
-    openDirectoryPicker({ startPath: workingDirectory || defaultCwd, switchToNewSession: false });
-  } else {
-    openDirectoryPicker({ startPath: selected?.cwd || workingDirectory || defaultCwd, switchToNewSession: true });
+  const agFolderMenu = byId('ag-folder-menu');
+  const agFolderList = byId('ag-folder-list');
+  const agFolderSearch = byId('ag-folder-search');
+  const agFolderSearchWrap = byId('ag-folder-search-wrap');
+  const agFolderBrowse = byId('ag-folder-browse');
+  const agFolderBtn = byId('ag-ctx-folder-btn');
+
+  function collectAgWorkspaces() {
+    const seen = new Map();
+    const pushPath = (raw, rank = 0) => {
+      const clean = (raw || '').trim().replace(/[\\/]+$/, '');
+      if (!clean) return;
+      const existing = seen.get(clean);
+      if (existing) {
+        existing.count += 1;
+        existing.rank = Math.max(existing.rank, rank);
+        return;
+      }
+      const name = clean.split(/[\\/]/).filter(Boolean).at(-1) || clean;
+      seen.set(clean, { path: clean, name, count: 1, rank });
+    };
+    const currentRaw = composingNew ? (workingDirectory || defaultCwd) : (selected?.cwd || workingDirectory || defaultCwd);
+    const current = (currentRaw || '').trim().replace(/[\\/]+$/, '');
+    pushPath(current, 3);
+    pushPath(workingDirectory, 2);
+    pushPath(defaultCwd, 1);
+    for (const s of sessions || []) {
+      if (s?.cwd) pushPath(s.cwd, s.archived ? 0 : 1);
+    }
+    return {
+      current,
+      items: [...seen.values()].sort((a, b) => (b.rank - a.rank) || (b.count - a.count) || a.name.localeCompare(b.name)),
+    };
   }
-});
+
+  function applyAgWorkspaceChoice(targetPath) {
+    if (agFolderMenu?.matches?.(':popover-open')) agFolderMenu.hidePopover();
+    const clean = (targetPath || '').trim();
+    if (!clean) return;
+    if (composingNew) {
+      setWorkingDirectory(clean);
+    } else {
+      const current = (selected?.cwd || '').replace(/[\\/]+$/, '');
+      if (clean.replace(/[\\/]+$/, '') === current) return;
+      const harness = selected?.harness && selected.harness !== 'shell' ? selected.harness : 'antigravity';
+      showCreate(harness);
+      if (composingNew) setWorkingDirectory(clean);
+    }
+    inlineDraft.field().focus({ preventScroll: true });
+  }
+
+  function renderAgFolderMenu(query = '') {
+    if (!agFolderList) return;
+    const { current, items } = collectAgWorkspaces();
+    const q = query.trim().toLowerCase();
+    if (agFolderSearchWrap) agFolderSearchWrap.hidden = items.length <= 4;
+    const filtered = q
+      ? items.filter(it => it.name.toLowerCase().includes(q) || it.path.toLowerCase().includes(q))
+      : items;
+    agFolderList.replaceChildren();
+    if (!filtered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'ag-project-empty';
+      empty.textContent = '没有匹配的工作区';
+      agFolderList.append(empty);
+      return;
+    }
+    for (const item of filtered) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ag-project-item';
+      btn.setAttribute('role', 'menuitemradio');
+      const isCurrent = item.path === current;
+      btn.setAttribute('aria-checked', String(isCurrent));
+      if (isCurrent) btn.dataset.selected = 'true';
+      btn.title = item.path;
+      const folderSvg = '<svg class="ag-project-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>';
+      const checkSvg = isCurrent
+        ? '<svg class="ag-project-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>'
+        : '';
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'ag-project-name';
+      nameSpan.textContent = item.name;
+      const pathSpan = document.createElement('span');
+      pathSpan.className = 'ag-project-path';
+      pathSpan.textContent = item.path.replace(/^\/Users\/[^/]+/, '~');
+      const textWrap = document.createElement('span');
+      textWrap.className = 'ag-project-meta';
+      textWrap.append(nameSpan, pathSpan);
+      btn.insertAdjacentHTML('beforeend', folderSvg);
+      btn.append(textWrap);
+      if (checkSvg) btn.insertAdjacentHTML('beforeend', checkSvg);
+      btn.addEventListener('click', () => applyAgWorkspaceChoice(item.path));
+      agFolderList.append(btn);
+    }
+  }
+
+  function positionAgFolderMenu() {
+    if (!agFolderMenu || !agFolderBtn) return;
+    const rect = agFolderBtn.getBoundingClientRect();
+    const menuW = Math.min(272, window.innerWidth - 20);
+    const left = Math.max(10, Math.min(rect.left, window.innerWidth - menuW - 10));
+    agFolderMenu.style.left = `${Math.round(left)}px`;
+    const menuH = agFolderMenu.offsetHeight || 220;
+    const aboveTop = rect.top - menuH - 6;
+    const top = aboveTop >= 12 ? aboveTop : Math.min(window.innerHeight - menuH - 12, rect.bottom + 6);
+    agFolderMenu.style.top = `${Math.round(Math.max(12, top))}px`;
+  }
+
+  agFolderBtn?.addEventListener('click', () => {
+    if (creating || routeBusy || directoryDialog.open) return;
+    if (!agFolderMenu || typeof agFolderMenu.showPopover !== 'function') {
+      openDirectoryPicker({
+        startPath: (composingNew ? workingDirectory : selected?.cwd || workingDirectory) || defaultCwd,
+        switchToNewSession: !composingNew,
+      });
+      return;
+    }
+    if (agFolderMenu.matches(':popover-open')) {
+      agFolderMenu.hidePopover();
+      return;
+    }
+    if (agFolderSearch) agFolderSearch.value = '';
+    renderAgFolderMenu('');
+    agFolderMenu.showPopover();
+    positionAgFolderMenu();
+    requestAnimationFrame(positionAgFolderMenu);
+    if (agFolderSearchWrap && !agFolderSearchWrap.hidden) agFolderSearch?.focus({ preventScroll: true });
+  });
+
+  agFolderMenu?.addEventListener('toggle', () => {
+    const open = agFolderMenu.matches(':popover-open');
+    agFolderBtn?.setAttribute('aria-expanded', String(open));
+    if (open) positionAgFolderMenu();
+  });
+
+  agFolderSearch?.addEventListener('input', () => {
+    renderAgFolderMenu(agFolderSearch.value);
+    positionAgFolderMenu();
+  });
+
+  agFolderBrowse?.addEventListener('click', () => {
+    if (agFolderMenu?.matches?.(':popover-open')) agFolderMenu.hidePopover();
+    openDirectoryPicker({
+      startPath: (composingNew ? workingDirectory : selected?.cwd || workingDirectory) || defaultCwd,
+      switchToNewSession: !composingNew,
+    });
+  });
 function searchFolders(refresh = false) {
   stopLookup();
   chosenPath = '';
