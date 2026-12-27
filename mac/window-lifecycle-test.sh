@@ -168,6 +168,24 @@ private extension SuperA {
         precondition(link.state == "paired")
         windowWillClose(close)
         precondition(!panel.isVisible && link.state == "off" && actions.last == ["action":"stop"])
+
+        // VPN sharing keeps running across sleep and window close, and exposes copy/open controls.
+        var manualVpnStates: [Bool] = []
+        link.onManualVpnToggle = { manualVpnStates.append($0) }
+        link.receive("off", [:])
+        link.receive("paired", ["vpn": true, "url": "http://10.2.3.4:47632/", "expiresAt": (Date().timeIntervalSince1970 + 3600 * 168) * 1000])
+        vpnSharingActive = true
+        precondition(link.vpnActive)
+        let copyBtn = views.compactMap { $0 as? NSButton }.first { $0.title == "Copy URL" }!
+        let openBtn = views.compactMap { $0 as? NSButton }.first { $0.title == "Open Browser" }!
+        precondition(!copyBtn.isHidden && copyBtn.isEnabled && !openBtn.isHidden && openBtn.isEnabled)
+        let beforeSleep = actions.count
+        stopSharingBeforeSleep(sleep)
+        windowWillClose(close)
+        precondition(link.state == "paired" && actions.count == beforeSleep)
+        let stopBtn = views.compactMap { $0 as? NSButton }.first { $0.title == "Stop Sharing" }!
+        stopBtn.performClick(nil)
+        precondition(manualVpnStates == [false] && link.state == "off" && actions.last == ["action": "stop"])
         print("Window checks passed · offline menu, panel focus, reopen, sleep, hidden ticks and teardown")
     }
 }

@@ -82,6 +82,9 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     private lazy var phone = NSMenuItem()
     @MainActor private lazy var updater = SuperAUpdater()
     private var phoneState = "off"
+    private var vpnSharingActive = false
+    private var sleepActivity: NSObjectProtocol?
+    private static let vpnAutoStartDisabledKey = "SuperA.vpnAutoStartDisabled"
     // Closing the workspace or sleeping shouldn't create an unused panel.
     private var pairing: Pairing?
     private var preview: RunPreview?
@@ -182,9 +185,32 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     }
 
     // Wake may reconnect to a different LAN with the same private address.
+    // Password-protected VPN sharing stays alive so the Mac remains reachable.
     @objc private func stopSharingBeforeSleep(_ notification: Notification) {
+        if vpnSharingActive || pairing?.vpnActive == true { return }
         pairing?.stop()
         updatePhone("off")
+    }
+
+    private func updateSleepAssertion(active: Bool) {
+        if active {
+            if sleepActivity == nil {
+                // Allow display sleep (screen off), prevent idle system sleep so
+                // VPN/remote access keeps serving while the screen is dark.
+                sleepActivity = ProcessInfo.processInfo.beginActivity(
+                    options: [.idleSystemSleepDisabled, .suddenTerminationDisabled],
+                    reason: "SuperA VPN sharing active"
+                )
+            }
+        } else if let token = sleepActivity {
+            ProcessInfo.processInfo.endActivity(token)
+            sleepActivity = nil
+        }
+    }
+
+    private func maybeAutoStartVpn() {
+        guard canPair, !UserDefaults.standard.bool(forKey: Self.vpnAutoStartDisabledKey) else { return }
+        send(["action": "start", "vpn": "1", "auto": "1"])
     }
 
     @MainActor func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -263,12 +289,15 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         preview?.window.close()
         reader?.close()
         pairing?.panel.close()
-        pairing?.stop()
+        if !(vpnSharingActive || pairing?.vpnActive == true) {
+            pairing?.stop()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         quitting = true
         waiting?.cancel()
+        updateSleepAssertion(active: false)
         preview?.window.close()
         reader?.close()
         for name in ["dragWindow", "language", "runPreview", "sessionWindow", "terminalLink", "taskNotifications"] {
@@ -358,14 +387,24 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
                                              preferred: saved.flatMap(AppLanguage.init(rawValue:)))
             phone.isEnabled = canPair
             loadWorkspace()
+            maybeAutoStartVpn()
         } else if type == "focus" && sharedWorkspace {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         } else if type == "fatal" {
             offline()
-        } else if let pairing {
-            pairing.receive(type, event)
-            updatePhone(pairing.state)
+        } else {
+            let isVpn = type == "paired" && ((event["vpn"] as? Bool) == true || (event["vpn"] as? Int) == 1)
+            if type == "paired" || type == "off" || type == "error" || type == "qr" || type == "download" || type == "choices" {
+                vpnSharingActive = isVpn
+                updateSleepAssertion(active: vpnSharingActive)
+            }
+            if let pairing {
+                pairing.receive(type, event)
+                updatePhone(pairing.state)
+            } else if ["paired", "qr", "download", "off"].contains(type) {
+                updatePhone(type)
+            }
         }
     }
 
@@ -438,6 +477,8 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         let disconnected = origin != nil
         origin = nil
         phone.isEnabled = false
+        vpnSharingActive = false
+        updateSleepAssertion(active: false)
         pairing?.panel.close()
         pairing = nil
         web.stopLoading()
@@ -482,7 +523,13 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
 
     @objc func showPhone() {
         guard canPair else { return }
-        if pairing == nil { pairing = Pairing(language: language) { [weak self] in self?.send($0) } }
+        if pairing == nil {
+            let panel = Pairing(language: language) { [weak self] in self?.send($0) }
+            panel.onManualVpnToggle = { enabled in
+                UserDefaults.standard.set(!enabled, forKey: Self.vpnAutoStartDisabledKey)
+            }
+            pairing = panel
+        }
         window.makeKeyAndOrderFront(nil)
         pairing?.show(window)
     }
