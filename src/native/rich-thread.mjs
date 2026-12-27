@@ -1,4 +1,5 @@
 import { relative, isAbsolute } from 'node:path';
+import { uploadedImages } from './chat-images.mjs';
 
 export const MAX_OUTPUT_CHARS = 65_536;
 export const MAX_DIFF_CHARS = 65_536;
@@ -502,13 +503,14 @@ export function antigravityRichTurns(rows, { cwd = '', isBusy = false } = {}) {
       const count = Array.isArray(row.media) ? row.media.length : 0;
       const text = (count ? `[图片 ×${count}] ` : '') + match[1].trim();
       if (!text.trim()) continue;
+      const userMsg = uploadedImages({ id: stepId, role: 'user', text, startedAt: ts }, row.media);
       current = {
         id: stepId,
         status: 'completed',
         startedAt: ts,
         completedAt: null,
         durationMs: null,
-        userMessages: [{ id: stepId, role: 'user', text, startedAt: ts }],
+        userMessages: [userMsg],
         items: [],
         finalMessage: null,
       };
