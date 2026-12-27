@@ -1570,36 +1570,81 @@ html[data-theme="mint"] .codex-ui[data-chat-style="claude"] .route-entry:focus-w
   border: 1px solid rgba(217, 119, 87, 0.38);
 }
 
-/* 3. Antigravity Composer: exact dark double-shell tray (#0e0d15 outer frame with top context strip,
-   #1c1b23 inner editor card), subtle top light sheen, left-aligned + & model/effort, right-aligned tool & send */
-.codex-ui[data-chat-style="antigravity"] .route-panel {
-  grid-template-rows: 8px minmax(0, 1fr) auto;
+/* 3. Antigravity Composer & Snowfall: exact dark double-shell tray (#0e0d15 outer frame with top context strip,
+   #1c1b23 inner editor card), soft winter frost cap on top edge, gentle snowfall canvas, interactive folder selector */
+.main-area {
+  position: relative;
+}
+.ag-snow-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+.ag-snow-canvas[hidden] { display: none; }
+.workspace[data-chat-style="antigravity"] .main-area > :not(.ag-snow-canvas) {
+  position: relative;
+  z-index: 2;
+}
+.workspace[data-chat-style="antigravity"] #chat-panel,
+.workspace[data-chat-style="antigravity"] .active-workspace,
+.workspace[data-chat-style="antigravity"] #chat-scroll {
+  background: transparent;
+}
+.workspace[data-chat-style="antigravity"] .route-panel {
+  grid-template-rows: 10px minmax(0, 1fr) auto;
   padding-top: 0;
 }
-.codex-ui[data-chat-style="antigravity"] #route-fold[aria-expanded="true"] {
+.workspace[data-chat-style="antigravity"] #route-fold[aria-expanded="true"] {
   opacity: 0;
   pointer-events: none;
 }
-.codex-ui[data-chat-style="antigravity"] .route-composer {
+.workspace[data-chat-style="antigravity"] .route-composer {
+  position: relative;
   background: #0e0d15;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 20px;
   padding: 0 5px 5px;
   gap: 0;
   box-shadow:
-    inset 0 1px 0 rgba(218, 228, 245, 0.14),
-    0 14px 40px -12px rgba(0, 0, 0, 0.7);
+    inset 0 1px 0 rgba(218, 228, 245, 0.16),
+    0 14px 40px -12px rgba(0, 0, 0, 0.72);
 }
-.codex-ui[data-chat-style="antigravity"] .route-composer:focus-within {
+/* Subtle AGW winter snow-cap crest along the top rim of the Antigravity composer */
+.workspace[data-chat-style="antigravity"] .route-composer::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: 16px;
+  right: 16px;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(218, 228, 245, 0.35) 0%,
+    rgba(226, 234, 248, 0.92) 14%,
+    rgba(214, 224, 242, 0.78) 42%,
+    rgba(232, 239, 252, 0.94) 68%,
+    rgba(222, 231, 246, 0.85) 88%,
+    rgba(218, 228, 245, 0.35) 100%
+  );
   box-shadow:
-    inset 0 1px 0 rgba(218, 228, 245, 0.2),
-    0 14px 42px -12px rgba(0, 0, 0, 0.75);
+    0 1px 6px rgba(214, 228, 250, 0.28),
+    0 0 1px rgba(255, 255, 255, 0.45);
+  pointer-events: none;
+}
+.workspace[data-chat-style="antigravity"] .route-composer:focus-within {
+  box-shadow:
+    inset 0 1px 0 rgba(218, 228, 245, 0.22),
+    0 14px 42px -12px rgba(0, 0, 0, 0.76);
 }
 .ag-composer-context {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 8px 12px 7px;
+  gap: 8px;
+  padding: 7px 10px 6px;
   min-width: 0;
   color: #9e9da5;
   font-size: 12px;
@@ -1611,8 +1656,22 @@ html[data-theme="mint"] .codex-ui[data-chat-style="claude"] .route-entry:focus-w
   align-items: center;
   gap: 5px;
   min-width: 0;
-  max-width: 45%;
+  max-width: 48%;
+  padding: 3px 6px;
+  border-radius: 7px;
   white-space: nowrap;
+}
+.ag-ctx-button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.ag-ctx-button:hover,
+.ag-ctx-button:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e6e8f0;
 }
 .ag-ctx-chip span {
   overflow: hidden;
@@ -1622,7 +1681,11 @@ html[data-theme="mint"] .codex-ui[data-chat-style="claude"] .route-entry:focus-w
   flex: none;
   opacity: 0.78;
 }
-.codex-ui[data-chat-style="antigravity"] .route-entry {
+.ag-ctx-chevron {
+  opacity: 0.65;
+  margin-left: -1px;
+}
+.workspace[data-chat-style="antigravity"] .route-entry {
   border-radius: 15px;
   background: #1c1b23;
   border: 1px solid rgba(255, 255, 255, 0.11);
@@ -1630,26 +1693,26 @@ html[data-theme="mint"] .codex-ui[data-chat-style="claude"] .route-entry:focus-w
   padding: 10px 10px 8px;
   gap: 8px;
 }
-.codex-ui[data-chat-style="antigravity"] .route-entry:focus-within {
+.workspace[data-chat-style="antigravity"] .route-entry:focus-within {
   border-color: rgba(145, 180, 225, 0.34);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
     0 0 0 1px rgba(145, 180, 225, 0.14);
 }
-.codex-ui[data-chat-style="antigravity"] #route-draft {
+.workspace[data-chat-style="antigravity"] #route-draft {
   padding: 2px 6px 8px;
   min-height: 44px;
   font-size: 14.5px;
   color: #e6e7ec;
 }
-.codex-ui[data-chat-style="antigravity"] #route-draft::placeholder {
+.workspace[data-chat-style="antigravity"] #route-draft::placeholder {
   color: #7c7e89;
 }
-.codex-ui[data-chat-style="antigravity"] #route-toolbar {
+.workspace[data-chat-style="antigravity"] #route-toolbar {
   padding: 2px 2px 0;
   gap: 6px;
 }
-.codex-ui[data-chat-style="antigravity"] #route-image-pick {
+.workspace[data-chat-style="antigravity"] #route-image-pick {
   display: inline-flex;
   order: 1;
   width: 28px;
@@ -1658,13 +1721,13 @@ html[data-theme="mint"] .codex-ui[data-chat-style="claude"] .route-entry:focus-w
   background: rgba(255, 255, 255, 0.055);
   color: #b7bac6;
 }
-.codex-ui[data-chat-style="antigravity"] #route-image-pick .route-image-icon { display: none; }
-.codex-ui[data-chat-style="antigravity"] #route-image-pick .route-plus-icon { display: block; }
-.codex-ui[data-chat-style="antigravity"] #route-image-pick:hover {
+.workspace[data-chat-style="antigravity"] #route-image-pick .route-image-icon { display: none; }
+.workspace[data-chat-style="antigravity"] #route-image-pick .route-plus-icon { display: block; }
+.workspace[data-chat-style="antigravity"] #route-image-pick:hover {
   background: rgba(255, 255, 255, 0.11);
   color: #ffffff;
 }
-.codex-ui[data-chat-style="antigravity"] #active-model-control {
+.workspace[data-chat-style="antigravity"] #active-model-control {
   order: 2;
   margin-left: 2px;
   margin-right: auto;
@@ -1673,7 +1736,7 @@ html[data-theme="mint"] .codex-ui[data-chat-style="claude"] .route-entry:focus-w
   background: transparent;
   border-radius: 999px;
 }
-.codex-ui[data-chat-style="antigravity"] #active-tool {
+.workspace[data-chat-style="antigravity"] #active-tool {
   order: 3;
   margin-right: 0;
   margin-left: 4px;
@@ -1684,149 +1747,167 @@ html[data-theme="mint"] .codex-ui[data-chat-style="claude"] .route-entry:focus-w
   color: #b7bac6;
   font-size: 12px;
 }
-.codex-ui[data-chat-style="antigravity"] #hub-route { order: 3; }
-.codex-ui[data-chat-style="antigravity"] #route-cancel,
-.codex-ui[data-chat-style="antigravity"] #codex-stop,
-.codex-ui[data-chat-style="antigravity"] #route-send {
+.workspace[data-chat-style="antigravity"] #hub-route { order: 3; }
+.workspace[data-chat-style="antigravity"] #route-cancel,
+.workspace[data-chat-style="antigravity"] #codex-stop,
+.workspace[data-chat-style="antigravity"] #route-send {
   order: 4;
 }
-.codex-ui[data-chat-style="antigravity"] #route-toolbar #session-model-field,
-.codex-ui[data-chat-style="antigravity"] #route-toolbar #model-effort,
-.codex-ui[data-chat-style="antigravity"] #route-toolbar #model-fast {
+.workspace[data-chat-style="antigravity"] #route-toolbar #session-model-field,
+.workspace[data-chat-style="antigravity"] #route-toolbar #model-effort,
+.workspace[data-chat-style="antigravity"] #route-toolbar #model-fast {
   border-radius: 9999px;
   font-size: 12.5px;
 }
-.codex-ui[data-chat-style="antigravity"] #route-toolbar #session-model-field {
+.workspace[data-chat-style="antigravity"] #route-toolbar #session-model-field {
   padding: 0 8px;
 }
-.codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model {
+.workspace[data-chat-style="antigravity"] #route-toolbar .session-model {
   line-height: 28px;
 }
-.codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name {
+.workspace[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name {
   color: #d6d8e0;
   font-weight: 500;
 }
-.codex-ui[data-chat-style="antigravity"] #route-toolbar #model-effort {
+.workspace[data-chat-style="antigravity"] #route-toolbar #model-effort {
   min-height: 28px;
   padding: 0 8px;
   color: #b7bac6;
 }
-.codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop) {
+.workspace[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop) {
   border-radius: 9999px;
   color: #b7bac6;
 }
-.codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover {
+.workspace[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover {
   background: rgba(255, 255, 255, 0.09);
   color: #ffffff;
 }
-.codex-ui[data-chat-style="antigravity"] .route-status {
+.workspace[data-chat-style="antigravity"] .route-status {
   padding-top: 6px;
   font-size: 11.5px;
 }
-html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] .route-composer,
-html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] .route-composer,
-html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] .route-composer,
-html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] .route-composer,
-html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] .route-composer,
-html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] .route-composer {
+html[data-theme="codex-light"] .workspace[data-chat-style="antigravity"] .route-composer,
+html[data-theme="claude-light"] .workspace[data-chat-style="antigravity"] .route-composer,
+html[data-theme="antigravity-light"] .workspace[data-chat-style="antigravity"] .route-composer,
+html[data-theme="gallery"] .workspace[data-chat-style="antigravity"] .route-composer,
+html[data-theme="herdr-yellow"] .workspace[data-chat-style="antigravity"] .route-composer,
+html[data-theme="mint"] .workspace[data-chat-style="antigravity"] .route-composer {
   background: #eff2f6;
   border-color: rgba(15, 23, 42, 0.08);
   box-shadow: 0 10px 28px -10px rgba(15, 23, 42, 0.08);
 }
-html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] .ag-composer-context,
-html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] .ag-composer-context,
-html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] .ag-composer-context,
-html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] .ag-composer-context,
-html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] .ag-composer-context,
-html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] .ag-composer-context {
+html[data-theme="codex-light"] .workspace[data-chat-style="antigravity"] .route-composer::before,
+html[data-theme="claude-light"] .workspace[data-chat-style="antigravity"] .route-composer::before,
+html[data-theme="antigravity-light"] .workspace[data-chat-style="antigravity"] .route-composer::before,
+html[data-theme="gallery"] .workspace[data-chat-style="antigravity"] .route-composer::before,
+html[data-theme="herdr-yellow"] .workspace[data-chat-style="antigravity"] .route-composer::before,
+html[data-theme="mint"] .workspace[data-chat-style="antigravity"] .route-composer::before {
+  background: linear-gradient(90deg, rgba(160, 190, 230, 0.25), rgba(255, 255, 255, 0.95) 50%, rgba(160, 190, 230, 0.25));
+  box-shadow: 0 1px 4px rgba(100, 130, 175, 0.2);
+}
+html[data-theme="codex-light"] .workspace[data-chat-style="antigravity"] .ag-composer-context,
+html[data-theme="claude-light"] .workspace[data-chat-style="antigravity"] .ag-composer-context,
+html[data-theme="antigravity-light"] .workspace[data-chat-style="antigravity"] .ag-composer-context,
+html[data-theme="gallery"] .workspace[data-chat-style="antigravity"] .ag-composer-context,
+html[data-theme="herdr-yellow"] .workspace[data-chat-style="antigravity"] .ag-composer-context,
+html[data-theme="mint"] .workspace[data-chat-style="antigravity"] .ag-composer-context {
   color: #5b6472;
 }
-html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] .route-entry,
-html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] .route-entry,
-html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] .route-entry,
-html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] .route-entry,
-html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] .route-entry,
-html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] .route-entry {
+html[data-theme="codex-light"] .workspace[data-chat-style="antigravity"] .ag-ctx-button:hover,
+html[data-theme="claude-light"] .workspace[data-chat-style="antigravity"] .ag-ctx-button:hover,
+html[data-theme="antigravity-light"] .workspace[data-chat-style="antigravity"] .ag-ctx-button:hover,
+html[data-theme="gallery"] .workspace[data-chat-style="antigravity"] .ag-ctx-button:hover,
+html[data-theme="herdr-yellow"] .workspace[data-chat-style="antigravity"] .ag-ctx-button:hover,
+html[data-theme="mint"] .workspace[data-chat-style="antigravity"] .ag-ctx-button:hover {
+  background: rgba(15, 23, 42, 0.07);
+  color: var(--ink);
+}
+html[data-theme="codex-light"] .workspace[data-chat-style="antigravity"] .route-entry,
+html[data-theme="claude-light"] .workspace[data-chat-style="antigravity"] .route-entry,
+html[data-theme="antigravity-light"] .workspace[data-chat-style="antigravity"] .route-entry,
+html[data-theme="gallery"] .workspace[data-chat-style="antigravity"] .route-entry,
+html[data-theme="herdr-yellow"] .workspace[data-chat-style="antigravity"] .route-entry,
+html[data-theme="mint"] .workspace[data-chat-style="antigravity"] .route-entry {
   background: #ffffff;
   border: 1px solid rgba(15, 23, 42, 0.1);
   box-shadow: inset 0 1px 0 #ffffff;
 }
-html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] #route-draft,
-html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] #route-draft,
-html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] #route-draft,
-html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] #route-draft,
-html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] #route-draft,
-html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] #route-draft {
+html[data-theme="codex-light"] .workspace[data-chat-style="antigravity"] #route-draft,
+html[data-theme="claude-light"] .workspace[data-chat-style="antigravity"] #route-draft,
+html[data-theme="antigravity-light"] .workspace[data-chat-style="antigravity"] #route-draft,
+html[data-theme="gallery"] .workspace[data-chat-style="antigravity"] #route-draft,
+html[data-theme="herdr-yellow"] .workspace[data-chat-style="antigravity"] #route-draft,
+html[data-theme="mint"] .workspace[data-chat-style="antigravity"] #route-draft {
   color: var(--ink);
 }
-html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name,
-html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name,
-html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name,
-html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name,
-html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name,
-html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name {
+html[data-theme="codex-light"] .workspace[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name,
+html[data-theme="claude-light"] .workspace[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name,
+html[data-theme="antigravity-light"] .workspace[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name,
+html[data-theme="gallery"] .workspace[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name,
+html[data-theme="herdr-yellow"] .workspace[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name,
+html[data-theme="mint"] .workspace[data-chat-style="antigravity"] #route-toolbar .session-model[data-known="true"] .session-model-name {
   color: var(--ink);
 }
-html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool),
-html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool),
-html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool),
-html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool),
-html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool),
-html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool) {
+html[data-theme="codex-light"] .workspace[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool),
+html[data-theme="claude-light"] .workspace[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool),
+html[data-theme="antigravity-light"] .workspace[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool),
+html[data-theme="gallery"] .workspace[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool),
+html[data-theme="herdr-yellow"] .workspace[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool),
+html[data-theme="mint"] .workspace[data-chat-style="antigravity"] :is(#route-image-pick, #active-tool) {
   background: rgba(15, 23, 42, 0.055);
   color: var(--secondary);
 }
-html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop),
-html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop),
-html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop),
-html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop),
-html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop),
-html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop) {
+html[data-theme="codex-light"] .workspace[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop),
+html[data-theme="claude-light"] .workspace[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop),
+html[data-theme="antigravity-light"] .workspace[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop),
+html[data-theme="gallery"] .workspace[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop),
+html[data-theme="herdr-yellow"] .workspace[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop),
+html[data-theme="mint"] .workspace[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop) {
   color: var(--secondary);
 }
-html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover,
-html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover,
-html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover,
-html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover,
-html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover,
-html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover {
+html[data-theme="codex-light"] .workspace[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover,
+html[data-theme="claude-light"] .workspace[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover,
+html[data-theme="antigravity-light"] .workspace[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover,
+html[data-theme="gallery"] .workspace[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover,
+html[data-theme="herdr-yellow"] .workspace[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover,
+html[data-theme="mint"] .workspace[data-chat-style="antigravity"] #route-toolbar button:not([role="menuitem"]):not(#route-send):not(#codex-stop):hover {
   background: rgba(15, 23, 42, 0.08);
   color: var(--ink);
 }
-html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] .route-entry:focus-within,
-html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] .route-entry:focus-within,
-html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] .route-entry:focus-within,
-html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] .route-entry:focus-within,
-html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] .route-entry:focus-within,
-html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] .route-entry:focus-within {
+html[data-theme="codex-light"] .workspace[data-chat-style="antigravity"] .route-entry:focus-within,
+html[data-theme="claude-light"] .workspace[data-chat-style="antigravity"] .route-entry:focus-within,
+html[data-theme="antigravity-light"] .workspace[data-chat-style="antigravity"] .route-entry:focus-within,
+html[data-theme="gallery"] .workspace[data-chat-style="antigravity"] .route-entry:focus-within,
+html[data-theme="herdr-yellow"] .workspace[data-chat-style="antigravity"] .route-entry:focus-within,
+html[data-theme="mint"] .workspace[data-chat-style="antigravity"] .route-entry:focus-within {
   border-color: rgba(0, 122, 204, 0.36);
   box-shadow:
     inset 0 1px 0 #ffffff,
     0 0 0 1px rgba(0, 122, 204, 0.16);
 }
-.codex-ui[data-chat-style="antigravity"] #route-send,
-.codex-ui[data-chat-style="antigravity"] #codex-stop {
+.workspace[data-chat-style="antigravity"] #route-send,
+.workspace[data-chat-style="antigravity"] #codex-stop {
   width: 30px;
   height: 30px;
   border-radius: 9999px;
 }
-.codex-ui[data-chat-style="antigravity"] #route-send:enabled {
+.workspace[data-chat-style="antigravity"] #route-send:enabled {
   background: #e2e4e9;
   color: #0d0c11;
 }
-.codex-ui[data-chat-style="antigravity"] #route-send:enabled:hover {
+.workspace[data-chat-style="antigravity"] #route-send:enabled:hover {
   background: #ffffff;
 }
-.codex-ui[data-chat-style="antigravity"] #route-send:disabled {
+.workspace[data-chat-style="antigravity"] #route-send:disabled {
   background: #272731;
   color: rgba(226, 228, 233, 0.38);
 }
-html[data-theme="codex-light"] .codex-ui[data-chat-style="antigravity"] #route-send:enabled,
-html[data-theme="claude-light"] .codex-ui[data-chat-style="antigravity"] #route-send:enabled,
-html[data-theme="antigravity-light"] .codex-ui[data-chat-style="antigravity"] #route-send:enabled,
-html[data-theme="gallery"] .codex-ui[data-chat-style="antigravity"] #route-send:enabled,
-html[data-theme="herdr-yellow"] .codex-ui[data-chat-style="antigravity"] #route-send:enabled,
-html[data-theme="mint"] .codex-ui[data-chat-style="antigravity"] #route-send:enabled {
+html[data-theme="codex-light"] .workspace[data-chat-style="antigravity"] #route-send:enabled,
+html[data-theme="claude-light"] .workspace[data-chat-style="antigravity"] #route-send:enabled,
+html[data-theme="antigravity-light"] .workspace[data-chat-style="antigravity"] #route-send:enabled,
+html[data-theme="gallery"] .workspace[data-chat-style="antigravity"] #route-send:enabled,
+html[data-theme="herdr-yellow"] .workspace[data-chat-style="antigravity"] #route-send:enabled,
+html[data-theme="mint"] .workspace[data-chat-style="antigravity"] #route-send:enabled {
   background: #111827;
   color: #ffffff;
 }

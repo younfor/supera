@@ -1205,6 +1205,7 @@ function renderPickerTools() {
       else if (createHarness !== id) {
         createHarness = id;
         renderRouteControls();
+        syncCodexUiClass();
       }
       renderDirectRouteInput();
       activeTool.focus({ preventScroll: true });
@@ -4121,21 +4122,128 @@ codexStopButton?.addEventListener('click', async () => {
   }
 });
 
+let agSnowState = null;
+
+function syncAgSnow() {
+  const canvas = byId('ag-snow-canvas');
+  if (!canvas) return;
+  const root = document.querySelector('.workspace');
+  const active = Boolean(
+    root?.dataset.chatStyle === 'antigravity' &&
+    mode !== 'terminal' &&
+    !reducedMotion.matches
+  );
+  canvas.hidden = !active;
+  if (!active) {
+    if (agSnowState) {
+      cancelAnimationFrame(agSnowState.frame);
+      agSnowState.resizeObserver?.disconnect();
+      agSnowState = null;
+    }
+    return;
+  }
+  if (agSnowState) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const state = agSnowState = {
+    frame: 0,
+    width: 0,
+    height: 0,
+    dpr: 1,
+    flakes: [],
+    lastTime: 0,
+    resizeObserver: null,
+  };
+  const initFlakes = (w, h) => {
+    const count = Math.max(28, Math.min(68, Math.round((w * h) / 26000)));
+    const flakes = [];
+    for (let i = 0; i < count; i++) {
+      const depth = Math.random();
+      flakes.push({
+        x: Math.random() * w,
+        y: Math.random() * h,
+        r: 0.75 + depth * 1.55,
+        vy: 14 + depth * 26,
+        vx: (Math.random() - 0.5) * 8,
+        phase: Math.random() * Math.PI * 2,
+        freq: 0.5 + Math.random() * 0.9,
+        amp: 6 + depth * 12,
+        alpha: 0.16 + depth * 0.44,
+      });
+    }
+    state.flakes = flakes;
+  };
+  const resize = () => {
+    const parent = canvas.parentElement;
+    if (!parent) return;
+    const rect = parent.getBoundingClientRect();
+    const w = Math.max(1, Math.floor(rect.width));
+    const h = Math.max(1, Math.floor(rect.height));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (w === state.width && h === state.height && dpr === state.dpr) return;
+    state.width = w;
+    state.height = h;
+    state.dpr = dpr;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (!state.flakes.length) initFlakes(w, h);
+  };
+  resize();
+  state.resizeObserver = new ResizeObserver(resize);
+  if (canvas.parentElement) state.resizeObserver.observe(canvas.parentElement);
+
+  const isLightTheme = () => ['codex-light', 'claude-light', 'antigravity-light', 'gallery', 'herdr-yellow', 'mint']
+    .includes(document.documentElement.dataset.theme || '');
+
+  const tick = now => {
+    if (agSnowState !== state) return;
+    state.frame = requestAnimationFrame(tick);
+    if (document.hidden) {
+      state.lastTime = now;
+      return;
+    }
+    const dt = state.lastTime ? Math.min(0.05, (now - state.lastTime) / 1000) : 0.016;
+    state.lastTime = now;
+    const { width: w, height: h } = state;
+    ctx.clearRect(0, 0, w, h);
+    const light = isLightTheme();
+    const rgb = light ? '110, 145, 190' : '220, 232, 248';
+    const timeSec = now * 0.001;
+    for (const f of state.flakes) {
+      f.y += f.vy * dt;
+      f.x += (f.vx + Math.sin(timeSec * f.freq + f.phase) * f.amp) * dt;
+      if (f.y > h + 6) {
+        f.y = -6;
+        f.x = Math.random() * w;
+      }
+      if (f.x < -8) f.x = w + 8;
+      else if (f.x > w + 8) f.x = -8;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(${rgb}, ${(light ? f.alpha * 0.55 : f.alpha).toFixed(3)})`;
+      ctx.fill();
+    }
+  };
+  state.frame = requestAnimationFrame(tick);
+}
+
 function syncAgComposerContext() {
   const bar = byId('ag-composer-context');
   if (!bar) return;
   const root = document.querySelector('.workspace');
-  const active = Boolean(root?.classList.contains('codex-ui') && root.dataset.chatStyle === 'antigravity' && selected && !composingNew);
+  const active = Boolean(root?.dataset.chatStyle === 'antigravity' && (selected || composingNew));
   bar.hidden = !active;
   if (!active) return;
   const folder = byId('ag-ctx-folder');
-  const folderChip = byId('ag-ctx-folder-chip');
-  const cwd = (selected?.cwd || '').replace(/[\\/]+$/, '');
+  const folderBtn = byId('ag-ctx-folder-btn');
+  const rawCwd = composingNew ? (workingDirectory || defaultCwd) : (selected?.cwd || workingDirectory || defaultCwd);
+  const cwd = (rawCwd || '').replace(/[\\/]+$/, '');
   const base = cwd ? cwd.split(/[\\/]/).filter(Boolean).at(-1) || cwd : '';
-  if (folder && folderChip) {
-    folder.textContent = base;
-    folderChip.title = selected?.cwd || '';
-    folderChip.hidden = !base;
+  if (folder && folderBtn) {
+    folder.textContent = base || '选择目录';
+    folderBtn.title = cwd ? (composingNew ? '工作区 ' + cwd + '，点击更换' : '项目目录 ' + cwd + '，点击切换目录新建会话') : '选择项目目录';
+    folderBtn.hidden = false;
   }
 }
 
@@ -4147,12 +4255,14 @@ function syncCodexUiClass() {
   if (!root) return;
   const nativeUi = showRich && style !== 'classic';
   root.classList.toggle('codex-ui', nativeUi);
+  const activeHarness = composingNew ? createHarness : selected?.harness;
   const harnessStyle = nativeUi ? style
-    : (selected && ['codex', 'claude', 'antigravity'].includes(selected.harness) && chatStylePreference !== 'classic'
-      ? resolveChatStyle(chatStylePreference, selected.harness) : '');
+    : (activeHarness && ['codex', 'claude', 'antigravity'].includes(activeHarness) && chatStylePreference !== 'classic'
+      ? resolveChatStyle(chatStylePreference, activeHarness) : '');
   if (harnessStyle) root.dataset.chatStyle = harnessStyle;
   else delete root.dataset.chatStyle;
   syncAgComposerContext();
+  syncAgSnow();
 }
 
 async function followRichStream(view) {
@@ -4897,6 +5007,7 @@ function setWorkingDirectory(path) {
   byId('cwd-display').textContent = folderName(path);
   chooseDirectory.title = path;
   ui(chooseDirectory, '工作区 ' + path + '，点击更换', 'aria-label');
+  syncAgComposerContext();
 }
 
 function showDirectoryStatus(text, error = false) {
@@ -4980,8 +5091,17 @@ async function browseDirectory(path, { confirm = false, preserve = false } = {})
     });
     if (directoryRequest !== controller || !directoryDialog.open) return;
     if (confirm) {
-      setWorkingDirectory(view.path);
+      const nextPath = view.path;
+      const shouldSwitch = directorySwitchSession;
+      directorySwitchSession = false;
       directoryDialog.close();
+      if (shouldSwitch && !composingNew) {
+        const harness = selected?.harness && selected.harness !== 'shell' ? selected.harness : 'antigravity';
+        showCreate(harness);
+        if (composingNew) setWorkingDirectory(nextPath);
+      } else {
+        setWorkingDirectory(nextPath);
+      }
       inlineDraft.field().focus({ preventScroll: true });
       return;
     }
@@ -5006,16 +5126,31 @@ async function browseDirectory(path, { confirm = false, preserve = false } = {})
   }
 }
 
-chooseDirectory.addEventListener('click', () => {
+let directorySwitchSession = false;
+
+function openDirectoryPicker({ startPath = workingDirectory, switchToNewSession = false } = {}) {
+  directorySwitchSession = switchToNewSession;
   directoryView = null;
-  directoryBase = workingDirectory;
+  const basePath = startPath || workingDirectory || defaultCwd || '~';
+  directoryBase = basePath;
   ui(directoryLocation, conversation.folders ? '路径或文件夹名称 · Tab 补全' : '粘贴路径，回车打开', 'placeholder');
   chosenPath = '';
   directoryList.replaceChildren();
-  directoryLocation.value = workingDirectory;
-  directoryLocation.title = workingDirectory;
+  directoryLocation.value = basePath;
+  directoryLocation.title = basePath;
   directoryDialog.showModal();
-  void browseDirectory(workingDirectory);
+  void browseDirectory(basePath);
+}
+
+chooseDirectory.addEventListener('click', () => openDirectoryPicker({ startPath: workingDirectory, switchToNewSession: false }));
+
+byId('ag-ctx-folder-btn')?.addEventListener('click', () => {
+  if (creating || routeBusy || directoryDialog.open) return;
+  if (composingNew) {
+    openDirectoryPicker({ startPath: workingDirectory || defaultCwd, switchToNewSession: false });
+  } else {
+    openDirectoryPicker({ startPath: selected?.cwd || workingDirectory || defaultCwd, switchToNewSession: true });
+  }
 });
 function searchFolders(refresh = false) {
   stopLookup();
@@ -5095,6 +5230,7 @@ directoryConfirm.addEventListener('click', () => {
   if (!directoryRequest) void browseDirectory(directoryTarget(), { confirm: true });
 });
 directoryDialog.addEventListener('close', () => {
+  directorySwitchSession = false;
   stopLookup();
   directoryRequest?.abort();
   directoryRequest = null;
