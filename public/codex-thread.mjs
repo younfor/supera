@@ -973,10 +973,31 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     return svgIcon('circle', 'ag-plan-icon ag-plan-icon-pending');
   }
 
+  function agPlanCounts(steps) {
+    let done = 0;
+    let skipped = 0;
+    let failed = 0;
+    for (const s of steps || []) {
+      if (s.status === 'completed') done++;
+      else if (s.status === 'skipped') skipped++;
+      else if (s.status === 'failed') failed++;
+    }
+    return { done, total: (steps?.length || 0) - skipped, skipped, failed };
+  }
+
+  function agPlanProgressRing(done, total) {
+    const c = 2 * Math.PI * 4.5;
+    const ratio = total > 0 ? Math.max(0, Math.min(1, done / total)) : 0;
+    const span = el('span', 'ag-plan-ring');
+    span.setAttribute('aria-hidden', 'true');
+    span.innerHTML = `<svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-opacity="0.25" stroke-width="2"/><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="${(ratio * c).toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 7 7)"/></svg>`;
+    return span;
+  }
+
   // Exact Antigravity `qqd` + `oqd` + `nqd` step-plan card:
   // Clean bordered rounded-xl container, NO header title, `<ol>` with 16px status glyphs,
   // completed items muted WITHOUT strikethrough, only skipped items struck through.
-  function renderAntigravityPlan(item, isRunning = false) {
+  function renderAntigravityPlanCard(item, isRunning = false) {
     const card = el('section', 'ag-plan-card');
     card.dataset.testid = 'step-plan';
     if (item.steps?.length) {
@@ -993,6 +1014,48 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       card.append(renderMarkdownNode(item.text, 'cx-plan-md'));
     }
     return card;
+  }
+
+  // Completed Antigravity turns collapse step plans behind the exact `sqd` progress-ring chip
+  // (`4/4 steps`), expanding the `qqd` card on click; active/running turns keep `qqd` expanded.
+  function renderAntigravityPlan(item, keyPrefix, { isRunning = false, collapsedByDefault = false } = {}) {
+    if (!collapsedByDefault || !item.steps?.length) {
+      return renderAntigravityPlanCard(item, isRunning);
+    }
+    const key = `${keyPrefix}:agplan:${item.id || 'plan'}`;
+    const { done, total, skipped, failed } = agPlanCounts(item.steps);
+    const summaryText = [
+      total > 0 ? `${done}/${total} steps` : '',
+      failed > 0 ? `${failed} failed` : '',
+      skipped > 0 ? `${skipped} skipped` : '',
+    ].filter(Boolean).join(' · ') || `${item.steps.length} steps`;
+
+    const wrap = el('div', 'ag-plan-collapsible');
+    const chip = el('button', 'ag-plan-chip');
+    chip.type = 'button';
+    chip.dataset.testid = 'step-plan-chip';
+    chip.append(agPlanProgressRing(done, total), el('span', 'ag-plan-chip-text', summaryText));
+
+    let expanded = openKeys.has(key);
+    let cardNode = null;
+    const sync = () => {
+      chip.setAttribute('aria-expanded', String(expanded));
+      if (expanded) {
+        if (!cardNode) cardNode = renderAntigravityPlanCard(item, false);
+        if (cardNode.parentNode !== wrap) wrap.append(cardNode);
+      } else if (cardNode && cardNode.parentNode === wrap) {
+        cardNode.remove();
+      }
+    };
+    chip.addEventListener('click', () => {
+      expanded = !expanded;
+      if (expanded) openKeys.add(key);
+      else openKeys.delete(key);
+      sync();
+    });
+    wrap.append(chip);
+    sync();
+    return wrap;
   }
 
   function renderAntigravityStepRow(item, keyPrefix, liveOutputMap) {
@@ -1172,11 +1235,12 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
             node._agText = block.text;
           }
         } else if (block.type === 'plan') {
-          const planFp = `${nextRunning ? 1 : 0}:${JSON.stringify(block.steps || block.text || '')}`;
+          const collapsedByDefault = !nextRunning && nextHasFinal;
+          const planFp = `${nextRunning ? 1 : 0}:${collapsedByDefault ? 1 : 0}:${JSON.stringify(block.steps || block.text || '')}`;
           if (prev && prev._agPlanFp === planFp) {
             node = prev;
           } else {
-            node = renderAntigravityPlan(block, nextRunning);
+            node = renderAntigravityPlan(block, keyPrefix, { isRunning: nextRunning, collapsedByDefault });
             node._agPlanFp = planFp;
           }
         } else if (block.type === 'divider') {

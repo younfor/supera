@@ -746,7 +746,8 @@ test('createCodexThreadRenderer reuses completed turn DOM nodes and lazily build
     const pendingUserRow = pending._richNode.children.find(n => n.className === 'cx-user-row');
     assert.ok(pendingUserRow.children.some(n => n.className.includes('cx-msg-actions')));
 
-    // Antigravity step-plan renders clean `ag-plan-card` with no `执行计划` header and preserves skipped/failed statuses.
+    // Antigravity completed turn collapses step-plan behind the `sqd` chip (`1/2 steps · 1 skipped`),
+    // expanding the exact `qqd` card on click; running turn renders the `qqd` card directly.
     const planContainer = makeNode('div');
     renderer.render({
       container: planContainer,
@@ -774,7 +775,17 @@ test('createCodexThreadRenderer reuses completed turn DOM nodes and lazily build
       style: 'antigravity',
     });
     const planTimeline = planContainer.children[0]._agTimeline;
-    const agPlanNode = planTimeline.children.find(n => n.className === 'ag-plan-card');
+    const agPlanWrap = planTimeline.children.find(n => n.className === 'ag-plan-collapsible');
+    assert.ok(agPlanWrap);
+    const agPlanChip = agPlanWrap.children.find(n => n.className === 'ag-plan-chip');
+    assert.ok(agPlanChip);
+    assert.equal(agPlanChip.dataset.testid, 'step-plan-chip');
+    assert.equal(agPlanChip['aria-expanded'], 'false');
+    assert.equal(agPlanChip.children[1].textContent, '1/2 steps · 1 skipped');
+    // Clicking the chip expands the clean `qqd` step-plan card with no `执行计划` header.
+    agPlanChip.dispatch('click');
+    assert.equal(agPlanChip['aria-expanded'], 'true');
+    const agPlanNode = agPlanWrap.children.find(n => n.className === 'ag-plan-card');
     assert.ok(agPlanNode);
     assert.equal(agPlanNode.dataset.testid, 'step-plan');
     const agPlanList = agPlanNode.children.find(n => n.tagName === 'OL');
