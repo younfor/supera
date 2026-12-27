@@ -6,7 +6,7 @@
 :root:not(.show-directory) #hub-side header .project-shortcut + #hub-side-close,
 :root:not(.show-directory) #hub-side header .workspace-changes + .project-shortcut,
 :root:not(.show-directory) #hub-side header .project-shortcut + .workspace-changes { margin-left: -12px; }
-#session-path button.browse-project { grid-column: 1/-1; justify-self: start; margin: 8px 0 -4px -6px; }
+#session-path button.browse-project { grid-row: 3; justify-self: start; margin: 0 0 -6px -6px; }
 
 dialog.project-browser {
   width: min(940px, var(--overlay-width)); height: min(654px, var(--overlay-height));
