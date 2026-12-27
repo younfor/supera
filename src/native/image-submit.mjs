@@ -197,7 +197,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
         readyScreen = screen;
         break;
       }
-      if (agyBusy && agyRedrawing(screen) && Date.now() < startup) {
+      if (agyBusy && agyRedrawing(screen, t) && Date.now() < startup) {
         await delay(100);
         continue;
       }
@@ -205,7 +205,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       if (queueing && (!claudeRedrawing(t, screen) || Date.now() >= startup)) {
         return draft(unconfirmedClaude);
       }
-      if (Date.now() >= startup || (!created && !agyRedrawing(screen) && harness === 'antigravity') || setup) {
+      if (Date.now() >= startup || (!created && !agyRedrawing(screen, t) && harness === 'antigravity') || setup) {
         return draft(harness === 'claude' && !setup ? unconfirmedClaude : waitForPrompt);
       }
       await delay(created ? 180 : 100);
@@ -229,7 +229,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
           if (queueing && !step) previousQueue = claudeEditor(ready, screen).queue;
           return true;
         }
-        if (!step && !(queueing ? claudeRedrawing(ready, screen) : agyRedrawing(screen))) return false;
+        if (!step && !(queueing ? claudeRedrawing(ready, screen) : agyRedrawing(screen, ready))) return false;
         await delay(60);
       } while (Date.now() < deadline);
       return false;

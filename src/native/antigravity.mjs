@@ -179,16 +179,25 @@ export async function chooseAgyModel({ terminal, option, read, send, keys, timeo
   return { status: 'unconfirmed' };
 }
 
-// On a height change agy briefly paints just the footer. herdr can mark
-// that one-line frame complete. Never wait out an actual draft or dialog.
-export function agyRedrawing(screen) {
-  if (screen?.how !== 'screen' || screen.complete !== true || typeof screen.text !== 'string') return false;
+// On a height or width change agy briefly paints an incomplete frame, a
+// footer-only repaint, or an editor drawn for the previous column width.
+// Never wait out an actual draft or dialog.
+export function agyRedrawing(screen, terminal) {
+  if (screen?.how !== 'screen') return false;
+  if (screen.complete !== true) return true;
+  if (typeof screen.text !== 'string') return false;
   const text = screen.text.trimEnd();
-  if (text.includes('\n')) return false;
-  // A queue footer can arrive alone between two complete editor frames. It
-  // is only a reason to keep reading, never evidence that the editor is empty.
-  return /^ {2}Press (?:↑|up|Up) to edit queued messages/.test(text) ||
-    Boolean(agyFooter(screen) || agyFooter(screen, false, true, true));
+  if (!text) return true;
+  if (!text.includes('\n')) {
+    // A queue footer can arrive alone between two complete editor frames. It
+    // is only a reason to keep reading, never evidence that the editor is empty.
+    return /^ {2}Press (?:↑|up|Up) to edit queued messages/.test(text) ||
+      Boolean(agyFooter(screen) || agyFooter(screen, false, true, true));
+  }
+  const cols = Number.isSafeInteger(terminal?.cols) ? terminal.cols : null;
+  if (!cols) return false;
+  const oldCols = text.split('\n').findLast(line => /^─{20,1000} *$/.test(line))?.trimEnd().length;
+  return Boolean(oldCols && oldCols !== cols && matchesAgyPrompt({ ...terminal, cols: oldCols }, screen));
 }
 
 // Core’s status-guarded send is reserved for single-line idle turns.

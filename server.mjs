@@ -760,8 +760,8 @@ async function deliverText(terminal, text, query, nativeSubmitting, available = 
       const read = () => query('terminal.read', { terminal: id, lines: 0 }, 2000);
       let screen = await read();
       // A thumbnail or progress indicator can resize an already open terminal.
-      // Retry only a footer-only repaint, before writing any bytes.
-      for (let attempt = 0; agy && agyRedrawing(screen) && attempt < 8; attempt++) {
+      // Retry an incomplete or resized repaint before writing any bytes.
+      for (let attempt = 0; agy && agyRedrawing(screen, terminal) && attempt < 8; attempt++) {
         await delay(100);
         const resized = await query('terminal.get', { terminal: id }, 1000);
         if (!sameTarget(resized)) return changed;
