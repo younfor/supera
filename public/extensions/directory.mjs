@@ -51,6 +51,9 @@ export function activate({ signal }) {
     resize.observe(panel);
     requestAnimationFrame(position);
   });
+  panel.addEventListener('toggle', event => {
+    if (event.newState === 'open') position();
+  });
   window.addEventListener('resize', position, { signal });
   window.addEventListener('scroll', event => {
     if (anchor && (event.target === window || event.target.contains?.(anchor))) panel.hidePopover();

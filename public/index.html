@@ -300,7 +300,12 @@
         </footer>
       </section>
       <section id="route-panel" class="route-panel" aria-label="消息输入">
-        <div id="new-intro" hidden><h2>今天想做什么？</h2></div>
+        <div id="new-intro" hidden>
+          <svg class="ag-home-mark" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg" width="112" height="112" aria-hidden="true" hidden>
+            <path d="M144.248 149.062C151.748 154.688 162.998 150.938 152.685 140.625C121.748 110.625 128.31 28.125 89.8727 28.125C51.4352 28.125 57.9977 110.625 27.0602 140.625C15.8102 151.875 27.9977 154.688 35.4977 149.062C64.5602 129.375 62.6852 94.6875 89.8727 94.6875C117.06 94.6875 115.185 129.375 144.248 149.062Z" fill="currentColor"/>
+          </svg>
+          <h2>今天想做什么？</h2>
+        </div>
         <div id="route-resize" class="route-resize" role="separator" tabindex="0" aria-label="调整输入框高度" aria-orientation="horizontal" aria-controls="route-form" title="拖动调整输入框高度，双击恢复默认"></div>
         <button id="route-fold" type="button" aria-controls="route-form" aria-expanded="true" aria-label="收起输入框" title="收起输入框" aria-describedby="route-fold-status">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg>
@@ -343,12 +348,24 @@
           <canvas id="ag-snow-cap-canvas" class="ag-snow-cap-canvas" aria-hidden="true" hidden></canvas>
           <div id="ag-composer-context" class="ag-composer-context" hidden>
             <span class="ag-ctx-chip ag-ctx-host"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span id="ag-ctx-host">本机</span></span>
-            <button type="button" id="ag-ctx-folder-btn" class="ag-ctx-chip ag-ctx-button" aria-haspopup="dialog" aria-label="选择项目目录" title="选择项目目录" hidden>
+            <button type="button" id="ag-ctx-folder-btn" class="ag-ctx-chip ag-ctx-button" aria-haspopup="menu" aria-controls="ag-folder-menu" aria-expanded="false" aria-label="选择项目目录" title="选择项目目录" hidden>
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
               <span id="ag-ctx-folder"></span>
               <svg class="ag-ctx-chevron" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
           </div>
+          <aside id="ag-folder-menu" class="ag-project-popover" popover="auto" role="menu" aria-label="选择项目工作区">
+            <div class="ag-project-search-wrap" id="ag-folder-search-wrap" hidden>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="ag-folder-search" type="search" autocomplete="off" spellcheck="false" placeholder="搜索工作区…" aria-label="搜索工作区">
+            </div>
+            <div id="ag-folder-list" class="ag-project-list" role="group" aria-label="最近项目"></div>
+            <div class="ag-project-sep" role="separator"></div>
+            <button type="button" id="ag-folder-browse" class="ag-project-item ag-project-browse" role="menuitem">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              <span class="ag-project-name">浏览其他目录…</span>
+            </button>
+          </aside>
           <div class="route-entry">
             <canvas id="ag-entry-frost-canvas" class="ag-entry-frost-canvas" aria-hidden="true" hidden></canvas>
             <div id="route-editor" class="route-editor">

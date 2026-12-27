@@ -526,7 +526,7 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
 .route-settings .choice-trigger { max-width: 70%; background: var(--muted-surface); }
 [data-popup="closed"] { display: none !important; }
 [data-popup="open"] { z-index: 200; }
-#session-path[data-popup="open"] { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+#session-path[data-popup="open"] { display: grid; grid-template-columns: 1fr auto; grid-auto-rows: max-content; align-content: start; align-items: center; column-gap: 10px; row-gap: 8px; }
 .choice-menu {
   position: fixed; inset: auto; margin: 0; padding: 5px; box-sizing: border-box; width: min(232px, calc(100vw - 16px));
   background: color-mix(in srgb, var(--composer) 96%, var(--ink)); color: var(--ink);

@@ -579,6 +579,15 @@ test('createCodexThreadRenderer reuses completed turn DOM nodes and lazily build
           this.childNodes.push(it);
         }
       },
+      replaceChildren(...items) {
+        for (const child of this.children.slice()) child.remove();
+        this.append(...items);
+      },
+      replaceWith(other) {
+        if (!this.parentNode) return;
+        this.parentNode.insertBefore(other, this);
+        this.remove();
+      },
       insertBefore(target, ref) {
         if (target.parentNode) target.remove();
         target.parentNode = this;
@@ -654,6 +663,63 @@ test('createCodexThreadRenderer reuses completed turn DOM nodes and lazily build
     assert.equal(container.children[1], secondTurnNode);
     assert.equal(container.children[2], pending._richNode);
     assert.equal(mdCalls, 2);
+
+    // Running Antigravity turn patches CoT and live indicator in-place across polls (no DOM teardown / shimmer restart).
+    const runningTurns = [
+      ...turns,
+      {
+        id: 't3',
+        status: 'inProgress',
+        startedAt: Date.now() - 2000,
+        userMessages: [{ id: 'u3', text: 'stream test' }],
+        items: [{ id: 'r3', type: 'reasoning', summary: 'step 1 thinking', status: 'inProgress' }],
+        finalMessage: null,
+      },
+    ];
+    renderer.render({ container, turns: runningTurns, session, live: null, pendingPrompts: [], style: 'antigravity' });
+    const runningTurnNode = container.children[2];
+    const runningTimeline = runningTurnNode._agTimeline;
+    const runningThought = runningTimeline.children[0];
+    const runningLive = runningTurnNode._agLiveNode;
+    assert.equal(runningThought.dataset.expanded, 'true');
+    assert.equal(runningThought.dataset.active, 'true');
+
+    // Poll #2 with updated thinking text: exact same section, thought, and live indicator DOM nodes are preserved!
+    const runningTurnsPoll2 = [
+      ...turns,
+      {
+        id: 't3',
+        status: 'inProgress',
+        startedAt: runningTurns[2].startedAt,
+        userMessages: [{ id: 'u3', text: 'stream test' }],
+        items: [{ id: 'r3', type: 'reasoning', summary: 'step 1 thinking\nstep 2 more', status: 'inProgress' }],
+        finalMessage: null,
+      },
+    ];
+    renderer.render({ container, turns: runningTurnsPoll2, session, live: null, pendingPrompts: [], style: 'antigravity' });
+    assert.equal(container.children[2], runningTurnNode);
+    assert.equal(container.children[2]._agTimeline.children[0], runningThought);
+    assert.equal(container.children[2]._agLiveNode, runningLive);
+    assert.equal(runningThought.dataset.expanded, 'true');
+
+    // Poll #3 when thinking completes & final answer arrives: thought auto-collapses smoothly in-place!
+    const completedTurns = [
+      ...turns,
+      {
+        id: 't3',
+        status: 'completed',
+        startedAt: runningTurns[2].startedAt,
+        userMessages: [{ id: 'u3', text: 'stream test' }],
+        items: [{ id: 'r3', type: 'reasoning', summary: 'step 1 thinking\nstep 2 more', status: 'completed', durationMs: 3200 }],
+        finalMessage: { id: 'a3', text: 'final response' },
+      },
+    ];
+    renderer.render({ container, turns: completedTurns, session, live: null, pendingPrompts: [], style: 'antigravity' });
+    assert.equal(container.children[2], runningTurnNode);
+    assert.equal(container.children[2]._agTimeline.children[0], runningThought);
+    assert.equal(runningThought.dataset.active, 'false');
+    assert.equal(runningThought.dataset.expanded, 'false');
+    assert.equal(container.children[2]._agLiveNode, null);
   } finally {
     globalThis.document = prevDoc;
   }
