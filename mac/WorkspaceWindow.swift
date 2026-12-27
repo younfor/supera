@@ -1,6 +1,10 @@
 import AppKit
 import WebKit
 
+final class WorkspaceWebView: WKWebView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 final class WorkspaceWindow: NSWindow {
     private var down: NSEvent?
     private var backdrop: NSKeyValueObservation?
