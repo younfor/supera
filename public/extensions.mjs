@@ -59,7 +59,7 @@ const catalog = [
   },
   {
     id: 'category-review', group: 'routing', operation: true, title: '重新分类', workspace: true, timeout: 23000,
-    note: '从侧栏「自动分类」菜单预览建议。只移动你勾选的会话。',
+    note: '点侧栏右侧的「重新分类」图标预览建议。只移动你勾选的会话。',
     load: () => import('./extensions/category-review.mjs'),
   },
   {
