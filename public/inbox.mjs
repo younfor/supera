@@ -27,7 +27,7 @@ function modelName({ model, provider, displayName }) {
 }
 
 const providers = { magpie: 'Magpie', dsh: 'DeepSeek 账号', codex: 'Codex', deepseek: 'DeepSeek API', http: '兼容接口', ollama: 'Ollama', studio: 'LM Studio' };
-const providerName = id => providers[id?.split(':')[0]] || '路由服务';
+const providerName = id => providers[id?.split(':')[0]] || '分类服务';
 
 // A dated Flash release can be both the current default and a previously
 // pinned choice. Show one row, preserving each picker's saved binding.
@@ -257,7 +257,7 @@ function action(label, className, onClick) {
   return button;
 }
 
-export function createInbox({ request, openRoutePicker, element, chatMessageBody, messageActions, activityView, markdown, open, home, renderDraft, renderRouter, renderSelection, showDetailTerminal, routeRequest, submitted, hasDraft }) {
+export function createInbox({ request, openRoutePicker, element, chatMessageBody, messageActions, activityView, markdown, open, home, renderDraft, renderSelection, showDetailTerminal, routeRequest, submitted, hasDraft }) {
   const root = document.querySelector('.workspace');
   const scroll = byId('hub-scroll');
   const log = byId('hub-log');
@@ -284,7 +284,6 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
   let requestedTurn;
   let detailKey, returningTo;
   const detailPositions = new Map();
-  const selector = byId('hub-provider');
   const replyChip = byId('hub-reply');
   const composer = byId('route-draft');
   let replyTo;
@@ -565,7 +564,7 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
       if (session.cwd) meta.append(taskDirectory(session.cwd));
       if (reason) {
         const tip = element('details', 'hub-why');
-        const summary = ui(element('summary', ''), '归线依据');
+        const summary = ui(element('summary', ''), '发送详情');
         ui(summary, reason, 'title');
         const explanation = ui(element('p', ''), reason);
         explanation.style.whiteSpace = 'pre-line';
@@ -918,7 +917,7 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
       if (task?.category) line.append(stamp(task));
       if (task?.cwd) line.append(taskDirectory(task.cwd));
       line.append(status);
-      const title = task?.title || '智能路由';
+      const title = task?.title || '新会话';
       if (task?.id) {
         const expand = action(title + ' ↗', 'hub-expand', () => {
           if (!paired || sameRecipient(task, paired)) open(task.id, needsInput || !task.chat);
@@ -1215,7 +1214,7 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
     for (const id of syncing) if (!sameSession(prev.get(id), allowed.get(id))) syncing.delete(id);
     if (replyTo && !replyTo.stale && !sameRecipient(replyTo, allowed.get(replyTo.id))) {
       // Keep the chip and draft. Removing the chip would silently switch
-      // the next Enter from a targeted reply to automatic routing.
+      // the recipient of the next message.
       replyTo.stale = true;
       ui(replyChip.querySelector('span'), '会话已变化 · 请重新选择追问');
     }
@@ -1253,21 +1252,6 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
     schedule();
   }
 
-  const preference = 'supera.route-provider';
-  const settings = byId('settings-provider');
-  const replies = byId('route-replies');
-  const replyPreference = 'supera.route-replies';
-  let approvedModel;
-  try { approvedModel = localStorage.getItem(replyPreference); } catch { /* Session only. */ }
-  function replyModel() {
-    const id = selector.value;
-    const profile = router.provider === id ? router : router.alternatives?.find(item => item.provider === id);
-    return id && profile?.model ? { provider: id, model: profile.model } : null;
-  }
-  replies.addEventListener('change', () => {
-    approvedModel = replies.checked ? JSON.stringify(replyModel()) : '';
-    try { localStorage.setItem(replyPreference, approvedModel); } catch { /* Session only. */ }
-  });
   const categorySelect = byId('category-provider');
   const categoryPreference = 'supera.category-provider';
   let categoryChoice = '';
@@ -1307,7 +1291,7 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
     openRoutePicker({
       trigger, label, model: select.value,
       entries: routingModels.filter(m => options.has(m.targetId)),
-      follow: options.has('') ? (selector.value ? selector.selectedOptions[0].textContent : '') : null,
+      follow: options.has('') ? modelName(router) : null,
       choose(id) {
         const option = options.get(id);
         if (!option || !select.contains(option) || select.disabled || option.disabled || option.hidden) return;
@@ -1316,133 +1300,40 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
       },
     });
   }
-  const syncProvider = choiceControl(selector, 'router', pickRoute);
-  const syncSettings = choiceControl(settings, 'settings', pickRoute);
   const syncCategory = choiceControl(categorySelect, 'category', pickRoute);
-  const probe = byId('route-probe');
-  const probes = [probe, byId('probe-auto')];
-  const updateProbes = () => {
-    for (const button of probes) button.disabled = Boolean(testing) || (button === probe && !selector.value);
-  };
-  const note = byId('route-probe-note');
-  const hint = original(note);
-  let testing;
-  function resetProbe() {
-    testing?.abort();
-    testing = null;
-    ui(note, hint);
-    note.removeAttribute('data-matched');
-    updateProbes();
-  }
-  byId('settings-dialog').addEventListener('close', resetProbe);
-  for (const button of probes) button.addEventListener('click', async () => {
-    if (testing) return;
-    const mode = button.dataset.mode;
-    const controller = testing = new AbortController();
-    updateProbes();
-    note.removeAttribute('data-matched');
-    ui(note, '正在匹配示例话题…');
-    try {
-      const result = await request('/api/route/probe', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...routeProfile(), mode }), signal: controller.signal,
-      }, 25000);
-      if (testing !== controller) return;
-      note.dataset.matched = String(result.matched);
-      const name = shortcuts[result.source] || (mode === 'model' ? '路由模型' : '');
-      ui(note, [name, result.message, routeTime(result.durationMs)].filter(Boolean).join(' · '));
-    } catch {
-      if (testing === controller) ui(note, '测试失败，请检查连接。');
-    } finally {
-      if (testing === controller) {
-        testing = null;
-        updateProbes();
-      }
-    }
-  });
-  function routeProfile(includeReplies = false) {
-    if (!selector.value) return null;
-    const context = includeReplies && byId('extension-retrieval')?.checked && replyModel();
-    return {
-      ...(selector.value !== router.provider && { provider: selector.value }),
-      ...(context && approvedModel === JSON.stringify(context) && { replyContext: context }),
-      ...categoryProfile(),
-    };
-  }
   function categoryProfile() {
-    if (!categoryChoice) return selector.value ? {} : { skipCategory: true };
+    if (!categoryChoice) return router.configured ? {} : { skipCategory: true };
     return categorySelect.value === categoryChoice ? { categoryProvider: categoryChoice } : { skipCategory: true };
   }
   function categoryModel() {
     if (categoryProfile().skipCategory) return null;
-    const id = categoryChoice || selector.value;
+    const id = categoryChoice || router.provider;
     const profile = router.provider === id ? router : router.alternatives?.find(item => item.provider === id);
     if (!profile) return null;
     return { provider: id, model: profile.model, name: providerName(id) + ' · ' + modelName(profile) };
   }
-  let choice;
-  try { choice = localStorage.getItem(preference); } catch { /* Session only. */ }
-
-  function showRouter() {
-    resetProbe();
-    const configured = Boolean(selector.value);
-    const localOnly = !configured && byId('extension-workspace-routing')?.checked;
-    const chosen = router.alternatives?.find(item => item.provider === selector.value) || router;
-    const label = byId('hub-status');
-    settings.value = selector.value;
-    const target = replyModel();
-    replies.disabled = !target;
-    replies.checked = Boolean(target && approvedModel === JSON.stringify(target));
-    if (!configured && !choice && selector.disabled && selector.options[0]) {
-      selector.options[0].textContent = localOnly ? '本机匹配' : '未配置';
-    }
-    syncProvider();
-    syncSettings();
-    label.dataset.ready = String(Boolean(configured || localOnly));
-    ui(label, configured ? '智能路由 · 自动分类' : localOnly ? '仅在本机匹配' : '请选择路由模型');
-    ui(selector.parentElement, configured ? '路由模型 · ' + providerName(chosen.provider) + ' · ' + chosen.model : '请选择路由模型', 'title',
-      configured ? translateLabel('路由模型') + ' · ' + translateLabel(providerName(chosen.provider)) + ' · ' + chosen.model : undefined);
-    ui(byId('settings-routing-note'), !configured && choice
-      ? '上次选择的路由模型不可用。请重新检测或选择其他模型。'
-      : configured && chosen.provider.split(':')[0] === 'magpie'
-      ? 'Magpie 先判断是否续聊。近期检索会附上最近 3 条提问的短摘和上轮回复的进展提示。换题时可能调用两次模型。'
-      : configured
-      ? '简短确认在本机接回。其余由' + providerName(chosen.provider) + ' 先判断是否续聊，换题再检索。开启近期检索时会附上当前会话最近 3 条提问的短摘。'
-      : localOnly ? '说出项目名，接回已有会话。匹配不明确时由你选择。' : '先选择一个模型。独立会话仍可直接发送。');
-    const follow = categorySelect.querySelector('option[value=""]');
-    if (follow) follow.textContent = configured ? '跟随路由 · ' + modelName(chosen) : '跟随路由';
-    const unavailable = categoryChoice && categorySelect.value !== categoryChoice;
+  function showCategory() {
+    const model = categoryModel();
     syncCategory();
-    ui(byId('category-note'), unavailable ? '上次选择的分类模型不可用，请重新选择。'
-      : !configured && !categoryChoice ? '选好路由模型后，新话题会自动归入文件夹。'
-      : !categoryChoice || categoryChoice === selector.value
-        ? '路由模型为新话题选择文件夹。点「＋」新建时，另发消息节选和已有分类名。'
-        : '未分类的会话会将消息节选和已有分类名发给 ' + providerName(categoryChoice) + '，在后台归类。');
+    ui(byId('category-note'), model
+      ? '未分类的会话会将消息节选和已有分类名发给 ' + providerName(model.provider) + '，在后台归类。'
+      : categoryChoice ? '上次选择的分类模型不可用，请重新选择。' : '请选择自动分类模型。');
     ui(byId('category-background'), router.backgroundCategoryModel
       ? '读取列表时，本机服务 ' + router.backgroundCategoryModel + ' 会参考标题、任务摘要和项目简介，补分类或按项目调整。已用独立模型分类的新会话会跳过这一步。'
       : '当前未启用本机后台补分类。');
-    renderRouter({ ...chosen, model: modelName(chosen), configured, localOnly });
   }
-  document.addEventListener('workspace-routing-change', () => {
-    if (!selector.value && selector.options.length) showRouter();
-  });
-  for (const input of [selector, settings]) input.addEventListener('change', () => {
-    selector.value = choice = input.value;
-    try { localStorage.setItem(preference, choice); } catch { /* Session only. */ }
-    showRouter();
-  });
   categorySelect.addEventListener('change', () => {
     categoryChoice = categorySelect.value;
     try { localStorage.setItem(categoryPreference, categoryChoice); } catch { /* In-memory only. */ }
-    showRouter();
+    showCategory();
   });
   const detect = byId('route-detect');
   const found = byId('route-found');
   let detectedAt = 0;
   function showDetected() {
-    const count = [...settings.options].filter(o => !o.disabled).length;
+    const count = [...categorySelect.options].filter(o => o.value && !o.disabled).length;
     const logins = router.needsLogin?.length ? ' · 请登录 ' + router.needsLogin.join('、') : '';
-    ui(found, (count ? '本机找到 ' + count + ' 个选项，选中后可测试' : '未检测到模型') + logins);
+    ui(found, (count ? '本机找到 ' + count + ' 个可选模型' : '未检测到模型') + logins);
   }
   async function detectProfiles() {
     if (detect.disabled) return;
@@ -1464,59 +1355,38 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
     // inventory must not undo a fresh login or change the user's selection.
     const { detectedAt: checked, ...config } = snapshot;
     if (checked && checked <= detectedAt && Date.now() >= detectedAt) {
-      if (reconnect) showRouter();
+      if (reconnect) showCategory();
       return;
     }
     if (checked) detectedAt = checked;
     if (JSON.stringify(config) === JSON.stringify(router)) {
       if (checked) showDetected();
-      if (reconnect) showRouter();
+      if (reconnect) showCategory();
       return;
     }
     router = config;
     const profiles = [...(router.configured ? [router] : []), ...(router.alternatives || [])];
-    const selected = choice ? profiles.find(option => option.provider === choice) : router.configured && router;
     routingModels = profiles.map(profile => routingModel(profile, router.codexCatalog));
-    for (const input of [selector, settings, categorySelect]) {
-      const saved = input === categorySelect ? categoryChoice : choice;
-      const options = visibleRouteProfiles(profiles, saved).map(profile => new Option(modelName(profile), profile.provider));
-      if (input === categorySelect) {
-        options.unshift(new Option('跟随路由', ''));
-        const missing = categoryChoice && !profiles.some(p => p.provider === categoryChoice);
-        if (missing) {
-          const lost = new Option('模型不可用', 'unavailable');
-          lost.disabled = true;
-          options.unshift(lost);
-        }
-        input.replaceChildren(...options);
-        input.value = missing ? 'unavailable' : categoryChoice;
-        input.disabled = !profiles.length;
-        continue;
-      }
-      if (!selected) {
-        const placeholder = new Option(choice ? '模型不可用' : options.length ? '选择模型' : '未配置', '');
-        placeholder.disabled = true;
-        options.unshift(placeholder);
-      }
-      input.replaceChildren(...options);
-      input.value = selected?.provider || '';
-      input.disabled = options.length < 2;
+    const options = visibleRouteProfiles(profiles, categoryChoice)
+      .map(profile => new Option(modelName(profile), profile.provider));
+    const fallback = new Option(router.configured ? '默认模型 · ' + modelName(router) : '未配置', '');
+    fallback.disabled = !router.configured;
+    options.unshift(fallback);
+    const missing = categoryChoice && !profiles.some(p => p.provider === categoryChoice);
+    if (missing) {
+      const lost = new Option('模型不可用', 'unavailable');
+      lost.disabled = true;
+      options.unshift(lost);
     }
-    showRouter();
+    categorySelect.replaceChildren(...options);
+    categorySelect.value = missing ? 'unavailable' : categoryChoice;
+    categorySelect.disabled = !profiles.length;
+    showCategory();
     showDetected();
   }
   return {
     update, configure,
-    routeProfile, categoryProfile, categoryModel,
-    report(plan) {
-      if (!Number.isFinite(plan.durationMs)) return;
-      const name = shortcuts[plan.source] || modelName(plan.timing || {}) ||
-        modelName(router.alternatives?.find(item => item.provider === selector.value) || router);
-      for (const id of ['route-model', 'hub-status']) {
-        ui(byId(id), (plan.timing?.bm25 && plan.timing.model ? 'BM25 → ' : '') + name + ' · ' + routeTime(plan.durationMs));
-        ui(byId(id), plan.reason || '上次路由用时 ' + routeTime(plan.durationMs), 'title');
-      }
-    },
+    categoryProfile, categoryModel,
     inspect,
     pair(session) {
       if (!conversation.paired || !session || !sameRecipient(session, allowed.get(session.id))) return;
@@ -1602,7 +1472,6 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
       byId('hub-heading').hidden = !home;
       byId('hub-return').hidden = home || !combined;
       byId('hub-home').setAttribute('aria-current', home ? 'page' : 'false');
-      byId('hub-route').hidden = !home;
       toggle.hidden = !combined;
       if (!active) {
         log.hidden = true;
@@ -1610,7 +1479,7 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
         latest.hidden = true;
         byId('hub-welcome').hidden = false;
       }
-      if (home && router.provider) showRouter();
+      if (home && router.provider) showCategory();
       panelState(visible());
       if (active) inspect(allowed.has(id) ? id : detailId, false);
       if (active) {
@@ -1646,7 +1515,7 @@ export function createInbox({ request, openRoutePicker, element, chatMessageBody
       }
       previousPosition = 'end';
       pending = {
-        key: 'sending-' + ++sequence, order: sequence, startedAt: Date.now(), note: body.currentOnly ? '正在投递…' : '正在匹配任务…',
+        key: 'sending-' + ++sequence, order: sequence, startedAt: Date.now(), note: body.currentOnly ? '正在投递…' : '正在新建任务…',
         session: body.currentOnly ? sessions.find(s => s.id === body.currentSessionId) : null,
         messages: [{ role: 'user', text: text || '[图片 ×' + imageCount + ']', ...(localImages && { localImages }) }],
       };

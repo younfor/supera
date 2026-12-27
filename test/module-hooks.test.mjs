@@ -19,9 +19,9 @@ test('only declared consumers get rendering hooks, session state or workspace op
   }
   assert.deepEqual(owners.get('onMarkdown'), ['code']);
   assert.deepEqual(owners.get('onSuggestions'), ['suggestions']);
-  assert.deepEqual(owners.get('activeSession').sort(), ['changes', 'project-files', 'related', 'worktrees']);
+  assert.deepEqual(owners.get('activeSession').sort(), ['project-files', 'related', 'worktrees']);
   assert.deepEqual(owners.get('invoke').sort(), [
-    'approvals', 'category-review', 'changes', 'permissions', 'project-files', 'related', 'session-message', 'subtasks', 'worktrees',
+    'approvals', 'category-review', 'permissions', 'project-files', 'related', 'session-message', 'subtasks', 'worktrees',
   ]);
 });
 
