@@ -42,8 +42,13 @@ final class Pairing: NSObject, NSWindowDelegate {
     private let toggle = NSButton()
     private let android = NSButton()
     private let vpn = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-    private let link = NSButton(title: "", target: nil, action: nil)
+    private let link = NSTextField(labelWithString: "")
+    private let copyButton = NSButton(title: "", target: nil, action: nil)
+    private let openButton = NSButton(title: "", target: nil, action: nil)
     private var sharingURL: String?
+    private var isVpnSharing = false
+    private var linkCopied = false
+    private var linkCopyReset: DispatchWorkItem?
     private let digest = NSTextField(labelWithString: "")
     private let devices = PairingDevices(frame: NSRect(x: 81, y: 233, width: 226, height: 116))
     private let icon = NSImageView()
@@ -60,8 +65,12 @@ final class Pairing: NSObject, NSWindowDelegate {
     private var sharingExpiry: TimeInterval = 0
     private var copySucceeded: Bool?
     private var errorMessage: String?
+    var onManualVpnToggle: ((Bool) -> Void)?
     var language: AppLanguage {
         didSet { refreshLabels() }
+    }
+    var vpnActive: Bool {
+        state == "paired" && isVpnSharing
     }
 
     private struct APK: Equatable {
@@ -125,14 +134,23 @@ final class Pairing: NSObject, NSWindowDelegate {
         vpn.target = self
         vpn.action = #selector(vpnChanged)
         vpn.frame = NSRect(x: 24, y: 52, width: 340, height: 20)
-        link.isBordered = false
+        link.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        link.textColor = .linkColor
+        link.alignment = .center
         link.lineBreakMode = .byTruncatingMiddle
-        link.font = .systemFont(ofSize: 12)
-        link.contentTintColor = .linkColor
-        link.target = self
-        link.action = #selector(copyLink)
-        link.frame = NSRect(x: 24, y: 59, width: 340, height: 22)
-        for item: NSView in [devices, icon, title, caption, network, status, digest, toggle, android, vpn, link] { box.addSubview(item) }
+        link.isSelectable = true
+        link.frame = NSRect(x: 20, y: 80, width: 348, height: 18)
+        for button in [copyButton, openButton] {
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+            button.target = self
+            button.isHidden = true
+        }
+        copyButton.action = #selector(copyLink)
+        openButton.action = #selector(openLink)
+        copyButton.frame = NSRect(x: 96, y: 55, width: 92, height: 22)
+        openButton.frame = NSRect(x: 196, y: 55, width: 96, height: 22)
+        for item: NSView in [devices, icon, title, caption, network, status, digest, toggle, android, vpn, link, copyButton, openButton] { box.addSubview(item) }
         receive("off", [:])
     }
 
@@ -169,8 +187,10 @@ final class Pairing: NSObject, NSWindowDelegate {
             stop()
             send(["action": "list"])
         } else if state == "qr" || state == "paired" {
+            if isVpnSharing { onManualVpnToggle?(false) }
             stop()
         } else if state == "choices" && (vpn.state == .on || !network.isHidden) {
+            if vpn.state == .on { onManualVpnToggle?(true) }
             requestLink("start")
         } else {
             receive("checking", [:])
@@ -188,8 +208,32 @@ final class Pairing: NSObject, NSWindowDelegate {
         guard let value = sharingURL, panel.isVisible else { return }
         let board = NSPasteboard.general
         board.clearContents()
-        _ = board.setString(value, forType: .string)
-        link.toolTip = language("已复制", "Copied")
+        linkCopied = board.setString(value, forType: .string)
+        refreshLinkButtons()
+        linkCopyReset?.cancel()
+        if linkCopied {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.linkCopied = false
+                self.refreshLinkButtons()
+            }
+            linkCopyReset = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
+        }
+    }
+
+    @objc private func openLink() {
+        guard let value = sharingURL, panel.isVisible,
+              let url = URL(string: value),
+              let scheme = url.scheme, ["http", "https"].contains(scheme),
+              url.host != nil else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    private func refreshLinkButtons() {
+        copyButton.title = linkCopied ? language("已复制", "Copied") : language("复制网址", "Copy URL")
+        openButton.title = language("打开浏览器", "Open Browser")
+        link.toolTip = language("可选中复制，或点击下方按钮复制/打开", "Select to copy, or use the buttons below")
     }
 
     @objc private func networkChanged() {
@@ -243,9 +287,10 @@ final class Pairing: NSObject, NSWindowDelegate {
         icon.layer?.backgroundColor = scanning ? NSColor.white.cgColor : nil
         icon.frame.origin.y = scanning ? 162 : 181
         title.frame = NSRect(x: 14, y: scanning ? 413 : 191, width: 360, height: 27)
-        status.frame = NSRect(x: 14, y: scanning ? 390 : 85, width: 360, height: 19)
-        caption.frame = NSRect(x: 24, y: download ? 84 : scanning ? 97 : 116,
-                               width: 340, height: download ? 37 : scanning ? 57 : 63)
+        let hasLink = sharingURL != nil
+        status.frame = NSRect(x: 14, y: scanning ? 390 : hasLink ? 102 : 85, width: 360, height: 19)
+        caption.frame = NSRect(x: 24, y: download ? 84 : scanning ? 104 : hasLink ? 124 : 116,
+                               width: 340, height: download ? 37 : scanning ? 54 : 63)
         digest.isHidden = !download
         android.isHidden = !twoButtons
         android.isBordered = download
@@ -286,8 +331,9 @@ final class Pairing: NSObject, NSWindowDelegate {
         let downloading = type == "download"
         if (downloading || type == "qr") && !panel.isVisible { return stop() }
         if downloadAddress != nil && (type == "qr" || type == "paired") { return stop() }
+        let eventVpn = (event["vpn"] as? Bool) ?? ((event["vpn"] as? Int) == 1)
         let initial = state != type || ((downloading || type == "qr") && icon.image == nil)
-            || (type == "paired" && sharingURL != (event["url"] as? String))
+            || (type == "paired" && (sharingURL != (event["url"] as? String) || isVpnSharing != eventVpn))
         state = type
         pending = false
         if downloading { return showDownload(event, initial: initial) }
@@ -303,10 +349,17 @@ final class Pairing: NSObject, NSWindowDelegate {
         downloadURL = nil
         downloadExpiry = 0
         sharingURL = (type == "qr" || type == "paired") ? event["url"] as? String : nil
-        link.title = sharingURL ?? ""
+        isVpnSharing = type == "paired" && (eventVpn || vpn.state == .on)
+        if isVpnSharing { vpn.state = .on }
+        linkCopyReset?.cancel()
+        linkCopied = false
+        link.stringValue = sharingURL ?? ""
         link.isHidden = sharingURL == nil
-        link.isEnabled = sharingURL != nil
-        link.toolTip = language("点击复制网址", "Click to copy the address")
+        copyButton.isHidden = sharingURL == nil
+        openButton.isHidden = sharingURL == nil
+        copyButton.isEnabled = sharingURL != nil
+        openButton.isEnabled = sharingURL != nil
+        refreshLinkButtons()
         digest.stringValue = ""
         apk = type == "choices" ? APK(event) : nil
         layout(download: false, twoButtons: apk != nil)
@@ -365,7 +418,7 @@ final class Pairing: NSObject, NSWindowDelegate {
         let end = state == "download" ? downloadExpiry : sharingExpiry
         let left = max(0, Int(exactly: ceil(end - Date().timeIntervalSince1970)) ?? 0)
         let time = String(format: "%02d:%02d", left / 60, left % 60)
-        if state == "paired" && vpn.state == .on {
+        if state == "paired" && isVpnSharing {
             let hours = (left + 3599) / 3600
             status.stringValue = language("共享剩余约 \(hours) 小时", "About \(hours) hours of sharing left")
         } else if state == "paired" {
@@ -382,6 +435,7 @@ final class Pairing: NSObject, NSWindowDelegate {
         panel.title = language.phoneLabel("off")
         network.setAccessibilityLabel(language("本机网络地址", "Mac network address"))
         refreshCountdown()
+        refreshLinkButtons()
         toggle.title = language("重新检测", "Check Again")
         vpn.title = language("允许 VPN 访问（需在设置中设置密码）", "Allow VPN access (set a password in Settings)")
         vpn.isHidden = state != "choices"
@@ -422,10 +476,10 @@ final class Pairing: NSObject, NSWindowDelegate {
             caption.stringValue = language("两台设备需在同一网络。配对码仅限一台设备，\n请勿转发。关掉窗口即可取消。",
                 "Keep both devices on the same network. This code is for one device only. Don’t share it. Close this window to cancel.")
             toggle.title = language("停止共享", "Stop Sharing")
-        case "paired" where vpn.state == .on:
+        case "paired" where isVpnSharing:
             title.stringValue = language("VPN 访问已开启", "VPN Access On")
-            caption.stringValue = language("在浏览器输入下方地址并输入密码即可登录。\n关窗仍保持开启，按 ⇧⌘M 可停止。",
-                "Open the address below in a browser and enter the password.\nClosing this window keeps it on. Press ⇧⌘M to stop.")
+            caption.stringValue = language("在浏览器输入下方地址并输入密码即可登录。\n关窗仍保持开启，息屏不断连，按 ⇧⌘M 可停止。",
+                "Open the address below in a browser and enter the password.\nStays on with screen off. Press ⇧⌘M to stop.")
             toggle.title = language("停止共享", "Stop Sharing")
         case "paired":
             title.stringValue = language("手机已连接", "Phone Connected")

@@ -99,9 +99,13 @@ test('Mac distinguishes the string VPN flag, advertises the tunnel and revokes o
     assert.equal((await command({ action: 'start', address: local.address, vpn: '0' })).type, 'qr');
     await command({ action: 'stop' });
     assert.equal((await command({ action: 'start', vpn: '1' })).type, 'error');
+    // Quiet auto-start skips errors when no password is configured yet.
+    input.write(JSON.stringify({ action: 'start', vpn: '1', auto: '1' }) + '\n');
+    assert.equal((await command({ action: 'list' })).type, 'choices');
     verifier = { signal: grant.signal };
-    const status = await command({ action: 'start', vpn: '1' });
+    const status = await command({ action: 'start', vpn: '1', auto: '1' });
     assert.equal(status.type, 'paired');
+    assert.equal(status.vpn, true);
     assert.equal(status.url, 'http://10.2.3.4:47632/');
     assert.deepEqual(await command({ action: 'list' }), status);
     grant.abort();

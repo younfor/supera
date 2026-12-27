@@ -68,7 +68,7 @@ export async function runDesktop({ app, input, emit, interfaces = networkInterfa
       if (!address || vpnSignal.aborted) return revoke();
       const url = new URL(active.url);
       url.hostname = address;
-      return emit({ type: 'paired', expiresAt: active.expiresAt, url: url.href });
+      return emit({ type: 'paired', vpn: true, expiresAt: active.expiresAt, url: url.href });
     }
     if (!lanChoices(current).some(item => item.address === new URL(active.url).hostname)) return revoke();
     if (servingApk) return emit({ type: 'download', expiresAt: active.expiresAt, url: active.url, android: androidInfo });
@@ -94,10 +94,11 @@ export async function runDesktop({ app, input, emit, interfaces = networkInterfa
         }
       } else if (['start', 'download'].includes(message?.action) && !connection) {
         const vpn = message.action === 'start' && (message.vpn === '1' || message.vpn === true);
+        const quiet = message.auto === '1' || message.auto === true;
         const current = interfaces();
         const address = vpn ? vpnAddress(current) : message.address;
         if (!address || (!vpn && !lanChoices(current).some(item => item.address === address))) {
-          emit({ type: 'error', message: '网络地址已变化，请重新选择。' });
+          if (!quiet) emit({ type: 'error', message: '网络地址已变化，请重新选择。' });
           continue;
         }
         try {
@@ -113,7 +114,7 @@ export async function runDesktop({ app, input, emit, interfaces = networkInterfa
           } else {
             const verifier = vpn ? await password?.() : null;
             if (vpn && !verifier) {
-              emit({ type: 'error', message: '请先在设置中设置访问密码。' });
+              if (!quiet) emit({ type: 'error', message: '请先在设置中设置访问密码。' });
               continue;
             }
             connection = await connect({ origin: app.url, address, ...(android && { android }),
@@ -126,7 +127,7 @@ export async function runDesktop({ app, input, emit, interfaces = networkInterfa
           timer = setInterval(status, 1000);
           status();
         } catch {
-          emit({ type: 'error', message: '无法开启局域网连接，请检查本地网络权限后重试。' });
+          if (!quiet) emit({ type: 'error', message: '无法开启局域网连接，请检查本地网络权限后重试。' });
         }
       }
     }
