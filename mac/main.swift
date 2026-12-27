@@ -74,7 +74,7 @@ private enum WorkspaceNotice {
 }
 
 final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, NSMenuItemValidation {
-    lazy var web = WKWebView(frame: .zero)
+    lazy var web: WKWebView = WorkspaceWebView(frame: .zero)
     lazy var window = WorkspaceWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)

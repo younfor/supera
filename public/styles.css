@@ -592,20 +592,24 @@ html[data-theme="dsh"] .rail {
   flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7;
   stroke-linecap: round; stroke-linejoin: round;
 }
-.mode-tabs { height: 32px; gap: 32px; }
+.mode-tabs { height: 32px; gap: 16px; -webkit-user-select: none; user-select: none; }
 .mode-tabs button {
   position: relative;
   height: 100%;
-  padding: 0;
+  padding: 0 8px;
+  margin-inline: -8px;
   border: 0;
   color: var(--muted);
   font-size: 13px;
   font-weight: 500;
   background: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
 }
 .mode-tabs button:hover { color: var(--ink); }
 .mode-tabs button[aria-selected="true"] { color: var(--accent-ink); }
-.mode-tabs button[aria-selected="true"]::after { content: ""; position: absolute; inset: auto 0 -1px; background: currentColor; height: 2px; border-radius: 2px; }
+.mode-tabs button[aria-selected="true"]::after { content: ""; position: absolute; inset: auto 8px -1px; background: currentColor; height: 2px; border-radius: 2px; }
 .connection { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; color: var(--muted); }
 .connection::before { content: ""; flex: none; width: 7px; height: 7px; background: var(--line-strong); border-radius: 50%; }
 .connection[data-state="connecting"]::before { background: var(--warn); }

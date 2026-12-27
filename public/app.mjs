@@ -4729,6 +4729,8 @@ function syncAgSnow() {
     return Number.isFinite(val) && val > 0 ? val : fallback;
   };
 
+  let lastHostRadius = -1;
+
   const resize = (force = false) => {
     if (disposed) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -4739,9 +4741,11 @@ function syncAgSnow() {
     if (capCanvas && capCtx && capCanvas.parentElement) {
       const host = capCanvas.parentElement;
       const hostW = host.clientWidth;
-      if (hostW > 0 && (force || hostW !== capW || dpr !== capDpr)) {
-        const hostStyle = getComputedStyle(host);
-        const cornerR = parseRadius(hostStyle, 'borderTopLeftRadius', 20) + 5;
+      const hostStyle = hostW > 0 ? getComputedStyle(host) : null;
+      const hostRadius = hostStyle ? parseRadius(hostStyle, 'borderTopLeftRadius', 20) : lastHostRadius;
+      if (hostW > 0 && (force || hostW !== capW || dpr !== capDpr || hostRadius !== lastHostRadius)) {
+        const cornerR = hostRadius + 5;
+        lastHostRadius = hostRadius;
         capW = hostW;
         capDpr = dpr;
         const canvasW = hostW + 32;
@@ -4818,12 +4822,7 @@ function syncAgSnow() {
     onTextLength,
     syncMeta() {
       snowEngine.setContextFraction(getContextFraction(), false);
-      const light = isLightTheme();
-      if (light !== frostTheme) {
-        frostTheme = light;
-        drawFrost();
-        paintSnowStatic();
-      }
+      resize(false);
     },
     dispose() {
       disposed = true;
@@ -4843,7 +4842,7 @@ function syncAgComposerContext() {
   const bar = byId('ag-composer-context');
   if (!bar) return;
   const root = document.querySelector('.workspace');
-  const active = Boolean(root?.dataset.chatStyle === 'antigravity' && (selected || composingNew));
+  const active = Boolean(root?.dataset.chatStyle === 'antigravity' && composingNew);
   bar.hidden = !active;
   const mark = byId('new-intro')?.querySelector('.ag-home-mark');
   if (mark) mark.toggleAttribute('hidden', !(composingNew && root?.dataset.chatStyle === 'antigravity'));
@@ -4854,12 +4853,12 @@ function syncAgComposerContext() {
   }
   const folder = byId('ag-ctx-folder');
   const folderBtn = byId('ag-ctx-folder-btn');
-  const rawCwd = composingNew ? (workingDirectory || defaultCwd) : (selected?.cwd || workingDirectory || defaultCwd);
+  const rawCwd = workingDirectory || defaultCwd;
   const cwd = (rawCwd || '').replace(/[\\/]+$/, '');
   const base = cwd ? cwd.split(/[\\/]/).filter(Boolean).at(-1) || cwd : '';
   if (folder && folderBtn) {
     folder.textContent = base || '选择目录';
-    folderBtn.title = cwd ? (composingNew ? '工作区 ' + cwd + '，点击切换' : '项目目录 ' + cwd + '，点击切换项目') : '选择项目目录';
+    folderBtn.title = cwd ? ('工作区 ' + cwd + '，点击切换') : '选择项目目录';
     folderBtn.hidden = false;
   }
 }
@@ -6483,7 +6482,21 @@ function selectTab(name, focusInput) {
   tabs.remember(selected, name);
   switchMode(name, focusInput);
 }
-for (const [name, tab] of modes) tab.addEventListener('click', () => selectTab(name, true));
+for (const [name, tab] of modes) {
+  let pointerActivated = false;
+  tab.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey) return;
+    pointerActivated = true;
+    selectTab(name, true);
+  });
+  tab.addEventListener('click', () => {
+    if (pointerActivated) {
+      pointerActivated = false;
+      return;
+    }
+    selectTab(name, true);
+  });
+}
 byId('mode-tabs').addEventListener('keydown', event => {
   if (!selected || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
   const order = [...modes.keys()].filter(name => !modes.get(name).hidden);
