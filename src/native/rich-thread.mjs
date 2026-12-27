@@ -120,6 +120,8 @@ export function normalizePlanSteps(raw) {
     const rawStatus = typeof entry === 'object' ? (entry.status ?? (entry.completed ? 'completed' : 'pending')) : 'pending';
     const status = rawStatus === 'completed' || rawStatus === 'done' ? 'completed'
       : (rawStatus === 'in_progress' || rawStatus === 'inProgress' || rawStatus === 'running') ? 'in_progress'
+      : rawStatus === 'skipped' ? 'skipped'
+      : (rawStatus === 'failed' || rawStatus === 'error') ? 'failed'
       : 'pending';
     steps.push({ label: label.trim().slice(0, 300), status });
   }
