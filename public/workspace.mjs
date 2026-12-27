@@ -68,11 +68,15 @@ export function appearanceTheme(value) {
 }
 
 const themePairs = {
-  codex: { dark: ['codex-dark', 'codex-warm'], light: ['codex-light', 'codex-yellow'] },
-  claude: { dark: ['claude-dark'], light: ['claude-light', 'claude-yellow'] },
-  antigravity: { dark: ['antigravity-dark'], light: ['antigravity-light', 'antigravity-yellow'] },
-  classic: { dark: ['dsh', 'fjord', 'graphite', 'pine', 'dusk'], light: ['gallery', 'herdr-yellow', 'mint'] },
+  codex: { dark: ['codex-dark', 'codex-warm'], light: ['codex-yellow'] },
+  claude: { dark: ['claude-dark'], light: ['claude-yellow'] },
+  antigravity: { dark: ['antigravity-dark'], light: ['antigravity-yellow'] },
+  classic: { dark: ['dsh', 'fjord', 'graphite', 'pine', 'dusk'], light: ['herdr-yellow'] },
 };
+
+const legacyLightThemes = new Set([
+  'codex-light', 'claude-light', 'antigravity-light', 'gallery', 'mint', 'herdr-yellow',
+]);
 
 export function themeFamily(harness) {
   return Object.hasOwn(themePairs, harness) ? harness : 'classic';
@@ -83,7 +87,7 @@ export function themeFamily(harness) {
 export function themePair(family, saved, legacy) {
   const options = themePairs[themeFamily(family)];
   const old = appearanceTheme(legacy);
-  const light = Object.values(themePairs).some(pair => pair.light.includes(old));
+  const light = legacyLightThemes.has(old) || Object.values(themePairs).some(pair => pair.light.includes(old));
   const pair = { mode: saved?.mode === 'light' || saved?.mode === 'dark' ? saved.mode : light ? 'light' : 'dark' };
   for (const side of ['dark', 'light']) {
     const values = options[side];

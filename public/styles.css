@@ -1564,7 +1564,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 .theme-settings .theme-groups { margin-top: 12px; gap: 0; }
 .tool-theme {
   display: grid;
-  grid-template-columns: minmax(92px, 1.15fr) repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(92px, 1.35fr) repeat(2, minmax(0, 1fr));
   align-items: center;
   padding-block: 14px;
   border-bottom: 1px solid var(--line);
@@ -1573,16 +1573,12 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 .tool-theme .theme-option { gap: 6px; font-size: 12px; }
 .tool-theme .theme-swatch { width: 28px; height: 28px; }
 .tool-theme input[value$="-yellow"] + .theme-swatch { --rail: #ffe4a3; }
-.tool-theme .theme-option[data-paired] .theme-swatch {
-  outline: 1px dashed var(--muted);
-  outline-offset: 3px;
-}
 .theme-settings .theme-charcoal { padding: 12px 0; font-size: 13px; }
 .theme-settings .theme-group { display: block; border-top: 1px solid var(--line); }
 .theme-settings summary { cursor: pointer; font-size: 13px; padding-block: 12px; }
 .theme-settings .theme-options { padding: 8px 0; }
 @media (max-width: 430px) {
-  .tool-theme { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 4px; }
+  .tool-theme { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 4px; }
   .tool-theme-name { grid-column: 1 / -1; }
 }
 .settings-option { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; }

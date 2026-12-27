@@ -2541,7 +2541,6 @@ function applyAppearanceTheme() {
   for (const choice of themeControls) {
     const config = themes.get(choice.closest('[data-family]')?.dataset.family || 'classic');
     choice.checked = choice.value === config[config.mode].replace('codex-warm', 'codex-dark');
-    choice.closest('label').toggleAttribute('data-paired', !choice.checked && choice.value === config.light);
   }
   charcoal.checked = themes.get('codex').dark === 'codex-warm';
   settingsDialog.querySelector('[data-family="codex"] .theme-swatch').dataset.preview = themes.get('codex').dark;
