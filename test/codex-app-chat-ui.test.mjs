@@ -13,16 +13,20 @@ import {
   structuredPatchToDiff,
 } from '../src/native/rich-thread.mjs';
 import { claudeRichTurns } from '../src/native/claude-hook.mjs';
+import { createChatImages } from '../src/native/chat-images.mjs';
 import { buildRequestCard, codexInteractiveRequest } from '../src/native/codex-requests.mjs';
 import { createClaudeApprovalBridge, forwardClaudePermissionRequest } from '../src/native/claude-approval-bridge.mjs';
 import { parseMultiFileDiff, parseUnifiedDiff } from '../public/codex-diff.mjs';
 import {
+  formatAntigravityGroupSummary,
   formatClaudeGroupSummary,
   formatElapsed,
   formatElapsedZh,
   formatExploreSummary,
+  groupAntigravityBlocks,
   groupClaudeBlocks,
   groupTimelineItems,
+  normalizePendingPromptText,
   reconcilePendingPrompts,
 } from '../public/codex-thread.mjs';
 import { appearanceTheme } from '../public/workspace.mjs';
@@ -454,6 +458,61 @@ test('frontend diff, timeline grouping and Codex themes work cleanly', () => {
   ], q);
   assert.equal(r3.echoed.length, 3);
   assert.equal(r3.pending.length, 0);
+
+  // Image + text reconciliation: Antigravity transcript prepends `[图片 ×1] ［图片 1］`
+  // while the optimistic pending prompt stores the raw text without the transcript prefix.
+  assert.equal(
+    normalizePendingPromptText('[图片 ×1] ［图片 1］这个闪来闪去的看不清楚'),
+    '这个闪来闪去的看不清楚',
+  );
+  const imgQueue = [
+    { text: '［图片 1］这个闪来闪去的看不清楚', imageCount: 1, baselineCount: 0, baselineImageCount: 0, echoed: false },
+    { text: '', imageCount: 2, baselineCount: 0, baselineImageCount: 0, echoed: false },
+  ];
+  const rImg = reconcilePendingPrompts([
+    { userMessages: [{ text: '[图片 ×1] ［图片 1］这个闪来闪去的看不清楚', images: ['tok1'] }] },
+    { userMessages: [{ text: '[图片 ×2]', images: ['tok2', 'tok3'] }] },
+  ], imgQueue);
+  assert.equal(rImg.echoed.length, 2);
+  assert.equal(rImg.pending.length, 0);
+
+  // Antigravity groups consecutive commands/explores/edits into one compact progress block
+  const agBlocks = groupAntigravityBlocks([
+    { id: 'r1', type: 'reasoning', summary: 'Checking panel', status: 'completed' },
+    { id: 'c1', type: 'command', label: 'Inspect screenshot', status: 'completed', exitCode: 0 },
+    { id: 'e1', type: 'explore', action: 'read', target: 'a.swift', status: 'completed' },
+    { id: 'e2', type: 'explore', action: 'read', target: 'b.swift', status: 'completed' },
+    { id: 'c2', type: 'command', label: 'Run tests', status: 'failed', exitCode: 1 },
+    { id: 'm1', type: 'commentary', text: 'Found the root cause.' },
+  ]);
+  assert.equal(agBlocks.length, 3);
+  assert.equal(agBlocks[0].type, 'reasoning');
+  assert.equal(agBlocks[1].type, 'agGroup');
+  assert.equal(agBlocks[1].entries.length, 3);
+  assert.equal(formatAntigravityGroupSummary(agBlocks[1].entries), '2 条命令 · 2 次检索 · 1 项失败');
+  assert.equal(agBlocks[2].type, 'commentary');
+
+  // Antigravity rich turns preserve uploaded media via chat-images projection
+  const threadId = 'bc827c8f-0b84-452d-9031-10c17ec0c5a9';
+  const imgTurns = antigravityRichTurns([
+    {
+      step_index: 9,
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      created_at: '2026-12-27T02:51:00Z',
+      content: '<USER_REQUEST>\n［图片 1］看下这个\n</USER_REQUEST>',
+      media: [{
+        mime_type: 'image/png',
+        uri: `/tmp/aghome/.gemini/antigravity-cli/brain/${threadId}/.user_uploaded/uploaded_media_1798339882000.png`,
+      }],
+    },
+  ], { cwd: '/repo', isBusy: false });
+  const chatImages = createChatImages({ HOME: '/tmp/aghome' });
+  const projected = chatImages.history(
+    { address: 'a', created_ms: 1, pid: 1, labels: { 'supera.harness': 'antigravity' } },
+    { threadId, richTurns: imgTurns },
+  );
+  assert.equal(projected.richTurns[0].userMessages[0].images?.length, 1);
 });
 
 test('native harness palettes drive the sidebar rail and detail panel', async () => {

@@ -22,7 +22,7 @@ import { conversation, lifecycle, mountExtensions, needsSetup, suggestions } fro
 import { choiceFolders } from './choice-folders.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
-import { createCodexThreadRenderer, reconcilePendingPrompts } from './codex-thread.mjs';
+import { createCodexThreadRenderer, normalizePendingPromptText, reconcilePendingPrompts } from './codex-thread.mjs';
 import { createRequestDeck } from './codex-requests.mjs';
 import { installLegacyHistory } from './legacy-history.mjs';
 import { installSessionBrief } from './session-brief.mjs';
@@ -3410,11 +3410,12 @@ function showProgress(text) {
 // A local echo belongs to this view only. Keep it outside the verified log,
 // history, unread counts and routing context until the harness echoes it back.
 function countRichUserText(view, text) {
-  if (!text) return 0;
+  const key = normalizePendingPromptText(text);
+  if (!key) return 0;
   let count = 0;
   for (const turn of view?.snapshot?.richTurns || []) {
     for (const msg of turn.userMessages || []) {
-      if ((msg.text || '').trim() === text) count++;
+      if (normalizePendingPromptText(msg.text) === key) count++;
     }
   }
   return count;
@@ -3462,12 +3463,18 @@ function previewPrompt(view, text, localImages, launch = false) {
     view.pendingPrompt?.remove();
   }
   const trimmed = text.trim();
-  const queuedSameText = (view.followUps || []).filter(item => !item.echoed && item.text === trimmed).length;
+  const normalized = normalizePendingPromptText(trimmed);
+  const queuedSameText = normalized
+    ? (view.followUps || []).filter(item => !item.echoed && normalizePendingPromptText(item.text) === normalized).length
+    : 0;
   const baselineCount = countRichUserText(view, trimmed) + queuedSameText;
   const imgCount = localImages?.length || 0;
   const baselineImageCount = imgCount
     ? (view?.snapshot?.richTurns || []).reduce(
-      (sum, t) => sum + (t.userMessages || []).filter(m => m.images?.length === imgCount).length, 0,
+      (sum, t) => sum + (t.userMessages || []).filter(m => {
+        const mc = m.images?.length || Number(/^\s*[\[［]图片\s*[×xX]\s*(\d+)[\]］]/u.exec(m.text || '')?.[1] || 0);
+        return mc === imgCount;
+      }).length, 0,
     ) + (view.followUps || []).filter(item => !item.echoed && item.imageCount === imgCount).length
     : 0;
   const row = element('article', 'chat-message user pending-prompt');
@@ -4081,22 +4088,41 @@ function syncAgSnow() {
     return CAP_TOP_OFFSET;
   };
 
-  // Multi-harmonic organic drift base + live landing mound array
-  const DRIFT_BINS = 180;
+  // Authentic AGW organic snow drift:
+  // - Continuous undulating snow bank hugging the curved top edge (0px at corners,
+  //   softly billowing 1.8px–5.4px tall along the top with natural uneven hills/valleys
+  //   and granular powdery crest, zero artificial glowing neon bar)
+  // - Live snowflakes falling and gently building soft local mounds where they land
+  const DRIFT_BINS = 240;
   const baseDrift = new Float32Array(DRIFT_BINS);
   const liveDrift = new Float32Array(DRIFT_BINS);
+  // Deterministic soft hill centers so the drift has genuinely irregular organic valleys & peaks
+  const hills = [
+    { c: 0.08, s: 0.045, h: 1.5 },
+    { c: 0.19, s: 0.055, h: 2.3 },
+    { c: 0.31, s: 0.048, h: 1.6 },
+    { c: 0.44, s: 0.062, h: 2.6 },
+    { c: 0.56, s: 0.042, h: 1.4 },
+    { c: 0.67, s: 0.058, h: 2.4 },
+    { c: 0.80, s: 0.050, h: 1.9 },
+    { c: 0.91, s: 0.042, h: 1.6 },
+  ];
   for (let i = 0; i < DRIFT_BINS; i++) {
     const u = i / (DRIFT_BINS - 1);
-    const edgeFade = Math.min(1, Math.min(u, 1 - u) / 0.055);
+    // Taper gently over the 20px rounded corners instead of cutting off abruptly
+    const edgeFade = Math.min(1, Math.min(u, 1 - u) / 0.042);
     const smoothEdge = edgeFade * edgeFade * (3 - 2 * edgeFade);
-    const mounds =
-      2.6 +
-      0.85 * Math.sin(u * Math.PI * 6.3 + 0.5) +
-      0.65 * Math.sin(u * Math.PI * 15.1 + 1.9) +
-      0.48 * Math.sin(u * Math.PI * 29.7 + 0.8) +
-      0.32 * Math.cos(u * Math.PI * 53.0 + 2.4) +
-      0.22 * Math.sin(u * Math.PI * 87.0 + 1.1);
-    baseDrift[i] = Math.max(0.8, mounds) * smoothEdge;
+    let hillSum = 0.95;
+    for (const hill of hills) {
+      const d = (u - hill.c) / hill.s;
+      hillSum += hill.h * Math.exp(-0.5 * d * d);
+    }
+    // Fine powdery micro-texture along the crest (matches AGW's flaky top edge)
+    const micro =
+      0.34 * Math.sin(u * Math.PI * 37 + 0.7) +
+      0.24 * Math.cos(u * Math.PI * 69 + 1.8) +
+      0.16 * Math.sin(u * Math.PI * 119 + 0.4);
+    baseDrift[i] = Math.max(0.45, hillSum + micro) * smoothEdge;
     liveDrift[i] = 0;
   }
 
@@ -4116,41 +4142,41 @@ function syncAgSnow() {
   const spawnCapFlake = (w, randomY = false) => {
     const depth = Math.random();
     return {
-      x: 10 + Math.random() * Math.max(20, w - 20),
+      x: 12 + Math.random() * Math.max(20, w - 24),
       y: randomY ? Math.random() * CAP_TOP_OFFSET : -4 - Math.random() * 14,
-      r: 0.9 + depth * 1.45,
-      vy: 14 + depth * 20,
-      vx: (Math.random() - 0.5) * 6,
+      r: 1.0 + depth * 1.6,
+      vy: 12 + depth * 18,
+      vx: (Math.random() - 0.5) * 5,
       phase: Math.random() * Math.PI * 2,
-      freq: 0.7 + Math.random() * 1.1,
-      amp: 4 + depth * 8,
-      alpha: 0.45 + depth * 0.48,
+      freq: 0.6 + Math.random() * 0.95,
+      amp: 4 + depth * 7,
+      alpha: 0.42 + depth * 0.44,
       sparkle: Math.random() * Math.PI * 2,
     };
   };
 
   const initFlakes = (w, h) => {
-    const count = Math.max(22, Math.min(48, Math.round((w * h) / 36000)));
+    const count = Math.max(20, Math.min(44, Math.round((w * h) / 40000)));
     const flakes = [];
     for (let i = 0; i < count; i++) {
       const depth = Math.random();
       flakes.push({
         x: Math.random() * w,
         y: Math.random() * h,
-        r: 0.75 + depth * 1.35,
-        vy: 13 + depth * 22,
-        vx: (Math.random() - 0.5) * 7,
+        r: 0.85 + depth * 1.55,
+        vy: 11 + depth * 19,
+        vx: (Math.random() - 0.5) * 6,
         phase: Math.random() * Math.PI * 2,
-        freq: 0.5 + Math.random() * 0.85,
-        amp: 5 + depth * 10,
-        alpha: 0.14 + depth * 0.34,
+        freq: 0.45 + Math.random() * 0.75,
+        amp: 5 + depth * 9,
+        alpha: 0.16 + depth * 0.38,
       });
     }
     state.flakes = flakes;
   };
 
   const initCapFlakes = w => {
-    const count = Math.max(18, Math.min(34, Math.round(w / 26)));
+    const count = Math.max(12, Math.min(24, Math.round(w / 38)));
     const arr = [];
     for (let i = 0; i < count; i++) arr.push(spawnCapFlake(w, true));
     state.capFlakes = arr;
@@ -4285,46 +4311,53 @@ function syncAgSnow() {
         const x = leftStart + u * span;
         const baseY = rimY(x, w);
         const thickness = baseDrift[i] + liveDrift[i];
-        // Slight underside cling (1.2px) onto the rim, tapering to 0 at corners
-        const edgeTap = Math.min(1, Math.min(u, 1 - u) / 0.045);
+        // Follow the curved composer border cleanly on the underside (0.75px lip)
+        const edgeTap = Math.min(1, Math.min(u, 1 - u) / 0.042);
         topPts.push([x, baseY - thickness]);
-        botPts.push([x, baseY + 1.15 * edgeTap]);
+        botPts.push([x, baseY + 0.75 * edgeTap]);
       }
 
-      // Soft icy glow halo behind the snow bank
+      // Draw crisp matte AGW snow bank (no harsh neon glow halo; exact cool powdery #d9e3f0 fill)
       capCtx.save();
       capCtx.beginPath();
       capCtx.moveTo(topPts[0][0], topPts[0][1]);
-      for (let i = 1; i < topPts.length; i++) capCtx.lineTo(topPts[i][0], topPts[i][1]);
+      for (let i = 1; i < topPts.length - 1; i++) {
+        const mx = (topPts[i][0] + topPts[i + 1][0]) * 0.5;
+        const my = (topPts[i][1] + topPts[i + 1][1]) * 0.5;
+        capCtx.quadraticCurveTo(topPts[i][0], topPts[i][1], mx, my);
+      }
+      capCtx.lineTo(topPts[topPts.length - 1][0], topPts[topPts.length - 1][1]);
       for (let i = botPts.length - 1; i >= 0; i--) capCtx.lineTo(botPts[i][0], botPts[i][1]);
       capCtx.closePath();
 
-      const snowGrad = capCtx.createLinearGradient(0, CAP_TOP_OFFSET - 6, 0, CAP_TOP_OFFSET + 3);
+      const snowGrad = capCtx.createLinearGradient(0, CAP_TOP_OFFSET - 6, 0, CAP_TOP_OFFSET + 2);
       if (light) {
         snowGrad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
-        snowGrad.addColorStop(0.65, 'rgba(224, 236, 252, 0.92)');
-        snowGrad.addColorStop(1, 'rgba(180, 204, 235, 0.72)');
-        capCtx.shadowColor = 'rgba(120, 155, 205, 0.35)';
+        snowGrad.addColorStop(0.75, 'rgba(226, 236, 250, 0.92)');
+        snowGrad.addColorStop(1, 'rgba(186, 206, 234, 0.65)');
       } else {
-        snowGrad.addColorStop(0, 'rgba(236, 243, 255, 0.98)');
-        snowGrad.addColorStop(0.58, 'rgba(218, 228, 246, 0.92)');
-        snowGrad.addColorStop(1, 'rgba(176, 192, 220, 0.55)');
-        capCtx.shadowColor = 'rgba(212, 228, 252, 0.32)';
+        snowGrad.addColorStop(0, 'rgba(222, 231, 244, 0.95)');
+        snowGrad.addColorStop(0.78, 'rgba(216, 226, 240, 0.92)');
+        snowGrad.addColorStop(1, 'rgba(170, 182, 202, 0.52)');
       }
-      capCtx.shadowBlur = 4;
-      capCtx.shadowOffsetY = 0.5;
       capCtx.fillStyle = snowGrad;
       capCtx.fill();
 
-      // Crisp powdery crest highlight dots along the snow peaks
-      capCtx.shadowBlur = 0;
-      capCtx.fillStyle = light ? 'rgba(255, 255, 255, 0.85)' : 'rgba(245, 250, 255, 0.75)';
-      for (let i = 4; i < topPts.length - 4; i += 3) {
-        if (topPts[i][1] <= topPts[i - 1][1] && topPts[i][1] <= topPts[i + 1][1]) {
-          capCtx.beginPath();
-          capCtx.arc(topPts[i][0], topPts[i][1] + 0.6, 0.75, 0, Math.PI * 2);
-          capCtx.fill();
-        }
+      // Organic powdery snow-puff grains seated along the undulating crest so the top edge feels
+      // flaky and piled from real snowflakes rather than a machined geometric strip
+      capCtx.fillStyle = light ? 'rgba(248, 252, 255, 0.88)' : 'rgba(224, 233, 246, 0.86)';
+      for (let i = 3; i < topPts.length - 3; i += 2) {
+        const u = i / (topPts.length - 1);
+        const edgeFade = Math.min(1, Math.min(u, 1 - u) / 0.05);
+        const h = baseDrift[i] + liveDrift[i];
+        if (h < 1.1) continue;
+        // Deterministic grain jitter
+        const jitter = Math.sin(i * 12.9898) * 43758.5453;
+        const frac = jitter - Math.floor(jitter);
+        const r = (0.65 + frac * 1.15) * edgeFade;
+        capCtx.beginPath();
+        capCtx.arc(topPts[i][0], topPts[i][1] + 0.35 + (frac - 0.5) * 0.6, r, 0, Math.PI * 2);
+        capCtx.fill();
       }
       capCtx.restore();
     }
