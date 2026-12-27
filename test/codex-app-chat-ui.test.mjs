@@ -530,4 +530,131 @@ test('native harness palettes drive the sidebar rail and detail panel', async ()
   }
   assert.match(css, /\.workspace\[data-chat-style\] \.rail\s*\{\s*background:\s*var\(--rail\);/);
   assert.match(inbox, /#hub-side\s*\{[^}]*background:[^;]*var\(--rail\)[^;]*var\(--shell\)/);
+  // Antigravity user message rows stay right-aligned (never overridden to flex-start)
+  assert.doesNotMatch(css, /\.cx-turn\[data-style="antigravity"\]\s*\.cx-user-row\s*\{[^}]*align-items:\s*flex-start/);
+});
+
+test('createCodexThreadRenderer reuses completed turn DOM nodes and lazily builds closed disclosures', async () => {
+  const { createCodexThreadRenderer } = await import('../public/codex-thread.mjs');
+  const prevDoc = globalThis.document;
+  function makeNode(tag) {
+    const listeners = new Map();
+    const node = {
+      tagName: String(tag).toUpperCase(),
+      className: '',
+      dataset: {},
+      children: [],
+      childNodes: [],
+      parentNode: null,
+      open: false,
+      _text: '',
+      get firstChild() { return this.children[0] || null; },
+      get nextSibling() {
+        if (!this.parentNode) return null;
+        const idx = this.parentNode.children.indexOf(this);
+        return idx >= 0 ? this.parentNode.children[idx + 1] || null : null;
+      },
+      get textContent() { return this._text; },
+      set textContent(v) { this._text = String(v ?? ''); },
+      set innerHTML(v) { this._html = String(v ?? ''); },
+      get innerHTML() { return this._html || ''; },
+      setAttribute(k, v) { this[k] = String(v); },
+      classList: { add() {}, remove() {}, toggle() {} },
+      querySelectorAll() { return []; },
+      addEventListener(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+      },
+      dispatch(ev) { for (const fn of listeners.get(ev) || []) fn(); },
+      append(...items) {
+        for (const it of items) {
+          if (!it) continue;
+          if (it.tagName === '#FRAGMENT') {
+            this.append(...it.children.slice());
+            continue;
+          }
+          if (it.parentNode) it.remove();
+          it.parentNode = this;
+          this.children.push(it);
+          this.childNodes.push(it);
+        }
+      },
+      insertBefore(target, ref) {
+        if (target.parentNode) target.remove();
+        target.parentNode = this;
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx >= 0) {
+          this.children.splice(idx, 0, target);
+          this.childNodes.splice(idx, 0, target);
+        } else {
+          this.children.push(target);
+          this.childNodes.push(target);
+        }
+      },
+      remove() {
+        if (!this.parentNode) return;
+        const p = this.parentNode;
+        const idx = p.children.indexOf(this);
+        if (idx >= 0) {
+          p.children.splice(idx, 1);
+          p.childNodes.splice(idx, 1);
+        }
+        this.parentNode = null;
+      },
+    };
+    return node;
+  }
+  globalThis.document = {
+    createElement: tag => makeNode(tag),
+    createElementNS: (_ns, tag) => makeNode(tag),
+    createDocumentFragment: () => makeNode('#FRAGMENT'),
+    createTextNode: text => { const n = makeNode('#TEXT'); n.textContent = text; return n; },
+  };
+  try {
+    let mdCalls = 0;
+    const renderer = createCodexThreadRenderer({
+      markdown: (el, text) => { mdCalls++; el.textContent = text; },
+      chatMessageBody: text => { const wrap = makeNode('div'); const p = makeNode('p'); p.textContent = text; wrap.append(p); return wrap; },
+    });
+    const container = makeNode('div');
+    const session = { id: 's1', createdAt: 1, revision: '' };
+    const turns = [
+      {
+        id: 't1',
+        status: 'completed',
+        userMessages: [{ id: 'u1', text: 'first' }],
+        items: [{ id: 'r1', type: 'reasoning', summary: 'hidden thought', status: 'completed' }],
+        finalMessage: { id: 'a1', text: 'answer one' },
+      },
+      {
+        id: 't2',
+        status: 'completed',
+        userMessages: [{ id: 'u2', text: 'second' }],
+        items: [{ id: 'c1', type: 'command', command: 'echo hi', output: 'hi', status: 'completed', exitCode: 0 }],
+        finalMessage: { id: 'a2', text: 'answer two' },
+      },
+    ];
+    renderer.render({ container, turns, session, live: null, pendingPrompts: [], style: 'antigravity' });
+    const firstTurnNode = container.children[0];
+    const secondTurnNode = container.children[1];
+    // Collapsed reasoning/command bodies were NOT parsed on initial paint (only the 2 final messages).
+    assert.equal(mdCalls, 2);
+
+    // Adding a pending prompt reuses ALL completed turn DOM nodes without re-parsing any markdown!
+    const pending = { text: 'third', startedAt: Date.now(), echoed: false };
+    renderer.render({ container, turns, session, live: null, pendingPrompts: [pending], style: 'antigravity' });
+    assert.equal(container.children[0], firstTurnNode);
+    assert.equal(container.children[1], secondTurnNode);
+    assert.equal(container.children.length, 3);
+    assert.equal(mdCalls, 2); // zero markdown re-parses when appending a pending prompt!
+
+    // Polling again with the same pending prompt reuses ALL 3 DOM nodes (still 0 extra markdown calls).
+    renderer.render({ container, turns, session, live: null, pendingPrompts: [pending], style: 'antigravity' });
+    assert.equal(container.children[0], firstTurnNode);
+    assert.equal(container.children[1], secondTurnNode);
+    assert.equal(container.children[2], pending._richNode);
+    assert.equal(mdCalls, 2);
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });
