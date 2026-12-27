@@ -122,8 +122,9 @@ function editorFrame(terminal, screen) {
   const top = rows.findLastIndex((row, i) => i < rows.length - 2 && row.trimEnd() === rule);
   if (top < 0) return;
   const media = rows[top - 1]?.trim() || '';
-  // Ignore mentions in past answers, but not an expanded attachment list.
-  const attached = /📎|media attached|ctrl\+o to (?:expand|collapse)/i.test(media) ||
+  // Ignore mentions in past answers and collapsed tool rows ("● Ran ... (ctrl+o to expand)"),
+  // but never an unexpanded or expanded attachment list.
+  const attached = /📎|media attached/i.test(media) ||
     rows.some(row => /^\s*▾\s*📎/.test(row));
   return { rows, top, media, attached };
 }

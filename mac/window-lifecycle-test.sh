@@ -113,7 +113,7 @@ private extension SuperA {
         panel.isExcludedFromWindowsMenu = true
         let views = panel.contentView!.subviews
         let network = views.compactMap { $0 as? NSPopUpButton }.first!
-        let buttons = views.compactMap { $0 as? NSButton }.filter { $0 !== network }
+        let buttons = views.compactMap { $0 as? NSButton }.filter { $0 !== network && !$0.isHidden && $0.isBordered }
         let labels = views.compactMap { $0 as? NSTextField }
         let wifi = ["name": "en0", "address": "192.168.1.2"]
         let cable = ["name": "en1", "address": "10.0.0.2"]

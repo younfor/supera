@@ -305,6 +305,7 @@ final class Pairing: NSObject, NSWindowDelegate {
         sharingURL = (type == "qr" || type == "paired") ? event["url"] as? String : nil
         link.title = sharingURL ?? ""
         link.isHidden = sharingURL == nil
+        link.isEnabled = sharingURL != nil
         link.toolTip = language("点击复制网址", "Click to copy the address")
         digest.stringValue = ""
         apk = type == "choices" ? APK(event) : nil
