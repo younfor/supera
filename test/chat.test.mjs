@@ -766,6 +766,35 @@ test('live replies expose only new assistant text from the verified active turn'
   assert.equal(closed, true);
 });
 
+test('rich Codex streams tag deltas with the turn and request a history refresh for steer events', async () => {
+  const events = [];
+  const chat = createChat({ async open(socket, { onNotification }) {
+    return {
+      close() {},
+      async request(method) {
+        if (method === 'thread/loaded/list') return { data: [threadId] };
+        if (method === 'thread/read') return { thread: { id: threadId, status: { type: 'active' } } };
+        assert.equal(method, 'thread/resume');
+        const meta = { threadId, turnId: otherId };
+        const item = { id: 'msg', type: 'agentMessage', phase: 'commentary' };
+        onNotification('item/started', { ...meta, item });
+        onNotification('item/agentMessage/delta', { ...meta, itemId: item.id, delta: 'up' });
+        onNotification('item/started', { ...meta, item: { id: 'follow', type: 'userMessage', content: ['private'] } });
+        onNotification('item/completed', { ...meta, item: { ...item, text: 'update' } });
+        onNotification('turn/completed', { threadId, turn: { id: otherId, status: 'completed' } });
+        return { thread: { id: threadId } };
+      },
+    };
+  } });
+  await chat.watchTurn('/managed.sock', 'active', AbortSignal.timeout(1500), e => events.push(e), { rich: true });
+  assert.deepEqual(events, [
+    { turnId: otherId, id: 'msg', delta: 'up', commentary: true },
+    { turnId: otherId, kind: 'refresh', itemId: 'follow' },
+    { turnId: otherId, id: 'msg', text: 'update', commentary: true },
+    { turnId: otherId, kind: 'turnCompleted', status: 'completed' },
+  ]);
+});
+
 test('watching does not resume an idle thread, an approval prompt or an ambiguous thread', async () => {
   for (const data of [{}, { status: { type: 'active', activeFlags: ['waitingOnApproval'] } }, { threads: [threadId, otherId] }]) {
     const state = fixture(data);

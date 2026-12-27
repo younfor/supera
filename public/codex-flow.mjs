@@ -35,7 +35,7 @@ export function applyCodexEvent(state, event) {
   return true;
 }
 
-export function codexRows(turn, live) {
+export function codexRows(turn, live, hasPendingBelow = false) {
   let sequence = [];
   const users = turn.userMessages || [];
   const items = turn.items || [];
@@ -58,7 +58,11 @@ export function codexRows(turn, live) {
       if (known.has(item.id)) {
         if (pending.length) before.set(item.id, pending);
         pending = [];
-      } else if (item.type !== 'boundary') {
+      } else if (item.type === 'boundary') {
+        // A local prompt is shown below the verified turn until its echo arrives.
+        // Keep later deltas buffered so they cannot appear above that prompt.
+        if (hasPendingBelow) break;
+      } else {
         pending.push(item);
       }
     }

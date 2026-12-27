@@ -453,13 +453,14 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       const items = turn.items || [];
       const lastItem = items.at(-1);
       const userCount = turn.userMessages?.length || 0;
+      const positions = style === 'codex' ? turn.userMessages?.map(m => m.itemIndex).join(',') : '';
       const lastUser = turn.userMessages?.at(-1);
       const finalLen = turn.finalMessage?.text?.length || 0;
       const finalId = turn.finalMessage?.id || '';
       const diffFiles = turn.diffSummary?.files?.length || 0;
       const diffAdd = turn.diffSummary?.totalAdded || 0;
       const diffDel = turn.diffSummary?.totalRemoved || 0;
-      return `${style}|${turn.id}|${turn.status}|${turn.startedAt || 0}|${turn.completedAt || 0}|${turn.durationMs || 0}|u:${userCount}:${lastUser?.id || ''}:${lastUser?.text?.length || 0}:${lastUser?.images?.length || 0}|i:${items.length}:${lastItem?.id || ''}:${lastItem?.status || ''}|f:${finalId}:${finalLen}|d:${diffFiles}:${diffAdd}:${diffDel}|last:${isLast ? 1 : 0}`;
+      return `${style}|${turn.id}|${turn.status}|${turn.startedAt || 0}|${turn.completedAt || 0}|${turn.durationMs || 0}|u:${userCount}:${positions}:${lastUser?.id || ''}:${lastUser?.text?.length || 0}:${lastUser?.images?.length || 0}|i:${items.length}:${lastItem?.id || ''}:${lastItem?.status || ''}|f:${finalId}:${finalLen}|d:${diffFiles}:${diffAdd}:${diffDel}|last:${isLast ? 1 : 0}`;
     }
     return '';
   }
@@ -1558,14 +1559,16 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
         for (const block of groupTimelineItems(work._items)) {
           const id = block.type + ':' + block.id;
           let entry = work._blocks?.get(id);
-          if (entry?.block !== block || block.type === 'command') {
+          // Snapshot and stream entries are immutable. Commands can also
+          // receive output in place while their enclosing group stays open.
+          if (entry?.block !== block || entry.output !== block.output || entry.status !== block.status) {
             const fp = JSON.stringify(block);
             if (entry?.fp !== fp) {
               const node = renderCodexBlock(block, key, work._outputs);
               if (!node) continue;
               entry = { fp, nodes: block.type === 'fileChange' ? [...node.children] : [node] };
             }
-            entry.block = block;
+            Object.assign(entry, { block, output: block.output, status: block.status });
           }
           next.set(id, entry);
           children.push(...entry.nodes);
@@ -1589,9 +1592,9 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     const running = isLast && turn.status === 'inProgress';
     if (!running || (live?.turnId && live.turnId !== turn.id)) live = null;
     section.dataset.status = turn.status;
-    const rows = codexRows(turn, live);
+    const rows = codexRows(turn, live, hasPendingBelow);
     const answer = rows.at(-1)?.type === 'answer' ? rows.at(-1) : null;
-    const lastWork = rows.at(answer ? -2 : -1);
+    const tailRow = rows.at(answer ? -2 : -1);
     const active = running && !hasPendingBelow;
     const failed = turn.status === 'failed' || turn.status === 'interrupted';
     const badge = () => el('span', 'cx-state-pill', turn.status === 'failed' ? '执行失败' : '已中断');
@@ -1601,7 +1604,7 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     const users = new Map();
     let indicator = section._indicator;
     if (active) {
-      const label = answer ? '正在回复…' : resolveLiveStatusText(lastWork?.items || [], null, false);
+      const label = answer ? '正在回复…' : resolveLiveStatusText(tailRow?.items || [], null, false);
       indicator ??= renderLiveIndicator('codex', label, turn.startedAt);
       if (indicator.children[1].textContent !== label) indicator.children[1].textContent = label;
     }
@@ -1619,11 +1622,11 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
         }
         users.set(row.id, { title: row.user.text, node });
       } else if (row.type === 'work') {
-        const tail = row === lastWork;
+        const tail = row === tailRow;
         const label = tail && !running && turn.durationMs ? '用时 ' + formatElapsedZh(turn.durationMs) : '查看过程';
         const previousLabel = old?.firstChild.firstChild;
-        const stableLabel = previousLabel?.textContent === label ? previousLabel : el('span', 'cx-worked-label', label);
-        const summary = [tail && active ? indicator : stableLabel];
+        const summary = [tail && active ? indicator
+          : previousLabel?.textContent === label ? previousLabel : el('span', 'cx-worked-label', label)];
         if (tail && !answer && failed) summary.push(badge());
         node = patchWork(old, 'worked:' + turn.id + ':' + row.id, row.items, live?.commandOutputs, summary);
       } else {
@@ -1653,7 +1656,7 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       next.set(key, node);
       nodes.push(node);
     }
-    if (lastWork?.type !== 'work') {
+    if (tailRow?.type !== 'work') {
       if (active) nodes.splice(nodes.length - Number(Boolean(answer)), 0, indicator);
       else if (!answer && failed) nodes.push(badge());
     }

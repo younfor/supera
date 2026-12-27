@@ -63,7 +63,10 @@ test('Codex reconciles interleaved live events with lagging history without movi
   add({ id: 'final', delta: '答' });
   const turn = { id: 't', userMessages: [{ id: 'u', itemIndex: 0 }, { id: 'follow', itemIndex: 1 }],
     items: [{ type: 'commentary', id: 'a', text: '先' }] };
-  const rows = codexRows(turn, live);
+  // The optimistic bubble is still below the turn until its native echo.
+  const waiting = { ...turn, userMessages: turn.userMessages.slice(0, 1) };
+  assert.deepEqual(codexRows(waiting, live, true).map(row => row.id), ['u', 'a', 'cmd']);
+  const rows = codexRows(turn, live, true);
   assert.deepEqual(rows.map(row => row.id), ['u', 'a', 'cmd', 'follow', 'b', 'final']);
   assert.equal(rows[1].text, '先查');
   assert.equal(rows[2].items[0].status, 'completed');
