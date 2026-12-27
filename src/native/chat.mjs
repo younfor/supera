@@ -525,6 +525,7 @@ export function createChat({ open = openCodex } = {}) {
       let activeTurnId = anyActive ? null : turnId;
       let rpc;
       const seen = new Map();
+      const publish = event => emit(rich ? { ...event, turnId: activeTurnId } : event);
       const end = Promise.withResolvers();
       const finish = () => end.resolve();
       signal.addEventListener('abort', finish, { once: true });
@@ -555,33 +556,36 @@ export function createChat({ open = openCodex } = {}) {
           seen.set(item.id, item.phase === 'commentary');
         } else if (method === 'item/reasoning/summaryTextDelta' && typeof params.itemId === 'string' &&
             typeof params.delta === 'string' && Number.isSafeInteger(params.summaryIndex) && params.summaryIndex >= 0) {
-          emit({ summary: true, id: params.itemId + '/' + params.summaryIndex, ...(rich && { itemId: params.itemId }), delta: params.delta });
+          publish({ summary: true, id: params.itemId + '/' + params.summaryIndex, ...(rich && { itemId: params.itemId }), delta: params.delta });
         } else if (method === 'item/agentMessage/delta' && seen.has(params.itemId) && typeof params.delta === 'string') {
-          emit({ id: params.itemId, delta: params.delta, ...(seen.get(params.itemId) && { commentary: true }) });
+          publish({ id: params.itemId, delta: params.delta, ...(seen.get(params.itemId) && { commentary: true }) });
         } else if (method === 'item/completed' && item?.type === 'agentMessage' &&
             typeof item.id === 'string' && typeof item.text === 'string') {
           const commentary = item.phase === 'commentary' || (!item.phase && seen.get(item.id));
           seen.delete(item.id);
-          emit({ id: item.id, text: item.text, ...(commentary && { commentary: true }) });
+          publish({ id: item.id, text: item.text, ...(commentary && { commentary: true }) });
         }
         if (!rich) return;
-        if (method === 'item/started' && item && item.type !== 'agentMessage') {
+        if (method === 'item/started' && item?.type === 'userMessage') {
+          // Read the projected prompt (including images) via the usual history path.
+          publish({ kind: 'refresh', itemId: item.id });
+        } else if (method === 'item/started' && item && item.type !== 'agentMessage') {
           const mapped = codexRichItem({ ...item, status: item.status || 'inProgress' }, threadCwd);
-          if (mapped.length) emit({ kind: 'itemStarted', items: mapped, turnId: activeTurnId });
+          if (mapped.length) publish({ kind: 'itemStarted', items: mapped });
         } else if (method === 'item/completed' && item && item.type !== 'agentMessage') {
           const mapped = codexRichItem(item, threadCwd);
-          if (mapped.length) emit({ kind: 'itemCompleted', items: mapped, turnId: activeTurnId });
+          if (mapped.length) publish({ kind: 'itemCompleted', items: mapped });
         } else if (method === 'item/commandExecution/outputDelta' && typeof params.itemId === 'string' && typeof params.delta === 'string') {
-          emit({ kind: 'commandDelta', itemId: params.itemId, delta: params.delta.slice(0, 16_384) });
+          publish({ kind: 'commandDelta', itemId: params.itemId, delta: params.delta.slice(0, 16_384) });
         } else if (method === 'item/fileChange/outputDelta' && typeof params.itemId === 'string' && typeof params.delta === 'string') {
-          emit({ kind: 'fileDelta', itemId: params.itemId, delta: params.delta.slice(0, 16_384) });
+          publish({ kind: 'fileDelta', itemId: params.itemId, delta: params.delta.slice(0, 16_384) });
         } else if (method === 'item/plan/delta' && typeof params.itemId === 'string' && typeof params.delta === 'string') {
-          emit({ kind: 'planDelta', itemId: params.itemId, delta: params.delta.slice(0, 16_384) });
+          publish({ kind: 'planDelta', itemId: params.itemId, delta: params.delta.slice(0, 16_384) });
         } else if (method === 'turn/plan/updated' && Array.isArray(params.plan)) {
-          emit({ kind: 'turnPlan', explanation: typeof params.explanation === 'string' ? params.explanation.slice(0, 1000) : '', steps: normalizePlanSteps(params.plan) });
+          publish({ kind: 'turnPlan', explanation: typeof params.explanation === 'string' ? params.explanation.slice(0, 1000) : '', steps: normalizePlanSteps(params.plan) });
         } else if (method === 'turn/diff/updated' && typeof params.diff === 'string') {
           const clamped = clampText(params.diff, MAX_DIFF_CHARS);
-          emit({ kind: 'turnDiff', diff: clamped.text, truncated: clamped.truncated });
+          publish({ kind: 'turnDiff', diff: clamped.text, truncated: clamped.truncated });
         } else if (method === 'thread/status/changed' && params.status?.type && params.status.type !== 'active') {
           emit({ kind: 'statusChanged', status: params.status.type });
           if (params.status.type === 'idle') finish();
