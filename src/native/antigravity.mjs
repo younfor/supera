@@ -4,8 +4,8 @@ import { rename, rm, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { readBounded } from './native-model.mjs';
-import { agyFooter, agyMessage, agyModelCommand, agyModelMatches, matchesAgyPrompt } from '../../public/antigravity-prompt.mjs';
-export { matchesAgyPrompt, agyQueueHint, agyTrustChoice, agyMessage, agyModelCommand, agyModelMatches, agyReadyState } from '../../public/antigravity-prompt.mjs';
+import { agyFooter, agyImageCaptionAllowed, agyMessage, agyModelCommand, agyModelMatches, matchesAgyPrompt } from '../../public/antigravity-prompt.mjs';
+export { matchesAgyPrompt, agyQueueHint, agyTrustChoice, agyImageCaptionAllowed, agyMessage, agyModelCommand, agyModelMatches, agyReadyState } from '../../public/antigravity-prompt.mjs';
 
 const execute = promisify(execFile);
 const modelId = /^[a-z0-9][a-z0-9_.:/+-]{0,119}$/i;

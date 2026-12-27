@@ -777,9 +777,11 @@ test('Antigravity distinguishes native attachments from a mention in the convers
 
 test('Antigravity stops on a busy or changed prompt and never repeats a partial paste or Enter', async () => {
   const paths = '/tmp/one.png /tmp/two.png';
-  for (const scenario of ['pending', 'command', 'multiline', 'blocked', 'changed', 'wrong count', 'edited', 'lost']) {
+  for (const scenario of ['pending', 'command', 'continuation-command', 'control', 'blocked', 'changed', 'wrong count', 'edited', 'lost']) {
     const writes = [], lock = new Set();
-    const text = scenario === 'command' ? '/model' : scenario === 'multiline' ? 'a\nb' : '看看';
+    const text = scenario === 'command' ? '/model' :
+      scenario === 'continuation-command' ? '看看\n/model' :
+      scenario === 'control' ? 'a\x1bb' : '看看';
     let closed = false;
     const query = async method => {
       if (method === 'terminal.get') {
@@ -802,12 +804,33 @@ test('Antigravity stops on a busy or changed prompt and never repeats a partial 
     });
     assert.equal(lock.size, 0);
     assert.equal(result.delivery, 'draft');
-    const count = ['pending', 'command', 'multiline'].includes(scenario) ? 0 :
+    const count = ['pending', 'command', 'continuation-command', 'control'].includes(scenario) ? 0 :
       scenario === 'lost' ? 3 : scenario === 'edited' ? 2 : 1;
     assert.deepEqual(writes, ['\x1b[200~' + paths + '\x1b[201~', '\x1b[200~看看\x1b[201~', '\r'].slice(0, count), scenario);
     assert.equal(result.fillUnknown === true, count > 0);
     assert.equal(closed, count > 0 || scenario === 'pending');
   }
+});
+
+test('Antigravity sends images with multiline captions via verified bracketed paste', async () => {
+  const paths = ['/tmp/one.png', '/tmp/two.png'];
+  const caption = '［图片 1］调整下这三个 tab\n看能不能合并';
+  const multilineScreen = () => {
+    const view = agyTextFrame(['> ［图片 1］调整下这三个 tab', '  看能不能合并']);
+    view.text = '  ▸ 📎 2 media attached  (ctrl+o to expand)\n' + view.text;
+    return view;
+  };
+  const f = agyFollowup('idle', writes => {
+    if (!writes.length) return screen();
+    if (writes.length === 1) return imageScreen(2);
+    return multilineScreen();
+  }, (t, writes) => writes.at(-1) === '\r' ? { ...t, status: { ...t.status, state: 'working' } } : t);
+  assert.deepEqual(await f.send(caption, { files: paths }), { delivery: 'sent' });
+  assert.deepEqual(f.writes, [
+    '\x1b[200~' + paths.join(' ') + '\x1b[201~',
+    '\x1b[200~' + caption + '\x1b[201~',
+    '\r',
+  ]);
 });
 
 test('SuperA launches agy with a Gemini model even after retiring the Gemini CLI harness', async t => {

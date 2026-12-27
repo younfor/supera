@@ -29,7 +29,7 @@ import { trainingControl } from './src/workspace/training.mjs';
 import { readPersonalModel } from './src/workspace/personal-model.mjs';
 import { accessPassword } from './src/workspace/access-password.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
-import { agyCatalog, agyForeground, agyIdleDraft, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, chooseAgyModel, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
+import { agyCatalog, agyForeground, agyIdleDraft, agyImageCaptionAllowed, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, chooseAgyModel, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
 import { imageCaptionAllowed, imagePlan, isPiProcess, matchesImagePrompt, submitNativeInput } from './src/native/image-submit.mjs';
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
@@ -684,7 +684,7 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
   const harness = terminal.labels?.['supera.harness'];
   const state = terminal.status?.state;
   if (state === 'blocked' && owned(terminal) && agyForeground(terminal) &&
-      (files ? imageCaptionAllowed(text) : agyMessage(text))) {
+      (files ? agyImageCaptionAllowed(text) : agyMessage(text))) {
     const screen = await query('terminal.read', { terminal: id, lines: 0 }, 1000).catch(() => null);
     if (agyTrustChoice(screen)) return agyTrustDraft();
   }
@@ -705,6 +705,8 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
   const draft = message => ({ delivery: 'draft', ...(files && { nativeInput: plan.nativeInput }), message });
   if (agyText) {
     if (!agyMessage(text)) return draft('请在终端中发送命令或特殊字符。');
+  } else if (files && harness === 'antigravity') {
+    if (!agyImageCaptionAllowed(text)) return draft('请在终端中发送命令或特殊字符。');
   } else if ((files || nativeText) ? !imageCaptionAllowed(text) || (!files && !text.trim()) : !claudeMessage(text)) {
     return draft('请在终端中发送多行消息或命令。');
   }

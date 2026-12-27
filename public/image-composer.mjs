@@ -7,6 +7,38 @@ export const imageMarker = /［图片 ([1-9]\d*)］/gu;
 const label = index => '图片 ' + (index + 1);
 const marker = index => '［' + label(index) + '］';
 
+export function textWithoutImages(text, imageCount) {
+  if (!imageCount) return text;
+  return text.replace(imageMarker, (match, number) => Number(number) <= imageCount ? '' : match);
+}
+
+// Clean incidental newlines/tabs around attachment markers when the user puts
+// a thumbnail on its own line (e.g. `［图片 1］\n文字` or `文字\n［图片 1］`),
+// while keeping ordinary spaces, interior formatting, and literal markers intact.
+export function normalizeImageMessageText(text, imageCount) {
+  if (!imageCount) return text;
+  const regularText = textWithoutImages(text, imageCount);
+  if (!regularText.trim()) return '';
+  let normalized = text.replace(/\r\n?/g, '\n');
+  const lead = /^(?:[\t \n]*［图片 ([1-9]\d*)］)+[\t \n]+/u.exec(normalized);
+  if (lead && /[\t\n]/.test(lead[0])) {
+    const all = [...lead[0].matchAll(imageMarker)];
+    const kept = all.filter(m => Number(m[1]) <= imageCount).map(m => m[0]);
+    if (kept.length === all.length) {
+      normalized = kept.join('') + normalized.slice(lead[0].length);
+    }
+  }
+  const tail = /[\t \n]+(?:［图片 ([1-9]\d*)］[\t \n]*)+$/u.exec(normalized);
+  if (tail && /[\t\n]/.test(tail[0])) {
+    const all = [...tail[0].matchAll(imageMarker)];
+    const kept = all.filter(m => Number(m[1]) <= imageCount).map(m => m[0]);
+    if (kept.length === all.length) {
+      normalized = normalized.slice(0, tail.index) + ' ' + kept.join('');
+    }
+  }
+  return normalized.trim();
+}
+
 export function withoutImages(draft, removed) {
   const images = draft.images.filter(image => !removed.includes(image));
   let { start, end } = draft;

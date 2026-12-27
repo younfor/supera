@@ -60,6 +60,11 @@ export function agyMessage(text) {
     !/(?:^|\n)[^\S\n]*[!/]/u.test(text);
 }
 
+// Image attachments may be sent alone or with a multiline caption.
+export function agyImageCaptionAllowed(text) {
+  return typeof text === 'string' && (!text.trim() || agyMessage(text));
+}
+
 // `/model <id>` is a documented agy command. Only a catalog ID may follow it,
 // so a pasted command can never carry a prompt or a second argument.
 export function agyModelCommand(id) {

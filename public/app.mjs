@@ -1,7 +1,7 @@
 import { imageCaption, messageGallery } from './extensions/images.mjs';
 import { renderUsage, replyStamp } from './chat-usage.mjs';
 import { monitorCodex } from './codex-startup.mjs';
-import { agyMessage, agyModelMatches, agyReadyState, agyVisiblePrompt } from './antigravity-prompt.mjs';
+import { agyImageCaptionAllowed, agyMessage, agyModelMatches, agyReadyState, agyVisiblePrompt } from './antigravity-prompt.mjs';
 import { installPersonalModel } from './personal-model.mjs';
 import { trainingChats, trainingTag } from './training.mjs';
 import { sessionTraining } from './rsi.mjs';
@@ -16,7 +16,7 @@ import {
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines,
   themeFamily, themePair, selectTheme,
 } from './workspace.mjs';
-import { imageComposer, imageMarker, withoutImages } from './image-composer.mjs';
+import { imageComposer, imageMarker, normalizeImageMessageText, textWithoutImages, withoutImages } from './image-composer.mjs';
 
 import { conversation, lifecycle, mountExtensions, needsSetup, suggestions } from './extensions.mjs';
 import { choiceFolders } from './choice-folders.mjs';
@@ -3098,15 +3098,8 @@ function showRouteImageStatus(message) {
   routeImageStatus.hidden = !message;
 }
 
-function textWithoutImages(text, imageCount) {
-  if (!imageCount) return text;
-  return text.replace(imageMarker, (marker, number) => Number(number) <= imageCount ? '' : marker);
-}
-
 function routeMessageText(text, imageCount) {
-  if (!imageCount) return text;
-  const regularText = textWithoutImages(text, imageCount);
-  return regularText.trim() ? text : '';
+  return normalizeImageMessageText(text, imageCount);
 }
 
 function removeRouteImages(removed) {
@@ -3404,12 +3397,12 @@ function renderDraftActions() {
     sameRecipient(routeDraftRecipient, editorRecipient());
   const inTerminal = here && mode === 'terminal';
   const original = routeMessageText(routeOriginal.textContent, routeDraftImages.length);
-  // Antigravity accepts verified multiline text, but image captions stay single-line.
+  // Antigravity accepts verified multiline text (including image captions).
   // Paths may start with "/" or contain separators. Only test the user's
   // caption for commands. The server rechecks the actual TUI on resume.
   const nativeImages = routeDraftImages.length > 0 && ['pi', 'trae', 'antigravity', 'claude'].includes(target.harness);
   const agy = target.harness === 'antigravity';
-  const terminalOnly = agy && !nativeImages ? !agyMessage(original)
+  const terminalOnly = agy ? (nativeImages ? !agyImageCaptionAllowed(original) : !agyMessage(original))
     : (nativeImages || target.harness === 'claude') && /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|^\s*[!/]/u.test(original);
   const canResume = !composingNew && (!selected || here);
   const claudeIdle = canResume && target.harness === 'claude' && session?.state === 'idle' && !terminalOnly;
@@ -3423,7 +3416,7 @@ function renderDraftActions() {
     : inbox.ready(target.id)));
   const sameState = target.state === session?.state && target.updatedAt === session?.updatedAt;
   const reason = (sameState && !trustDraft && !prefillOffers.has(target) && routeDraftReason) ||
-    (terminalOnly ? (agy && !nativeImages ? '请在终端中发送命令或特殊字符。' : '请在终端中发送多行消息或命令。') : '');
+    (terminalOnly ? (agy ? '请在终端中发送命令或特殊字符。' : '请在终端中发送多行消息或命令。') : '');
   const blocked = ['blocked', 'waiting'].includes(session?.state) ||
     (here && activeChat?.verified && activeChat.snapshot?.status === 'approval');
   if (agyWait && (!available || !unchanged || blocked || !canResume || routeComposing ||
