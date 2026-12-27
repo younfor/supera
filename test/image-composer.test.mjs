@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { insertImages, withoutImages } from '../public/image-composer.mjs';
+import { insertImages, normalizeImageMessageText, withoutImages } from '../public/image-composer.mjs';
 
 const file = { size: 45, type: 'image/png' };
 const images = Array.from({ length: 4 }, () => ({ ...file }));
@@ -36,4 +36,15 @@ test('removal keeps text, unrelated markers and selection around multiple images
   assert.deepEqual(withoutImages(before, [images[2], images[0]]), {
     value: '［图片 9］a［图片 1］［图片 2］b', start: 7, end: 19, images: [images[1], images[3]],
   });
+});
+
+test('normalizeImageMessageText trims incidental newlines around edge markers while keeping interior text', () => {
+  assert.equal(normalizeImageMessageText('［图片 1］\n调整下这三个 tab，看能不能合并\n', 1), '［图片 1］调整下这三个 tab，看能不能合并');
+  assert.equal(normalizeImageMessageText('  ［图片 1］\n［图片 2］\n\n看看这两张  ', 2), '［图片 1］［图片 2］看看这两张');
+  assert.equal(normalizeImageMessageText('看看这张\n［图片 1］\n', 1), '看看这张 ［图片 1］');
+  assert.equal(normalizeImageMessageText('［图片 1］\n第一行\n第二行\n', 1), '［图片 1］第一行\n第二行');
+  assert.equal(normalizeImageMessageText('［图片 1］\n\n  ', 1), '');
+  assert.equal(normalizeImageMessageText('［图片 1］ 和 ［图片 2］ 有何区别？', 2), '［图片 1］ 和 ［图片 2］ 有何区别？');
+  assert.equal(normalizeImageMessageText('［图片 9］\n文字', 1), '［图片 9］\n文字');
+  assert.equal(normalizeImageMessageText('plain\nmultiline', 0), 'plain\nmultiline');
 });
