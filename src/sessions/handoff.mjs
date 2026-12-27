@@ -227,7 +227,11 @@ export async function createHandoff({ home, list, read, launch, send, available,
       fail('会话状态有变化，请重新预览。');
     }
     const view = await read(source, true);
-    if (view.status !== 'ready' || !view.threadId || !latest(view) || view.timeline.some(t => t.status === 'inProgress')) {
+    // A failed Codex thread reports unavailable, yet its completed turns are
+    // readable and nothing is running. Only active, waiting or empty threads
+    // must wait before switching tools.
+    const readable = view.status === 'ready' || view.status === 'unavailable';
+    if (!readable || !view.threadId || !latest(view) || view.timeline.some(t => t.status === 'inProgress')) {
       fail('请等当前任务结束、完成确认后再切换。需要至少一轮可读取的对话。');
     }
     if (link?.thread && link.thread !== view.threadId) fail('原生线程已更换，请重新打开会话。');
