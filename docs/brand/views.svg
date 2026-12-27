@@ -1,53 +1,111 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="246" viewBox="0 0 920 246" role="img" aria-label="Follow and Overview layouts">
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="270" viewBox="0 0 920 270" role="img" aria-label="Native chat interfaces for Codex, Claude Code, and Antigravity alongside shared native terminals">
   <defs>
-    <g id="window">
-      <rect width="450" height="246" rx="18" fill="#17181d"/>
-      <path d="M18 0h110v246H18Q0 246 0 228V18Q0 0 18 0" fill="#222329"/>
-      <circle cx="18" cy="18" r="4" fill="#ff6e60"/><circle cx="32" cy="18" r="4" fill="#ffbf57"/><circle cx="46" cy="18" r="4" fill="#69d888"/>
-      <path d="M128 0V246M128 40H450" stroke="#ffffff" stroke-opacity=".13"/>
-      <path d="M15 99h7l3 3h9v11H15z" stroke="#77dfc1" stroke-width="1.6" stroke-linejoin="round" fill="none"/>
-      <path d="M15 166h7l3 3h9v11H15z" stroke="#bfa4ff" stroke-width="1.6" stroke-linejoin="round" fill="none"/>
-      <path d="M46 107h53M46 174h48" stroke="#e4e6ea" stroke-width="5" stroke-linecap="round"/>
-      <path d="M36 137h63M36 203h49" stroke="#969aa5" stroke-width="4.5" stroke-linecap="round"/>
-    </g>
-    <g id="answer" stroke-linecap="round" fill="none" stroke-width="5">
-      <path d="M0 0h46" stroke="currentColor"/>
-      <path d="M0 18h132M0 31h87" stroke="#bbc0ca"/>
-    </g>
-    <g id="composer">
-      <rect width="270" height="40" rx="13" fill="#2d3039" stroke="#454955"/>
-      <path d="M14 14v12" stroke="#ffd392" stroke-width="2"/>
-      <circle cx="249" cy="20" r="12" fill="#ffbe5c"/>
-      <path d="M249 25V15m-4 4 4-4 4 4" fill="none" stroke="#202327" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    </g>
+    <clipPath id="c1"><rect x="0" y="0" width="296" height="270" rx="16"/></clipPath>
+    <clipPath id="c2"><rect x="312" y="0" width="296" height="270" rx="16"/></clipPath>
+    <clipPath id="c3"><rect x="624" y="0" width="296" height="270" rx="16"/></clipPath>
   </defs>
-  <g font-family="-apple-system, Helvetica, Arial, sans-serif" font-weight="600" fill="#f2f4f8" font-size="14">
-    <use href="#window"/>
-    <text x="16" y="65">Follow</text>
-    <text x="150" y="26">Checkout</text>
-    <rect x="10" y="123" width="108" height="27" rx="7" fill="#78edd2" opacity=".13"/>
-    <circle cx="22" cy="137" r="4" fill="#77dfc1"/>
-    <rect x="284" y="62" width="140" height="32" rx="14" fill="#2b4c7c"/>
-    <path d="M305 78h97" stroke="#b9d2f9" stroke-width="5" stroke-linecap="round"/>
-    <use href="#answer" color="#77dfc1" x="202" y="122"/>
-    <use href="#composer" x="154" y="184"/>
-    <path d="M166 201C120 201 140 137 98 137Q123 137 145 137Q173 137 180 117" fill="none" stroke="#ffbd56" stroke-dasharray="4 5" stroke-linecap="round" stroke-width="2"/>
-    <path d="M171 122l10-8 2 13" stroke="#ffbd56" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" fill="none"/>
-    <g transform="translate(470)">
-      <use href="#window"/>
-      <text x="16" y="65">Overview</text>
-      <text x="146" y="26">Smart chat</text>
-      <use href="#answer" color="#77dfc1" x="149" y="70"/>
-      <use href="#answer" color="#bfa4ff" x="149" y="134"/>
-      <rect x="144" y="188" width="145" height="35" rx="12" fill="#2f323a"/>
-      <circle cx="269" cy="205.5" r="10" fill="#ffbd56"/>
-      <path d="M306 0V246" stroke="#42464e"/>
-      <text x="320" y="26">Dark mode</text>
-      <path d="M321 40h40" stroke="#ffbd56" stroke-width="3"/>
-      <rect x="346" y="65" width="89" height="24" rx="10" fill="#2b4c7c"/>
-      <use href="#answer" color="#bfa4ff" transform="translate(323 112) scale(.75 1)"/>
-      <rect x="319" y="188" width="118" height="35" rx="12" fill="#2f323a"/>
-      <circle cx="418" cy="205.5" r="10" fill="#bfa4ff"/>
-    </g>
+
+  <!-- Card 1: Codex Native Chat -->
+  <g clip-path="url(#c1)">
+    <rect x="0" y="0" width="296" height="270" rx="16" fill="#ffffff"/>
+    <rect x="0" y="0" width="296" height="44" fill="#f7f7f8"/>
+    <line x1="0" y1="44" x2="296" y2="44" stroke="#e5e7eb" stroke-width="1"/>
+    <circle cx="24" cy="22" r="9" fill="#111827"/>
+    <circle cx="24" cy="22" r="4" fill="none" stroke="#ffffff" stroke-width="1.5"/>
+    <text x="40" y="26" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#111827">Codex</text>
+    <rect x="218" y="13" width="64" height="19" rx="9.5" fill="#ecfdf5"/>
+    <text x="250" y="26" text-anchor="middle" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#047857">Chat · Term</text>
+
+    <!-- User prompt bubble -->
+    <rect x="94" y="60" width="186" height="30" rx="13" fill="#f3f4f6"/>
+    <text x="108" y="79" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="11" font-weight="500" fill="#111827">Cache shipping rates for 5m</text>
+
+    <!-- Grouped tool + diff summary -->
+    <rect x="16" y="102" width="264" height="58" rx="11" fill="#f9fafb" stroke="#e5e7eb" stroke-width="1"/>
+    <text x="28" y="121" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#6b7280">Thought for 4s · 3 tool calls</text>
+    <text x="28" y="143" font-family="Menlo, monospace" font-size="10.5" fill="#111827">rates.ts</text>
+    <rect x="104" y="131" width="32" height="17" rx="5" fill="#ecfdf5"/>
+    <text x="120" y="143" text-anchor="middle" font-family="Menlo, monospace" font-size="9.5" font-weight="600" fill="#047857">+12</text>
+    <rect x="140" y="131" width="26" height="17" rx="5" fill="#fef2f2"/>
+    <text x="153" y="143" text-anchor="middle" font-family="Menlo, monospace" font-size="9.5" font-weight="600" fill="#dc2626">-2</text>
+    <text x="268" y="143" text-anchor="end" font-family="Menlo, monospace" font-size="9.5" fill="#047857">18 passed</text>
+
+    <!-- Reply lines -->
+    <rect x="16" y="174" width="210" height="7" rx="3.5" fill="#374151"/>
+    <rect x="16" y="189" width="164" height="6" rx="3" fill="#9ca3af"/>
+
+    <!-- Composer -->
+    <rect x="16" y="214" width="264" height="40" rx="13" fill="#ffffff" stroke="#d1d5db" stroke-width="1"/>
+    <text x="30" y="238" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="11" fill="#9ca3af">Ask Codex anything…</text>
+    <circle cx="260" cy="234" r="11" fill="#111827"/>
+    <path d="M260 239v-10m-3.5 3.5L260 229l3.5 3.5" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
+  <rect x="0.5" y="0.5" width="295" height="269" rx="15.5" fill="none" stroke="#e5e7eb"/>
+
+  <!-- Card 2: Claude Code Native Chat -->
+  <g clip-path="url(#c2)">
+    <rect x="312" y="0" width="296" height="270" rx="16" fill="#faf9f5"/>
+    <rect x="312" y="0" width="296" height="44" fill="#f3f1ea"/>
+    <line x1="312" y1="44" x2="608" y2="44" stroke="#e5e1d8" stroke-width="1"/>
+    <circle cx="336" cy="22" r="9" fill="#d97757"/>
+    <path d="M336 16v12M330 22h12M332 18l8 8M340 18l-8 8" stroke="#fffaf5" stroke-width="1.4" stroke-linecap="round"/>
+    <text x="352" y="26" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#2d2a26">Claude Code</text>
+    <rect x="528" y="13" width="66" height="19" rx="9.5" fill="#fdf2ec"/>
+    <text x="561" y="26" text-anchor="middle" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#b95838">Warm theme</text>
+
+    <!-- User prompt bubble -->
+    <rect x="418" y="60" width="174" height="30" rx="13" fill="#efece3"/>
+    <text x="432" y="79" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="11" font-weight="500" fill="#2d2a26">Audit dark mode contrast</text>
+
+    <!-- Thinking accordion -->
+    <rect x="328" y="102" width="264" height="58" rx="11" fill="#f4f1e8" stroke="#e3ded2" stroke-width="1"/>
+    <text x="340" y="121" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#b95838">Thinking process · Read 4 files</text>
+    <text x="340" y="142" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="10" fill="#7a756b">Raised muted label contrast 3.4:1 → 5.8:1</text>
+
+    <!-- Reply lines -->
+    <rect x="328" y="174" width="222" height="7" rx="3.5" fill="#2d2a26"/>
+    <rect x="328" y="189" width="176" height="6" rx="3" fill="#a0998d"/>
+
+    <!-- Composer -->
+    <rect x="328" y="214" width="264" height="40" rx="13" fill="#ffffff" stroke="#dfd9cc" stroke-width="1"/>
+    <text x="342" y="238" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="11" fill="#9c9589">Reply to Claude…</text>
+    <circle cx="572" cy="234" r="11" fill="#d97757"/>
+    <path d="M572 239v-10m-3.5 3.5L572 229l3.5 3.5" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <rect x="312.5" y="0.5" width="295" height="269" rx="15.5" fill="none" stroke="#e5e1d8"/>
+
+  <!-- Card 3: Antigravity Native Chat -->
+  <g clip-path="url(#c3)">
+    <rect x="624" y="0" width="296" height="270" rx="16" fill="#f8fafc"/>
+    <rect x="624" y="0" width="296" height="44" fill="#f1f5f9"/>
+    <line x1="624" y1="44" x2="920" y2="44" stroke="#dde5f0" stroke-width="1"/>
+    <circle cx="648" cy="22" r="9" fill="#1d4ed8"/>
+    <path d="M643.5 26Q648 14 652.5 26" fill="none" stroke="#93c5fd" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="664" y="26" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a">Antigravity</text>
+    <rect x="836" y="13" width="70" height="19" rx="9.5" fill="#eff6ff"/>
+    <text x="871" y="26" text-anchor="middle" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#1d4ed8">Steps · Frost</text>
+
+    <!-- User prompt bubble -->
+    <rect x="720" y="60" width="184" height="30" rx="13" fill="#e8f0fe"/>
+    <text x="734" y="79" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="11" font-weight="500" fill="#1e3a8a">Refactor checkout pricing</text>
+
+    <!-- Step-plan progress chip + card -->
+    <rect x="640" y="102" width="264" height="72" rx="11" fill="#ffffff" stroke="#dbe4f0" stroke-width="1"/>
+    <circle cx="658" cy="121" r="7" fill="none" stroke="#2563eb" stroke-width="2.2"/>
+    <text x="672" y="125" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#1d4ed8">4/4 steps</text>
+    <text x="730" y="125" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="10" fill="#64748b">· 6 grouped tools</text>
+    <text x="652" y="145" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="10" fill="#334155">✓ Extract pure rate calculator</text>
+    <text x="652" y="162" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="10" fill="#334155">✓ Run full test suite (18/18)</text>
+
+    <!-- Reply line -->
+    <rect x="640" y="186" width="204" height="7" rx="3.5" fill="#0f172a"/>
+
+    <!-- Frost-rimmed composer -->
+    <rect x="638" y="212" width="268" height="44" rx="14" fill="#e0f2fe"/>
+    <rect x="640" y="214" width="264" height="40" rx="13" fill="#ffffff" stroke="#bfdbfe" stroke-width="1"/>
+    <text x="654" y="238" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="11" fill="#94a3b8">Ask Antigravity anything…</text>
+    <circle cx="884" cy="234" r="11" fill="#2563eb"/>
+    <path d="M884 239v-10m-3.5 3.5L884 229l3.5 3.5" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <rect x="624.5" y="0.5" width="295" height="269" rx="15.5" fill="none" stroke="#dde5f0"/>
 </svg>
