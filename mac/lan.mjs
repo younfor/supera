@@ -55,14 +55,17 @@ label{display:block;text-align:left;color:var(--subtle);font-size:13px;margin:0 
 input:focus{outline:2px solid var(--gold);outline-offset:2px}button{width:100%;min-height:52px;margin-top:12px;font:inherit;font-weight:600;color:#291b04;background:var(--gold);border:0;border-radius:14px;cursor:pointer}
 button:disabled{opacity:.55}.error{color:#ffb4a8;min-height:22px;margin:10px 0 0;font-size:14px}</style>
 <main><h1>SuperA</h1><p>输入访问密码以继续</p>
-<form id="f"><label for="p">访问密码</label><input id="p" type="password" autocomplete="current-password" required maxlength="128">
+<form id="f"><input type="text" name="username" value="supera" autocomplete="username" hidden><label for="p">访问密码</label><input id="p" name="password" type="password" autocomplete="current-password" required maxlength="128">
 <button id="b" type="submit">登录</button></form><p class="error" id="e" role="alert">${message} ${remaining}</p></main>
-<script nonce="${nonce}">const f=document.getElementById('f'),b=document.getElementById('b'),e=document.getElementById('e');
-f.addEventListener('submit',async n=>{n.preventDefault();b.disabled=true;e.textContent='';
-try{const r=await fetch('/_login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.getElementById('p').value})});
-if(r.status===204){location.replace('/');return}
-const j=await r.json().catch(()=>({}));e.textContent=r.status===429?'尝试次数过多，请 15 分钟后再试。':j.message||'密码不正确，请重试。';}
-catch{e.textContent='无法连接，请检查网络。';}finally{b.disabled=false;}});</script></html>`);
+<script nonce="${nonce}">const f=document.getElementById('f'),p=document.getElementById('p'),b=document.getElementById('b'),e=document.getElementById('e'),K='supera_remote_pwd_v1';
+async function signIn(pwd,auto){b.disabled=true;e.textContent='';
+try{const r=await fetch('/_login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pwd})});
+if(r.status===204){try{localStorage.setItem(K,pwd);}catch{}location.replace('/');return}
+if(r.status===401){try{localStorage.removeItem(K);}catch{}}
+if(!auto){const j=await r.json().catch(()=>({}));e.textContent=r.status===429?'尝试次数过多，请 15 分钟后再试。':j.message||'密码不正确，请重试。';}}
+catch{if(!auto)e.textContent='无法连接，请检查网络。';}finally{b.disabled=false;}}
+f.addEventListener('submit',n=>{n.preventDefault();signIn(p.value,false);});
+try{const saved=localStorage.getItem(K);if(saved){p.value=saved;signIn(saved,true);}}catch{}</script></html>`);
 }
 
 const WS_PATHS = new Set(['/terminal', '/child-terminal', '/subtask-events']);
