@@ -4088,41 +4088,38 @@ function syncAgSnow() {
     return CAP_TOP_OFFSET;
   };
 
-  // Authentic AGW organic snow drift:
-  // - Continuous undulating snow bank hugging the curved top edge (0px at corners,
-  //   softly billowing 1.8px–5.4px tall along the top with natural uneven hills/valleys
-  //   and granular powdery crest, zero artificial glowing neon bar)
-  // - Live snowflakes falling and gently building soft local mounds where they land
+  // Authentic AGW smooth snow drift:
+  // - Continuous, smoothly rolling snow bank hugging the curved top edge (0px at corners,
+  //   gently undulating 1.6px–4.2px tall via low-frequency Gaussian hills — zero sawtooth spikes)
+  // - Live snowflakes falling and gently building smooth local mounds where they land
   const DRIFT_BINS = 240;
   const baseDrift = new Float32Array(DRIFT_BINS);
   const liveDrift = new Float32Array(DRIFT_BINS);
-  // Deterministic soft hill centers so the drift has genuinely irregular organic valleys & peaks
+  // Broad, overlapping low-frequency Gaussian hills produce a silky wind-drifted contour
   const hills = [
-    { c: 0.08, s: 0.045, h: 1.5 },
-    { c: 0.19, s: 0.055, h: 2.3 },
-    { c: 0.31, s: 0.048, h: 1.6 },
-    { c: 0.44, s: 0.062, h: 2.6 },
-    { c: 0.56, s: 0.042, h: 1.4 },
-    { c: 0.67, s: 0.058, h: 2.4 },
-    { c: 0.80, s: 0.050, h: 1.9 },
-    { c: 0.91, s: 0.042, h: 1.6 },
+    { c: 0.09, s: 0.068, h: 1.2 },
+    { c: 0.22, s: 0.082, h: 1.9 },
+    { c: 0.37, s: 0.075, h: 1.3 },
+    { c: 0.51, s: 0.090, h: 2.1 },
+    { c: 0.67, s: 0.080, h: 1.8 },
+    { c: 0.82, s: 0.074, h: 1.5 },
+    { c: 0.92, s: 0.055, h: 1.0 },
   ];
   for (let i = 0; i < DRIFT_BINS; i++) {
     const u = i / (DRIFT_BINS - 1);
-    // Taper gently over the 20px rounded corners instead of cutting off abruptly
-    const edgeFade = Math.min(1, Math.min(u, 1 - u) / 0.042);
+    // Smoothly taper over the 20px rounded corners
+    const edgeFade = Math.min(1, Math.min(u, 1 - u) / 0.055);
     const smoothEdge = edgeFade * edgeFade * (3 - 2 * edgeFade);
-    let hillSum = 0.95;
+    let hillSum = 1.05;
     for (const hill of hills) {
       const d = (u - hill.c) / hill.s;
       hillSum += hill.h * Math.exp(-0.5 * d * d);
     }
-    // Fine powdery micro-texture along the crest (matches AGW's flaky top edge)
-    const micro =
-      0.34 * Math.sin(u * Math.PI * 37 + 0.7) +
-      0.24 * Math.cos(u * Math.PI * 69 + 1.8) +
-      0.16 * Math.sin(u * Math.PI * 119 + 0.4);
-    baseDrift[i] = Math.max(0.45, hillSum + micro) * smoothEdge;
+    // Gentle long-wave undulation only (never high-frequency sawtooth)
+    const gentleWave =
+      0.24 * Math.sin(u * Math.PI * 11 + 0.6) +
+      0.14 * Math.cos(u * Math.PI * 19 + 1.9);
+    baseDrift[i] = Math.max(0.4, hillSum + gentleWave) * smoothEdge;
     liveDrift[i] = 0;
   }
 
@@ -4282,12 +4279,12 @@ function syncAgSnow() {
         const surfaceY = rimY(f.x, w) - (baseDrift[bin] + liveDrift[bin]) + 1.0;
 
         if (f.y >= surfaceY) {
-          // Deposit a tiny soft bump where the snowflake lands
-          for (let d = -3; d <= 3; d++) {
+          // Deposit a wide, smooth mound where the snowflake lands (no sharp spikes)
+          for (let d = -8; d <= 8; d++) {
             const bi = bin + d;
-            if (bi > 3 && bi < DRIFT_BINS - 4) {
-              const weight = Math.exp(-(d * d) / 3.8);
-              liveDrift[bi] = Math.min(2.2, liveDrift[bi] + f.r * 0.22 * weight);
+            if (bi > 5 && bi < DRIFT_BINS - 6) {
+              const weight = Math.exp(-(d * d) / 18);
+              liveDrift[bi] = Math.min(1.6, liveDrift[bi] + f.r * 0.14 * weight);
             }
           }
           Object.assign(f, spawnCapFlake(w, false));
@@ -4300,7 +4297,7 @@ function syncAgSnow() {
         drawSoftFlake(capCtx, f.x, f.y, f.r, light ? '110, 145, 195' : '234, 242, 255', alpha);
       }
 
-      // Build organic snow drift polygon hugging the curved top corners of .route-composer
+      // Build smooth snow drift polygon hugging the curved top corners of .route-composer
       const leftStart = 6;
       const rightEnd = w - 6;
       const span = Math.max(1, rightEnd - leftStart);
@@ -4311,13 +4308,14 @@ function syncAgSnow() {
         const x = leftStart + u * span;
         const baseY = rimY(x, w);
         const thickness = baseDrift[i] + liveDrift[i];
-        // Follow the curved composer border cleanly on the underside (0.75px lip)
-        const edgeTap = Math.min(1, Math.min(u, 1 - u) / 0.042);
+        // Follow the curved composer border smoothly on the underside
+        const edgeTap = Math.min(1, Math.min(u, 1 - u) / 0.055);
+        const smoothBot = edgeTap * edgeTap * (3 - 2 * edgeTap);
         topPts.push([x, baseY - thickness]);
-        botPts.push([x, baseY + 0.75 * edgeTap]);
+        botPts.push([x, baseY + 0.85 * smoothBot]);
       }
 
-      // Draw crisp matte AGW snow bank (no harsh neon glow halo; exact cool powdery #d9e3f0 fill)
+      // Draw silky anti-aliased snow bank (smooth Bezier top & bottom, zero jagged dots)
       capCtx.save();
       capCtx.beginPath();
       capCtx.moveTo(topPts[0][0], topPts[0][1]);
@@ -4327,38 +4325,26 @@ function syncAgSnow() {
         capCtx.quadraticCurveTo(topPts[i][0], topPts[i][1], mx, my);
       }
       capCtx.lineTo(topPts[topPts.length - 1][0], topPts[topPts.length - 1][1]);
-      for (let i = botPts.length - 1; i >= 0; i--) capCtx.lineTo(botPts[i][0], botPts[i][1]);
+      for (let i = botPts.length - 1; i > 0; i--) {
+        const mx = (botPts[i][0] + botPts[i - 1][0]) * 0.5;
+        const my = (botPts[i][1] + botPts[i - 1][1]) * 0.5;
+        capCtx.quadraticCurveTo(botPts[i][0], botPts[i][1], mx, my);
+      }
+      capCtx.lineTo(botPts[0][0], botPts[0][1]);
       capCtx.closePath();
 
-      const snowGrad = capCtx.createLinearGradient(0, CAP_TOP_OFFSET - 6, 0, CAP_TOP_OFFSET + 2);
+      const snowGrad = capCtx.createLinearGradient(0, CAP_TOP_OFFSET - 5, 0, CAP_TOP_OFFSET + 2);
       if (light) {
         snowGrad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
-        snowGrad.addColorStop(0.75, 'rgba(226, 236, 250, 0.92)');
-        snowGrad.addColorStop(1, 'rgba(186, 206, 234, 0.65)');
+        snowGrad.addColorStop(0.72, 'rgba(226, 236, 250, 0.92)');
+        snowGrad.addColorStop(1, 'rgba(186, 206, 234, 0.62)');
       } else {
-        snowGrad.addColorStop(0, 'rgba(222, 231, 244, 0.95)');
-        snowGrad.addColorStop(0.78, 'rgba(216, 226, 240, 0.92)');
-        snowGrad.addColorStop(1, 'rgba(170, 182, 202, 0.52)');
+        snowGrad.addColorStop(0, 'rgba(224, 233, 246, 0.96)');
+        snowGrad.addColorStop(0.74, 'rgba(214, 224, 238, 0.92)');
+        snowGrad.addColorStop(1, 'rgba(170, 182, 202, 0.50)');
       }
       capCtx.fillStyle = snowGrad;
       capCtx.fill();
-
-      // Organic powdery snow-puff grains seated along the undulating crest so the top edge feels
-      // flaky and piled from real snowflakes rather than a machined geometric strip
-      capCtx.fillStyle = light ? 'rgba(248, 252, 255, 0.88)' : 'rgba(224, 233, 246, 0.86)';
-      for (let i = 3; i < topPts.length - 3; i += 2) {
-        const u = i / (topPts.length - 1);
-        const edgeFade = Math.min(1, Math.min(u, 1 - u) / 0.05);
-        const h = baseDrift[i] + liveDrift[i];
-        if (h < 1.1) continue;
-        // Deterministic grain jitter
-        const jitter = Math.sin(i * 12.9898) * 43758.5453;
-        const frac = jitter - Math.floor(jitter);
-        const r = (0.65 + frac * 1.15) * edgeFade;
-        capCtx.beginPath();
-        capCtx.arc(topPts[i][0], topPts[i][1] + 0.35 + (frac - 0.5) * 0.6, r, 0, Math.PI * 2);
-        capCtx.fill();
-      }
       capCtx.restore();
     }
   };

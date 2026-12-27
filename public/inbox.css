@@ -901,8 +901,8 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
 #usage-detail [data-part="used"] { background: var(--accent); }
 .chat-context {
   width: 16px; height: 16px; border-radius: 50%;
-  background: conic-gradient(currentColor var(--used), var(--line-strong) 0);
-  mask: radial-gradient(circle closest-side, transparent 67%, black 75%);
+  background: conic-gradient(currentColor var(--used), var(--line-strong) calc(var(--used) + 1%));
+  mask: radial-gradient(circle closest-side, transparent 64%, black 76%);
 }
 .chat-context.near-limit { color: var(--warn); }
 .waiting-controls { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; }
