@@ -453,7 +453,11 @@ function sessionRow(session) {
   ui(row, label, 'title', enLabel);
   ui(row, label, 'aria-label', enLabel);
   const age = session.resumable ? (pending ? '正在恢复…' : failure ? '重试' : '待恢复') : sessionAge(session.updatedAt);
-  row.append(renderTitle(element('span', 'row-title'), session), ui(element('span', 'row-age'), age || harness));
+  const harnessBadge = element('span', 'row-harness');
+  harnessBadge.dataset.tool = session.harness || 'api';
+  harnessBadge.setAttribute('aria-hidden', 'true');
+  harnessBadge.append(icon(session.harness || 'api'));
+  row.append(harnessBadge, renderTitle(element('span', 'row-title'), session), ui(element('span', 'row-age'), age || harness));
   entry.append(row);
   if (!session.archived) {
     row.type = 'button';
@@ -467,8 +471,8 @@ function sessionRow(session) {
     const status = element('span', 'status-dot');
     status.dataset.tone = tone;
     status.setAttribute('aria-hidden', 'true');
-    row.append(status);
-    row.addEventListener('click', onCurrent(current => {
+    harnessBadge.append(status);
+    const activateRow = onCurrent(current => {
       personalModel?.close();
       if (resuming.has(current.id)) return;
       const selection = ++resumeSelection;
@@ -478,7 +482,33 @@ function sessionRow(session) {
         inbox.inspect(current.id);
       } else if (selected?.id !== current.id) openSession(current, row, { animate: false });
       else { setDrawer(false); focusSessionInput(); }
-    }));
+    });
+    let rowTap = null;
+    let rowPointerActivated = false;
+    row.addEventListener('pointerdown', event => {
+      rowTap = null;
+      rowPointerActivated = false;
+      if (!event.isPrimary || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (row.draggable) return;
+      rowTap = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, time: Date.now() };
+    });
+    row.addEventListener('pointerup', event => {
+      const tap = rowTap;
+      rowTap = null;
+      if (!tap || event.pointerId !== tap.pointerId || !event.isPrimary || event.button !== 0) return;
+      if (Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 8) return;
+      if (Date.now() - tap.time > 600) return;
+      rowPointerActivated = true;
+      activateRow();
+    });
+    row.addEventListener('pointercancel', () => { rowTap = null; });
+    row.addEventListener('click', () => {
+      if (rowPointerActivated) {
+        rowPointerActivated = false;
+        return;
+      }
+      activateRow();
+    });
     const rename = element('button', 'session-rename');
     rename.type = 'button';
     rename.disabled = pending;
@@ -2099,8 +2129,9 @@ async function openNativeModelPicker(view, piModel) {
 function renderSessionTool() {
   const setup = mode === 'terminal' && handoffUI.pending?.setup;
   const next = tools.get(newSessionHarness)?.label || '自动选择';
-  const harness = composingNew ? createHarness : setup ? handoffUI.pending.to : selected?.harness || newSessionHarness;
-  const currentHarness = composingNew || setup || selected ? harness : null;
+  const inspected = !composingNew && !selected ? sessions.find(s => s.id === inbox.selectedId()) : null;
+  const harness = composingNew ? createHarness : setup ? handoffUI.pending.to : selected?.harness || inspected?.harness || newSessionHarness;
+  const currentHarness = composingNew || setup || selected || inspected ? harness : null;
   subscription?.select(currentHarness);
   const family = themeFamily(currentHarness);
   if (family !== activeFamily) {
@@ -2696,6 +2727,7 @@ function attachTerminal(session) {
 
 function syncTerminalComposerState() {
   const hideForTerminal = Boolean(selected && mode === 'terminal' && !composingNew);
+  routePanel.toggleAttribute('data-terminal', hideForTerminal);
   routePanel.toggleAttribute('data-terminal-mode', hideForTerminal);
   routePanel.hidden = hideForTerminal;
 }
@@ -2712,7 +2744,6 @@ function renderMode() {
   byId('terminal-find').hidden = mode !== 'terminal';
   // The native prompt already accepts input in the terminal tab. Hide the
   // shared composer there so it never competes with the terminal's own line.
-  routePanel.toggleAttribute('data-terminal', mode === 'terminal');
   document.querySelector('.chat-footer').hidden = mode === 'terminal';
   chatCount.hidden = mode === 'terminal' || !chatCount.textContent;
   if (mode === 'terminal') {
@@ -5360,8 +5391,10 @@ function renderChat(view) {
       ...(view.pendingPrompt ? [view.pendingPrompt] : []),
     ];
     const { echoed } = reconcilePendingPrompts(view.snapshot.richTurns, queued);
+    let latestEchoedAt = 0;
     for (const item of echoed) {
       item.echoed = true;
+      if (item.startedAt > latestEchoedAt) latestEchoedAt = item.startedAt;
       item.release();
     }
     for (const item of queued) {
@@ -5371,7 +5404,40 @@ function renderChat(view) {
       );
       if (seenImages > (item.baselineImageCount || 0)) {
         item.echoed = true;
+        if (item.startedAt > latestEchoedAt) latestEchoedAt = item.startedAt;
         item.release();
+      }
+    }
+    const rawTurns = view.snapshot.richTurns;
+    const lastRawTurn = rawTurns.at(-1);
+    if (latestEchoedAt && lastRawTurn && !lastRawTurn.finalMessage && lastRawTurn.status !== 'failed' && lastRawTurn.status !== 'interrupted') {
+      view.pendingGrace = { turnId: lastRawTurn.id, startedAt: latestEchoedAt, until: Date.now() + 4500 };
+    }
+    const grace = view.pendingGrace;
+    let renderTurns = rawTurns;
+    if (grace) {
+      const stillEligible = Boolean(
+        lastRawTurn &&
+        lastRawTurn.id === grace.turnId &&
+        !lastRawTurn.finalMessage &&
+        lastRawTurn.status !== 'failed' &&
+        lastRawTurn.status !== 'interrupted' &&
+        Date.now() < grace.until,
+      );
+      if (!stillEligible) {
+        view.pendingGrace = null;
+      } else if (lastRawTurn.status === 'inProgress') {
+        if (!lastRawTurn.startedAt && grace.startedAt) {
+          renderTurns = [...rawTurns.slice(0, -1), { ...lastRawTurn, startedAt: grace.startedAt }];
+        }
+        view.pendingGrace = null;
+      } else {
+        // Keep Working mounted seamlessly during the brief poll gap between USER_INPUT echo and herdr-core flipping busy.
+        renderTurns = [...rawTurns.slice(0, -1), {
+          ...lastRawTurn,
+          status: 'inProgress',
+          startedAt: lastRawTurn.startedAt || grace.startedAt,
+        }];
       }
     }
     const pendingPrompts = [
@@ -5380,7 +5446,7 @@ function renderChat(view) {
     ].filter(item => !item.echoed && (item.text || item.imageCount));
     const promptsMap = codexThread.render({
       container: chatHistory,
-      turns: view.snapshot.richTurns,
+      turns: renderTurns,
       session: view.session,
       live: view.snapshot.status === 'busy' ? view.richLive : null,
       pendingPrompts,

@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { claudeLimits, codexLimits, geminiLimits, subscriptionReader, supportsAgyUsage } from '../src/native/subscription.mjs';
-import { currentGroups, lowestWindow, preferredQuota, subscriptionGroups } from '../public/subscription.mjs';
+import { currentGroups, lowestWindow, preferredQuota, subscriptionGroups, summaryQuota } from '../public/subscription.mjs';
 
 const now = 1800000000000;
 const hour = 3600000;
@@ -234,4 +234,34 @@ test('one quota list hides missing windows but keeps zero, unlimited, remote and
   assert.equal(groups[0].windows[0].remaining, 0);
   assert.equal(groups[1].remote, true);
   assert.deepEqual(subscriptionGroups({}, null, tools, now), []);
+});
+
+test('summaryQuota prioritizes the active harness across direct and Magpie groups and picks the matching harness icon', () => {
+  const tools = new Map(['codex', 'claude', 'antigravity', 'trae'].map(id => [id, { available: true }]));
+  const data = {
+    codex: { checkedAt: now, groups: [{ name: 'Codex', windows: [{ remaining: 97, minutes: 10080, resetsAt: now + hour }] }] },
+    geminiAvailable: true,
+    magpie: {
+      groups: [
+        { name: 'Claude', checkedAt: now, windows: [{ remaining: 64, minutes: 300, resetsAt: now + hour }] },
+        { name: 'TraeX CN', checkedAt: now, windows: [{ remaining: 82, minutes: 1440, resetsAt: now + hour }] },
+      ],
+    },
+  };
+  const gemini = { checkedAt: now, groups: [{ name: 'Gemini', windows: [{ remaining: 48, minutes: 300, resetsAt: now + hour }] }] };
+
+  assert.deepEqual(summaryQuota('codex', data, gemini, tools, now), {
+    id: 'codex', iconId: 'codex', label: 'Codex', remaining: 97, minutes: 10080,
+  });
+  assert.deepEqual(summaryQuota('antigravity', data, gemini, tools, now), {
+    id: 'gemini', iconId: 'antigravity', label: 'Gemini', remaining: 48, minutes: 300,
+  });
+  assert.deepEqual(summaryQuota('claude', data, gemini, tools, now), {
+    id: 'claude', iconId: 'claude', label: 'Claude', remaining: 64, minutes: 300,
+  });
+  assert.deepEqual(summaryQuota('trae', data, gemini, tools, now), {
+    id: 'trae', iconId: 'trae', label: 'TraeX CN', remaining: 82, minutes: 1440,
+  });
+  // When active harness has no matching quota, fall back cleanly to available direct quota.
+  assert.equal(summaryQuota('pi', data, gemini, tools, now).id, 'codex');
 });

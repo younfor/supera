@@ -54,6 +54,49 @@ export function preferredQuota(harness, snapshot, gemini, tools, now) {
   return null;
 }
 
+function harnessMatchesMark(harness, mark) {
+  if (!harness || !mark) return false;
+  if (harness === 'antigravity') return mark === 'gemini' || mark === 'antigravity';
+  return mark === harness;
+}
+
+export function summaryQuota(harness, snapshot, gemini, tools, now) {
+  const freshGroups = subscriptionGroups(snapshot, gemini, tools, now).filter(group =>
+    Number.isFinite(group.checkedAt) && now - group.checkedAt <= 15 * minute &&
+    Number.isFinite(lowestWindow(group.windows).remaining));
+
+  const fromDirect = direct => {
+    const label = direct.id === 'claude' ? 'Claude' : names[direct.id];
+    const iconId = harness === 'antigravity' && direct.id === 'gemini' ? 'antigravity' : direct.id;
+    return { id: direct.id, iconId, label, remaining: direct.remaining, minutes: direct.minutes };
+  };
+  const fromGroup = group => {
+    const { remaining, minutes } = lowestWindow(group.windows);
+    const mark = markFor(group, group.provider);
+    const iconId = harness === 'antigravity' && mark === 'gemini' ? 'antigravity' : mark;
+    const remoteName = group.remote && /^(.+?) · Remote (.+)$/i.exec(group.name);
+    const baseName = (remoteName ? remoteName[1] : group.name).replace(/^traex-cn$/i, 'TraeX CN');
+    const label = mark === 'claude' && /^claude code$/i.test(baseName) ? 'Claude' : baseName;
+    return { id: mark, iconId, label, remaining, minutes };
+  };
+
+  const direct = preferredQuota(harness, snapshot, gemini, tools, now);
+  if (harness) {
+    if (direct && harnessMatchesMark(harness, direct.id)) return fromDirect(direct);
+    const matchedGroups = freshGroups.filter(group => harnessMatchesMark(harness, markFor(group, group.provider)));
+    if (matchedGroups.length) {
+      const preferred = matchedGroups.find(g => g.recent) || matchedGroups.find(g => !g.remote) || matchedGroups[0];
+      return fromGroup(preferred);
+    }
+  }
+  if (direct) return fromDirect(direct);
+  if (freshGroups.length) {
+    const fallback = freshGroups.find(g => g.recent) || freshGroups[0];
+    return fromGroup(fallback);
+  }
+  return null;
+}
+
 function windowLabel({ name, minutes, resetsAt, unlimited }) {
   const [zh, en] = unlimited && /^limit$/i.test(name) ? ['订阅额度', 'Plan limits'] :
     name ? [name, name] : period(minutes);
@@ -183,24 +226,20 @@ export function installSubscription(request) {
     summary.replaceChildren();
     summary.removeAttribute('data-low');
     if (!snapshot || !tools) return;
-    const quota = preferredQuota(activeHarness, snapshot, gemini, tools, now);
-    if (!quota) {
-      const fallback = subscriptionGroups(snapshot, gemini, tools, now).find(group =>
-        now - group.checkedAt <= 15 * minute && Number.isFinite(lowestWindow(group.windows).remaining));
-      if (fallback) {
-        const { remaining } = lowestWindow(fallback.windows);
-        summary.append(node('span', 'quota-tool', fallback.name + ' '),
-          ui(node('span'), '剩 ' + remaining + '%', '', remaining + '% left'));
-        summary.toggleAttribute('data-low', remaining <= 10);
-      }
-      return;
-    }
-    const { id, remaining, minutes } = quota;
-    const short = period(minutes)[2];
-    const label = id === 'claude' ? 'Claude' : names[id];
-    summary.append(node('span', 'quota-tool', label + ' '),
-      node('span', 'quota-period', short && short + ' '), ui(node('span'), '剩 ' + remaining + '%', '', remaining + '% left'));
-    summary.toggleAttribute('data-low', remaining <= 10);
+    const item = summaryQuota(activeHarness, snapshot, gemini, tools, now);
+    if (!item) return;
+    const short = period(item.minutes)[2];
+    const badge = node('span', 'quota-summary-icon');
+    badge.dataset.icon = item.iconId;
+    badge.setAttribute('aria-hidden', 'true');
+    badge.append(icon(item.iconId));
+    summary.append(
+      badge,
+      node('span', 'quota-tool', item.label + ' '),
+      short ? node('span', 'quota-period', short + ' ') : '',
+      ui(node('span'), '剩 ' + item.remaining + '%', '', item.remaining + '% left'),
+    );
+    summary.toggleAttribute('data-low', item.remaining <= 10);
   }
 
   function expand(button, open) {

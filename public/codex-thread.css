@@ -476,13 +476,13 @@ html[data-theme="mint"] .codex-ui {
   gap: 14px;
   min-width: 0;
 }
-/* Animate newly inserted pending prompts once, without re-animating every poll */
+/* Fade newly inserted pending prompts in place without vertical shift so Working lands seamlessly */
 .cx-turn-pending-new {
-  animation: cx-turn-enter 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: cx-turn-enter 140ms ease-out;
 }
 @keyframes cx-turn-enter {
-  from { opacity: 0; transform: translateY(5px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* ==================== USER BUBBLES ==================== */
@@ -872,23 +872,25 @@ html[data-theme="mint"] .codex-ui {
   line-height: 1.58;
 }
 
-/* Single collapsible progress timeline (no heavy individual cards per step) */
+/* Single collapsible progress timeline matched to Antigravity `gtd`/`ctd`/`J0` */
 .ag-progress-group {
   min-width: 0;
 }
 .ag-progress-summary {
-  display: inline-flex;
+  display: flex;
+  width: 100%;
   align-items: center;
-  gap: 7px;
+  gap: 4px;
+  min-height: 30px;
   list-style: none;
   cursor: pointer;
   color: var(--cx-fg-3);
-  font-size: 13px;
+  font-size: 13.5px;
   line-height: 20px;
   user-select: none;
-  padding: 2px 4px;
-  margin-left: -4px;
-  border-radius: 6px;
+  padding: 4px 8px;
+  margin-left: -8px;
+  border-radius: 8px;
   transition: color 140ms ease, background 140ms ease;
 }
 .ag-progress-summary::-webkit-details-marker { display: none; }
@@ -896,8 +898,14 @@ html[data-theme="mint"] .codex-ui {
   color: var(--cx-fg-2);
   background: var(--hover);
 }
+.ag-progress-summary .cx-chevron {
+  width: 14px;
+  height: 14px;
+  transition: transform 180ms ease, color 140ms ease;
+}
 .ag-progress-group[open] > .ag-progress-summary .cx-chevron {
   transform: rotate(90deg);
+  color: var(--cx-fg-2);
 }
 .ag-progress-label {
   font-weight: 450;
@@ -905,10 +913,73 @@ html[data-theme="mint"] .codex-ui {
 .ag-progress-list {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  margin: 4px 0 2px 3px;
-  padding-left: 13px;
-  border-left: 1px solid var(--cx-border);
+  gap: 2px;
+  max-height: 500px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 2px 0;
+  padding: 2px 0 2px 12px;
+}
+/* Antigravity exact `qqd`/`oqd`/`nqd` step-plan card: no header, clean `<ol>`, muted done without strikethrough */
+.ag-plan-card {
+  border: 1px solid var(--cx-border);
+  border-radius: 12px;
+  padding: 8px 12px;
+  margin: 2px 0;
+  background: transparent;
+}
+.ag-plan-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ag-plan-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--cx-fg);
+}
+.ag-plan-step[data-status="completed"] .ag-plan-label {
+  color: var(--cx-fg-3);
+}
+.ag-plan-step[data-status="skipped"] .ag-plan-label {
+  color: var(--cx-fg-3);
+  text-decoration: line-through;
+}
+.ag-plan-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ag-plan-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.ag-plan-icon-done {
+  color: var(--cx-fg-2);
+  opacity: 0.85;
+}
+.ag-plan-icon-pending,
+.ag-plan-icon-paused,
+.ag-plan-icon-skipped {
+  color: var(--cx-fg-3);
+}
+.ag-plan-icon-failed {
+  color: var(--danger);
+}
+.ag-plan-icon-running {
+  width: 16px;
+  height: 16px;
+  opacity: 0.75;
 }
 .ag-older-steps {
   min-width: 0;

@@ -61,12 +61,23 @@ test('background refreshes coalesce through the native click and preserve a forc
   assert.deepEqual(paints, [false, true, false]);
 });
 
-test('delayed touch activation keeps the pressed row even if the refresh arrives after lift', t => {
+test('delayed touch and trackpad clicks keep the pressed row even if a refresh arrives after lift', t => {
   const { paints, refresh, emit, tick } = fixture(t);
   emit('pointerdown', { pointerType: 'touch' });
   emit('pointerup', { pointerType: 'touch' });
   refresh();
   tick(300);
+  assert.deepEqual(paints, []);
+  emit('click');
+  assert.deepEqual(paints, []);
+  tick(1);
+  assert.deepEqual(paints, [false]);
+
+  paints.length = 0;
+  emit('pointerdown', { pointerType: 'mouse' });
+  emit('pointerup', { pointerType: 'mouse' });
+  refresh();
+  tick(60);
   assert.deepEqual(paints, []);
   emit('click');
   assert.deepEqual(paints, []);
@@ -78,7 +89,7 @@ test('a canceled scroll or release outside the list flushes without synthesizing
   const { list, paints, refresh, emit, tick } = fixture(t);
   let clicks = 0;
   list.addEventListener('click', () => clicks++);
-  const releases = [['touch', 'pointercancel', 0], ['mouse', 'pointerup', 1], ['touch', 'pointerup', 500]];
+  const releases = [['touch', 'pointercancel', 0], ['mouse', 'pointerup', 120], ['touch', 'pointerup', 500]];
   for (const [pointerType, end, delay] of releases) {
     emit('pointerdown', { pointerType });
     refresh();

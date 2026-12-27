@@ -12,6 +12,11 @@ const ICONS = {
   tool: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>',
   copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
   check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+  checkCircle: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>',
+  circle: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>',
+  pause: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>',
+  errorCircle: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><circle cx="12" cy="16.5" r=".75" fill="currentColor" stroke="none"/></svg>',
+  dashedCircle: '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="5.83" stroke="currentColor" stroke-width="1.35" stroke-dasharray="3.35 2.75" stroke-dashoffset="1.68"/></svg>',
 };
 
 const EXPLORE_VERBS = {
@@ -251,32 +256,95 @@ export function groupAntigravityBlocks(items) {
   return blocks;
 }
 
-export function formatAntigravityGroupSummary(entries) {
+function agShortPath(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  const parts = value.replace(/\/+$/, '').split('/');
+  if (parts.length <= 2) return value;
+  return parts.at(-1) || value;
+}
+
+function agStepTitle(item) {
+  if (item.type === 'command') {
+    const raw = item.label || item.description || (item.command || '').replace(/\s+/g, ' ').trim();
+    return raw ? `Ran ${raw}` : 'Ran command';
+  }
+  if (item.type === 'explore') {
+    const verb = item.action === 'read' ? 'Read'
+      : item.action === 'list' ? 'Listed'
+      : item.action === 'open' ? 'Opened'
+      : 'Searched';
+    const target = agShortPath(item.target);
+    return target ? `${verb} ${target}` : verb;
+  }
+  if (item.type === 'fileChange') {
+    const names = (item.changes || []).map(c => agShortPath(c.path)).filter(Boolean);
+    if (!names.length) return 'Edited files';
+    const kind = item.changes?.[0]?.kind;
+    const verb = kind === 'add' ? 'Created' : kind === 'delete' ? 'Deleted' : 'Edited';
+    return `${verb} ${names.join(', ')}`;
+  }
+  if (item.type === 'subAgent') return item.title || item.tool || 'Ran agent';
+  if (item.type === 'image') return item.path ? `Viewed ${agShortPath(item.path)}` : 'Viewed image';
+  return item.server ? `${item.server} · ${item.tool}` : (item.tool || 'Used tool');
+}
+
+export function formatAntigravityGroupSummary(entries, { running = false } = {}) {
   let steps = 0;
   let cmds = 0;
   let explores = 0;
   let edits = 0;
-  let failed = 0;
+  let tools = 0;
+  let active = null;
   for (const e of entries || []) {
     if (e.type === 'exploreGroup') {
-      const n = e.entries?.length || 1;
-      steps += n;
-      explores += n;
+      const list = e.entries || [];
+      steps += list.length || 1;
+      explores += list.length || 1;
+      if (running) {
+        const runningEntry = list.findLast(x => x.status === 'inProgress');
+        if (runningEntry) active = runningEntry;
+      }
       continue;
     }
     steps += 1;
-    const isFail = e.status === 'failed' || (e.type === 'command' && Number.isInteger(e.exitCode) && e.exitCode !== 0);
-    if (isFail) failed++;
+    if (running && e.status === 'inProgress') active = e;
     if (e.type === 'command') cmds++;
     else if (e.type === 'explore') explores++;
     else if (e.type === 'fileChange') edits += (e.changes?.length || 1);
+    else tools++;
   }
-  const parts = [];
-  if (cmds) parts.push(`${cmds} 条命令`);
-  if (explores) parts.push(`${explores} 次检索`);
-  if (edits) parts.push(`${edits} 处编辑`);
-  if (failed) parts.push(`${failed} 项失败`);
-  return parts.length ? `${parts.join(' · ')}` : `${steps} 个步骤`;
+  if (running) {
+    if (active) {
+      if (active.type === 'command') {
+        const raw = active.label || active.description || (active.command || '').replace(/\s+/g, ' ').trim();
+        return raw ? `Running ${raw}` : 'Running command';
+      }
+      if (active.type === 'fileChange') {
+        const name = agShortPath(active.changes?.[0]?.path);
+        return name ? `Editing ${name}` : 'Editing files';
+      }
+      if (active.type === 'explore') {
+        const name = agShortPath(active.target);
+        if (active.action === 'read') return name ? `Reading ${name}` : 'Reading files';
+        if (active.action === 'list') return name ? `Listing ${name}` : 'Listing files';
+        return name ? `Searching ${name}` : 'Exploring files';
+      }
+      return active.title || active.tool || 'Working';
+    }
+    if (cmds) return 'Running commands';
+    if (edits) return 'Editing files';
+    if (explores) return 'Exploring files';
+    return 'Working';
+  }
+  const phrases = [];
+  if (explores) phrases.push(explores === 1 ? 'explored file' : 'explored files');
+  if (cmds) phrases.push(cmds === 1 ? 'ran command' : 'ran commands');
+  if (edits) phrases.push(edits === 1 ? 'edited file' : 'edited files');
+  if (tools) phrases.push(tools === 1 ? 'used tool' : 'used tools');
+  if (!phrases.length) return steps === 1 ? 'Completed 1 step' : `Completed ${steps} steps`;
+  phrases[0] = phrases[0][0].toUpperCase() + phrases[0].slice(1);
+  return phrases.join(', ');
 }
 
 function makeCopyAction(getText, title = '复制') {
@@ -884,22 +952,68 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     return root;
   }
 
+  function agPlanStatusIcon(status, isRunning) {
+    if (status === 'completed') return svgIcon('checkCircle', 'ag-plan-icon ag-plan-icon-done');
+    if (status === 'in_progress') {
+      if (isRunning) {
+        ensureAgAnimationPhaseLock();
+        const dots = el('span', 'ag-thinking-dots ag-plan-icon-running');
+        dots.setAttribute('aria-hidden', 'true');
+        for (let i = 0; i < 4; i++) {
+          const dot = el('span', 'ag-dot');
+          dot.dataset.agentStateDot = '';
+          dots.append(dot);
+        }
+        return dots;
+      }
+      return svgIcon('pause', 'ag-plan-icon ag-plan-icon-paused');
+    }
+    if (status === 'failed') return svgIcon('errorCircle', 'ag-plan-icon ag-plan-icon-failed');
+    if (status === 'skipped') return svgIcon('dashedCircle', 'ag-plan-icon ag-plan-icon-skipped');
+    return svgIcon('circle', 'ag-plan-icon ag-plan-icon-pending');
+  }
+
+  // Exact Antigravity `qqd` + `oqd` + `nqd` step-plan card:
+  // Clean bordered rounded-xl container, NO header title, `<ol>` with 16px status glyphs,
+  // completed items muted WITHOUT strikethrough, only skipped items struck through.
+  function renderAntigravityPlan(item, isRunning = false) {
+    const card = el('section', 'ag-plan-card');
+    card.dataset.testid = 'step-plan';
+    if (item.steps?.length) {
+      const ol = el('ol', 'ag-plan-steps');
+      for (const step of item.steps) {
+        const li = el('li', 'ag-plan-step');
+        li.dataset.status = step.status;
+        const label = el('span', 'ag-plan-label', step.label);
+        li.append(agPlanStatusIcon(step.status, isRunning), label);
+        ol.append(li);
+      }
+      card.append(ol);
+    } else if (item.text) {
+      card.append(renderMarkdownNode(item.text, 'cx-plan-md'));
+    }
+    return card;
+  }
+
   function renderAntigravityStepRow(item, keyPrefix, liveOutputMap) {
     if (item.type === 'exploreGroup') {
       const running = item.entries.some(e => e.status === 'inProgress');
       const det = bindDisclosure(el('details', 'ag-step-row'), `${keyPrefix}:agexp:${item.id}`, false);
       det.dataset.agStepKey = `exp:${item.id}`;
       const sum = el('summary', 'ag-step-head');
+      const count = item.entries.length;
+      const summaryText = count === 1
+        ? agStepTitle(item.entries[0])
+        : `Explored ${count} files`;
       sum.append(
         svgIcon('search', 'ag-step-icon'),
-        makeAgShimmer(formatExploreSummary(item.entries), running, 'ag-step-title'),
+        makeAgShimmer(summaryText, running, 'ag-step-title'),
         svgIcon('chevron', 'cx-chevron ag-hover-chevron'),
       );
       const list = el('ul', 'cx-explored-list ag-explored-list');
       for (const e of item.entries) {
         const li = el('li', 'cx-explored-item');
-        li.append(el('span', 'cx-explored-verb', EXPLORE_VERBS[e.action] || '查看'));
-        if (e.target) li.append(el('code', 'cx-explored-target', e.target));
+        li.append(el('span', 'cx-explored-verb', agStepTitle(e)));
         if (e.detail) li.append(el('span', 'cx-explored-detail', e.detail));
         list.append(li);
       }
@@ -912,15 +1026,7 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     det.dataset.agStepKey = `${item.type}:${item.id}`;
     if (failed) det.dataset.failed = 'true';
     const sum = el('summary', 'ag-step-head');
-    const title = item.type === 'command'
-      ? (item.label || item.description || item.command || 'Run command')
-      : item.type === 'explore'
-        ? `${EXPLORE_VERBS[item.action] || '查看'} ${item.target || ''}`.trim()
-        : item.type === 'fileChange'
-          ? `编辑 ${(item.changes || []).map(c => c.path).join(', ') || '文件'}`
-          : item.type === 'subAgent'
-            ? (item.title || item.tool || '子代理')
-            : (item.server ? `${item.server} · ${item.tool}` : (item.tool || '工具调用'));
+    const title = agStepTitle(item);
     sum.append(
       svgIcon(agStepIcon(item), 'ag-step-icon'),
       makeAgShimmer(title, running, 'ag-step-title'),
@@ -931,7 +1037,7 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       sum.append(renderDiffStats(add, del));
     }
     if (running) sum.append(el('span', 'cx-spinner'));
-    else if (failed) sum.append(el('span', 'ag-step-err', '失败'));
+    else if (failed) sum.append(el('span', 'ag-step-err', 'Failed'));
     sum.append(svgIcon('chevron', 'cx-chevron ag-hover-chevron'));
     det.append(sum);
     let built = false;
@@ -944,7 +1050,7 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       } else if (item.type === 'fileChange') {
         for (const ch of item.changes || []) body.append(renderDiffBody(ch));
       } else if (item.type === 'explore') {
-        body.append(el('div', 'cl-step-meta', [EXPLORE_VERBS[item.action] || '', item.target, item.detail].filter(Boolean).join(' · ')));
+        body.append(el('div', 'cl-step-meta', [agStepTitle(item), item.target, item.detail].filter(Boolean).join(' · ')));
       } else {
         if (item.prompt) body.append(el('pre', 'cx-tool-pre', item.prompt));
         if (item.args) body.append(el('pre', 'cx-tool-pre', item.args));
@@ -967,24 +1073,24 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     return `${item.type}:${item.id}:${item.status}:${item.exitCode ?? ''}:${outLen}:${chLen}`;
   }
 
+  // Exact Antigravity `gtd` + `ctd` + `J0` tool-group collapsible:
+  // Clean muted label + chevron (NO colored status dot, NO vertical left border rail).
   function renderAntigravityGroup(block, keyPrefix, liveOutputMap, isRunning, hasFinal) {
     const running = block.entries.some(e =>
       e.type === 'exploreGroup' ? e.entries.some(x => x.status === 'inProgress') : e.status === 'inProgress',
     );
-    const defaultOpen = isRunning || running || (!hasFinal && block.entries.length <= 6);
+    const active = Boolean(running || (isRunning && !hasFinal));
+    const defaultOpen = active;
     const sum = el('summary', 'ag-progress-summary');
-    const dot = el('span', 'ag-step-dot');
-    const anyFailed = block.entries.some(e => e.status === 'failed' || (e.type === 'command' && Number.isInteger(e.exitCode) && e.exitCode !== 0));
-    dot.dataset.status = (running || isRunning) ? 'running' : anyFailed ? 'failed' : 'completed';
-    const shimmerLabel = makeAgShimmer(formatAntigravityGroupSummary(block.entries), running || isRunning, 'ag-progress-label');
-    sum.append(dot, shimmerLabel, svgIcon('chevron', 'cx-chevron'));
+    const shimmerLabel = makeAgShimmer(formatAntigravityGroupSummary(block.entries, { running: active }), active, 'ag-progress-label');
+    sum.append(shimmerLabel, svgIcon('chevron', 'cx-chevron'));
     const det = el('details', 'ag-progress-group');
     det.dataset.agBlockKey = `${keyPrefix}:agg:${block.id}`;
     det.append(sum);
 
     let listNode = null;
     const stepCache = new Map();
-    const syncList = (entries, nowRunning) => {
+    const syncList = entries => {
       if (!listNode) listNode = el('div', 'ag-progress-list');
       const nextStepCache = new Map();
       const desired = [];
@@ -1016,17 +1122,16 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       return listNode;
     };
 
-    bindLazyDisclosure(det, `${keyPrefix}:agg:${block.id}`, defaultOpen, () => syncList(block.entries, isRunning || running));
+    bindLazyDisclosure(det, `${keyPrefix}:agg:${block.id}`, defaultOpen, () => syncList(block.entries));
 
-    det._agPatchGroup = (nextBlock, nextLiveOutputMap, nextIsRunning) => {
+    det._agPatchGroup = (nextBlock, nextLiveOutputMap, nextIsRunning, nextHasFinal) => {
       liveOutputMap = nextLiveOutputMap;
       const nextRunning = nextBlock.entries.some(e =>
         e.type === 'exploreGroup' ? e.entries.some(x => x.status === 'inProgress') : e.status === 'inProgress',
       );
-      const nextAnyFailed = nextBlock.entries.some(e => e.status === 'failed' || (e.type === 'command' && Number.isInteger(e.exitCode) && e.exitCode !== 0));
-      dot.dataset.status = (nextRunning || nextIsRunning) ? 'running' : nextAnyFailed ? 'failed' : 'completed';
-      setAgShimmer(shimmerLabel, formatAntigravityGroupSummary(nextBlock.entries), nextRunning || nextIsRunning);
-      if (listNode) syncList(nextBlock.entries, nextIsRunning || nextRunning);
+      const nextActive = Boolean(nextRunning || (nextIsRunning && !nextHasFinal));
+      setAgShimmer(shimmerLabel, formatAntigravityGroupSummary(nextBlock.entries, { running: nextActive }), nextActive);
+      if (listNode) syncList(nextBlock.entries);
     };
     return det;
   }
@@ -1054,7 +1159,7 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
           }
         } else if (block.type === 'agGroup') {
           if (prev && prev._agPatchGroup) {
-            prev._agPatchGroup(block, nextLiveOutputMap, nextRunning);
+            prev._agPatchGroup(block, nextLiveOutputMap, nextRunning, nextHasFinal);
             node = prev;
           } else {
             node = renderAntigravityGroup(block, keyPrefix, nextLiveOutputMap, nextRunning, nextHasFinal);
@@ -1067,11 +1172,11 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
             node._agText = block.text;
           }
         } else if (block.type === 'plan') {
-          const planFp = JSON.stringify(block.steps || block.text || '');
+          const planFp = `${nextRunning ? 1 : 0}:${JSON.stringify(block.steps || block.text || '')}`;
           if (prev && prev._agPlanFp === planFp) {
             node = prev;
           } else {
-            node = renderPlan(block);
+            node = renderAntigravityPlan(block, nextRunning);
             node._agPlanFp = planFp;
           }
         } else if (block.type === 'divider') {
@@ -1488,7 +1593,12 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       const bubble = el('div', 'cx-user-bubble');
       const body = chatMessageBody(item.text || '', true, session, { localImages: item.images });
       bubble.append(...body.childNodes);
-      row.append(bubble);
+      // Match the exact `.cx-msg-actions.cx-user-actions` row height of echoed turns
+      // so the live Working indicator never shifts down when the prompt echoes into transcript.
+      const actions = el('div', 'cx-msg-actions cx-user-actions');
+      if (item.startedAt) actions.append(el('time', 'cx-time', timeFmt.format(item.startedAt)));
+      actions.append(makeCopyAction(() => item.text || '', '复制消息'));
+      row.append(bubble, actions);
       section.append(row);
       if (isTail) {
         section.append(renderLiveIndicator(style, label, item.startedAt));
