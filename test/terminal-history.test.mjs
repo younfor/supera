@@ -130,7 +130,22 @@ test('Antigravity input receipts read only new CLI log lines for the exact text'
   assert.equal(await imageOnly.check(), true);
   await imageOnly.close();
   assert.equal(await receipt(f.terminal, null), null);
-  f.open.splice(f.open.indexOf(log), 1);
+  // Real agy processes often hold read-only FDs to other cli-*.log files alongside
+  // their own writable log. Disambiguate by matching the process PID header.
+  const ownLog = join(root, 'log', 'cli-own.log');
+  const otherLog = join(root, 'log', 'cli-other.log');
+  await writeFile(ownLog, `I1227 00:12:11.115527 66 server.go:4119] Starting language server process with pid ${f.terminal.pid}\n`);
+  await writeFile(otherLog, 'I1227 00:13:59.388574 82 server.go:4119] Starting language server process with pid 999999\n');
+  f.open.splice(f.open.indexOf(log), 1, ownLog, otherLog);
+  const multi = await receipt(f.terminal, '第二条追问');
+  assert.ok(multi);
+  assert.equal(await multi.check(), false);
+  await appendFile(otherLog, 'I1227 09:48:12.000000 1 input_loop.go:225] HandleUserInput called with text: "第二条追问"\n');
+  assert.equal(await multi.check(), false);
+  await appendFile(ownLog, 'y'.repeat(80 * 1024) + '\nI1227 09:48:12.799961 101397 input_loop.go:225] HandleUserInput called with text: "第二条追问"\n');
+  assert.equal(await multi.check(), true);
+  await multi.close();
+  f.open.splice(f.open.indexOf(ownLog), 2);
   assert.equal(await receipt(f.terminal, '新方案是啥'), null);
 });
 

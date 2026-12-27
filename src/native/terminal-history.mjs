@@ -48,6 +48,30 @@ async function openFiles(pid) {
   return stdout.split('\n').filter(line => line.startsWith('n/')).map(line => line.slice(1));
 }
 
+async function pickAgyLog(candidates, pid) {
+  const unique = [...new Set(candidates)];
+  if (!unique.length) return undefined;
+  if (unique.length === 1) return unique[0];
+  // agy opens its own cli-*.log for writing (stdout/stderr) and may also hold
+  // read-only FDs to other cli-*.log files when inspecting/reading logs.
+  // Identify the process's own log by matching "Starting language server process with pid <pid>".
+  const pidMarker = `Starting language server process with pid ${pid}`;
+  const matched = [];
+  for (const candidate of unique) {
+    let fh;
+    try {
+      fh = await open(candidate, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const st = await fh.stat();
+      if (!st.isFile() || st.nlink !== 1 || (process.getuid && st.uid !== process.getuid())) continue;
+      const head = await readBytes(fh, 0, Math.min(st.size, 8192));
+      if (head.includes(pidMarker)) matched.push(candidate);
+    } catch { /* ignore unreadable candidates */ } finally {
+      await fh?.close().catch(() => {});
+    }
+  }
+  return single(matched);
+}
+
 async function entries(dir) {
   try { return await readdir(dir, { withFileTypes: true }); } catch { return []; }
 }
@@ -142,8 +166,10 @@ async function locate(terminal, env, descriptors) {
   const databases = join(root, 'conversations');
   const brains = join(root, 'brain');
   const brain = join(brains, key);
-  const log = single(files.filter(file => dirname(file) === join(root, 'log') &&
-    /^cli-.*\.log$/.test(basename(file))));
+  const log = await pickAgyLog(
+    files.filter(file => dirname(file) === join(root, 'log') && /^cli-.*\.log$/.test(basename(file))),
+    pid,
+  );
   const directoryOnly = !files.includes(join(databases, key + '.db'));
   if (directoryOnly) {
     // agy can close SQLite after a turn while retaining its presence lock
@@ -425,8 +451,11 @@ export function createAgyInputReceipt({ env = process.env, descriptors = openFil
       async check() {
         const after = await file.stat();
         if (after.ino !== before.ino || after.size <= before.size) return false;
-        const size = Math.min(after.size - before.size, 64 * 1024);
-        const data = await readBytes(file, before.size, size);
+        const delta = after.size - before.size;
+        const maxScan = 512 * 1024;
+        const offset = delta > maxScan ? after.size - maxScan : before.size;
+        const size = after.size - offset;
+        const data = await readBytes(file, offset, size);
         return data.split('\n').some(line => {
           const match = /HandleUserInput called with text: (.*)$/.exec(line);
           if (!match) return false;
