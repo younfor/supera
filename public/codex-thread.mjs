@@ -792,6 +792,10 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     for (let i = 0; i < queue.length; i++) {
       const item = queue[i];
       const section = el('section', 'cx-turn cx-turn-pending');
+      if (!item._animated) {
+        item._animated = true;
+        section.classList.add('cx-turn-pending-new');
+      }
       section.dataset.style = style;
       const row = el('article', 'cx-user-row');
       const bubble = el('div', 'cx-user-bubble');
