@@ -12,7 +12,24 @@ export function agyTrustChoice(screen) {
   return null;
 }
 
-const modelFooter = /^(?:\? for shortcuts)? {2,}(auto · )?((?:Gemini|Claude|GPT|DeepSeek|GLM)[\p{L}\p{N} _.,()+&·-]{1,84}?) · (none|low|medium|high|xhigh|max)$/iu;
+const modelFooterWithEffort = /^(?:\? for shortcuts)? {2,}(auto · )?([\p{L}\p{N}][\p{L}\p{N} _.,()·/+:&-]{0,95}?) · (none|low|medium|high|xhigh|max)$/iu;
+const modelFooterPlain = /^(?:\? for shortcuts)? {2,}(auto · )?([\p{L}\p{N}][\p{L}\p{N} _.,()·/+:&-]{1,95})$/iu;
+
+function matchModelFooter(footer) {
+  const withEffort = modelFooterWithEffort.exec(footer);
+  if (withEffort) return withEffort;
+  const plain = modelFooterPlain.exec(footer);
+  if (!plain) return null;
+  const model = plain[2].trim();
+  if (/ · (?:none|low|medium|high|xhigh|max)\s+\S/i.test(model)) return null;
+  const paren = /^(.+?)\s+\((none|low|medium|high|xhigh|max)\)$/i.exec(model);
+  if (paren) return [plain[0], plain[1], paren[1], paren[2]];
+  const colon = /^(.+?):(none|low|medium|high|xhigh|max)$/i.exec(model);
+  if (colon) return [plain[0], plain[1], model, colon[2]];
+  const hasModelShape = model.includes(' · ') || model.includes('/') ||
+    (Boolean(plain[1]) && /[\d\s/·:-]/.test(model));
+  return hasModelShape ? [plain[0], plain[1], model, undefined] : null;
+}
 
 // The shortcut hint disappears while composing. During generation the
 // full-width editor can also outlive the cancel hint while tools are busy.
@@ -32,7 +49,7 @@ export function agyFooter(screen, allowTrust = false, composing = false, working
   const trust = allowTrust && rows.at(-2)?.trim() === '↑/↓ Navigate · enter Confirm' &&
     rows.some(line => line.trim() === 'Do you trust the contents of this project?');
   if (!working && !trust && !composing && !footer.startsWith('? for shortcuts  ')) return null;
-  return modelFooter.exec(footer);
+  return matchModelFooter(footer);
 }
 
 // Only a bracketed paste may carry newlines. Reject control sequences
@@ -59,9 +76,12 @@ export function agyModelMatches(option, current) {
   if (option.id && shown === option.id.toLowerCase()) return true;
   const label = option.label.trim().toLowerCase();
   if (shown === label) return true;
-  const base = value => value.replace(/\s*\([^()]*\)\s*$/, '').trim().toLowerCase();
-  if (base(shown) !== base(label)) return false;
-  const effort = /\(([^()]*)\)\s*$/.exec(label)?.[1];
+  const strip = value => value.replace(/\s*\([^()]*\)\s*$/, '').replace(/:(?:none|low|medium|high|xhigh|max)$/i, '').trim().toLowerCase();
+  if (strip(shown) !== strip(label)) return false;
+  const extract = value => /\(([^()]*)\)\s*$/.exec(value)?.[1] || /:([a-z]+)$/i.exec(value)?.[1];
+  const effort = extract(label);
+  const shownEffort = extract(shown);
+  if (modelEfforts.has(shownEffort) && shownEffort !== effort) return false;
   return !modelEfforts.has(effort) || current.effort === effort;
 }
 
@@ -128,7 +148,7 @@ export function agyQueueHint(terminal, screen, imageOnly = false) {
     if (prompt === '>' && hint.test(footer.trimEnd())) return true;
     const end = footer.indexOf('  ');
     if (end < 1 || !hint.test(footer.slice(0, end))) return false;
-    const model = modelFooter.exec(footer.slice(end));
+    const model = matchModelFooter(footer.slice(end));
     return Boolean(model && (prompt === '>' || model[1]));
   }
   return prompt.startsWith('> ') && hint.test(prompt.slice(2)) &&

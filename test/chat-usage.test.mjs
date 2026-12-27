@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { createChat } from '../src/native/chat.mjs';
-import { codexSample, readCodexSample, turnUsage } from '../src/native/chat-usage.mjs';
+import { agySample, agyUsage, codexSample, readCodexSample, turnUsage } from '../src/native/chat-usage.mjs';
 import { replyTime, usageLabels } from '../public/chat-usage.mjs';
 import { sameTrace } from '../public/activity-view.mjs';
 
@@ -115,4 +115,27 @@ test('Codex history restores only the verified latest turn, never raw data or a 
   await symlink(path + '.real', path);
   assert.equal((await chat.read('test')).usage, undefined);
   assert.equal((await chat.read('test')).messages[0].text, 'done');
+});
+
+test('Antigravity reports only latest call counters, with an explicitly separate model maximum', () => {
+  const sample = { type: 'PLANNER_RESPONSE', source: 'MODEL', model: 'gemini-4-neon-high',
+    input_tokens: 50, cache_read_tokens: 500, output_tokens: 40, content: 'private' };
+  const result = agyUsage(agySample([{ ...sample, input_tokens: 900 }, sample, { type: 'USER_INPUT', input_tokens: 1200 }]));
+  assert.deepEqual(result, { used: 590, reference: 512000,
+    parts: { input: 50, cached: 500, written: 0, generated: 40 } });
+  const routed = agySample([{ ...sample, model: 'route-high-effort' }]);
+  assert.equal(agyUsage(routed).reference, undefined);
+  const models = [{ id: 'route-high', label: 'gemini-4-neon 261118 · Test (High)' }];
+  assert.deepEqual(agyUsage(routed, models), result);
+  assert.equal(agyUsage({ ...routed, model: 'other-route-high-effort' }, models).reference, undefined);
+  assert.equal(agyUsage(agySample([{ ...sample, context_window: 350000 }])).limit, 350000);
+  assert.equal(agySample([{ ...sample, cache_read_tokens: -1 }]), undefined);
+  assert.equal(agySample([{ ...sample, source: 'TOOL' }]), undefined);
+});
+
+test('Codex cached input is a subset of input and invalid breakdowns are not exposed', () => {
+  const last = { inputTokens: 70, cachedInputTokens: 50, outputTokens: 30, totalTokens: 100 };
+  const sample = codexSample(null, 't', { last, total: { totalTokens: 800 } });
+  assert.deepEqual(turnUsage(sample, {}).parts, { input: 20, cached: 50, written: 0, generated: 30 });
+  assert.equal(turnUsage({ ...sample, used: 99 }, {}).parts, undefined);
 });

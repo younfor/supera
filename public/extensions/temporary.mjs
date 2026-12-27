@@ -2,7 +2,7 @@ import { ui } from '../i18n.mjs';
 import { icon } from '../controls.mjs';
 
 export const apiVersion = 1;
-const description = '不参与汇总、自动路由和分类。原生工具仍可能保留记录。';
+const description = '不参与汇总和分类。原生工具仍可能保留记录。';
 
 // Only the creation switch is optional. Existing temporary sessions retain
 // their identity and direct-only delivery even if the extension is disabled.

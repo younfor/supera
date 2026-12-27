@@ -3,8 +3,8 @@
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/banner-dark.svg">
     <img src="docs/brand/banner-light.svg" alt="SuperA" width="452">
   </picture>
-  <p><strong>一个输入框，自动接回每个任务的原生会话。</strong><br>
-  在 Codex 和 Claude Code 之间随时换话题，SuperA 帮你找到该接着聊的那一页。</p>
+  <p><strong>一个输入框，每个任务保留独立的原生会话。</strong><br>
+  打开 Codex 或 Claude Code 会话，直接接着聊。</p>
   <p>
     <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.75/SuperA-arm64.dmg"><img alt="Mac · Apple Silicon" src="docs/brand/mac.svg" width="156"></a>
     <a href="https://github.com/younfor/supera/releases/download/v0.2.0-preview.75/SuperA-x86_64.dmg"><img alt="Mac · Intel" src="docs/brand/intel.svg" width="106"></a>
@@ -14,7 +14,7 @@
     <a href="https://github.com/younfor/supera/releases/download/android-v0.2.4/SuperA.apk"><img alt="Android" src="docs/brand/apk.svg" width="91"></a>
     <a href="devices/README.md#iphone--ipad"><img alt="iOS · PWA" src="docs/brand/ios.svg" width="101"></a>
   </p>
-  <sub><a href="README.md">English</a> · 简体中文 &nbsp; · &nbsp; <a href="#40-秒看懂-supera">看视频</a> &nbsp; · &nbsp; <a href="#install">安装说明与 ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.75">预览版 75 · 全部下载</a> &nbsp; · &nbsp; <a href="https://younfor.github.io/supera/"><b>在线体验 38 项功能</b></a> &nbsp; · &nbsp; <a href="#features">功能</a></sub>
+  <sub><a href="README.md">English</a> · 简体中文 &nbsp; · &nbsp; <a href="#40-秒看懂-supera">看视频</a> &nbsp; · &nbsp; <a href="#install">安装说明与 ARM64</a> &nbsp; · &nbsp; <a href="https://github.com/younfor/supera/releases/tag/v0.2.0-preview.75">预览版 75 · 全部下载</a> &nbsp; · &nbsp; <a href="https://younfor.github.io/supera/"><b>在线体验 37 项功能</b></a> &nbsp; · &nbsp; <a href="#features">功能</a></sub>
 </div>
 
 <a id="npm"></a>
@@ -30,7 +30,7 @@ supera
 
 https://github.com/user-attachments/assets/86388e78-c8c9-433e-ab7f-e92a437667df
 
-[**高清原片 · 1440p60**](https://younfor.github.io/supera/film/) · [38 项操作演示](https://younfor.github.io/supera/) · [动画与配乐源码](docs/tour/)
+[**高清原片 · 1440p60**](https://younfor.github.io/supera/film/) · [37 项操作演示](https://younfor.github.io/supera/) · [动画与配乐源码](docs/tour/)
 
 <sub>画面使用示例对话，终端输出和耗时均为演示。</sub>
 
@@ -46,7 +46,7 @@ https://github.com/user-attachments/assets/86388e78-c8c9-433e-ab7f-e92a437667df
 | --- | --- |
 | 主界面直接打开正在执行的会话，输入框位置不变。适合在多个话题间来回切换。 | 主栏集中看问题、状态和结论，右栏自动展开子会话。点任务名[回到当时的问答](docs/extensions.md#jump-to-original-exchange)，继续追问或切到终端。 |
 
-- **自动路由**结合标题、摘要和近期问答寻找会话。匹配明确时在本机完成。需要模型判断时，路由模型可收到消息正文和部分候选信息。[路由与隐私](docs/guide.zh-CN.md#选择路由模型)
+- **直接发送**把消息发到当前会话。在汇总页，手动选择接收会话，或点击某条消息下的「追问」。
 - **自动分类**单独选模型。可以手动改分类名，也能先预览重新分类的建议，再勾选应用。
 - **原生终端**和对话共用同一会话。Codex 读取 App Server 事件，Claude Code 通过钩子识别本地记录。Antigravity CLI、Pi 和 TRAE CLI 从对应的原生会话读取消息，在「对话」页展示。Shell 仅提供终端。
 - **跨工具接续**在切换助手前预览要带走的上下文，原会话仍可继续使用。
@@ -54,7 +54,7 @@ https://github.com/user-attachments/assets/86388e78-c8c9-433e-ab7f-e92a437667df
 - **[RSI 训练](docs/personal-model.md)** 位于「智能对话」下方，默认隐藏，在设置中勾选「显示 RSI 训练入口」后显示，可按日期查看本机活动、工具分布和清洗后样本，按题集对比不同模型或方法。连接本机控制器后，可设置采集、手动或定时训练、创建训练会话，并根据评测结果采纳候选断点。
 - **多设备**支持在浏览器通过 [SSH 别名](docs/ssh.md#使用步骤) 连接远端工作区，也可直接[局域网扫码配对](devices/README.md)。
 - **[常用功能](docs/guide.zh-CN.md#常用功能)**已内置。图片拖放与预览、代码块工具和选文引用等默认可用，无需逐项开启。
-- **按需扩展**在设置里开关本机检索、命令确认卡片和子任务等功能。[扩展说明](docs/extensions.md)
+- **按需扩展**在设置里开关命令确认卡片和子任务等功能。[扩展说明](docs/extensions.md)
 
 <a id="install"></a>
 
@@ -69,7 +69,7 @@ https://github.com/user-attachments/assets/86388e78-c8c9-433e-ab7f-e92a437667df
 | **Android 8+** | [下载 APK](https://github.com/younfor/supera/releases/download/android-v0.2.4/SuperA.apk) · [配对与更新](android/README.md)。首次改用正式签名版需卸载手机上的旧调试版。可选从 GitHub 检查更新。 |
 | **iPhone 和 iPad** | [Safari 扫码后添加到主屏幕（PWA）](devices/README.md#iphone--ipad)，无需 TestFlight。[iOS 安装包](https://github.com/younfor/supera/releases/download/v0.2.0-preview.75/SuperA-iOS-simulator.zip)仅适用于 [Xcode 模拟器](ios/README.md)。 |
 
-**第一次打开**，在「设置 → 智能路由」选路由模型。「外观与偏好 → 界面语言」可切换中文和 English。按 **⌘N** 打开新对话，发送前可选项目目录。
+**第一次打开**，在「设置 → 外观与偏好 → 界面语言」可切换中文和 English。按 **⌘N** 打开新对话，发送前可选项目目录。
 
 **预览版**请核对 [SHA256SUMS](https://github.com/younfor/supera/releases/download/v0.2.0-preview.75/SHA256SUMS)。Mac 版为本地签名，未经 Apple 公证。系统提示无法验证时可查看 [Apple 指引](https://support.apple.com/zh-cn/102445)或[从源码构建](docs/mac.md)。在 Mac 按 **⇧⌘M** 可开启手机配对。配对后可以操作终端，连接为明文 HTTP，请只在可信局域网使用。
 

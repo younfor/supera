@@ -149,8 +149,8 @@ export function activate({ signal, register, referenceRows }) {
     const plain = imageCount
       ? node('button', 'button subtle', '不附引用', 'Without excerpt')
       : node('button', 'button subtle', '仅发原文', 'Send as is');
-    ui(plain, target ? '按原选择发给 ' + titleOf(target) : '保留自动路由', 'title',
-      target ? 'Send to the original recipient · ' + titleOf(target) : 'Keep automatic routing');
+    ui(plain, target ? '按原选择发给 ' + titleOf(target) : '手动选择会话', 'title',
+      target ? 'Send to the original recipient · ' + titleOf(target) : 'Choose a session');
     const send = node('button', 'button primary', '引用并发送', 'Include & send');
     const actions = node('div', 'dialog-actions');
     actions.append(cancel, plain, send);

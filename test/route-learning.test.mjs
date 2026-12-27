@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { choiceMemory } from '../public/extensions/route-learning.mjs';
-import { bootPlan, chatImpact } from '../public/extensions.mjs';
+import { bootPlan } from '../public/extensions.mjs';
 
 const target = (id, title = '登录回归') => ({
   id, revision: 'v1', createdAt: 20, cwd: '/project/' + id + '/app',
@@ -18,12 +18,9 @@ function memory(t) {
   return state;
 }
 
-test('route learning defaults off and is independent of server settings', async () => {
-  const { entry } = bootPlan(() => null).find(item => item.entry.id === 'route-learning');
-  assert.equal(entry.defaultOn, false);
-  assert.ok(!entry.workspace);
-  assert.equal((await entry.load()).apiVersion, entry.apiVersion);
-  assert.ok(chatImpact[entry.id]);
+test('retired routing extensions cannot be restored by saved settings', () => {
+  const ids = bootPlan(() => true).map(item => item.entry.id);
+  for (const id of ['route-learning', 'workspace-routing', 'retrieval']) assert.ok(!ids.includes(id));
 });
 
 test('an explicit successful choice is a hint only for the same topic and candidate set', t => {
