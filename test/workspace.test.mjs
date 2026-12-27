@@ -61,24 +61,25 @@ test('appearance preserves supported primary and classic values', () => {
   }
 });
 
-test('the moon toggles only the active tool and remembers its last light palette', () => {
+test('the moon toggles only the active tool between dark and warm yellow light', () => {
   for (const family of ['codex', 'claude', 'antigravity']) {
     assert.equal(themeFamily(family), family);
     let pair = themePair(family);
     assert.equal(pair.mode, 'dark');
     assert.equal(pair.dark, family + '-dark');
+    assert.equal(pair.light, family + '-yellow');
     pair = selectTheme(family, pair);
     assert.equal(pair.mode, 'light');
-    assert.equal(pair.light, family + '-light');
-    pair = selectTheme(family, pair, family + '-yellow');
+    assert.equal(pair.light, family + '-yellow');
     pair = selectTheme(family, pair);
     assert.equal(pair.mode, 'dark');
     pair = themePair(family, JSON.parse(JSON.stringify(pair)));
     pair = selectTheme(family, pair);
     assert.equal(pair.mode, 'light');
     assert.equal(pair.light, family + '-yellow');
-    pair = selectTheme(family, pair, family + '-light');
-    assert.equal(selectTheme(family, selectTheme(family, pair)).light, family + '-light');
+    // Legacy *-light preferences migrate cleanly to the single warm-yellow light palette.
+    assert.deepEqual(themePair(family, { mode: 'light', dark: family + '-dark', light: family + '-light' }),
+      { mode: 'light', dark: family + '-dark', light: family + '-yellow' });
   }
 });
 
@@ -87,14 +88,16 @@ test('a tool cannot inherit another tool’s palette or a malformed preference',
   assert.equal(codex.dark, 'codex-warm');
   const yellow = selectTheme('codex', codex, 'codex-yellow');
   const claude = themePair('claude', yellow);
-  assert.deepEqual(claude, { mode: 'light', dark: 'claude-dark', light: 'claude-light' });
+  assert.deepEqual(claude, { mode: 'light', dark: 'claude-dark', light: 'claude-yellow' });
   assert.equal(selectTheme('claude', claude, 'codex-dark'), claude);
   assert.equal(selectTheme('codex', yellow).dark, 'codex-warm');
   assert.deepEqual(themePair('antigravity', { light: '__proto__', mode: 'bad' }, 'gallery'),
-    { mode: 'light', dark: 'antigravity-dark', light: 'antigravity-light' });
+    { mode: 'light', dark: 'antigravity-dark', light: 'antigravity-yellow' });
   for (const id of ['', undefined, 'pi', 'shell', 'constructor', '__proto__']) assert.equal(themeFamily(id), 'classic');
   assert.equal(themePair('classic', null, 'black').dark, 'graphite');
   assert.equal(themePair('classic', null, 'herdr-yellow').light, 'herdr-yellow');
+  assert.deepEqual(themePair('classic', null, 'gallery'), { mode: 'light', dark: 'dsh', light: 'herdr-yellow' });
+  assert.deepEqual(themePair('classic', null, 'mint'), { mode: 'light', dark: 'dsh', light: 'herdr-yellow' });
 });
 
 test('the toolbar follows the current tool and exposes just one theme shortcut', () => {
@@ -104,10 +107,14 @@ test('the toolbar follows the current tool and exposes just one theme shortcut',
   assert.doesNotMatch(html, /chat-style-select|data-quick-theme|route-harness|hub-provider|settings-provider/);
   assert.doesNotMatch(app, /supera\.chat-style|supera\.route-provider/);
   for (const family of ['codex', 'claude', 'antigravity']) {
-    for (const tone of ['dark', 'light', 'yellow']) {
+    for (const tone of ['dark', 'yellow']) {
       assert.ok(html.includes('name="theme-' + family + '" value="' + family + '-' + tone + '"'));
     }
+    assert.ok(!html.includes('name="theme-' + family + '" value="' + family + '-light"'));
   }
+  assert.ok(html.includes('name="appearance-theme" value="herdr-yellow"'));
+  assert.ok(!html.includes('name="appearance-theme" value="gallery"'));
+  assert.ok(!html.includes('name="appearance-theme" value="mint"'));
 });
 
 test('compact query targets phones and landscape phones', () => {
