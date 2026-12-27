@@ -14,6 +14,8 @@ import { antigravityRichTurns } from './rich-thread.mjs';
 const execute = promisify(execFile);
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const maxBytes = 8 * 1024 * 1024;
+const maxFullHydrateBytes = 24 * 1024 * 1024;
+const fullHydrateChunkBytes = 4 * 1024 * 1024;
 const binding = 'supera.transcript';
 
 // Pi closes its session file between updates. Reserve a unique name at launch,
@@ -263,6 +265,97 @@ async function readBytes(file, position, size) {
   return bytes.toString('utf8', 0, bytesRead);
 }
 
+function isTruncatedAgyVisibleRow(row) {
+  if (!row || !Number.isSafeInteger(row.step_index)) return false;
+  if (!Array.isArray(row.truncated_fields) || !row.truncated_fields.includes('content')) return false;
+  if (row.type === 'PLANNER_RESPONSE' && row.source === 'MODEL') return true;
+  return row.type === 'USER_INPUT' && row.source === 'USER_EXPLICIT';
+}
+
+function isAgyUserTurnStart(row) {
+  return Boolean(row?.type === 'USER_INPUT' && row.source === 'USER_EXPLICIT' &&
+    typeof row.content === 'string' && /^\s*<USER_REQUEST>[\s\S]*?(?:<\/USER_REQUEST>|$)/.test(row.content));
+}
+
+// Antigravity writes compact `transcript.jsonl` with long message bodies elided
+// as `<truncated N bytes>` (which can slice off Markdown table headers) while
+// keeping the full body in sibling `transcript_full.jsonl`. Hydrate only the
+// visible truncated rows inside the retained recent turns.
+async function hydrateAgyTruncatedRows(rows, root, compactPath) {
+  const userStarts = [];
+  for (let i = 0; i < rows.length; i++) {
+    if (isAgyUserTurnStart(rows[i])) userStarts.push(i);
+  }
+  const windowStart = userStarts.length > 24 ? userStarts[userStarts.length - 24] : 0;
+  const needed = new Map();
+  for (let i = windowStart; i < rows.length; i++) {
+    const r = rows[i];
+    if (isTruncatedAgyVisibleRow(r)) needed.set(r.step_index, i);
+  }
+  if (!needed.size) return rows;
+
+  const fullPath = join(dirname(compactPath), 'transcript_full.jsonl');
+  let file;
+  try {
+    const resolved = await realpath(fullPath), base = await realpath(root);
+    if (!resolved.startsWith(base + sep) || resolved !== join(base, relative(root, fullPath))) return rows;
+    file = await open(fullPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = await file.stat();
+    if (!stat.isFile() || !stat.size || stat.nlink !== 1 || (process.getuid && stat.uid !== process.getuid())) return rows;
+
+    const minStep = Math.min(...needed.keys());
+    const minOffset = Math.max(0, stat.size - maxFullHydrateBytes);
+    const updated = rows.slice();
+    let end = stat.size;
+    let carry = Buffer.alloc(0);
+    while (end > minOffset && needed.size > 0) {
+      const start = Math.max(minOffset, end - fullHydrateChunkBytes);
+      const size = end - start;
+      const chunk = Buffer.alloc(size);
+      const { bytesRead } = await file.read(chunk, 0, size, start);
+      const combined = carry.length ? Buffer.concat([chunk.subarray(0, bytesRead), carry]) : chunk.subarray(0, bytesRead);
+      let sliceStart = 0;
+      if (start > 0) {
+        const firstNl = combined.indexOf(0x0a);
+        if (firstNl < 0) {
+          carry = combined;
+          end = start;
+          continue;
+        }
+        carry = combined.subarray(0, firstNl);
+        sliceStart = firstNl + 1;
+      } else {
+        carry = Buffer.alloc(0);
+      }
+      const lines = combined.subarray(sliceStart).toString('utf8').split('\n');
+      let lowestSeen = Infinity;
+      for (let j = lines.length - 1; j >= 0 && needed.size > 0; j--) {
+        const line = lines[j];
+        if (!line) continue;
+        const match = /"step_index"\s*:\s*(\d+)/.exec(line);
+        if (!match) continue;
+        const step = Number(match[1]);
+        if (step < lowestSeen) lowestSeen = step;
+        const rowIdx = needed.get(step);
+        if (rowIdx === undefined) continue;
+        const fullRow = parse(line);
+        if (fullRow && fullRow.step_index === step && fullRow.type === rows[rowIdx].type &&
+            fullRow.source === rows[rowIdx].source && typeof fullRow.content === 'string') {
+          updated[rowIdx] = { ...rows[rowIdx], content: fullRow.content };
+          needed.delete(step);
+        }
+      }
+      end = start;
+      if (lowestSeen <= minStep) break;
+    }
+    return updated;
+  } catch {
+    return rows;
+  } finally {
+    await file?.close().catch(() => {});
+  }
+}
+
 async function readLog({ root, path, id, legacy }, { labels, cwd, created_ms }, cache, readImage = false) {
   if (!path) return;
   const resolved = await realpath(path), base = await realpath(root);
@@ -290,7 +383,8 @@ async function readLog({ root, path, id, legacy }, { labels, cwd, created_ms }, 
     }
     if (!matchesHeader(harness, header, id, cwd)) return;
     if (start) lines.shift();
-    const rows = lines.map(parse);
+    const parsedRows = lines.map(parse);
+    const rows = harness === 'antigravity' ? await hydrateAgyTruncatedRows(parsedRows, root, path) : parsedRows;
     const turns = terminalTurns(harness, rows, readImage);
     const last = harness === 'pi' && rows.findLast(row => row?.type === 'message')?.message;
     const failed = last?.role === 'assistant' && last.stopReason === 'error';
