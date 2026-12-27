@@ -590,14 +590,14 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     const sum = el('summary', 'cx-act-summary');
     const title = item.label || item.description || (item.command || '').replace(/\s+/g, ' ').trim() || '执行命令';
     sum.append(
-      svgIcon('book', 'cx-row-icon'),
+      svgIcon('terminal', 'cx-row-icon'),
       el('span', running ? 'cx-shimmer' : 'cx-act-label', title),
     );
     if (running) sum.append(el('span', 'cx-spinner'));
     else if (failed) sum.append(el('span', 'cx-fail-text', '失败'));
     sum.append(svgIcon('chevron', 'cx-chevron cx-hover-chevron'));
     det.append(sum);
-    bindLazyDisclosure(det, `${keyPrefix}:cmd:${item.id}`, running, () => {
+    bindLazyDisclosure(det, `${keyPrefix}:cmd:${item.id}`, false, () => {
       const bodyWrap = el('div', 'cx-act-panel');
       bodyWrap.append(renderCommandDetailBody(item, liveOutputMap));
       return bodyWrap;
@@ -1280,7 +1280,7 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
   // - Antigravity: 2x2 agentStateDot grid (`Rld`) + exact shimmer-text-mask (`jJ`) + elapsed seconds
   // - Codex: breathing shimmer text + subtle dot + elapsed Chinese duration
   function renderLiveIndicator(style, statusText, startedAt) {
-    const row = el('div', 'cx-live-indicator');
+    const row = el('span', 'cx-live-indicator');
     row.dataset.style = style;
     const since = startedAt || Date.now();
     const elapsedMs = Math.max(0, Date.now() - since);
@@ -1551,23 +1551,29 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     if (items.length > 0) {
       if (isClaude) {
         section.append(renderClaudeTimeline(items, keyPrefix, live?.commandOutputs, running));
-      } else if (!running && finalText) {
-        // Codex App exact X1Rl ghost button: "用时 1分钟 1秒 >" (no horizontal line, no box)
+      } else {
+        // One disclosure for the entire turn, including streaming updates.
         const sum = el('summary', 'cx-worked-summary');
-        const label = turn.durationMs ? `用时 ${formatElapsedZh(turn.durationMs)}` : `查看过程`;
-        sum.append(el('span', 'cx-worked-label', label), svgIcon('chevron', 'cx-chevron'));
+        if (running && !hasPendingBelow) {
+          sum.append(renderLiveIndicator(style, resolveLiveStatusText(items, live, false), turn.startedAt));
+        } else {
+          const label = !running && turn.durationMs ? `用时 ${formatElapsedZh(turn.durationMs)}` : '查看过程';
+          sum.append(el('span', 'cx-worked-label', label));
+        }
+        if (!finalText && (turn.status === 'failed' || turn.status === 'interrupted')) {
+          sum.append(el('span', 'cx-state-pill', turn.status === 'failed' ? '执行失败' : '已中断'));
+        }
+        sum.append(svgIcon('chevron', 'cx-chevron'));
         const worked = el('details', 'cx-worked');
         worked.append(sum);
         bindLazyDisclosure(worked, `worked:${turn.id}`, false, () =>
           renderCodexTimeline(items, keyPrefix, live?.commandOutputs),
         );
         section.append(worked);
-      } else {
-        section.append(renderCodexTimeline(items, keyPrefix, live?.commandOutputs));
       }
     }
 
-    if (running && !hasPendingBelow) {
+    if (running && !hasPendingBelow && (isClaude || !items.length)) {
       const statusText = resolveLiveStatusText(items, live, false);
       section.append(renderLiveIndicator(style, statusText, turn.startedAt));
     }
