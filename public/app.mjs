@@ -22,6 +22,7 @@ import { conversation, lifecycle, mountExtensions, needsSetup, suggestions } fro
 import { choiceFolders } from './choice-folders.mjs';
 import { createHandoffUI, handoffDivider } from './handoff-ui.mjs';
 import { markdown } from './markdown.mjs';
+import { applyCodexEvent } from './codex-flow.mjs';
 import { createCodexThreadRenderer, normalizePendingPromptText, reconcilePendingPrompts } from './codex-thread.mjs';
 import { createRequestDeck } from './codex-requests.mjs';
 import { installLegacyHistory } from './legacy-history.mjs';
@@ -5065,6 +5066,12 @@ async function followRichStream(view) {
         if (!line) continue;
         let event;
         try { event = JSON.parse(line); } catch { continue; }
+        if (view.richStream !== controller || controller.signal.aborted) return;
+        const codex = view.session?.harness === 'codex';
+        if (codex && applyCodexEvent(state, event)) {
+          schedule();
+          continue;
+        }
         if (event.kind === 'refresh') {
           refreshChat();
           continue;
@@ -5394,9 +5401,9 @@ function messageActions(body, startedAt, turn) {
 
 function renderTurnNav(view, prompts) {
   const signature = JSON.stringify([...prompts]);
+  view.promptRows = [...prompts.keys()].map(id => view.messages.get(id));
   if (signature === view.navSignature) return;
   view.navSignature = signature;
-  view.promptRows = [...prompts.keys()].map(id => view.messages.get(id));
   const nav = byId('turn-nav');
   nav.hidden = prompts.size < 2;
   // Preserve keyboard focus on a question that is still in the window.

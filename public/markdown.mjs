@@ -155,11 +155,11 @@ function renderStream(body, tokens) {
 }
 
 const sources = new WeakMap();
-export function markdown(body, text) {
+export function markdown(body, text, { streaming = false } = {}) {
   if (sources.get(body) === text) return;
   try {
     const tokens = marked.lexer(text, { gfm: true, breaks: true });
-    if (body.classList.contains('hub-stream')) {
+    if (streaming || body.classList.contains('hub-stream')) {
       renderStream(body, tokens);
     } else {
       const fragment = document.createDocumentFragment();
