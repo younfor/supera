@@ -963,3 +963,31 @@ test('a background task strip preserves effort without allowing writes to drafts
     send: async params => writes.push(params) })).status, 'requested');
   assert.deepEqual(writes, [{ text: '/model', if: 'working', force: false, wait: false }]);
 });
+
+test('Antigravity waits through incomplete frames, width redraws, and ignores tool expand rows above the editor', async () => {
+  // A collapsed tool line ending in "(ctrl+o to expand)" right above the prompt border is not a staged image.
+  const toolAbove = { ...screen(), text: '● Ran (pytest) (ctrl+o to expand)\n' + screen().text };
+  assert.equal(matchesAgyPrompt(terminal, toolAbove), true);
+  assert.equal(matchesAgyPrompt(terminal, toolAbove, 1), false);
+
+  // Incomplete repaint and stale-width frames while resizing settle cleanly before writing.
+  const oldRule = '─'.repeat(80);
+  const oldWidthFrame = { how: 'screen', complete: true, text: [oldRule, '>', oldRule, footer, ''].join('\n') };
+  for (const transient of [{ ...screen(), complete: false }, { how: 'screen', complete: true, text: '' }, oldWidthFrame]) {
+    let reads = 0;
+    const f = agyFollowup('done', writes => {
+      if (writes.length) return agyTextFrame(['> 这里不太好']);
+      return ++reads === 1 ? transient : screen();
+    }, (t, writes) => writes.at(-1) === '\r' ? { ...t, status: { ...t.status, state: 'working' } } : t);
+    assert.deepEqual(await f.send('这里不太好'), { delivery: 'sent' });
+    assert.deepEqual(f.writes, ['\x1b[200~这里不太好\x1b[201~', '\r']);
+  }
+
+  // An actual user draft at an older width is never treated as a transient redraw.
+  const oldWidthDraft = { how: 'screen', complete: true, text: [oldRule, '> unsent', oldRule, footer, ''].join('\n') };
+  let draftReads = 0;
+  const fDraft = agyFollowup('done', () => (++draftReads, oldWidthDraft));
+  assert.equal((await fDraft.send('这里不太好')).delivery, 'draft');
+  assert.equal(draftReads, 1);
+  assert.deepEqual(fDraft.writes, []);
+});
