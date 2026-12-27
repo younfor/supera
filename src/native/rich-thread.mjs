@@ -346,13 +346,22 @@ export function codexRichTurns(turns, { cwd = '', originalPrompt = s => s, attac
     const userMessages = [];
     const items = [];
     let finalMessage = null;
+    // A later item makes the preceding answer an intermediate message. Commit it
+    // at its original position, before any follow-up or tool output.
+    function flushAnswer() {
+      if (!finalMessage) return;
+      items.push({ ...finalMessage, type: 'commentary' });
+      finalMessage = null;
+    }
     for (const raw of turn.items || []) {
       if (raw?.type === 'userMessage' && Array.isArray(raw.content)) {
         const text = raw.content.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n');
         const imageCount = raw.content.filter(p => p?.type === 'image' || p?.type === 'localImage').length;
         if (!text && !imageCount) continue;
         const original = text ? originalPrompt(text) : `[图片 ×${imageCount}]`;
+        flushAnswer();
         const msg = {
+          itemIndex: items.length,
           id: raw.id || `${turn.id}:u${userMessages.length}`,
           role: 'user',
           text: original,
@@ -364,8 +373,8 @@ export function codexRichTurns(turns, { cwd = '', originalPrompt = s => s, attac
       }
       const mapped = codexRichItem(raw, cwd);
       for (const entry of mapped) {
+        flushAnswer();
         if (entry.type === 'agentMessage') {
-          if (finalMessage) items.push({ id: finalMessage.id, type: 'commentary', text: finalMessage.text });
           finalMessage = { id: entry.id, text: entry.text };
         } else if (items.length < MAX_ITEMS_PER_TURN) {
           items.push(entry);
