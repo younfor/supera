@@ -270,8 +270,9 @@ test('an idle empty native session accepts only one turn and retains its current
   assert.deepEqual(listed.sessions, [session]);
   assert.deepEqual(listed.startupCodex, { id: session.id, createdAt: session.createdAt });
   assert.equal(session.cwd, home);
-  assert.equal(terminals[0].argv.length, 4);
+  assert.equal(terminals[0].argv.length, 5);
   assert.equal(terminals[0].argv[2], join(home, 'codex'));
+  assert.equal(terminals[0].argv[4], '--auto-review');
   assert.equal((await warm()).session.id, session.id);
   await connect();
   const first = await plan({ text: '检查启动速度' });

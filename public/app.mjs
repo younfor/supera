@@ -119,7 +119,6 @@ const renameSave = byId('rename-save');
 const archiveNotices = byId('archive-notices');
 const settingsDialog = byId('settings-dialog');
 const themeToggle = byId('theme-toggle');
-const charcoal = byId('codex-charcoal');
 const themeControls = settingsDialog.querySelectorAll('.theme-settings input[type="radio"]');
 const themes = new Map();
 let activeFamily = 'classic';
@@ -2540,10 +2539,8 @@ function applyAppearanceTheme() {
   root.toggleAttribute('data-warm-paper', warm);
   for (const choice of themeControls) {
     const config = themes.get(choice.closest('[data-family]')?.dataset.family || 'classic');
-    choice.checked = choice.value === config[config.mode].replace('codex-warm', 'codex-dark');
+    choice.checked = choice.value === config[config.mode];
   }
-  charcoal.checked = themes.get('codex').dark === 'codex-warm';
-  settingsDialog.querySelector('[data-family="codex"] .theme-swatch').dataset.preview = themes.get('codex').dark;
   const action = pair.mode === 'dark' ? '切换到浅色' : '切换到深色';
   ui(themeToggle, action, 'aria-label');
   ui(themeToggle, action, 'title');
@@ -7011,11 +7008,7 @@ for (const choice of themeControls) choice.addEventListener('change', () => {
   if (!choice.checked) return;
   const family = choice.closest('[data-family]')?.dataset.family || 'classic';
   const pair = themes.get(family);
-  const value = choice.value === 'codex-dark' ? pair.dark : choice.value;
-  saveAppearance(family, selectTheme(family, pair, value));
-});
-charcoal.addEventListener('change', () => {
-  saveAppearance('codex', { ...themes.get('codex'), dark: charcoal.checked ? 'codex-warm' : 'codex-dark' });
+  saveAppearance(family, selectTheme(family, pair, choice.value));
 });
 themeToggle.addEventListener('click', () => {
   saveAppearance(activeFamily, selectTheme(activeFamily, themes.get(activeFamily)));

@@ -269,7 +269,6 @@ export const english = {
   "左下角的月亮可切换当前工具的深浅色。": "Use the moon at the bottom left to switch between dark and light mode for the current tool.",
   "深色": "Dark",
   "暖黄浅色": "Warm yellow",
-  "Codex 深色使用暖炭": "Use warm charcoal for Codex dark mode",
   "首页和其他工具": "Home and other tools",
   "曜石黑": "Obsidian",
   "Codex 暖炭": "Codex Warm",

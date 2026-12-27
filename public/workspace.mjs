@@ -68,7 +68,7 @@ export function appearanceTheme(value) {
 }
 
 const themePairs = {
-  codex: { dark: ['codex-dark', 'codex-warm'], light: ['codex-yellow'] },
+  codex: { dark: ['codex-dark'], light: ['codex-yellow'] },
   claude: { dark: ['claude-dark'], light: ['claude-yellow'] },
   antigravity: { dark: ['antigravity-dark'], light: ['antigravity-yellow'] },
   classic: { dark: ['dsh', 'fjord', 'graphite', 'pine', 'dusk'], light: ['herdr-yellow'] },

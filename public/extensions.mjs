@@ -168,7 +168,7 @@ const catalog = [
   },
   {
     id: 'codex-auto-review', group: 'devices', title: '新建 Codex 会话默认 Auto',
-    local: true, workspace: true, settingOnly: true, defaultOn: false,
+    local: true, workspace: true, settingOnly: true, defaultOn: true,
     note: '由 Codex 自动审核权限请求。保留原有沙箱和管理策略，已有会话不变。',
   },
   {
@@ -415,16 +415,10 @@ export function mountExtensions(container, { request, activeSession, draftState,
       controls.get(key)?.(null);
     }
   });
-  const builtins = document.getElementById('builtins');
-  const list = document.getElementById('builtin-list');
-  function updateCount() {
-    const count = list.querySelectorAll('.setting-block:not([hidden])').length;
-    builtins.hidden = !count;
-    document.getElementById('builtin-count').textContent = count || '';
-  }
+  const defaultBuiltins = new Set(['category-review', 'permissions', 'codex-auto-review', 'approvals']);
+  const hiddenBuiltins = new Set();
   function placement(entry, block, toggle, pinned) {
     const group = container.querySelector('#extensions-' + entry.group);
-    const key = builtinKey(entry.id);
     const head = document.createElement('div');
     head.className = 'feature-head';
     const label = block.querySelector('label');
@@ -435,36 +429,15 @@ export function mountExtensions(container, { request, activeSession, draftState,
     impact.className = 'feature-impact';
     ui(impact, stage);
     ui(impact, description, 'title');
-    const move = document.createElement('button');
-    move.type = 'button';
-    move.className = 'feature-move';
-    head.append(impact, move);
-    function place(value) {
-      pinned = value === 'on';
-      ui(move, pinned ? '移回扩展' : '内置');
-      ui(move, original(move) + '「' + entry.title + '」', 'aria-label');
-      ui(move, pinned ? '恢复为可选扩展，保留当前开关' : '随应用优先加载，可在外观与偏好中管理', 'title');
-      (pinned ? list : group).append(block);
-      block.dataset.scope = entry.workspace ? 'workspace' : 'browser';
-      updateCount();
+    head.append(impact);
+    block.dataset.scope = entry.workspace ? 'workspace' : 'browser';
+    if (pinned || defaultBuiltins.has(entry.id)) {
+      hiddenBuiltins.add(entry.id);
+      block.hidden = true;
+      if (entry.id !== 'handoff') block.remove();
+      return;
     }
-    place(pinned ? 'on' : null);
-    controls.set(key, place);
-    move.addEventListener('click', () => {
-      if (!pinned && (toggle.disabled || !toggle.checked)) return;
-      const value = pinned ? null : 'on';
-      try {
-        if (value) localStorage.setItem(key, value);
-        else localStorage.removeItem(key);
-      } catch {
-        ui(block.querySelector('.archive-description'), '无法保存偏好，请检查此页面的存储权限。');
-        return;
-      }
-      const next = block.nextElementSibling?.querySelector('input') ||
-        block.previousElementSibling?.querySelector('input') || document.querySelector('.settings-tabs [aria-selected=true]');
-      place(value);
-      next?.focus({ preventScroll: true });
-    });
+    group.append(block);
   }
   const handoff = container.querySelector('#toggle-handoff');
   if (handoff) placement({ id: 'handoff', group: 'collab', title: '跨工具接续', workspace: true },
@@ -655,17 +628,22 @@ export function mountExtensions(container, { request, activeSession, draftState,
     placement(entry, block, toggle, pinned);
 
     function apply(value) {
-      toggle.checked = extensionEnabled(entry, value);
+      const alwaysOn = hiddenBuiltins.has(entry.id);
+      toggle.checked = alwaysOn ? true : extensionEnabled(entry, value);
       ui(note, entry.note);
-      if (!entry.settingOnly) void set(!block.hidden && toggle.checked);
+      if (!entry.settingOnly) void set((alwaysOn || !block.hidden) && toggle.checked);
     }
     if (entry.id === 'session-window') {
       const root = document.documentElement;
       const sync = () => {
-        block.hidden = root.dataset.sessionWindow !== 'true';
-        toggle.disabled = block.hidden;
-        apply(readPreference(key));
-        updateCount();
+        const available = root.dataset.sessionWindow === 'true';
+        block.hidden = hiddenBuiltins.has(entry.id) || !available;
+        toggle.disabled = !available;
+        if (!entry.settingOnly) {
+          toggle.checked = hiddenBuiltins.has(entry.id) ? available : extensionEnabled(entry, readPreference(key));
+          ui(note, entry.note);
+          void set(available && toggle.checked);
+        }
       };
       new MutationObserver(sync).observe(root, { attributes: true, attributeFilter: ['data-session-window'] });
       sync();
@@ -679,14 +657,22 @@ export function mountExtensions(container, { request, activeSession, draftState,
         // A page left open across an upgrade may have a newer catalog than
         // its server. Stop the local integration without writing preferences.
         if (typeof data?.[entry.id] !== 'boolean') {
-          if (toggle.checked) apply('off');
+          if (toggle.checked) {
+            toggle.checked = false;
+            if (!entry.settingOnly) void set(false);
+          }
           toggle.disabled = true;
           ui(note, '当前服务不支持此扩展。请检查版本并刷新页面。');
           return;
         }
         if (toggle.disabled) ui(note, entry.note);
         toggle.disabled = false;
-        if (toggle.checked !== data[entry.id]) apply(data[entry.id] ? 'on' : 'off');
+        const enabled = data[entry.id];
+        if (toggle.checked !== enabled) {
+          toggle.checked = enabled;
+          ui(note, entry.note);
+          if (!entry.settingOnly) void set(enabled);
+        }
       };
       shared.set(entry.id, sync);
       toggle.addEventListener('change', async () => {
@@ -708,10 +694,10 @@ export function mountExtensions(container, { request, activeSession, draftState,
     }
     if (entry.id === 'first-use') {
       shared.set(entry.id, (_, desktopWindow, show) => {
-        if (block.hidden === !show) return;
-        block.hidden = !show;
-        updateCount();
-        void set(show && toggle.checked);
+        const nextHidden = hiddenBuiltins.has(entry.id) || !show;
+        if (block.hidden === nextHidden && !hiddenBuiltins.has(entry.id)) return;
+        block.hidden = nextHidden;
+        void set(show && (hiddenBuiltins.has(entry.id) || toggle.checked));
       });
     }
     if (entry.id === 'desktop') {
@@ -720,11 +706,11 @@ export function mountExtensions(container, { request, activeSession, draftState,
       let supported = false;
       const update = () => {
         const hidden = !supported || document.documentElement.dataset.superaMac === 'true';
-        if (block.hidden === hidden) return;
-        block.hidden = hidden;
-        updateCount();
+        const nextHidden = hiddenBuiltins.has(entry.id) || hidden;
+        if (block.hidden === nextHidden && !hiddenBuiltins.has(entry.id)) return;
+        block.hidden = nextHidden;
         ui(note, entry.note);
-        void set(!hidden && toggle.checked);
+        void set(!hidden && (hiddenBuiltins.has(entry.id) || toggle.checked));
       };
       const observer = new MutationObserver(update);
       shared.set(entry.id, (_, desktopWindow) => {
