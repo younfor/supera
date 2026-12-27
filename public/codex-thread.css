@@ -1775,6 +1775,8 @@ html[data-theme="mint"] .codex-ui[data-chat-style="codex"] .route-entry:focus-wi
 }
 .codex-ui[data-chat-style="codex"] #route-send,
 .codex-ui[data-chat-style="codex"] #codex-stop {
+  flex: none;
+  min-width: var(--touch, 30px);
   width: 30px;
   height: 30px;
   border-radius: 999px;
