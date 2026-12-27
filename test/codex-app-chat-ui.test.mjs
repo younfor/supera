@@ -851,6 +851,12 @@ test('new session clears stale data-terminal attribute and sidebar rows stay tap
   assert.match(app, /view\.pendingGrace/);
   assert.match(css, /\.row-harness\[data-tool="antigravity"\]/);
 
+  // New-session launchPreview provides session.harness and renderChatStatus guards view.session?.harness;
+  // switching sessions isolates composer drafts and routeFeedback per session.
+  assert.match(app, /launchPreview = \{ readError: '', session: \{ harness: createHarness \} \};/);
+  assert.match(app, /const harness = view\.session\?\.harness;/);
+  assert.match(app, /function switchComposerDraft\(nextTarget, created = false\)/);
+
   // Inline sidebar brand bird matches the folded-wing Dock icon gradients.
   assert.match(html, /<symbol id="route-bird" viewBox="22 76 352 284"/);
   assert.match(html, /id="route-bird-wing"/);
