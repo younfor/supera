@@ -150,6 +150,24 @@ test('stale, concurrent, blocked and reused terminals fail closed', async t => {
   await assert.rejects(s.preview());
 });
 
+test('a failed Codex thread still hands off its recent context', async t => {
+  const s = await setup(t);
+  const original = structuredClone(s.views.t1);
+  s.views.t1.status = 'busy';
+  await assert.rejects(s.preview(), /请等当前任务结束/);
+  s.views.t1.status = 'unavailable';
+  s.views.t1.timeline = [{ id: 'live', status: 'inProgress', messages: [] }];
+  await assert.rejects(s.preview(), /请等当前任务结束/);
+  delete s.views.t1.threadId;
+  await assert.rejects(s.preview(), /请等当前任务结束/);
+  s.views.t1 = { ...original, status: 'unavailable', message: '当前 Codex 会话还不能接收聊天消息。' };
+  const info = await s.preview();
+  assert.match(info.excerpt, /初始问题 @file/);
+  assert.match(info.excerpt, /第一段/);
+  await s.send('接着处理', info);
+  assert.ok(s.sent[0].endsWith('【当前用户请求】接着处理'));
+});
+
 test('a setup prompt keeps the old session selected and reuses the prepared terminal', async t => {
   const s = await setup(t);
   const send = s.deps.send;
