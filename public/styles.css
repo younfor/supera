@@ -541,6 +541,10 @@ html[data-theme="dsh"] .rail {
   min-height: 0;
   overflow: hidden;
 }
+.main-area > :is(.active-workspace, .route-panel, .empty) {
+  --card-width: clamp(736px, 88cqw, 1280px);
+  --content-width: calc(var(--card-width) - 32px);
+}
 .empty, .active-workspace { grid-area: 2 / 1; min-height: 0; min-width: 0; }
 .main-area:has(.active-workspace[hidden]) :is(.session-identity, .session-actions, .mode-tabs) { display: none; }
 .main-area:has(.active-workspace[hidden]) .session-bar { border: 0; }

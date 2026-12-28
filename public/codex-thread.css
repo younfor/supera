@@ -388,6 +388,9 @@ html[data-theme="mint"] .codex-ui {
 .codex-ui .chat-scroll {
   padding: 24px max(24px, var(--main-gutter)) 24px;
 }
+.codex-ui .main-area > :is(.active-workspace, .route-panel, .empty) {
+  --cx-max-w: var(--card-width);
+}
 .codex-ui .chat-history {
   max-width: var(--cx-max-w);
   gap: 24px;
@@ -494,7 +497,7 @@ html[data-theme="mint"] .codex-ui {
   min-width: 0;
 }
 .cx-user-bubble {
-  max-width: min(82%, 560px);
+  max-width: min(82%, 780px);
   padding: 9px 16px;
   border-radius: 20px;
   background: var(--cx-bubble);
@@ -513,7 +516,7 @@ html[data-theme="mint"] .codex-ui {
   font-size: 14.5px;
 }
 .cx-turn[data-style="antigravity"] .cx-user-bubble {
-  max-width: min(82%, 560px);
+  max-width: min(82%, 780px);
   width: fit-content;
   border-radius: 14px;
   padding: 10px 15px;
