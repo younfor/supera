@@ -183,11 +183,12 @@ function clearReplyQuote() {
   if (replyQuoteBox) replyQuoteBox.hidden = true;
 }
 
-function composeWithReplyQuote(text, targetSessionId) {
+function composeWithReplyQuote(text, targetSessionId, harness = selected?.harness) {
   if (!replyQuoteState) return text;
   if (replyQuoteState.sessionId && targetSessionId && replyQuoteState.sessionId !== targetSessionId) return text;
-  const quoted = replyQuoteState.text.split(/\r?\n/).map(line => '> ' + line).join('\n');
-  const next = quoted + (text ? '\n\n' + text : '');
+  const next = harness === 'claude'
+    ? '[回复：「' + replyQuoteState.text.replace(/\s+/g, ' ').trim() + '」] ' + text
+    : replyQuoteState.text.split(/\r?\n/).map(line => '> ' + line).join('\n') + (text ? '\n\n' + text : '');
   return next.length <= routeInput.maxLength ? next : null;
 }
 
@@ -4543,7 +4544,7 @@ async function planRoute(resume = false, chosen) {
   }
   const activeReplyQuote = !fresh && replyQuoteState && (!replyQuoteState.sessionId || !target || replyQuoteState.sessionId === target.id)
     ? replyQuoteState : null;
-  const composedInput = activeReplyQuote ? composeWithReplyQuote(text, target?.id || selected?.id) : text;
+  const composedInput = activeReplyQuote ? composeWithReplyQuote(text, target?.id || selected?.id, target?.harness || selected?.harness) : text;
   if (composedInput === null) {
     showRouteFeedback('引用回复与正文总长度超出上限，请缩短后重试。', 'notice');
     return;
