@@ -12,7 +12,7 @@ import { attachTerminalTouch } from './terminal-touch.mjs';
 import { installLanguage, ui, original, t, translateLabel } from './i18n.mjs';
 import {
   compactWorkspaceQuery, pendingDraftState, chatReadDelay, visualFrame, drawerAction, atChatEnd,
-  cancelLatestJump, jumpToLatest, sessionTabs,
+  cancelLatestJump, jumpToLatest, sessionTabs, composerPrimaryAction,
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines,
   themeFamily, themePair, selectTheme,
 } from './workspace.mjs';
@@ -153,6 +153,8 @@ const routePromptHint = byId('route-prompt-hint');
 const routePromptHintText = byId('route-prompt-hint-text');
 const routeImageStatus = byId('route-image-status');
 const routeSend = byId('route-send');
+const codexStopButton = byId('codex-stop');
+let activeTurnInterruptible = false;
 const conversationMode = byId('conversation-mode');
 try {
   if (localStorage.getItem('supera.view') === 'inbox') conversationMode.value = 'inbox';
@@ -3105,8 +3107,9 @@ function renderMode() {
   if (mode === 'terminal') {
     chatUsage.hidden = true;
     codexRequests?.clear();
-    if (codexStopButton) codexStopButton.hidden = true;
+    activeTurnInterruptible = false;
   }
+  syncPrimaryComposerAction();
   syncTerminalComposerState();
   syncCodexUiClass();
   renderTerminalInput();
@@ -3474,11 +3477,28 @@ function renderRouteControls() {
   byId('launch').classList.toggle('standalone', shell || creating);
   byId('route-image-pick').hidden = shell;
   byId('route-image-pick').disabled = !canAddImages();
-  routeSend.hidden = Boolean(shell || creating);
   routeSend.disabled = Boolean(routeDraftSession) || cannotSubmitDraft();
+  syncPrimaryComposerAction();
   routeOriginal.hidden = routeInput.value === routeOriginal.textContent;
   renderPromptHint();
   renderDraftActions();
+}
+
+function syncPrimaryComposerAction() {
+  const action = composerPrimaryAction({
+    shell: composingNew && createHarness === 'shell',
+    creating,
+    interruptible: activeTurnInterruptible,
+    mode,
+    composingNew,
+    hasDraftSession: Boolean(routeDraftSession),
+    handoffPending: Boolean(handoffUI?.pending),
+    text: routeInput.value,
+    imageCount: routeImages.length,
+    composing: routeComposing,
+  });
+  if (codexStopButton) codexStopButton.hidden = action !== 'stop';
+  routeSend.hidden = action !== 'send';
 }
 
 function cannotSubmitDraft() {
@@ -3853,6 +3873,7 @@ function renderDraftActions() {
   routeOpenTerminal.hidden = phase === 'trust' ? visible && document.activeElement === attachment.terminal.textarea
     : !available || inTerminal || !['waiting', 'unknown'].includes(phase);
   ui(routeOpenTerminal, phase === 'trust' ? '去确认' : '打开终端');
+  syncPrimaryComposerAction();
 }
 
 function showRouteResult(result, text, plan, target = null, imageCount = 0) {
@@ -4589,7 +4610,6 @@ function restoreChatPosition(view) {
 
 const activeChatStyle = session => themeFamily(session?.harness);
 const usesRichChat = session => activeChatStyle(session) !== 'classic';
-const codexStopButton = byId('codex-stop');
 const codexScrollBottom = byId('codex-scroll-bottom');
 codexScrollBottom?.addEventListener('click', () => {
   if (!activeChat) return;
@@ -5554,7 +5574,8 @@ function stopChat() {
   showApproval(false);
   byId('chat-approval')?.remove();
   codexRequests?.clear();
-  if (codexStopButton) codexStopButton.hidden = true;
+  activeTurnInterruptible = false;
+  syncPrimaryComposerAction();
   if (codexScrollBottom) codexScrollBottom.hidden = true;
   const ws = document.querySelector('.workspace');
   ws?.classList.remove('codex-ui');
@@ -6096,7 +6117,8 @@ function renderChatStatus(view) {
   const richRendered = Boolean(isNativeRich && Array.isArray(snapshot?.richTurns));
   const harness = view.session?.harness;
   const supportsRichStream = harness === 'codex' || harness === 'claude';
-  if (codexStopButton) codexStopButton.hidden = !(view.rich && supportsRichStream && mode === 'chat' && active);
+  activeTurnInterruptible = Boolean(view.rich && supportsRichStream && mode === 'chat' && active);
+  syncPrimaryComposerAction();
   if (view.rich) {
     ensureCodexChatModules();
     if (active && supportsRichStream) void followRichStream(view);
