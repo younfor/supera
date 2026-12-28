@@ -11,7 +11,7 @@ let browser;
 try {
   browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-background-networking'] });
   for (const scenario of ['done', 'idle', 'queued', 'image', 'image-only', 'image-fail', 'image-next',
-    'cancel', 'edit', 'blocked', 'replaced', 'uncertain']) {
+    'cancel', 'edit', 'blocked', 'replaced', 'uncertain', 'new-after-unknown']) {
     const page = await browser.newPage({ serviceWorkers: 'block', reducedMotion: 'reduce' });
     try { await check(page, scenario); }
     finally { await page.close(); }
@@ -56,10 +56,17 @@ async function check(page, scenario) {
       messages: [{ id: 'q', role: 'user', text: 'First' }] });
     if (path === '/api/route/plan') {
       plans.push(req.postDataJSON());
+      if (scenario === 'new-after-unknown' && plans.length === 2) {
+        return ok({ mode: 'model', action: 'create', harness: 'antigravity', routeId: 'new' });
+      }
       return ok({ mode: 'model', action: 'continue', sessionId: target.id, routeId: 'plan-' + plans.length });
     }
     if (path === '/api/route/dispatch') {
       writes.push(req.postDataJSON().routeId);
+      if (scenario === 'new-after-unknown') {
+        if (writes.length === 1) return ok({ delivery: 'draft', session: target, fillUnknown: true });
+        return ok({ delivery: 'sent', session: { ...target, id: 't2', title: 'New', createdAt: Date.now() } });
+      }
       if (image && req.postDataJSON().images?.length !== 1) errors.push('missing attachment');
       if (image) await receipt;
       if (failed) return route.fulfill({ status: 503, json: { delivery: 'not_sent', error: 'Test failure' } });
@@ -71,7 +78,8 @@ async function check(page, scenario) {
   });
   await page.goto(server.url);
   await page.locator('#terminal-tab').waitFor();
-  if (scenario !== 'idle' && !image) await page.locator('#terminal-tab').click();
+  // The shared composer is hidden in the Terminal tab. Exercise the Chat entry point.
+  await page.locator('#chat-tab').click();
   const editor = page.locator('#route-draft');
   const handoff = page.locator('#route-handoff');
   const refresh = async state => {
@@ -109,6 +117,27 @@ async function check(page, scenario) {
   await page.waitForFunction(() => !document.querySelector('#new-session').disabled);
   assert.deepEqual(errors, []);
   assert.equal(writes.length, 1);
+  if (scenario === 'new-after-unknown') {
+    await page.locator('#route-handoff[data-phase="unknown"]').waitFor();
+    await page.click('#new-session');
+    assert.equal(await editor.inputValue(), '', 'a new conversation must not inherit the pending message');
+    await editor.fill('new question');
+    assert.ok(await page.locator('#route-send').isEnabled(), 'a pending receipt cannot disable another conversation');
+    await editor.press('Enter');
+    await page.waitForFunction(() => !document.querySelector('#new-session').disabled);
+    assert.deepEqual(writes, ['plan-1', 'new']);
+    assert.equal(plans[1].createOnly, true);
+    assert.equal(plans[1].text, 'new question');
+    assert.equal(plans[1].currentSessionId, undefined);
+    await page.click('.session-row[data-session-id="t1"]');
+    assert.equal(await editor.inputValue(), 'second');
+    await page.locator('#route-handoff[data-phase="unknown"]').waitFor();
+    await editor.press('Enter');
+    await refresh('done');
+    assert.deepEqual(writes, ['plan-1', 'new']);
+    assert.deepEqual(errors, []);
+    return;
+  }
   if (failed) {
     if (scenario === 'image-next') {
       assert.equal(await editor.inputValue(), 'next');

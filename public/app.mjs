@@ -3047,15 +3047,16 @@ function composerDraftKey(target) {
   if (target && typeof target === 'object' && target.id) return 'session:' + draftKeyFor(target);
   return 'inbox';
 }
-function saveComposerDraft(key) {
+function saveComposerDraft(key, pending) {
   if (!key || routeDraftSession || routeBusy || creating || routeComposing) return;
   const hasFeedback = !routeFeedback.hidden && Boolean(original(routeFeedbackText));
   const hasContent = Boolean(routeInput.value || routeImages.length || routeKept.childElementCount || routeFeedback.dataset.delivery || hasFeedback);
-  if (!hasContent) {
+  if (!hasContent && !pending) {
     sessionDrafts.delete(key);
     return;
   }
   sessionDrafts.set(key, {
+    pending,
     text: routeInput.value,
     images: routeImages.slice(),
     kept: [...routeKept.children],
@@ -3070,14 +3071,25 @@ function saveComposerDraft(key) {
 function switchComposerDraft(nextTarget, created = false) {
   const nextKey = composerDraftKey(nextTarget);
   if (nextKey === activeDraftKey) return;
-  // Don't swap out an active submission or prefill; keep existing delivery safety intact.
-  if (routeDraftSession || routeBusy || creating || routeComposing || routeImages.some(image => !image.url)) return;
+  // Dispatch opens the new session before releasing routeBusy. Adopt its
+  // editor in place, including any next message typed during startup.
   if (created && activeDraftKey === 'new') {
     sessionDrafts.delete('new');
     activeDraftKey = nextKey;
     return;
   }
-  if (activeDraftKey) saveComposerDraft(activeDraftKey);
+  if (routeBusy || creating || routeComposing || routePrefill || routeImages.some(image => !image.url)) return;
+  let pending;
+  if (routeDraftSession) {
+    // An unconfirmed paste belongs to one native session. Park its warning
+    // with that editor, never the timer or permission to resend it.
+    if (routeDraftSession.harness !== 'antigravity' || !routeDraftFillUnknown ||
+        activeDraftKey !== composerDraftKey(routeDraftSession)) return;
+    pending = { text: routeOriginal.textContent, session: routeDraftSession, images: routeDraftImages,
+      nativeInput: routeDraftNativeInput, reason: routeDraftReason, recipient: routeDraftRecipient };
+    clearRouteOriginal(pending.text, pending.session.id, pending.images);
+  }
+  if (activeDraftKey) saveComposerDraft(activeDraftKey, pending);
   activeDraftKey = nextKey;
   const saved = sessionDrafts.get(nextKey);
   sessionDrafts.delete(nextKey);
@@ -3098,6 +3110,10 @@ function switchComposerDraft(nextTarget, created = false) {
   showRouteImageStatus('');
   notifyAgComposerTextChange(routeInput.value.length);
   renderRouteImages();
+  if (saved?.pending) {
+    const { text, session, images, nativeInput, reason, recipient } = saved.pending;
+    saveRouteOriginal(text, session, images, nativeInput, reason, recipient, true);
+  }
 }
 
 const parkedDrafts = new Map();
