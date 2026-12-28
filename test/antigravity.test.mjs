@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { coreEnvironment, createSuperA, deliverNative } from '../server.mjs';
 import { HerdrClient } from '../src/native/herdr.mjs';
-import { agyCatalog, chooseAgyModel, matchesAgyPrompt, parseAgyModels, readAgyModel } from '../src/native/antigravity.mjs';
+import { agyCatalog, agyPasteToken, chooseAgyModel, matchesAgyPrompt, parseAgyModels, readAgyModel } from '../src/native/antigravity.mjs';
 import { agyModelCommand, agyModelMatches, agyQueueHint, agyTrustChoice, agyVisiblePrompt } from '../public/antigravity-prompt.mjs';
 import { createChatImages } from '../src/native/chat-images.mjs';
 import { terminalTurns } from '../src/native/terminal-history.mjs';
@@ -734,7 +734,66 @@ test('Antigravity follow-ups respect drafts, trust, controls and changes during 
   }
 });
 
-test('Antigravity never presses Enter on a collapsed paste or writes into an editor changed after attach', async () => {
+const longPrompt = Array.from({ length: 35 }, (_, i) => i === 1 ? '' : i === 2 ? '---' : '合成测试 ' + i).join('\n');
+const longToken = '[Pasted text #12 +35 lines]';
+
+test('Antigravity only accepts a whole native paste token with the expected size and attachments', () => {
+  const token = (row, text = longPrompt) => agyPasteToken(terminal, agyTextFrame(['> ' + row]), 0, text);
+  assert.equal(token(longToken), longToken);
+  assert.equal(token(longToken, longPrompt + '\n\n'), longToken);
+  assert.equal(token('[Pasted text #1 +16 lines]', 'a\n'.repeat(15) + 'z'), '[Pasted text #1 +16 lines]');
+  const chars = '[Pasted text #5 1001 chars]';
+  assert.equal(token(chars, '😀'.repeat(1001)), chars);
+  assert.equal(token(chars, '😀'.repeat(500) + 'a'), undefined);
+  assert.equal(token('[Pasted text #1 1000 chars]', 'a'.repeat(1000)), undefined);
+  assert.equal(token('[Pasted text #1 +15 lines]', 'a\n'.repeat(14) + 'z'), undefined);
+  for (const bad of ['[Pasted text #1 +34 lines]', '[Pasted text #0 +35 lines]', longToken + ' edit',
+    'x' + longToken, longToken + longToken, '↑ 35 more lines', '[Pasted text #1 35 chars]']) {
+    assert.equal(token(bad), undefined);
+  }
+  const image = imageScreen(1, longToken);
+  assert.equal(agyPasteToken(terminal, image, 1, longPrompt), longToken);
+  for (const bad of [image, { ...agyTextFrame(['> ' + longToken]), complete: false },
+    agyTextFrame(['> draft', '> ' + longToken]), screen('> ' + longToken, 'Confirm?')]) {
+    assert.equal(agyPasteToken(terminal, bad, 0, longPrompt), undefined);
+  }
+});
+
+test('Antigravity submits a stable native token once and waits for the expanded text receipt', async () => {
+  for (const state of ['idle', 'done', 'working']) {
+    let checks = 0, closed = false;
+    const frame = state === 'working' ? working : screen;
+    const f = agyFollowup(state, writes => !writes.length ? frame() :
+      writes.length === 1 ? frame('> ' + longToken) : working('> Press ↑ to edit queued messages'),
+    (t, writes) => writes.length === 2 ? { ...t, turn: 2 } : t, undefined, async (_, expected) => {
+      assert.equal(expected, longPrompt);
+      return { check: async () => ++checks === 2, close() { closed = true; } };
+    });
+    const pasted = state === 'idle' ? longPrompt + '\n\n' : longPrompt;
+    assert.equal((await f.send(pasted)).delivery, 'sent');
+    assert.equal(checks, 2);
+    assert.equal(closed, true);
+    assert.deepEqual(f.writes, ['\x1b[200~' + pasted + '\x1b[201~', '\r']);
+  }
+});
+
+test('Antigravity rejects changed tokens, unavailable receipts and unrelated new turns without retrying', async () => {
+  for (const mode of ['edited', 'unavailable', 'wrong text']) {
+    let frames = 0, checks = 0;
+    const f = agyFollowup('done', writes => {
+      if (!writes.length) return screen();
+      return agyTextFrame(['> ' + (++frames === 2 && mode === 'edited' ? longToken.replace('#12', '#13') : longToken)]);
+    }, (t, writes) => checks || (mode === 'unavailable' && frames > 1) ? { ...t, pid: 7 } :
+      writes.length === 2 ? { ...t, turn: 2 } : t, undefined,
+    async () => mode === 'unavailable' ? null : { check: async () => { checks++; return false; }, close() {} });
+    const result = await f.send(longPrompt);
+    assert.equal(result.delivery, 'draft');
+    assert.equal(result.fillUnknown, true);
+    assert.deepEqual(f.writes, ['\x1b[200~' + longPrompt + '\x1b[201~', '\r'].slice(0, mode === 'wrong text' ? 2 : 1));
+  }
+});
+
+test('Antigravity never presses Enter on a partial scrolling view or writes into an editor changed after attach', async () => {
   for (const collapsed of [false, true]) {
     let reads = 0;
     const f = agyFollowup('done', writes => {
@@ -744,6 +803,7 @@ test('Antigravity never presses Enter on a collapsed paste or writes into an edi
     const result = await f.send('first\nnext');
     assert.equal(result.delivery, 'draft');
     assert.equal(!!result.fillUnknown, collapsed);
+    if (collapsed) assert.match(result.message, /未按回车/);
     assert.deepEqual(f.writes, collapsed ? ['\x1b[200~first\nnext\x1b[201~'] : []);
   }
 });

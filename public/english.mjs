@@ -346,6 +346,7 @@ export const english = {
   "跟随终端": "Terminal default",
   "Antigravity 模型不可用，请重新选择。": "Antigravity model unavailable. Choose another.",
   "未确认 Antigravity 输入框为空。原文已保留。": "Couldn’t verify that the Antigravity input is empty. Your draft is safe.",
+  "未能核对输入框内容，SuperA 未按回车。请打开终端检查，避免重复粘贴。": "SuperA couldn’t verify the input and didn’t press Enter. Check Terminal before pasting again.",
   "未确认终端中的图片或文字，请先核对，避免重复发送。": "Couldn’t verify the attachments or text. Check the terminal before sending again.",
   "终端未确认图片投递结果，请先查看目标终端，避免重复发送。": "Image submission is unconfirmed. Check the terminal before sending again.",
   "请先在终端完成登录或确认，清空输入框后再发送。": "Complete any sign-in or approval in the terminal. Check that the prompt is empty before retrying.",

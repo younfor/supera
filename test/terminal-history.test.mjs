@@ -106,6 +106,27 @@ test('a cold Antigravity reader can verify a completed chat after agy closes its
   assert.equal((await f.history()).status, 'unavailable');
 });
 
+test('Antigravity can verify first input before a conversation lock only with the foreground PID header', async t => {
+  const f = await fixture(t, 'antigravity');
+  const log = join(f.cwd, '.gemini', 'antigravity-cli', 'log', 'cli-first.log');
+  await mkdir(dirname(log), { recursive: true });
+  const target = { ...f.terminal, turn: 0, status: { state: 'idle', app: 'antigravity' },
+    foreground: { pid: f.terminal.pid, name: 'agy' } };
+  const receipt = createAgyInputReceipt({ env: f.env, descriptors: async () => [log] });
+  const text = 'line one\n\nline three';
+  await writeFile(log, 'Starting language server process with pid 750\n');
+  assert.equal(await receipt(target, text), null);
+  await writeFile(log, 'Starting language server process with pid 75\n');
+  assert.equal(await receipt({ ...target, foreground: null }, text), null);
+  assert.equal(await receipt({ ...target, turn: 1 }, text), null);
+  const pending = await receipt(target, text);
+  assert.ok(pending);
+  await appendFile(log, 'input_loop.go:225] HandleUserInput called with text: ' + JSON.stringify(text) + '\n');
+  assert.equal(await pending.check(), true);
+  await pending.close();
+  assert.deepEqual((await f.history()).messages, []);
+});
+
 test('Antigravity input receipts read only new CLI log lines for the exact text', async t => {
   const f = await fixture(t, 'antigravity');
   const root = join(f.cwd, '.gemini', 'antigravity-cli'), id = randomUUID();
