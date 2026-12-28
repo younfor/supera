@@ -154,7 +154,47 @@ const routePromptHintText = byId('route-prompt-hint-text');
 const routeImageStatus = byId('route-image-status');
 const routeSend = byId('route-send');
 const codexStopButton = byId('codex-stop');
+const replyQuoteBox = byId('reply-quote');
+const replyQuoteText = byId('reply-quote-text');
+const replyQuoteClear = byId('reply-quote-clear');
 let activeTurnInterruptible = false;
+let replyQuoteState = null;
+
+function setReplyQuote(quote, sessionId = selected?.id || null) {
+  const clean = typeof quote === 'string' ? quote.trim() : '';
+  if (!clean) return clearReplyQuote();
+  replyQuoteState = { text: clean, sessionId };
+  if (replyQuoteText) {
+    replyQuoteText.textContent = clean.replace(/\s+/g, ' ');
+    replyQuoteText.title = clean;
+  }
+  if (replyQuoteBox) replyQuoteBox.hidden = false;
+  setComposerFolded(false);
+  renderRouteControls();
+}
+
+function clearReplyQuote() {
+  if (!replyQuoteState && (!replyQuoteBox || replyQuoteBox.hidden)) return;
+  replyQuoteState = null;
+  if (replyQuoteText) {
+    replyQuoteText.textContent = '';
+    replyQuoteText.removeAttribute('title');
+  }
+  if (replyQuoteBox) replyQuoteBox.hidden = true;
+}
+
+function composeWithReplyQuote(text, targetSessionId) {
+  if (!replyQuoteState) return text;
+  if (replyQuoteState.sessionId && targetSessionId && replyQuoteState.sessionId !== targetSessionId) return text;
+  const quoted = replyQuoteState.text.split(/\r?\n/).map(line => '> ' + line).join('\n');
+  const next = quoted + (text ? '\n\n' + text : '');
+  return next.length <= routeInput.maxLength ? next : null;
+}
+
+replyQuoteClear?.addEventListener('click', () => {
+  clearReplyQuote();
+  inlineDraft.field().focus({ preventScroll: true });
+});
 const conversationMode = byId('conversation-mode');
 try {
   if (localStorage.getItem('supera.view') === 'inbox') conversationMode.value = 'inbox';
@@ -3477,6 +3517,7 @@ function renderRouteControls() {
   byId('launch').classList.toggle('standalone', shell || creating);
   byId('route-image-pick').hidden = shell;
   byId('route-image-pick').disabled = !canAddImages();
+  if (composingNew && replyQuoteState) clearReplyQuote();
   routeSend.disabled = Boolean(routeDraftSession) || cannotSubmitDraft();
   syncPrimaryComposerAction();
   routeOriginal.hidden = routeInput.value === routeOriginal.textContent;
@@ -4500,7 +4541,14 @@ async function planRoute(resume = false, chosen) {
       if (shared.target) target = shared.target;
     }
   }
-  const body = { inbox: true, text: routeMessageText(text, images.length) };
+  const activeReplyQuote = !fresh && replyQuoteState && (!replyQuoteState.sessionId || !target || replyQuoteState.sessionId === target.id)
+    ? replyQuoteState : null;
+  const composedInput = activeReplyQuote ? composeWithReplyQuote(text, target?.id || selected?.id) : text;
+  if (composedInput === null) {
+    showRouteFeedback('引用回复与正文总长度超出上限，请缩短后重试。', 'notice');
+    return;
+  }
+  const body = { inbox: true, text: routeMessageText(composedInput, images.length) };
   if (images.length) body.imageCount = images.length;
   if (fresh) {
     Object.assign(body, newSessionOptions(), { createOnly: true, defaultHarness: createHarness });
@@ -4539,7 +4587,9 @@ async function planRoute(resume = false, chosen) {
   // The pending preview owns the submitted text and images together. Reset
   // without an input event so a failed send can still restore this revision.
   const recipient = replyTarget || draftRecipient(target);
+  const savedReplyQuote = activeReplyQuote;
   routeInput.value = '';
+  clearReplyQuote();
   notifyAgComposerTextChange(0);
   routeImages = [];
   pinnedDraft = null;
@@ -4566,10 +4616,11 @@ async function planRoute(resume = false, chosen) {
       }
       plan.reference = shared.reference;
     }
-    const delivered = await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, recipient);
+    const delivered = await dispatchRoute(plan, composedInput, revision, images, activity, editorRevision, unified, recipient);
     confirmed = Boolean(delivered);
   } catch (error) {
     if (unified) inbox.cancel();
+    if (savedReplyQuote && !replyQuoteState) setReplyQuote(savedReplyQuote.text, savedReplyQuote.sessionId);
     restorePendingDraft(text, images, editorRevision, recipient);
     if (!routeDraftSession) keepDraft(text, images, recipient, fresh ? '未创建会话 · 上条原文' : '上条未发送的原文');
     showRouteFeedback(fresh ? (error.message || '创建失败，原文已保留。') : target ? '当前会话无法接收消息，原文已保留。' : '暂时无法发送，原文已保留。', 'error', null, fresh ? '' : error.message);
@@ -5575,6 +5626,8 @@ function stopChat() {
   byId('chat-approval')?.remove();
   codexRequests?.clear();
   activeTurnInterruptible = false;
+  if (replyQuoteState?.sessionId && replyQuoteState.sessionId !== selected?.id) clearReplyQuote();
+  window.dispatchEvent(new CustomEvent('supera:session-change', { detail: { sessionId: selected?.id || null } }));
   syncPrimaryComposerAction();
   if (codexScrollBottom) codexScrollBottom.hidden = true;
   const ws = document.querySelector('.workspace');
@@ -7215,6 +7268,11 @@ routeResume.addEventListener('click', () => void planRoute(true));
 routeDismiss.addEventListener('click', dismissRouteDraft);
 onDraft('keydown', event => {
   if (event.key !== 'Escape' || event.isComposing) return;
+  if (replyQuoteState && !routeDraftSession && !handoffUI.pending) {
+    event.preventDefault();
+    clearReplyQuote();
+    return;
+  }
   if (!routeDraftSession || routeDraftFillUnknown || handoffUI.pending || routeDismiss.disabled) return;
   event.preventDefault();
   dismissRouteDraft();
@@ -7847,6 +7905,11 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
   },
   request, activeSession: detail => detail && inbox.pairedId() ? inbox.detailSession() :
     selected || sessions.find(item => item.id === inbox.selectedId()),
+  replyQuoteHost: {
+    set: (quote, sessionId) => setReplyQuote(quote, sessionId),
+    clear: () => clearReplyQuote(),
+  },
+  markdown,
   attentionHost: {
     sessions: () => sessions,
     label: session => toolLabel(session.harness),
