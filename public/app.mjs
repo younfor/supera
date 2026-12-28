@@ -828,6 +828,7 @@ async function refreshSessions() {
     sessions = startup.sync(data, newSessionHarness, startupLocal, selected, !composingNew && !routeBusy && !routeDraftSession);
     legacyHistory.sync();
     chatSnapshots.retain(sessions);
+    pruneTerminalPool(sessions);
     handoffUI.configure(data);
     syncExtensions(data.extensions, data.desktopWindow, needsSetup(data.harnesses, sessions));
     const changed = JSON.stringify([...tools.values()]) !== JSON.stringify(data.harnesses) || defaultCwd !== data.defaultCwd;
@@ -2327,7 +2328,8 @@ function setConnection(state, error = '') {
 }
 
 function control(view, message) {
-  if (attachment === view && view.ws.readyState === WebSocket.OPEN) view.ws.send(JSON.stringify(message));
+  if (!view || view.ws.readyState !== WebSocket.OPEN) return;
+  if (message.type === 'credit' || attachment === view) view.ws.send(JSON.stringify(message));
 }
 
 let inlineApproval = false;
@@ -2422,7 +2424,79 @@ function restoreTerminalPosition(view) {
   }
 }
 
-function stopTerminal() {
+const MAX_TERMINAL_POOL = 6;
+const terminalPool = new Map();
+
+function terminalPoolKey(session) {
+  if (!session?.id || session.archived || session.state === 'finished') return '';
+  return JSON.stringify([session.id, session.createdAt || 0, session.revision || '', session.harness || '']);
+}
+
+function disposeTerminalView(view) {
+  if (!view || view.disposed) return;
+  view.disposed = true;
+  view.cancelReveal?.();
+  view.resize?.disconnect();
+  cancelAnimationFrame(view.resizeFrame);
+  view.foldFrame?.dispose();
+  try { view.ws.close(); } catch { /* Already closing or closed. */ }
+  view.detachLinks?.();
+  view.detachIme?.();
+  view.detachTouch?.();
+  view.terminal?.dispose();
+  view.element?.remove();
+}
+
+function parkTerminalView(view) {
+  if (!view || view.disposed || view.setup || !view.poolKey || view.error ||
+      view.ws.readyState >= WebSocket.CLOSING || !view.element) {
+    disposeTerminalView(view);
+    return;
+  }
+  view.resize?.disconnect();
+  cancelAnimationFrame(view.resizeFrame);
+  view.foldFrame?.dispose();
+  view.terminal.options.disableStdin = true;
+  if (view.terminal.textarea) {
+    view.terminal.textarea.disabled = true;
+    view.terminal.textarea.tabIndex = -1;
+    view.terminal.textarea.blur();
+  }
+  view.element.hidden = true;
+  if (view.element.parentElement !== surface) surface.append(view.element);
+  const existing = terminalPool.get(view.poolKey);
+  if (existing && existing !== view) disposeTerminalView(existing);
+  terminalPool.delete(view.poolKey);
+  terminalPool.set(view.poolKey, view);
+  while (terminalPool.size > MAX_TERMINAL_POOL) {
+    const oldestKey = terminalPool.keys().next().value;
+    const oldest = terminalPool.get(oldestKey);
+    terminalPool.delete(oldestKey);
+    disposeTerminalView(oldest);
+  }
+}
+
+function pruneTerminalPool(activeSessions = sessions) {
+  if (!terminalPool.size) return;
+  const liveKeys = new Set();
+  for (const s of activeSessions) {
+    const k = terminalPoolKey(s);
+    if (k) liveKeys.add(k);
+  }
+  for (const [k, view] of terminalPool) {
+    if (!liveKeys.has(k) || view.error || view.disposed || view.ws.readyState >= WebSocket.CLOSING) {
+      terminalPool.delete(k);
+      disposeTerminalView(view);
+    }
+  }
+}
+
+function clearTerminalPool() {
+  for (const view of terminalPool.values()) disposeTerminalView(view);
+  terminalPool.clear();
+}
+
+function stopTerminal({ dispose = false } = {}) {
   legacyHistory.reset();
   cancelSwitchMotion();
   if (detailTerminal) {
@@ -2436,21 +2510,18 @@ function stopTerminal() {
   if (old) {
     rememberTerminalPosition(old);
     stopRoutePrefill(old);
-    old.cancelReveal?.();
+    if (dispose || old.setup) old.cancelReveal?.();
   }
   attachment = null;
   delete surface.dataset.hydrating;
   conversation.runPreview?.update();
   if (!old) return;
-  old.resize.disconnect();
-  cancelAnimationFrame(old.resizeFrame);
-  old.foldFrame?.dispose();
-  old.ws.close();
-  old.detachLinks();
-  old.detachIme();
-  old.detachTouch?.();
-  old.terminal.dispose();
-  surface.replaceChildren();
+  if (dispose) {
+    if (old.poolKey && terminalPool.get(old.poolKey) === old) terminalPool.delete(old.poolKey);
+    disposeTerminalView(old);
+  } else {
+    parkTerminalView(old);
+  }
 }
 
 // A TUI may send erase-display and the new grid in separate PTY writes.
@@ -2696,7 +2767,9 @@ function applyAppearanceTheme() {
   ui(themeToggle, action, 'title');
   themeToggle.setAttribute('aria-pressed', String(pair.mode === 'dark'));
   themeMeta.content = getComputedStyle(root).getPropertyValue('--status-bar').trim();
-  if (attachment) attachment.terminal.options.theme = terminalTheme();
+  const nextTheme = terminalTheme();
+  if (attachment) attachment.terminal.options.theme = nextTheme;
+  for (const pooled of terminalPool.values()) pooled.terminal.options.theme = nextTheme;
 }
 
 function makeTerminal() {
@@ -2721,6 +2794,38 @@ function attachTerminal(session) {
     setConnection('closed', '进程已退出。');
     return;
   }
+  const setup = mode === 'terminal' && selected?.id === session.id && handoffUI.pending?.setup;
+  const poolKey = setup ? '' : terminalPoolKey(session);
+
+  // Instant reuse from LRU keep-alive pool when switching back to a recently
+  // viewed terminal session: zero WebSocket reconnect, zero replay, zero re-parse.
+  if (poolKey) {
+    const cached = terminalPool.get(poolKey);
+    if (cached && !cached.disposed && !cached.error && cached.ws.readyState < WebSocket.CLOSING && cached.element) {
+      terminalPool.delete(poolKey);
+      if (cached.element.parentElement !== surface) surface.append(cached.element);
+      cached.element.hidden = false;
+      cached.terminal.options.theme = terminalTheme();
+      cached.terminal.options.cursorBlink = !reducedMotion.matches;
+      attachment = cached;
+      if (cached.hydrating) surface.dataset.hydrating = 'true';
+      else delete surface.dataset.hydrating;
+      setConnection(cached.attached ? 'attached' : 'connecting');
+      cached.resize.observe(surface);
+      fitTerminal(cached);
+      if (!cached.hydrating) restoreTerminalPosition(cached);
+      renderTerminalInput();
+      if (document.activeElement === surface && canUseTerminal(cached)) cached.terminal.focus();
+      tryRoutePrefill(cached);
+      conversation.runPreview?.update();
+      return;
+    }
+    if (cached) {
+      terminalPool.delete(poolKey);
+      disposeTerminalView(cached);
+    }
+  }
+
   setConnection('connecting');
 
   if (typeof globalThis.Terminal !== 'function' || typeof globalThis.FitAddon?.FitAddon !== 'function') {
@@ -2738,7 +2843,6 @@ function attachTerminal(session) {
   const detachLinks = attachTerminalLinks(terminal);
   const detachIme = attachTerminalIme(terminal);
   const detachTouch = attachTerminalTouch(terminal, compactWorkspaceQuery);
-  const setup = mode === 'terminal' && selected?.id === session.id && handoffUI.pending?.setup;
   if ((setup ? handoffUI.pending.to : session.harness) === 'codex') codexWheel(terminal);
   fitGrid(terminal, fit);
   const cols = terminal.cols;
@@ -2767,18 +2871,20 @@ function attachTerminal(session) {
     revealTimer = 0;
     cancelAnimationFrame(revealFrame);
     revealFrame = 0;
-    if (attachment !== view || !view.hydrating) return;
+    if (view.disposed || !view.hydrating) return;
     const chunks = hydrateChunks;
     const total = hydrateBytes;
     hydrateChunks = [];
     hydrateBytes = 0;
     const finishReveal = () => {
-      if (attachment !== view || !view.hydrating) return;
-      restoreTerminalPosition(view);
+      if (view.disposed || !view.hydrating) return;
+      if (attachment === view) restoreTerminalPosition(view);
       view.hydrating = false;
-      delete surface.dataset.hydrating;
-      if (routeDraftSession) renderDraftActions();
-      tryRoutePrefill(view);
+      if (attachment === view) {
+        delete surface.dataset.hydrating;
+        if (routeDraftSession) renderDraftActions();
+        tryRoutePrefill(view);
+      }
     };
     if (!chunks.length) {
       revealFrame = requestAnimationFrame(finishReveal);
@@ -2797,7 +2903,7 @@ function attachTerminal(session) {
       // Snap synchronously inside xterm's write completion callback before the
       // next paint, then clear opacity:0 on the following frame so the user
       // lands at the final position in one step with zero visible scrolling.
-      restoreTerminalPosition(view);
+      if (attachment === view) restoreTerminalPosition(view);
       revealFrame = requestAnimationFrame(finishReveal);
     });
   };
@@ -2818,8 +2924,9 @@ function attachTerminal(session) {
       flushHydrate();
     }, wait);
   };
-  const view = { sessionId: session.id, createdAt, setup, terminal, fit, search, detachLinks, detachIme, detachTouch, ws, cols, rows,
-    attached: false, error: '', resizeFrame: 0, resize: null, folded: routeForm.hidden, foldFrame: null,
+  const view = { sessionId: session.id, createdAt, setup, poolKey, element: terminal.element,
+    terminal, fit, search, detachLinks, detachIme, detachTouch, ws, cols, rows,
+    attached: false, disposed: false, error: '', resizeFrame: 0, resize: null, folded: routeForm.hidden, foldFrame: null,
     hydrating: true,
     cancelReveal() {
       clearTimeout(revealTimer);
@@ -2869,7 +2976,10 @@ function attachTerminal(session) {
   view.resize.observe(surface);
 
   ws.addEventListener('message', event => {
-    if (attachment !== view) return;
+    if (view.disposed) return;
+    const isActive = attachment === view;
+    const isPooled = !isActive && Boolean(view.poolKey && terminalPool.get(view.poolKey) === view);
+    if (!isActive && !isPooled) return;
     if (event.data instanceof ArrayBuffer) {
       const data = new Uint8Array(event.data);
       if (view.hydrating) {
@@ -2887,9 +2997,12 @@ function attachTerminal(session) {
         return;
       }
       terminal.write(data, () => {
+        if (view.disposed) return;
         control(view, { type: 'credit', bytes: data.length });
-        if (attachment === view && routeDraftSession) renderDraftActions();
-        tryRoutePrefill(view);
+        if (attachment === view) {
+          if (routeDraftSession) renderDraftActions();
+          tryRoutePrefill(view);
+        }
       });
       return;
     }
@@ -2902,6 +3015,11 @@ function attachTerminal(session) {
     if (message.type === 'error') {
       view.error = message.error || '终端连接失败';
       view.attached = false;
+      if (isPooled) {
+        terminalPool.delete(view.poolKey);
+        disposeTerminalView(view);
+        return;
+      }
       revealSurface();
       setConnection('error', view.error);
       stopRoutePrefill(view);
@@ -2909,23 +3027,38 @@ function attachTerminal(session) {
       view.attached = true;
       serverCoalesced = Boolean(message.replayCoalesced);
       if (!hydrateStartedAt) hydrateStartedAt = performance.now();
-      setConnection('attached');
-      fitTerminal(view);
-      if (view.hydrating) scheduleReveal(serverCoalesced ? 1200 : 180);
-      if (document.activeElement === surface && canUseTerminal(view)) terminal.focus();
-      tryRoutePrefill(view);
+      if (isActive) {
+        setConnection('attached');
+        fitTerminal(view);
+        if (view.hydrating) scheduleReveal(serverCoalesced ? 1200 : 180);
+        if (document.activeElement === surface && canUseTerminal(view)) terminal.focus();
+        tryRoutePrefill(view);
+      } else if (view.hydrating) {
+        scheduleReveal(serverCoalesced ? 1200 : 180);
+      }
     } else if (message.type === 'status' && message.status === 'hydrated') {
       revealSurface();
     } else if (message.type === 'status' && message.status === 'closed') {
       view.attached = false;
+      if (isPooled) {
+        terminalPool.delete(view.poolKey);
+        disposeTerminalView(view);
+        return;
+      }
       revealSurface();
       setConnection('closed');
       stopRoutePrefill(view);
     } else if (message.type === 'route-prefill') {
-      receiveRoutePrefill(view, message);
+      if (isActive) receiveRoutePrefill(view, message);
     }
   });
   ws.addEventListener('error', () => {
+    if (view.disposed) return;
+    if (view.poolKey && terminalPool.get(view.poolKey) === view) {
+      terminalPool.delete(view.poolKey);
+      disposeTerminalView(view);
+      return;
+    }
     if (attachment !== view || view.error) return;
     revealSurface();
     view.error = '无法连接本地终端服务。';
@@ -2933,6 +3066,12 @@ function attachTerminal(session) {
     stopRoutePrefill(view);
   });
   ws.addEventListener('close', () => {
+    if (view.disposed) return;
+    if (view.poolKey && terminalPool.get(view.poolKey) === view) {
+      terminalPool.delete(view.poolKey);
+      disposeTerminalView(view);
+      return;
+    }
     if (attachment !== view) return;
     revealSurface();
     view.attached = false;
@@ -3016,7 +3155,7 @@ function switchMode(next, moveFocus = false) {
   renderMode();
   if (mode !== 'terminal') {
     attachment?.foldFrame?.dispose();
-    if (attachment?.setup) stopTerminal();
+    if (attachment?.setup) stopTerminal({ dispose: true });
     if (!terminalSearch.hidden) setTerminalSearch(false);
     if (!activeChat || activeChat.sessionId !== selected.id) startChat();
     else if (activeChat.paused) resumeChat();
@@ -4224,6 +4363,12 @@ function startHandoff() {
 
 function reopenTool(session) {
   chatSnapshots.delete(session.id);
+  const key = terminalPoolKey(session);
+  if (key && terminalPool.has(key)) {
+    disposeTerminalView(terminalPool.get(key));
+    terminalPool.delete(key);
+  }
+  if (attachment?.sessionId === session.id) stopTerminal({ dispose: true });
   clearTimeout(activeModelState?.retry);
   activeModelState?.pending?.abort();
   activeModelState = null;
@@ -4260,7 +4405,7 @@ async function sendHandoff(text) {
       }
       void refreshSessions();
     } else if (result.setup && handoffUI.pending === attempt) {
-      stopTerminal();
+      stopTerminal({ dispose: true });
       if (mode !== 'terminal') switchMode('terminal', false);
       else {
         renderSessionTool();
@@ -7095,7 +7240,7 @@ byId('route-direct').addEventListener('click', () => {
 function focusNativeTerminal(session) {
   switchMode('terminal', false);
   if (!attachment || attachment.error || attachment.ws.readyState >= WebSocket.CLOSING) {
-    stopTerminal();
+    stopTerminal({ dispose: true });
     attachTerminal(session);
   }
   if (canUseTerminal(attachment)) attachment.terminal.focus();
@@ -7114,12 +7259,15 @@ routeFill.addEventListener('click', () => {
 byId('reconnect').addEventListener('click', () => {
   if (detailTerminal) {
     const session = detailTerminal;
-    stopTerminal();
+    stopTerminal({ dispose: true });
     showDetailTerminal(session, true);
   } else if (selected && handoffUI.pending?.setup) {
-    stopTerminal();
+    stopTerminal({ dispose: true });
     attachTerminal(selected);
-  } else if (selected) openSession(selected, null, { terminal: mode === 'terminal' });
+  } else if (selected) {
+    stopTerminal({ dispose: true });
+    openSession(selected, null, { terminal: mode === 'terminal' });
+  }
 });
 activeModelToggle.addEventListener('keydown', event => {
   if (event.key === 'ArrowDown') {
@@ -7270,6 +7418,7 @@ window.addEventListener('storage', event => {
 });
 reducedMotion.addEventListener('change', () => {
   if (attachment) attachment.terminal.options.cursorBlink = !reducedMotion.matches;
+  for (const pooled of terminalPool.values()) pooled.terminal.options.cursorBlink = !reducedMotion.matches;
   if (reducedMotion.matches) cancelSwitchMotion();
 });
 archiveToggle.checked = showArchives;
@@ -7283,7 +7432,8 @@ newSession.addEventListener('click', () => showCreate());
 window.addEventListener('pagehide', () => {
   startup.stop();
   stopChat();
-  stopTerminal();
+  stopTerminal({ dispose: true });
+  clearTerminalPool();
 });
 window.addEventListener('pageshow', event => {
   if (!event.persisted) return;

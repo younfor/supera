@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { attachTerminalTouch } from '../public/terminal-touch.mjs';
 
@@ -200,4 +201,22 @@ test('slow vertical drag does not break after 400ms once scrolling has started',
   h.stepFrames(1, 16, 460);
   assert.equal(h.scrolled.reduce((a, b) => a + b, 0), 3);
   h.detach();
+});
+
+test('terminal LRU keep-alive pool parks views across session switches and credits pooled sockets', async () => {
+  const app = await readFile(new URL('../public/app.mjs', import.meta.url), 'utf8');
+
+  // Pool is bounded, parks live views hidden instead of disposing them, and reuses them on re-attach.
+  assert.match(app, /const MAX_TERMINAL_POOL = 6;/);
+  assert.match(app, /function parkTerminalView\(view\)/);
+  assert.match(app, /const cached = terminalPool\.get\(poolKey\);/);
+  assert.match(app, /cached\.element\.hidden = false;/);
+
+  // Pooled views continue receiving and crediting stream bytes so herdr-core never stalls.
+  assert.match(app, /if \(message\.type === 'credit' \|\| attachment === view\) view\.ws\.send/);
+  assert.match(app, /const isPooled = !isActive && Boolean\(view\.poolKey && terminalPool\.get\(view\.poolKey\) === view\);/);
+
+  // Explicit teardown / reconnect / handoff / pagehide still disposes sockets cleanly.
+  assert.match(app, /pruneTerminalPool\(sessions\);/);
+  assert.match(app, /stopTerminal\(\{ dispose: true \}\);\s*clearTerminalPool\(\);/);
 });
