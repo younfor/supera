@@ -22,16 +22,32 @@ export function referenceDrag({ signal, input, hint, resolve, pick, clear }) {
 
   // The sidebar can repaint during a drag. Bind to the exact visible
   // exchange on dragstart, never to whichever turn is newest at drop.
+  // Only arm draggable once the pointer actually drags past a small threshold,
+  // so macOS WebKit never turns a light click or slight drift into a cancelled drag.
+  let pendingRow = null;
+  let pendingOrigin = null;
+  function clearPending() {
+    pendingRow = null;
+    pendingOrigin = null;
+  }
   list.addEventListener('pointerdown', event => {
     release();
+    clearPending();
     if (event.pointerType === 'touch' || event.button !== 0 || !active()) return;
     const row = event.target.closest('button.session-row[data-session-id]');
     if (!row || row.closest('[data-folder="temporary"]')) return;
-    armed = row;
-    armed.draggable = true;
+    pendingRow = row;
+    pendingOrigin = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
   }, { signal });
+  document.addEventListener('pointermove', event => {
+    if (!pendingRow || !pendingOrigin || event.pointerId !== pendingOrigin.pointerId) return;
+    if (Math.hypot(event.clientX - pendingOrigin.x, event.clientY - pendingOrigin.y) < 6) return;
+    armed = pendingRow;
+    armed.draggable = true;
+    clearPending();
+  }, { signal, capture: true });
   for (const name of ['pointerup', 'pointercancel']) {
-    document.addEventListener(name, () => { if (!drag) release(); }, { signal, capture: true });
+    document.addEventListener(name, () => { clearPending(); if (!drag) release(); }, { signal, capture: true });
   }
   document.addEventListener('dragstart', event => {
     const button = event.target.closest?.('.reference-pick');

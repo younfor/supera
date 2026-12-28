@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { keepPressTarget } from '../public/controls.mjs';
 
@@ -167,4 +168,28 @@ test('secondary clicks and presses without updates never cause extra paints', t 
   emit('click');
   tick(10000);
   assert.deepEqual(paints, [false]);
+});
+
+test('sidebar rows activate immediately on desktop pointerdown, update in place, and delay reference-drag arming', async () => {
+  const [app, drag, css] = await Promise.all([
+    readFile(new URL('../public/app.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/extensions/reference-drag.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/styles.css', import.meta.url), 'utf8'),
+  ]);
+
+  // Desktop non-drag clicks switch on pointerdown without waiting for pointerup/click,
+  // while immediately syncing aria-current highlight even when keepPressTarget holds full paints.
+  assert.match(app, /if \(event\.pointerType !== 'touch' && !inboxDragEligible\)\s*\{\s*rowPointerActivated = true;\s*activateRow\(\);\s*return;\s*\}/);
+  assert.match(app, /syncHighlightedSessionRow\(\);\s*paintSessionList\(force\);/);
+
+  // Poll updates that only mutate live metadata patch existing row DOM nodes in place.
+  assert.match(app, /if \(!force && structureKey === listStructureKey && visible\.length\)/);
+  assert.match(app, /entry\._updateSession = next =>/);
+
+  // Reference drag only sets draggable=true after actual pointer movement, not on initial pointerdown.
+  assert.match(drag, /document\.addEventListener\('pointermove'/);
+  assert.match(drag, /Math\.hypot\(event\.clientX - pendingOrigin\.x, event\.clientY - pendingOrigin\.y\) < 6/);
+
+  // Hover-triggered row action reveal is gated behind @media (hover: hover) so touch WebKit never double-taps.
+  assert.match(css, /@media \(hover: hover\)\s*\{[\s\S]*?\.session-entry:hover > :is\(\.session-rename, \.session-archive\)/);
 });
