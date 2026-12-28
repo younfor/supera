@@ -490,6 +490,78 @@ test('frontend diff, timeline grouping and Codex themes work cleanly', () => {
   assert.equal(agyTurns[0].finalMessage?.text, '工作区干净。');
   assert.equal(agyTurns[0].durationMs, 5000);
 
+  // Repeated `update_steps` calls in the same Antigravity turn update the single plan slot in place.
+  const agyPlanTurns = antigravityRichTurns([
+    { step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', created_at: '2026-12-28T01:00:00Z', content: '<USER_REQUEST>\n实现功能\n</USER_REQUEST>' },
+    {
+      step_index: 2,
+      type: 'PLANNER_RESPONSE',
+      source: 'MODEL',
+      created_at: '2026-12-28T01:00:02Z',
+      tool_calls: [
+        {
+          name: 'update_steps',
+          args: {
+            steps: JSON.stringify([
+              { title: 'Edit DesktopPanel.swift', status: 'in_progress' },
+              { title: 'Update tests', status: 'pending' },
+            ]),
+          },
+        },
+        { name: 'read_file', args: { Path: '"/repo/DesktopPanel.swift"' } },
+      ],
+    },
+    { step_index: 3, type: 'GENERIC', source: 'MODEL', content: 'ok' },
+    { step_index: 4, type: 'GENERIC', source: 'MODEL', content: 'file body' },
+    {
+      step_index: 5,
+      type: 'PLANNER_RESPONSE',
+      source: 'MODEL',
+      created_at: '2026-12-28T01:00:05Z',
+      tool_calls: [
+        {
+          name: 'update_steps',
+          args: {
+            steps: JSON.stringify([
+              { title: 'Edit DesktopPanel.swift', status: 'done' },
+              { title: 'Update tests', status: 'in_progress' },
+            ]),
+          },
+        },
+        { name: 'read_file', args: { Path: '"/repo/DesktopPanelTests.swift"' } },
+      ],
+    },
+    { step_index: 6, type: 'GENERIC', source: 'MODEL', content: 'ok' },
+    { step_index: 7, type: 'GENERIC', source: 'MODEL', content: 'test body' },
+  ], { cwd: '/repo', isBusy: true });
+  const planItems = agyPlanTurns[0].items.filter(i => i.type === 'plan');
+  assert.equal(planItems.length, 1);
+  assert.equal(planItems[0].id, '2:tc0');
+  assert.deepEqual(planItems[0].steps, [
+    { label: 'Edit DesktopPanel.swift', status: 'completed' },
+    { label: 'Update tests', status: 'in_progress' },
+  ]);
+  // Consecutive tool items around the second `update_steps` stay contiguous instead of splitting.
+  const agPlanBlocks = groupAntigravityBlocks(agyPlanTurns[0].items);
+  assert.equal(agPlanBlocks.length, 2);
+  assert.equal(agPlanBlocks[0].type, 'plan');
+  assert.equal(agPlanBlocks[1].type, 'agGroup');
+
+  // Defense in depth: groupAntigravityBlocks also coalesces multiple plan items in place
+  // (e.g. snapshot plan + live-plan) without splitting adjacent execution groups.
+  const coalescedBlocks = groupAntigravityBlocks([
+    { id: 'p1', type: 'plan', steps: [{ label: 'Step 1', status: 'inProgress' }] },
+    { id: 'e1', type: 'explore', action: 'read', target: 'a.swift', status: 'completed' },
+    { id: 'live-plan', type: 'plan', steps: [{ label: 'Step 1', status: 'completed' }, { label: 'Step 2', status: 'inProgress' }] },
+    { id: 'e2', type: 'explore', action: 'read', target: 'b.swift', status: 'completed' },
+  ]);
+  assert.equal(coalescedBlocks.length, 2);
+  assert.equal(coalescedBlocks[0].type, 'plan');
+  assert.equal(coalescedBlocks[0].id, 'p1');
+  assert.equal(coalescedBlocks[0].steps.length, 2);
+  assert.equal(coalescedBlocks[0].steps[0].status, 'completed');
+  assert.equal(coalescedBlocks[1].type, 'agGroup');
+
   // Rapid multi-send queue reconciliation: sending "你好" 3 times rapidly while transcript only has 1
   const q = [
     { text: '你好', baselineCount: 1, echoed: false },
