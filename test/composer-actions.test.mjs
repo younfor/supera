@@ -30,4 +30,9 @@ test('context ring stays immediately to the left of the primary stop/send slot i
     'codex style should not push #chat-usage away from the send/stop button');
   assert.doesNotMatch(css, /#codex-stop:not\(\[hidden\]\)\s*~\s*#route-send:disabled/,
     'primary stop/send exclusivity is handled uniformly in JS');
+  const styles = await readFile(new URL('../public/styles.css', import.meta.url), 'utf8');
+  assert.match(styles, /--card-width:\s*clamp\(736px,\s*88cqw,\s*1280px\)/,
+    'main area card width scales smoothly with container width');
+  assert.match(css, /--cx-max-w:\s*var\(--card-width\)/,
+    'codex/claude rich chat width follows responsive --card-width');
 });
