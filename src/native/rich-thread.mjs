@@ -563,6 +563,17 @@ export function antigravityRichTurns(rows, { cwd = '', isBusy = false } = {}) {
         if (current.items.length >= MAX_ITEMS_PER_TURN) break;
         const item = agyToolItem(call, `${stepId}:tc${idx}`, cwd, null);
         item.status = 'completed';
+        if (item.type === 'plan') {
+          // Each `update_steps` call sends the full checklist replacing the previous snapshot.
+          // Update the existing plan slot in place instead of stacking duplicate cards.
+          const existingPlan = current.items.find(existing => existing.type === 'plan');
+          if (existingPlan) {
+            existingPlan.steps = item.steps;
+            existingPlan.status = item.status;
+            pendingToolItems.push({ item: existingPlan, call, preserveId: true });
+            continue;
+          }
+        }
         current.items.push(item);
         pendingToolItems.push({ item, call });
       }
@@ -572,6 +583,7 @@ export function antigravityRichTurns(rows, { cwd = '', isBusy = false } = {}) {
     if (row.type === 'GENERIC' && row.source === 'MODEL' && pendingToolItems.length > 0) {
       const next = pendingToolItems.shift();
       const updated = agyToolItem(next.call, next.item.id, cwd, row);
+      if (next.preserveId) updated.id = next.item.id;
       Object.assign(next.item, updated);
     }
   }

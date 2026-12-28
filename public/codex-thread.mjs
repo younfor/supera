@@ -235,7 +235,20 @@ function claudeRowTitle(item) {
 // into a single sleek "Progress Updates" container per segment, matching real AGW instead of
 // rendering 10+ heavy standalone rounded boxes.
 export function groupAntigravityBlocks(items) {
-  const list = items || [];
+  const list = [];
+  let planIdx = -1;
+  for (const item of items || []) {
+    if (item?.type === 'plan') {
+      if (planIdx >= 0) {
+        list[planIdx] = { ...item, id: list[planIdx].id };
+      } else {
+        planIdx = list.length;
+        list.push(item);
+      }
+    } else {
+      list.push(item);
+    }
+  }
   const blocks = [];
   let run = null;
   const pushToRun = entry => {
