@@ -612,6 +612,7 @@ export const english = {
   "进入": "Open",
   "没有可见的子文件夹": "No visible subfolders",
   "路径或文件夹名称 · Tab 补全": "Path or folder name · Tab to complete",
+  "按 Tab 填入原生建议": "Press Tab to fill the native suggestion",
   "没有匹配的文件夹": "No matching folders",
   "分类名称": "Category name",
   "将更新此分类下的": "This will update",

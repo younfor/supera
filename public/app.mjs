@@ -149,6 +149,8 @@ const routeEditor = byId('route-editor');
 const routeInput = byId('route-draft');
 const routeToolbar = byId('route-toolbar');
 const routeImageList = byId('route-images');
+const routePromptHint = byId('route-prompt-hint');
+const routePromptHintText = byId('route-prompt-hint-text');
 const routeImageStatus = byId('route-image-status');
 const routeSend = byId('route-send');
 const conversationMode = byId('conversation-mode');
@@ -3146,18 +3148,54 @@ function trackPinnedDraft() {
   if (previous !== pinnedDraft) routeInput.dispatchEvent(new Event('draft-context'));
 }
 
+function activePromptHint() {
+  if (composingNew || handoffUI.pending || isTemporary() || mode !== 'chat') return '';
+  if (!selected || !activeChat || activeChat.sessionId !== selected.id || !activeChat.verified) return '';
+  const snapshot = activeChat.snapshot;
+  if (!snapshot || snapshot.status !== 'ready') return '';
+  return typeof snapshot.promptHint === 'string' ? snapshot.promptHint.trim() : '';
+}
+
+function renderPromptHint() {
+  if (!routePromptHint) return;
+  const hint = activePromptHint();
+  const show = Boolean(hint && !routeInput.readOnly && !routeInput.value && !routeImages.length && !routeBusy);
+  routePromptHint.hidden = !show;
+  if (show && routePromptHintText) routePromptHintText.textContent = hint;
+}
+
+function acceptPromptHint() {
+  const hint = activePromptHint();
+  if (!hint || routeInput.readOnly || routeInput.value || routeImages.length || routeBusy) return false;
+  routeHistoryCursor = null;
+  routeInput.value = hint;
+  trackPinnedDraft();
+  ++routeEditorRevision;
+  renderRouteControls();
+  renderDirectRouteInput();
+  routeInput.focus();
+  routeInput.setSelectionRange(hint.length, hint.length);
+  return true;
+}
+
 function renderDirectRouteInput() {
   workspace.toggleAttribute('data-temporary', isTemporary());
   if (!tools.get(newSessionHarness)?.available) newSessionHarness = '';
   renderModelTrigger();
   const targetFamily = composingNew ? themeFamily(createHarness) : activeChatStyle(selected);
+  const nativeHint = activePromptHint();
   const placeholder = composingNew
     ? (createHarness === 'shell' ? '打开终端后输入命令' : targetFamily === 'antigravity' ? '提出任何问题，@ 添加上下文，/ 调用工作流' : '描述你想做的事…')
     : selected
-      ? (targetFamily === 'antigravity' ? '提出任何问题，@ 添加上下文，/ 调用工作流' : '发送到当前会话')
+      ? (nativeHint || (targetFamily === 'antigravity' ? '提出任何问题，@ 添加上下文，/ 调用工作流' : '发送到当前会话'))
       : '说说你想做的事，或直接追问…';
-  ui(routeInput, placeholder, 'placeholder');
+  if (nativeHint && !composingNew && !handoffUI.pending) {
+    routeInput.placeholder = nativeHint;
+  } else {
+    ui(routeInput, placeholder, 'placeholder');
+  }
   if (handoffUI.pending) ui(routeInput, '交给 ' + toolLabel(handoffUI.pending.to) + ' 继续…', 'placeholder');
+  renderPromptHint();
   const terminalOnly = selected?.harness === 'shell';
   byId('route-direct').hidden = !selected || selected.state === 'finished' || !terminalOnly;
   if (routePanel.hasAttribute('data-shell') !== terminalOnly) {
@@ -3300,6 +3338,7 @@ function renderRouteControls() {
   routeSend.hidden = Boolean(shell || creating);
   routeSend.disabled = Boolean(routeDraftSession) || cannotSubmitDraft();
   routeOriginal.hidden = routeInput.value === routeOriginal.textContent;
+  renderPromptHint();
   renderDraftActions();
 }
 
@@ -5908,6 +5947,7 @@ function renderChatStatus(view) {
   // routing, delivery and native progress. Only native work has steps or a clock.
   const preview = (phase === 'ready' || (phase === 'starting' && view.pendingPrompt?.launch)) && view.pendingPrompt;
   const isNativeRich = Boolean(view.rich && activeChatStyle(view.session) !== 'classic');
+  if (view === activeChat) renderDirectRouteInput();
   const richRendered = Boolean(isNativeRich && Array.isArray(snapshot?.richTurns));
   const harness = view.session?.harness;
   const supportsRichStream = harness === 'codex' || harness === 'claude';
@@ -7547,6 +7587,10 @@ function historyEligible(direction) {
 }
 routeInput.addEventListener('keydown', event => {
   if (isTemporary() || event.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey) return;
+  if (event.key === 'Tab' && !event.shiftKey && acceptPromptHint()) {
+    event.preventDefault();
+    return;
+  }
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
   const direction = event.key === 'ArrowUp' ? 'up' : 'down';
   const scope = sessionKey(selected) || 'inbox';
@@ -7563,7 +7607,8 @@ routeInput.addEventListener('keydown', event => {
   renderRouteControls();
   routeInput.setSelectionRange(step.text.length, step.text.length);
 });
-routeInput.addEventListener('input', () => { routeHistoryCursor = null; });
+routeInput.addEventListener('input', () => { routeHistoryCursor = null; renderPromptHint(); });
+routePromptHint?.addEventListener('click', () => { acceptPromptHint(); });
 
 // 键盘弹出时压缩工作区高度
 function syncVisualViewport() {
