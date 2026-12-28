@@ -432,18 +432,26 @@ async function resumeSession(previous, selection) {
   }
 }
 
-function sessionRow(session) {
+function syncHighlightedSessionRow() {
+  const highlighted = selected || sessions.find(s => s.id === inbox.selectedId());
+  const activeKey = sessionFolderKey(highlighted);
+  const activeSession = highlighted ? JSON.stringify([highlighted.id, activeKey]) : '';
+  const changed = activeSession !== revealedSession;
+  for (const current of list.querySelectorAll('[data-session-id][aria-current="true"]')) {
+    if (current.dataset.sessionId !== highlighted?.id) current.setAttribute('aria-current', 'false');
+  }
+  const row = highlighted && findSessionRow(highlighted.id);
+  if (row) {
+    row.setAttribute('aria-current', 'true');
+    const folder = row.closest('details');
+    if (changed && folder) folder.open = true;
+    if (changed) row.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  }
+}
+
+function rowVisualState(session) {
   const [state, tone] = stateLabel(session);
   const harness = toolLabel(session.harness);
-  const entry = element('div', 'session-entry');
-  // Background inventory updates keep running while a row is held. Only
-  // dispatch to the same native destination and use its latest metadata.
-  const onCurrent = action => () => {
-    const current = sessions.find(item => item.id === session.id);
-    if (sameRecipient(session, current) && !!session.archived === !!current.archived) action(current);
-  };
-  const row = element(session.archived ? 'div' : 'button', 'session-row');
-  row.dataset.sessionId = session.id;
   const scope = { codex: '原生归档', workspace: 'SuperA 归档', pending: '原生归档待确认' };
   const pending = resuming.has(session.id);
   const failure = session.resumable && resumeFailures.get(session.id);
@@ -451,15 +459,42 @@ function sessionRow(session) {
     : session.resumable ? (pending ? '正在恢复…' : '点击恢复对话') : state;
   const label = [session.title, harness, detail, session.chat && '可对话'].filter(Boolean).join(' · ');
   const enLabel = [session.title, harness, translateLabel(detail), session.chat && 'Chat available'].filter(Boolean).join(' · ');
+  const age = session.resumable ? (pending ? '正在恢复…' : failure ? '重试' : '待恢复') : sessionAge(session.updatedAt);
+  return { tone, harness, pending, failure, label, enLabel, age };
+}
+
+function sessionRow(session) {
+  const { tone, harness, pending, failure, label, enLabel, age } = rowVisualState(session);
+  const entry = element('div', 'session-entry');
+  // Keep bound metadata mutable so in-place poll updates reuse the DOM node
+  // without breaking clicks, hover states, or sameRecipient checks.
+  let boundSession = session;
+  let openCurrentRow = null;
+  const onCurrent = action => () => {
+    const current = sessions.find(item => item.id === boundSession.id);
+    if (!current || !!boundSession.archived !== !!current.archived) return;
+    if (sameRecipient(boundSession, current)) return void action(current);
+    // For opening a row, allow a live session at the same id whose metadata
+    // (such as cwd/revision) just refreshed between polls instead of silently
+    // swallowing the user's click; destructive actions still require exact match.
+    if (action === openCurrentRow && !current.temporary && !boundSession.temporary && current.harness === boundSession.harness) {
+      action(current);
+    }
+  };
+  const row = element(session.archived ? 'div' : 'button', 'session-row');
+  row.dataset.sessionId = session.id;
   ui(row, label, 'title', enLabel);
   ui(row, label, 'aria-label', enLabel);
-  const age = session.resumable ? (pending ? '正在恢复…' : failure ? '重试' : '待恢复') : sessionAge(session.updatedAt);
   const harnessBadge = element('span', 'row-harness');
   harnessBadge.dataset.tool = session.harness || 'api';
   harnessBadge.setAttribute('aria-hidden', 'true');
   harnessBadge.append(icon(session.harness || 'api'));
-  row.append(harnessBadge, renderTitle(element('span', 'row-title'), session), ui(element('span', 'row-age'), age || harness));
+  const titleNode = renderTitle(element('span', 'row-title'), session);
+  const ageNode = ui(element('span', 'row-age'), age || harness);
+  row.append(harnessBadge, titleNode, ageNode);
   entry.append(row);
+  let status = null;
+  let rename = null;
   if (!session.archived) {
     row.type = 'button';
     if (pending) row.setAttribute('aria-busy', 'true');
@@ -469,11 +504,11 @@ function sessionRow(session) {
       entry.append(ui(notice, failure));
     }
     row.setAttribute('aria-current', String((selected?.id || inbox.selectedId()) === session.id));
-    const status = element('span', 'status-dot');
+    status = element('span', 'status-dot');
     status.dataset.tone = tone;
     status.setAttribute('aria-hidden', 'true');
     harnessBadge.append(status);
-    const activateRow = onCurrent(current => {
+    openCurrentRow = current => {
       personalModel?.close();
       if (resuming.has(current.id)) return;
       const selection = ++resumeSelection;
@@ -483,7 +518,8 @@ function sessionRow(session) {
         inbox.inspect(current.id);
       } else if (selected?.id !== current.id) openSession(current, row, { animate: false });
       else { setDrawer(false); focusSessionInput(); }
-    });
+    };
+    const activateRow = onCurrent(openCurrentRow);
     let rowTap = null;
     let rowPointerActivated = false;
     row.addEventListener('pointerdown', event => {
@@ -491,13 +527,28 @@ function sessionRow(session) {
       rowPointerActivated = false;
       if (!event.isPrimary || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (row.draggable) return;
+      // On desktop mouse/trackpad pointers outside inbox drag mode, switch immediately
+      // on pointerdown (matching top mode tabs) so macOS WKWebView never drops a light
+      // tap to hover reflow, slight pointer drift, or a concurrent poll refresh.
+      // When in the combined inbox view (where dragging a row into the composer is
+      // active), wait for pointerup so dragging does not immediately inspect the row.
+      const inboxDragEligible = Boolean(
+        !composingNew && !selected && !followsTask() &&
+        !row.closest('[data-folder="temporary"]') &&
+        workspace.dataset.inbox === 'true' && workspace.dataset.view === 'inbox',
+      );
+      if (event.pointerType !== 'touch' && !inboxDragEligible) {
+        rowPointerActivated = true;
+        activateRow();
+        return;
+      }
       rowTap = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, time: Date.now() };
     });
     row.addEventListener('pointerup', event => {
       const tap = rowTap;
       rowTap = null;
       if (!tap || event.pointerId !== tap.pointerId || !event.isPrimary || event.button !== 0) return;
-      if (Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 8) return;
+      if (Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 12) return;
       if (Date.now() - tap.time > 600) return;
       rowPointerActivated = true;
       activateRow();
@@ -510,7 +561,7 @@ function sessionRow(session) {
       }
       activateRow();
     });
-    const rename = element('button', 'session-rename');
+    rename = element('button', 'session-rename');
     rename.type = 'button';
     rename.disabled = pending;
     rename.dataset.renameSessionId = session.id;
@@ -530,6 +581,35 @@ function sessionRow(session) {
   archive.disabled = pending || pendingArchives.has(session.id);
   archive.addEventListener('click', onCurrent(current => toggleArchive(current)));
   entry.append(archive);
+  entry._updateSession = next => {
+    boundSession = next;
+    const state = rowVisualState(next);
+    ui(row, state.label, 'title', state.enLabel);
+    ui(row, state.label, 'aria-label', state.enLabel);
+    renderTitle(titleNode, next);
+    ui(ageNode, state.age || state.harness);
+    if (status) status.dataset.tone = state.tone;
+    if (!next.archived) {
+      if (state.pending) row.setAttribute('aria-busy', 'true');
+      else row.removeAttribute('aria-busy');
+      row.setAttribute('aria-current', String((selected?.id || inbox.selectedId()) === next.id));
+      const existingNotice = entry.querySelector('.resume-error');
+      if (state.failure) {
+        if (existingNotice) ui(existingNotice, state.failure);
+        else {
+          const notice = element('p', 'resume-error');
+          notice.setAttribute('role', 'status');
+          row.after(ui(notice, state.failure));
+        }
+      } else existingNotice?.remove();
+    }
+    if (rename) {
+      rename.disabled = state.pending;
+      ui(rename, '重命名：' + next.title, 'aria-label');
+    }
+    archive.disabled = state.pending || pendingArchives.has(next.id);
+    ui(archive, (next.archived ? '恢复：' : '归档：') + next.title, 'aria-label');
+  };
   return entry;
 }
 
@@ -614,6 +694,7 @@ function visibleSessions() {
 }
 
 const paintSessionList = keepPressTarget(list, renderSessionList);
+let listStructureKey = '';
 
 function renderSessions(force = false) {
   conversation.permissions?.main(selected);
@@ -628,6 +709,9 @@ function renderSessions(force = false) {
       if (!openTrainingChat(recent)) showRouteFeedback('请先处理当前草稿，再打开训练会话。','notice');
     }:null;
   }
+  // Update selection highlight immediately even while keepPressTarget defers full DOM repaints,
+  // so clicking a sidebar row gives instant visual feedback without a 120ms lag.
+  syncHighlightedSessionRow();
   paintSessionList(force);
 }
 
@@ -641,21 +725,52 @@ function renderSessionList(force) {
   const activeSession = highlighted ? JSON.stringify([highlighted.id, activeKey]) : '';
   const reveal = activeSession !== revealedSession;
   revealedSession = activeSession;
-  if (!force && fingerprint === listFingerprint) {
-    if (reveal) {
-      list.querySelector('[data-session-id][aria-current="true"]')?.setAttribute('aria-current', 'false');
-      const row = highlighted && findSessionRow(highlighted.id);
-      if (row) {
-        row.setAttribute('aria-current', 'true');
-        row.closest('details').open = true;
-        row.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-      }
+  const active = selected?.id || inbox.selectedId();
+  if (reveal) {
+    for (const current of list.querySelectorAll('[data-session-id][aria-current="true"]')) {
+      if (current.dataset.sessionId !== active) current.setAttribute('aria-current', 'false');
     }
-    return;
+    const row = active && findSessionRow(active);
+    if (row) {
+      row.setAttribute('aria-current', 'true');
+      row.closest('details').open = true;
+      row.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    }
   }
+  if (!force && fingerprint === listFingerprint) return;
+  const structureKey = JSON.stringify([
+    showArchives, sessionSearch, sessionFilter, Boolean(conversation.paired),
+    visible.map(s => [
+      s.id, sessionFolderKey(s), s.harness, s.createdAt, s.revision || '', s.cwd || '',
+      Boolean(s.archived), Boolean(s.temporary), ordinaryTask(s), Boolean(s.subtasks?.length),
+      s.subtasks?.map(t => [t.id, t.state, t.title, t.archived, t.finished]) || null,
+    ]),
+  ]);
   listFingerprint = fingerprint;
   byId('session-count').textContent = visible.length;
   byId('session-count').hidden = false;
+  // When only live metadata (updatedAt, state, title, minute tick) changed and the
+  // folder/row layout is identical, patch rows in place instead of destroying DOM nodes.
+  if (!force && structureKey === listStructureKey && visible.length) {
+    let patchedAll = true;
+    for (const session of visible) {
+      const row = findSessionRow(session.id);
+      const entry = row?.parentElement;
+      if (typeof entry?._updateSession === 'function') entry._updateSession(session);
+      else { patchedAll = false; break; }
+    }
+    if (patchedAll) {
+      if (reveal && highlighted) {
+        const row = findSessionRow(highlighted.id);
+        if (row) {
+          row.closest('details').open = true;
+          row.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        }
+      }
+      return;
+    }
+  }
+  listStructureKey = structureKey;
   for (const folder of list.querySelectorAll('[data-folder]')) rememberFolderState(folder);
   const sessionFolders = new Map();
   for (const session of visible) {

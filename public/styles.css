@@ -453,7 +453,12 @@ html[data-theme="dsh"] .rail {
   pointer-events: none;
 }
 .session-entry > .session-rename { inset-inline-end: calc(var(--row-action) + 3px); }
-.session-entry:is(:hover, :focus-within) > :is(.session-rename, .session-archive),
+@media (hover: hover) {
+  .session-entry:hover > :is(.session-rename, .session-archive) { opacity: 1; pointer-events: auto; }
+  .session-entry:hover .row-age { display: none; }
+  .session-entry:hover > button.session-row { padding-inline-end: calc(2 * var(--row-action) + 6px); }
+}
+.session-entry:focus-within > :is(.session-rename, .session-archive),
 .archived-sessions .session-archive { opacity: 1; pointer-events: auto; }
 
 .session-row {
@@ -493,9 +498,9 @@ html[data-theme="dsh"] .rail {
 .session-entry:hover .session-row { background: var(--hover); }
 .session-row[aria-current="true"] { background: var(--muted-surface); }
 .row-age { flex: none; margin-left: auto; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.session-entry:is(:hover, :focus-within) .row-age, .archived-sessions .row-age { display: none; }
+.session-entry:focus-within .row-age, .archived-sessions .row-age { display: none; }
 .session-entry .session-row[aria-busy="true"] .row-age { display: inline; color: var(--accent-ink); }
-.session-entry:is(:hover, :focus-within) > button.session-row { padding-inline-end: calc(2 * var(--row-action) + 6px); }
+.session-entry:focus-within > button.session-row { padding-inline-end: calc(2 * var(--row-action) + 6px); }
 .archived-sessions .session-row { cursor: default; padding-inline-end: calc(var(--row-action) + 6px); }
 .session-entry > button:is(.session-rename, .session-archive):not(:disabled):active { transform: translateY(-50%); }
 .tool-symbol {
@@ -1741,6 +1746,7 @@ label.settings-option { cursor: pointer; }
   .rail-heading { height: 44px; padding-left: 8px; }
   .rail .button, .session-row, .folder-toggle { min-height: var(--touch); }
   .route-resize, .row-age { display: none; }
+  .session-row[aria-busy="true"] .row-age { display: inline; }
   #session-alerts { max-width: 46px; white-space: nowrap; overflow: hidden; }
   .session-entry { --row-action: var(--touch); }
   .session-entry > :is(.session-rename, .session-archive) { opacity: 1; pointer-events: auto; }
