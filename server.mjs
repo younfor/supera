@@ -38,6 +38,7 @@ import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShor
 import { chooseClaudeModel, claudeLaunchModel, claudeModelDisplay, claudePickerReceipt, readClaudeChoices } from './src/native/claude-picker.mjs';
 import { filterPiPicker, readPiChoices } from './src/native/pi-picker.mjs';
 import { isClaudeProcess, claudeMessage, canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './src/native/native-submit.mjs';
+import { extractPromptHint } from './src/native/prompt-hint.mjs';
 import { createProjectReader } from './src/workspace/project-context.mjs';
 import { claudeRecap, createSessionTitles, MANUAL_CATEGORY, MANUAL_TITLE } from './src/sessions/session-titles.mjs';
 import { createSessionSummaries } from './src/sessions/session-summary.mjs';
@@ -2348,7 +2349,14 @@ export async function createSuperA({
           // Terminal view needs counters only. Do not serialize chat history or collect images.
           return sendJson(response, 200, { usage: snapshot.usage, status: snapshot.status });
         }
-        sendHistory(request, response, chatImages.history(terminal, snapshot), terminal.link ? undefined : observe);
+        let withHint = snapshot;
+        if (!historyOptions.inbox && snapshot?.status === 'ready' && terminal.state === 'live' && !terminal.link &&
+            ['claude', 'codex', 'antigravity', 'trae'].includes(terminal.labels?.['supera.harness'])) {
+          const screen = await query('terminal.read', { terminal: terminal.address, lines: 0 }, 500).catch(() => null);
+          const promptHint = extractPromptHint(terminal, screen);
+          if (promptHint) withHint = { ...snapshot, promptHint };
+        }
+        sendHistory(request, response, chatImages.history(terminal, withHint), terminal.link ? undefined : observe);
         return;
       }
       if (hasTerminalHistory(terminal.labels)) throw new RequestError(405, '此工具仅通过原生终端接收输入。');
