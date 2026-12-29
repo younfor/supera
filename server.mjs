@@ -21,6 +21,7 @@ import { claudeMarker, hookArgs, hookFile, readClaudeChat, readClaudeHistory, re
 import { createClaudeApprovalBridge } from './src/native/claude-approval-bridge.mjs';
 import { codexInteractiveRequest } from './src/native/codex-requests.mjs';
 import { createChatImages } from './src/native/chat-images.mjs';
+import { readLocalImage } from './src/native/local-image.mjs';
 import { chatSocket, createChat } from './src/native/chat.mjs';
 import { runClaudeSideAsk, runCodexSideAsk } from './src/native/side-ask.mjs';
 import { createAgyInputReceipt, createTerminalHistory, hasTerminalHistory, historyArgs } from './src/native/terminal-history.mjs';
@@ -2275,6 +2276,23 @@ export async function createSuperA({
         }
       }
       return response.writeHead(404).end();
+    }
+    if (pathname === '/api/local-image' && request.method === 'GET') {
+      response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      response.setHeader('X-Content-Type-Options', 'nosniff');
+      response.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'");
+      const site = request.headers['sec-fetch-site'];
+      if (site && site !== 'same-origin' && site !== 'none') {
+        throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      }
+      const image = await readLocalImage(searchParams.get('path'));
+      if (!image) return response.writeHead(404).end();
+      response.writeHead(200, {
+        'Content-Type': image.type,
+        'Content-Length': image.bytes.length,
+        'Cache-Control': 'private, max-age=5',
+      });
+      return response.end(image.bytes);
     }
     const requestRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/chat\/requests$/i);
     if (requestRoute && request.method === 'POST') {

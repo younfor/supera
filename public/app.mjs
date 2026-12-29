@@ -1,4 +1,4 @@
-import { imageCaption, messageGallery } from './extensions/images.mjs';
+import { imageCaption, messageGallery, previewLocalImage } from './extensions/images.mjs';
 import { renderUsage, replyStamp } from './chat-usage.mjs';
 import { monitorCodex } from './codex-startup.mjs';
 import { agyImageCaptionAllowed, agyMessage, agyModelMatches, agyReadyState, agyVisiblePrompt } from './antigravity-prompt.mjs';
@@ -195,6 +195,16 @@ function composeWithReplyQuote(text, targetSessionId, harness = selected?.harnes
 replyQuoteClear?.addEventListener('click', () => {
   clearReplyQuote();
   inlineDraft.field().focus({ preventScroll: true });
+});
+
+document.addEventListener('click', event => {
+  const target = event.target?.closest?.('.chat-md-image-btn, a.chat-local-image-link');
+  if (!target) return;
+  const src = target.dataset.localImageSrc;
+  if (!src) return;
+  if (target.tagName === 'A' && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)) return;
+  event.preventDefault();
+  previewLocalImage(src, target.dataset.localImageAlt || '');
 });
 const conversationMode = byId('conversation-mode');
 try {
