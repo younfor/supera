@@ -388,6 +388,9 @@ html[data-theme="mint"] .codex-ui {
 .codex-ui .chat-scroll {
   padding: 24px max(24px, var(--main-gutter)) 24px;
 }
+.codex-ui .main-area > :is(.active-workspace, .route-panel, .empty) {
+  --cx-max-w: var(--card-width);
+}
 .codex-ui .chat-history {
   max-width: var(--cx-max-w);
   gap: 24px;
@@ -494,7 +497,7 @@ html[data-theme="mint"] .codex-ui {
   min-width: 0;
 }
 .cx-user-bubble {
-  max-width: min(82%, 560px);
+  max-width: min(82%, 780px);
   padding: 9px 16px;
   border-radius: 20px;
   background: var(--cx-bubble);
@@ -513,7 +516,7 @@ html[data-theme="mint"] .codex-ui {
   font-size: 14.5px;
 }
 .cx-turn[data-style="antigravity"] .cx-user-bubble {
-  max-width: min(82%, 560px);
+  max-width: min(82%, 780px);
   width: fit-content;
   border-radius: 14px;
   padding: 10px 15px;
@@ -910,6 +913,11 @@ html[data-theme="mint"] .codex-ui {
 }
 .ag-progress-label {
   font-weight: 450;
+}
+.ag-step-body .cx-thought-body {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
 }
 .ag-progress-list {
   display: flex;
@@ -1781,13 +1789,7 @@ html[data-theme="mint"] .codex-ui[data-chat-style="codex"] .route-entry:focus-wi
   height: 30px;
   border-radius: 999px;
 }
-/* Keep context usage with the accessory controls. Only offer Send alongside
-   Stop when there is an actionable follow-up, including an image-only draft. */
 .codex-ui[data-chat-style="codex"] #route-image-pick { order: -2; }
-.codex-ui[data-chat-style="codex"] #chat-usage { order: -1; }
-.codex-ui[data-chat-style="codex"] #codex-stop:not([hidden]) ~ #route-send:disabled {
-  display: none;
-}
 .codex-ui[data-chat-style="codex"] #route-send:enabled {
   background: #ecebe8;
   color: #191715;
@@ -2307,6 +2309,7 @@ html[data-theme="mint"] .ag-project-path {
 }
 .workspace[data-chat-style="antigravity"] #hub-route { order: 3; }
 .workspace[data-chat-style="antigravity"] #route-cancel,
+.workspace[data-chat-style="antigravity"] #chat-usage,
 .workspace[data-chat-style="antigravity"] #codex-stop,
 .workspace[data-chat-style="antigravity"] #route-send {
   order: 4;

@@ -541,6 +541,10 @@ html[data-theme="dsh"] .rail {
   min-height: 0;
   overflow: hidden;
 }
+.main-area > :is(.active-workspace, .route-panel, .empty) {
+  --card-width: clamp(736px, 88cqw, 1280px);
+  --content-width: calc(var(--card-width) - 32px);
+}
 .empty, .active-workspace { grid-area: 2 / 1; min-height: 0; min-width: 0; }
 .main-area:has(.active-workspace[hidden]) :is(.session-identity, .session-actions, .mode-tabs) { display: none; }
 .main-area:has(.active-workspace[hidden]) .session-bar { border: 0; }
@@ -770,6 +774,47 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 .chat-message.user:has(+ .user):not(:has(.turn-details)) .chat-message-body { max-width: 100%; }
 .chat-message-body :not(pre) > code { padding: 2px 5px; border-radius: 6px; background: var(--code-surface); box-shadow: inset 0 0 0 1px var(--hover); font-size: .9em; }
 .chat-message-body a { color: var(--accent-ink); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.chat-md-image {
+  margin: 6px 0;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: min(100%, 640px);
+}
+.chat-md-image-btn {
+  display: block;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--code-surface, var(--panel));
+  cursor: zoom-in;
+  line-height: 0;
+}
+.chat-md-image-btn img {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.chat-md-image[data-broken="true"] .chat-md-image-btn { display: none; }
+.chat-md-image-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.chat-md-image-caption {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-md-image-open { flex: none; font-size: 12px; }
 .chat-message-body pre {
   max-width: 100%;
   margin: 0;
@@ -908,6 +953,7 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
 .route-composer:has(:focus-visible:not(textarea)) { box-shadow: 0 0 0 1px var(--line-strong); }
 .route-assist {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   flex: 0 4 auto;
   align-content: start;
   gap: 4px;
@@ -916,9 +962,11 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   max-height: min(22cqh, 152px);
   padding: 7px 16px 2px;
   border-bottom: 1px solid var(--line);
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   scrollbar-width: thin;
 }
+#route-kept, .route-result { min-width: 0; max-width: 100%; overflow: hidden; }
 .route-assist:not(:has(.route-result > :not([hidden]), .route-handoff:not([hidden]), #route-kept:not([hidden]))) { display: none; }
 
 .route-entry {
@@ -1160,9 +1208,9 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   padding: 2px 4px 5px;
 }
 .route-draft-label { flex: 1 1 220px; min-width: 0; line-height: 1.55; }
-.route-draft-label > div { display: flex; gap: 8px; align-items: center; }
+.route-draft-label > div { display: flex; gap: 8px; align-items: center; min-width: 0; }
 #route-draft-state { flex: none; font-weight: 600; color: var(--ink); }
-#route-draft-target, .route-kept-row > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#route-draft-target, .route-kept-row > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #route-draft-target { font-size: 11px; }
 #route-draft-hint { overflow-wrap: anywhere; }
 #route-copy-status { color: var(--muted); font-size: 11px; }
