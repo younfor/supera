@@ -404,7 +404,7 @@ export function moduleHooks(entry, { request, activeSession, guard, signal }) {
 
 export function mountExtensions(container, { request, activeSession, draftState, imageInput, subtaskHost, pairedHost,
   categoryHost, temporaryHost, messageHost, historyArtifacts, referenceRows, currentEditor, inspectDelivery,
-  runPreviewHost, worktreeHost, attentionHost }) {
+  runPreviewHost, worktreeHost, attentionHost, replyQuoteHost, markdown }) {
   const shared = new Map();
   const controls = new Map();
   const legacy = new Set();
@@ -497,6 +497,11 @@ export function mountExtensions(container, { request, activeSession, draftState,
           register: api => install('replies', {
             completedReply: guard(api.completedReply), mark: guard(api.mark), clear: guard(api.clear),
           }, signal),
+        }),
+        ...(entry.id === 'quote' && {
+          activeSession: guard(activeSession),
+          replyQuote: replyQuoteHost,
+          markdown,
         }),
         ...(entry.id === 'turn-links' && {
           register: api => install('turnLinks', { locate: guard(api.locate), sync: guard(api.sync) }, signal),
