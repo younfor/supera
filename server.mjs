@@ -156,6 +156,7 @@ const assets = new Map([
   ['/personal-model.mjs', ['public/personal-model.mjs', 'text/javascript; charset=utf-8']],
   ['/personal-model.css', ['public/personal-model.css', 'text/css; charset=utf-8']],
   ['/subscription.mjs', ['public/subscription.mjs', 'text/javascript; charset=utf-8']],
+  ['/skydive.mjs', ['public/skydive.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-links.mjs', ['public/terminal-links.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-ime.mjs', ['public/terminal-ime.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-touch.mjs', ['public/terminal-touch.mjs', 'text/javascript; charset=utf-8']],
