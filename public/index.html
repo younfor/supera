@@ -98,6 +98,30 @@
         </header>
         <div id="subscription-data"><p role="status">正在读取额度…</p></div>
       </section>
+      <section id="skydive-panel" class="choice-menu" popover role="dialog" aria-label="SkyDive">
+        <header>
+          <strong>SkyDive</strong>
+          <span id="skydive-mode-badge" class="skydive-badge">检测中</span>
+          <button type="button" id="skydive-refresh" title="刷新状态" aria-label="刷新状态">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 6a5.5 5.5 0 1 0 .1 4M13 2v4H9"/></svg>
+          </button>
+        </header>
+        <div id="skydive-body" class="skydive-body">
+          <p id="skydive-meta" class="skydive-meta" role="status">正在检测本机 SkyDive / Lightfield…</p>
+          <div class="skydive-primary-row">
+            <button type="button" id="skydive-start" class="skydive-action primary">启动 SkyDive</button>
+            <button type="button" id="skydive-restart" class="skydive-action" hidden>重启</button>
+            <button type="button" id="skydive-stop" class="skydive-action danger" hidden>停止</button>
+          </div>
+          <div class="skydive-grid">
+            <button type="button" id="skydive-pin-reply" class="skydive-action">最近回复上屏</button>
+            <button type="button" id="skydive-preview" class="skydive-action">Lightfield 试映</button>
+            <button type="button" id="skydive-note" class="skydive-action">桌面便签</button>
+            <button type="button" id="skydive-clear" class="skydive-action">清空浮层</button>
+          </div>
+          <p id="skydive-feedback" class="skydive-feedback" role="status" hidden></p>
+        </div>
+      </section>
       <footer class="rail-footer">
         <span class="engine" title="本机终端" role="status">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M12 17v3m-4 0h8"/></svg>
@@ -105,6 +129,13 @@
         </span>
         <span>本地工作区</span>
         <div class="rail-actions">
+          <button id="skydive-toggle" class="button subtle icon-button skydive-trigger" type="button" popovertarget="skydive-panel" aria-haspopup="dialog" aria-expanded="false" aria-label="SkyDive 桌面浮窗" title="SkyDive 桌面浮窗" hidden>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4.5" width="18" height="12.5" rx="3"/>
+              <path d="M8 20h8M12 17v3M7.5 10.5c1.6-2 3.2-2 4.5 0s2.9 2 4.5 0"/>
+            </svg>
+            <span class="skydive-dot" data-state="idle" aria-hidden="true"></span>
+          </button>
           <button id="theme-toggle" class="button subtle icon-button" type="button" aria-label="切换深浅色" title="切换深浅色">
             <svg class="theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
               <path d="M20.8 14.1A9 9 0 0 1 9.9 3.2a7.8 7.8 0 0 0 10.9 10.9Z"/>
