@@ -15,6 +15,7 @@ With Chrome and `playwright-core` available, run the following checks separately
 | `node bench/session-message-smoke.mjs` | Preview, confirmation, stale session rejection and preserving the main draft |
 | `node bench/deliverables-smoke.mjs` | Separating tool receipts from reply references, locating and copying results |
 | `node bench/subtask-lifecycle-smoke.mjs` | Waiting, idle and finished children, lazy history and keyboard focus |
+| `node bench/side-ask-smoke.mjs` | Side Ask queueing, stop, reasoning fold and keeping the reading position for a quoted reply |
 | `node bench/antigravity-worked-smoke.mjs` | Folding a finished Antigravity turn into one collapsed `Worked for` row with steps and thoughts inside |
 | `node bench/devices-smoke.mjs` | Opening saved SSH devices in Settings and copying a command without starting SSH |
 
@@ -48,6 +49,7 @@ NODE_PATH="$driver/node_modules" node bench/terminal-links-smoke.mjs
 NODE_PATH="$driver/node_modules" node bench/startup-smoke.mjs
 NODE_PATH="$driver/node_modules" node bench/target-smoke.mjs
 NODE_PATH="$driver/node_modules" node bench/detail-draft-smoke.mjs
+NODE_PATH="$driver/node_modules" node bench/side-ask-smoke.mjs
 ```
 
 The test uses a fresh Chrome context for each combination of desktop (1100 × 704) or touch (390 × 844) and Shell alone or Shell with an assistant. It checks the first-use guide and its saved switch, workspace selection, and returning to an unsent chat draft. It types `pwd` into xterm and verifies the outgoing bytes and simulated reply. The touch check watches for unwanted input focus before an explicit tap.

@@ -45,6 +45,23 @@ function webLink(href) {
   } catch { /* Render the label alone. */ }
 }
 
+const LOCAL_IMAGE_EXT = /\.(?:png|jpe?g|webp|gif)$/i;
+function localImageLink(raw) {
+  if (typeof raw !== 'string') return null;
+  let value = raw.trim();
+  if (!value || value.length > 2048 || /[\u0000-\u001f\u007f]/.test(value)) return null;
+  if (/^file:\/\//i.test(value)) {
+    try {
+      const url = new URL(value);
+      if (url.hostname && url.hostname !== 'localhost') return null;
+      value = decodeURIComponent(url.pathname);
+    } catch { return null; }
+  }
+  if (!value.startsWith('/') || !LOCAL_IMAGE_EXT.test(value)) return null;
+  const name = value.split('/').pop() || value;
+  return { path: value, name, src: '/api/local-image?path=' + encodeURIComponent(value) };
+}
+
 function render(parent, tokens) {
   for (const t of tokens) {
     let child;
@@ -71,8 +88,59 @@ function render(parent, tokens) {
         child.append(code);
         break;
       }
-      case 'image': case 'link': {
+      case 'image': {
+        const localImg = localImageLink(t.href);
+        if (localImg) {
+          const figure = node('figure', 'chat-md-image');
+          const trigger = node('button', 'chat-md-image-btn');
+          trigger.type = 'button';
+          trigger.dataset.localImageSrc = localImg.src;
+          trigger.dataset.localImageAlt = t.text || localImg.name;
+          trigger.setAttribute('aria-haspopup', 'dialog');
+          const img = node('img');
+          img.src = localImg.src;
+          img.alt = t.text || localImg.name;
+          img.loading = 'lazy';
+          img.decoding = 'async';
+          img.addEventListener('error', () => { figure.dataset.broken = 'true'; }, { once: true });
+          trigger.append(img);
+          const bar = node('figcaption', 'chat-md-image-bar');
+          const caption = node('span', 'chat-md-image-caption');
+          caption.textContent = t.text || localImg.name;
+          caption.title = localImg.path;
+          const openLink = node('a', 'chat-link chat-md-image-open');
+          openLink.href = localImg.src;
+          openLink.target = '_blank';
+          openLink.rel = 'noreferrer noopener';
+          ui(openLink, '打开原图 ↗');
+          bar.append(caption, openLink);
+          figure.append(trigger, bar);
+          parent.append(figure);
+          continue;
+        }
         const href = webLink(t.href);
+        child = node(href ? 'a' : 'span', href ? 'chat-link' : '');
+        if (href) { child.href = href; child.target = '_blank'; child.rel = 'noreferrer noopener'; }
+        if (!t.tokens?.length) {
+          if (t.text) child.textContent = t.text;
+          else ui(child, '链接');
+        }
+        break;
+      }
+      case 'link': {
+        const href = webLink(t.href);
+        const localImg = !href ? localImageLink(t.href) : null;
+        if (localImg) {
+          child = node('a', 'chat-link chat-local-image-link');
+          child.href = localImg.src;
+          child.dataset.localImageSrc = localImg.src;
+          child.dataset.localImageAlt = t.text || localImg.name;
+          child.title = localImg.path;
+          child.target = '_blank';
+          child.rel = 'noreferrer noopener';
+          if (!t.tokens?.length) child.textContent = t.text || localImg.name;
+          break;
+        }
         child = node(href ? 'a' : 'span', href ? 'chat-link' : '');
         if (href) { child.href = href; child.target = '_blank'; child.rel = 'noreferrer noopener'; }
         if (!t.tokens?.length) {

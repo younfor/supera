@@ -10,6 +10,31 @@ export function terminalHref(raw) {
   } catch { return null; }
 }
 
+const LOCAL_IMAGE_PATH = /\.(?:png|jpe?g|webp|gif)$/i;
+export function terminalImagePath(raw) {
+  if (typeof raw !== 'string' || raw.length > 2048 || /[\s\\\p{Cc}\p{Cf}]/u.test(raw)) return null;
+  let value = raw;
+  if (/^file:\/\//i.test(value)) {
+    try {
+      const url = new URL(value);
+      if (url.hostname && url.hostname !== 'localhost') return null;
+      value = decodeURIComponent(url.pathname);
+    } catch { return null; }
+  }
+  if (!value.startsWith('/') || value.startsWith('//') || !LOCAL_IMAGE_PATH.test(value)) return null;
+  return value;
+}
+
+function resolveTerminalTarget(raw, origin) {
+  const web = terminalHref(raw);
+  if (web) return web;
+  const imagePath = terminalImagePath(raw);
+  if (!imagePath || !origin || !/^https?:\/\//i.test(origin)) return null;
+  try {
+    return new URL('/api/local-image?path=' + encodeURIComponent(imagePath), origin).href;
+  } catch { return null; }
+}
+
 // xterm 6 caches providers for a row even when an unhovered link is overwritten.
 // Its public buffer exposes the label but only the OSC service knows its target.
 const oscId = cell => cell.hasExtendedAttrs?.() && cell.extended.urlId;
@@ -79,6 +104,7 @@ function bareLinks(terminal, y) {
 
   const position = n => ({ x: n % cols + 1, y: Math.floor(n / cols) + 1 });
   const links = [];
+  const covered = [];
   const scheme = /https?:\/\//ig;
   for (let match; (match = scheme.exec(text));) {
     const at = match.index;
@@ -87,7 +113,22 @@ function bareLinks(terminal, y) {
     scheme.lastIndex = until;
     const raw = text.slice(at, until);
     const start = position(offsets[at]), end = position(offsets[until - 1]);
-    if (start.y <= y && y <= end.y && terminalHref(raw)) links.push({ text: raw, range: { start, end } });
+    if (start.y <= y && y <= end.y && terminalHref(raw)) {
+      links.push({ text: raw, range: { start, end } });
+      covered.push([at, until]);
+    }
+  }
+  const localImg = /(?:file:\/\/)?\/[^\s<>"'`()\[\]{}|\\\u0000-\u001f]+?\.(?:png|jpe?g|webp|gif)(?=$|[\s<>"'`()\[\]{}.,:;!?'’”）。，、！？；：】》」』])/ig;
+  for (let match; (match = localImg.exec(text));) {
+    const at = match.index;
+    const until = at + match[0].length;
+    if (at && /[\w:@.-]/.test(text[at - 1])) continue;
+    if (covered.some(([s, e]) => at < e && until > s)) continue;
+    const raw = match[0];
+    const start = position(offsets[at]), end = position(offsets[until - 1]);
+    if (start.y <= y && y <= end.y && terminalImagePath(raw)) {
+      links.push({ text: raw, range: { start, end } });
+    }
   }
   return links;
 }
@@ -95,6 +136,7 @@ function bareLinks(terminal, y) {
 export function attachTerminalLinks(terminal) {
   const element = terminal.element;
   const page = element.ownerDocument;
+  const origin = page.defaultView?.location?.origin || '';
   const listeners = new AbortController();
   const { signal } = listeners;
   let down;
@@ -109,7 +151,7 @@ export function attachTerminalLinks(terminal) {
   function handlers(current) {
     return {
       hover(event, text, range) {
-        const href = terminalHref(text);
+        const href = resolveTerminalTarget(text, origin);
         if (href && current(text, range)) element.title = href;
         else leave();
       },
@@ -118,7 +160,7 @@ export function attachTerminalLinks(terminal) {
         if (!down || !event.isTrusted || event.type !== 'mouseup' || event.button || event.ctrlKey ||
             event.defaultPrevented || terminal.hasSelection() ||
             Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) > 4) return;
-        const href = terminalHref(text);
+        const href = resolveTerminalTarget(text, origin);
         if (!href || element.title !== href || !current(text, range)) return leave();
         if (page.documentElement.dataset.superaMac !== 'true') {
           page.defaultView.open(href, '_blank', 'noopener,noreferrer');

@@ -912,7 +912,7 @@ html[data-theme="gallery"] #route-send:enabled { background: var(--gallery-actio
   color: var(--secondary); border: 0; padding: 0; border-radius: 50%; background: transparent; cursor: pointer;
 }
 #chat-usage:hover, #chat-usage:focus-visible { background: var(--hover); color: var(--ink); }
-#chat-usage:not([hidden]) + #route-send { margin-left: 0; }
+#chat-usage:not([hidden]) ~ :is(#codex-stop, #route-send) { margin-left: 0; }
 #route-panel #chat-count,
 #route-panel:not([data-shell]) #route-direct,
 #route-panel:not([data-shell]) .route-status:has(#follow-status[hidden]) { display: none; }
