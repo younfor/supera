@@ -38,8 +38,8 @@ export function findLocalInstall({ home = os.homedir(), env = process.env } = {}
   const repoCandidates = [];
   if (env.SKYDIVE_REPO_DIR) repoCandidates.push(env.SKYDIVE_REPO_DIR);
   repoCandidates.push(
-    path.join(home, 'nera', 'skydive'),
     path.join(home, 'personal', 'skydive'),
+    path.join(home, 'nera', 'skydive'),
     path.join(home, 'skydive'),
   );
   let launcherPath = null;

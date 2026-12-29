@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { findLocalInstall } from '../src/workspace/skydive.mjs';
 import { createSuperA } from '../server.mjs';
 
 test('desktop serves SkyDive separately from the required session startup modules', async t => {
@@ -36,5 +37,29 @@ test('desktop serves SkyDive separately from the required session startup module
   const sky = app.url + '/skydive.mjs';
   assert.equal(seen.has(sky), false, 'A missing SkyDive must not block app.mjs');
   assert.match(main, /import\(['"]\.\/skydive\.mjs['"]\)/);
-  assert.match(await visit(sky), /export function installSkyDive/);
+  const integration = await visit(sky);
+  assert.match(integration, /export function installSkyDive/);
+  for (const name of ['status', 'action']) {
+    const route = '/api/skydive/' + name;
+    const method = name === 'status' ? 'GET' : 'POST';
+    const denied = await fetch(app.url + route, { method, headers: { Origin: app.url } });
+    assert.equal(denied.status, 403);
+    const call = integration.split("request('" + route + "'")[1]?.split(');')[0];
+    assert.match(call, /'X-SuperA-Local': '1'/);
+  }
+});
+
+test('an explicit SkyDive checkout wins, then the personal installation', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'supera-skydive-install-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  for (const parent of ['personal', 'nera', 'explicit']) {
+    const folder = join(home, parent, 'skydive');
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, 'SkyDive-Desktop.command'), '', { mode: 0o700 });
+  }
+  const personal = findLocalInstall({ home, env: {} });
+  assert.equal(personal.launcherPath, join(home, 'personal', 'skydive', 'SkyDive-Desktop.command'));
+  const override = join(home, 'explicit', 'skydive');
+  const selected = findLocalInstall({ home, env: { SKYDIVE_REPO_DIR: override } });
+  assert.equal(selected.launcherPath, join(override, 'SkyDive-Desktop.command'));
 });
