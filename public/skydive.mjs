@@ -90,7 +90,7 @@ export function installSkyDive(request) {
   const refresh = async () => {
     refreshBtn.setAttribute('aria-busy', 'true');
     try {
-      const st = await request('/api/skydive/status');
+      const st = await request('/api/skydive/status', { headers: { 'X-SuperA-Local': '1' } });
       applyStatus(st);
     } catch {
       trigger.hidden = true;
@@ -107,7 +107,7 @@ export function installSkyDive(request) {
     try {
       const res = await request('/api/skydive/action', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', 'X-SuperA-Local': '1' },
         body: JSON.stringify({ action, ...extra }),
       });
       if (res?.status) applyStatus(res.status);
