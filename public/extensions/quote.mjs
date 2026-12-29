@@ -1,7 +1,15 @@
-import { ui } from '../i18n.mjs';
+import { translateLabel, ui } from '../i18n.mjs';
 
 const SIDE_ASK_HARNESSES = new Set(['claude', 'codex']);
 const HARNESS_NAMES = { claude: 'Claude', codex: 'Codex' };
+const MAX_THINKING_CHARS = 12000;
+
+// Elapsed-time labels are dynamic, so they carry their own English text.
+function clockLabel(prefix, prefixEn, ms) {
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  const time = seconds >= 60 ? Math.floor(seconds / 60) + ' 分 ' + seconds % 60 + ' 秒' : seconds + ' 秒';
+  return { source: prefix + ' ' + time, en: prefixEn + ' ' + translateLabel(time) };
+}
 
 // Only an explicit click inserts text. Never submit or alter the routing mode.
 export function quotedDraft(text, draft, limit) {
@@ -143,6 +151,8 @@ function createSideAskPanel({ signal, replyQuote, renderMarkdown }) {
   let state = null;
   let controller = null;
   let composing = false;
+  // Questions sent while a turn is running wait here and go out one by one.
+  const pending = [];
 
   function resizeInput() {
     input.style.height = 'auto';
@@ -152,9 +162,13 @@ function createSideAskPanel({ signal, replyQuote, renderMarkdown }) {
   function syncButtons() {
     const running = Boolean(controller);
     stopBtn.hidden = !running;
-    submitBtn.hidden = running;
-    submitBtn.disabled = running || composing || !input.value.trim();
-    clearBtn.hidden = !state?.history.length && !running;
+    // While a turn runs, Send queues the question behind it instead of replacing Stop.
+    submitBtn.classList.toggle('is-queue', running);
+    submitBtn.disabled = composing || !input.value.trim();
+    const sendLabel = running ? '排队旁问' : '发送旁问';
+    ui(submitBtn, sendLabel, 'aria-label');
+    ui(submitBtn, sendLabel, 'title');
+    clearBtn.hidden = !state?.history.length && !running && !pending.length;
   }
 
   function scrollBottom() {
@@ -186,6 +200,81 @@ function createSideAskPanel({ signal, replyQuote, renderMarkdown }) {
     thread.append(row);
     scrollBottom();
     return { row, body };
+  }
+
+  function markQueued(row) {
+    row.dataset.queued = 'true';
+    const tag = document.createElement('div');
+    tag.className = 'side-ask-queued';
+    const label = document.createElement('span');
+    ui(label, '排队中');
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'button subtle';
+    ui(cancel, '取消', 'aria-label');
+    ui(cancel, '取消这条排队的旁问', 'title');
+    ui(cancel, '取消');
+    tag.append(label, cancel);
+    row.append(tag);
+    return { cancel };
+  }
+
+  function unmarkQueued(row) {
+    delete row.dataset.queued;
+    row.querySelector('.side-ask-queued')?.remove();
+  }
+
+  function clearQueue() {
+    for (const item of pending.splice(0)) item.row.remove();
+  }
+
+  function drainQueue() {
+    if (!state || controller || !pending.length) return;
+    const next = pending.shift();
+    unmarkQueued(next.row);
+    void runQuestion(next.question);
+  }
+
+  // Reasoning streams into its own fold: open while it is the only thing happening,
+  // then folded to a duration once the answer starts.
+  function createThinking(row, body) {
+    const details = document.createElement('details');
+    details.className = 'side-ask-thinking';
+    details.hidden = true;
+    const summary = document.createElement('summary');
+    const label = document.createElement('span');
+    label.className = 'side-ask-thinking-label';
+    summary.append(label);
+    const text = document.createElement('div');
+    text.className = 'side-ask-thinking-body';
+    details.append(summary, text);
+    row.insertBefore(details, body);
+    // null until the reader clicks the fold; their choice then outranks the automatic one.
+    let readerOpen = null;
+    summary.addEventListener('click', () => { readerOpen = !details.open; });
+    return {
+      show(thought) {
+        details.hidden = false;
+        if (readerOpen === null) details.open = true;
+        ui(label, '正在思考…', '', 'Thinking…');
+        text.textContent = thought.length > MAX_THINKING_CHARS ? '…' + thought.slice(-MAX_THINKING_CHARS) : thought;
+        text.scrollTop = text.scrollHeight;
+      },
+      finish(startedAt, answeredAt) {
+        if (readerOpen !== true) details.open = false;
+        const spent = clockLabel('已思考', 'Thought for', (answeredAt || performance.now()) - startedAt);
+        ui(label, spent.source, '', spent.en);
+        text.scrollTop = 0;
+      },
+    };
+  }
+
+  function showNote(body, message, className) {
+    body.replaceChildren();
+    const note = document.createElement('span');
+    note.className = className;
+    ui(note, message);
+    body.append(note);
   }
 
   function attachReplyTools(row, text) {
@@ -231,6 +320,7 @@ function createSideAskPanel({ signal, replyQuote, renderMarkdown }) {
 
   function close() {
     abortStream();
+    clearQueue();
     panel.hidden = true;
     state = null;
     input.value = '';
@@ -239,6 +329,7 @@ function createSideAskPanel({ signal, replyQuote, renderMarkdown }) {
 
   function open({ session, quote }) {
     abortStream();
+    clearQueue();
     const cleanQuote = quote.trim();
     const harnessLabel = HARNESS_NAMES[session.harness] || session.harness;
     state = {
@@ -261,38 +352,78 @@ function createSideAskPanel({ signal, replyQuote, renderMarkdown }) {
     requestAnimationFrame(() => input.focus({ preventScroll: true }));
   }
 
-  async function submitQuestion() {
-    if (!state || controller) return;
+  function submitQuestion() {
+    if (!state || composing) return;
     const question = input.value.trim();
     if (!question) return;
-    const current = state;
-    const priorHistory = current.history.slice();
     input.value = '';
     resizeInput();
+    const { row } = addTurnRow('user', question);
+    if (!controller) return runQuestion(question);
+    const item = { question, row };
+    Object.assign(item, markQueued(row));
+    pending.push(item);
+    item.cancel.addEventListener('click', () => {
+      const index = pending.indexOf(item);
+      if (index >= 0) pending.splice(index, 1);
+      row.remove();
+      syncButtons();
+      input.focus({ preventScroll: true });
+    });
+    syncButtons();
+  }
 
-    addTurnRow('user', question);
+  async function runQuestion(question) {
+    if (!state || controller) return;
+    // History is read when the turn starts, so a queued follow-up sees the answer before it.
+    const current = state;
+    const priorHistory = current.history.slice();
     const assistant = addTurnRow('assistant', '');
+    const loading = assistant.body.firstElementChild;
+    const thinking = createThinking(assistant.row, assistant.body);
     controller = new AbortController();
     const runController = controller;
     syncButtons();
 
+    const startedAt = performance.now();
     let answer = '';
+    let thought = '';
+    let answeredAt = 0;
     let paintFrame = 0;
+    const applyPaint = final => {
+      if (answer) {
+        // The answer takes over; the reasoning folds to the time it took.
+        if (!answeredAt) {
+          answeredAt = performance.now();
+          thinking.finish(startedAt, answeredAt);
+        }
+        loading.remove();
+        renderRich(assistant.body, answer, { streaming: !final });
+      } else if (thought) {
+        loading.remove();
+        thinking.show(thought);
+      }
+      scrollBottom();
+    };
     const schedulePaint = (final = false) => {
       if (final) {
         cancelAnimationFrame(paintFrame);
         paintFrame = 0;
-        renderRich(assistant.body, answer, { streaming: false });
-        scrollBottom();
+        applyPaint(true);
         return;
       }
       if (paintFrame) return;
       paintFrame = requestAnimationFrame(() => {
         paintFrame = 0;
-        renderRich(assistant.body, answer, { streaming: true });
-        scrollBottom();
+        applyPaint(false);
       });
     };
+    // "Thinking…" alone reads as a stall; show how long the model has been working.
+    const clock = setInterval(() => {
+      if (answer || !loading.isConnected) return;
+      const waiting = clockLabel('思考中…', 'Thinking…', performance.now() - startedAt);
+      ui(loading, waiting.source, '', waiting.en);
+    }, 1000);
 
     try {
       const response = await fetch('/api/sessions/' + encodeURIComponent(current.session.id) + '/chat/side-ask', {
@@ -324,8 +455,12 @@ function createSideAskPanel({ signal, replyQuote, renderMarkdown }) {
         if (event.type === 'delta' && typeof event.text === 'string') {
           answer += event.text;
           schedulePaint(false);
+        } else if (event.type === 'thinking' && typeof event.text === 'string') {
+          thought += event.text;
+          schedulePaint(false);
         } else if (event.type === 'done') {
           if (typeof event.text === 'string' && event.text && !answer) answer = event.text;
+          if (typeof event.thinking === 'string' && event.thinking && !thought) thought = event.thinking;
         } else if (event.type === 'error') {
           streamError = event.error || '旁问执行失败。';
         }
@@ -353,14 +488,11 @@ function createSideAskPanel({ signal, replyQuote, renderMarkdown }) {
         current.history.push({ role: 'user', text: question }, { role: 'assistant', text: answer });
         attachReplyTools(assistant.row, answer);
       } else {
-        assistant.body.textContent = '';
-        const empty = document.createElement('span');
-        empty.className = 'side-ask-error';
-        ui(empty, '模型未返回内容。');
-        assistant.body.append(empty);
+        showNote(assistant.body, '模型未返回内容。', 'side-ask-error');
       }
     } catch (error) {
       cancelAnimationFrame(paintFrame);
+      paintFrame = 0;
       if (state !== current) return;
       if (error?.name === 'AbortError') {
         if (answer) {
@@ -371,20 +503,21 @@ function createSideAskPanel({ signal, replyQuote, renderMarkdown }) {
           assistant.row.remove();
         }
       } else {
-        assistant.body.textContent = '';
-        const errNode = document.createElement('span');
-        errNode.className = 'side-ask-error';
-        errNode.textContent = error?.message || '旁问失败，请稍后重试。';
-        assistant.body.append(errNode);
+        showNote(assistant.body, error?.message || '旁问失败，请稍后重试。', 'side-ask-error');
         if (!answer && !input.value) {
           input.value = question;
           resizeInput();
         }
       }
     } finally {
+      clearInterval(clock);
+      if (thought && assistant.row.isConnected) thinking.finish(startedAt, answeredAt);
       if (controller === runController) controller = null;
-      syncButtons();
-      if (state === current && !panel.hidden) input.focus({ preventScroll: true });
+      if (state === current) {
+        syncButtons();
+        if (!panel.hidden) input.focus({ preventScroll: true });
+      }
+      drainQueue();
     }
   }
 
@@ -395,6 +528,7 @@ function createSideAskPanel({ signal, replyQuote, renderMarkdown }) {
   clearBtn.addEventListener('click', () => {
     if (!state) return;
     abortStream();
+    clearQueue();
     state.history = [];
     state.sideThreadId = null;
     renderEmpty();
@@ -409,7 +543,7 @@ function createSideAskPanel({ signal, replyQuote, renderMarkdown }) {
   input.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !composing && event.keyCode !== 229) {
       event.preventDefault();
-      if (!submitBtn.disabled) void submitQuestion();
+      if (!submitBtn.disabled) submitQuestion();
     } else if (event.key === 'Escape' && !event.isComposing && !composing) {
       event.preventDefault();
       if (controller) abortStream();
@@ -418,7 +552,7 @@ function createSideAskPanel({ signal, replyQuote, renderMarkdown }) {
   });
   form.addEventListener('submit', event => {
     event.preventDefault();
-    void submitQuestion();
+    submitQuestion();
   });
 
   window.addEventListener('supera:session-change', event => {

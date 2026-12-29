@@ -50,16 +50,27 @@ export function parseClaudeStreamLine(line) {
   try { payload = JSON.parse(trimmed); } catch { return null; }
   if (!payload || typeof payload !== 'object') return null;
   if (payload.type === 'stream_event') {
-    const delta = payload.event?.type === 'content_block_delta' && payload.event.delta?.type === 'text_delta'
-      ? payload.event.delta.text : null;
-    if (typeof delta === 'string' && delta) return { kind: 'delta', text: delta };
+    if (payload.event?.type !== 'content_block_delta') return null;
+    const delta = payload.event.delta;
+    if (delta?.type === 'text_delta' && typeof delta.text === 'string' && delta.text) {
+      return { kind: 'delta', text: delta.text };
+    }
+    if (delta?.type === 'thinking_delta' && typeof delta.thinking === 'string' && delta.thinking) {
+      return { kind: 'thinking', text: delta.thinking };
+    }
     return null;
   }
   if (payload.type === 'assistant' && Array.isArray(payload.message?.content)) {
-    const text = payload.message.content
+    const parts = payload.message.content;
+    const text = parts
       .filter(part => part?.type === 'text' && typeof part.text === 'string')
       .map(part => part.text)
       .join('');
+    const thinking = parts
+      .filter(part => part?.type === 'thinking' && typeof part.thinking === 'string')
+      .map(part => part.thinking)
+      .join('');
+    if (thinking) return { kind: 'assistantThinking', text: thinking, ...(text && { text }) };
     if (text) return { kind: 'assistant', text };
     return null;
   }
@@ -138,6 +149,8 @@ export async function runClaudeSideAsk({
   };
 
   let streamed = '';
+  let streamedThinking = '';
+  let thinkingEmitted = false;
   let assistantText = '';
   let resultText = '';
   let resultError = null;
@@ -151,6 +164,18 @@ export async function runClaudeSideAsk({
     if (parsed.kind === 'delta') {
       streamed += parsed.text;
       onEvent({ type: 'delta', text: parsed.text });
+    } else if (parsed.kind === 'thinking') {
+      streamedThinking += parsed.text;
+      thinkingEmitted = true;
+      onEvent({ type: 'thinking', text: parsed.text });
+    } else if (parsed.kind === 'assistantThinking') {
+      // Without partial events the finished thinking block arrives whole, once per message.
+      if (!thinkingEmitted) {
+        thinkingEmitted = true;
+        streamedThinking = parsed.text;
+        onEvent({ type: 'thinking', text: parsed.text });
+      }
+      if (parsed.text) assistantText = parsed.text;
     } else if (parsed.kind === 'assistant') {
       assistantText = parsed.text;
     } else if (parsed.kind === 'result') {
@@ -206,8 +231,8 @@ export async function runClaudeSideAsk({
         return finish(Object.assign(new Error(detail ? 'Claude 旁问失败：' + detail : 'Claude 旁问失败。'), { status: 502 }));
       }
       if (!streamed && finalText) onEvent({ type: 'delta', text: finalText });
-      onEvent({ type: 'done', text: finalText });
-      finish(null, { text: finalText });
+      onEvent({ type: 'done', text: finalText, ...(streamedThinking && { thinking: streamedThinking }) });
+      finish(null, { text: finalText, ...(streamedThinking && { thinking: streamedThinking }) });
     });
     child.stdin?.on('error', () => {});
     child.stdin?.end(prompt);
@@ -249,7 +274,12 @@ export async function runCodexSideAsk({
   let activeThreadId = null;
   let activeTurnId = null;
   let streamed = '';
+  let streamedThinking = '';
   let completedText = '';
+  let starting = true;
+  // A server may announce the new turn before answering turn/start. Hold those
+  // events until the turn id is known so stale turns on the shared thread are dropped.
+  const early = [];
   let resolveTurn;
   let rejectTurn;
   let settled = false;
@@ -261,10 +291,17 @@ export async function runCodexSideAsk({
 
   function onNotification(method, params = {}) {
     if (!activeThreadId || params.threadId !== activeThreadId) return;
+    if (starting) {
+      if (early.length < 2000) early.push([method, params]);
+      return;
+    }
     if (activeTurnId && params.turnId && params.turnId !== activeTurnId) return;
     if (method === 'item/agentMessage/delta' && typeof params.delta === 'string' && params.delta) {
       streamed += params.delta;
       onEvent({ type: 'delta', text: params.delta });
+    } else if (method === 'item/reasoning/summaryTextDelta' && typeof params.delta === 'string' && params.delta) {
+      streamedThinking += params.delta;
+      onEvent({ type: 'thinking', text: params.delta });
     } else if (method === 'item/completed' && params.item?.type === 'agentMessage' && typeof params.item.text === 'string') {
       completedText = params.item.text;
     } else if (method === 'turn/completed') {
@@ -344,12 +381,15 @@ export async function runCodexSideAsk({
       input: [{ type: 'text', text: prompt }],
     });
     if (started?.turn?.id) activeTurnId = started.turn.id;
+    starting = false;
+    for (const [method, params] of early.splice(0)) onNotification(method, params);
 
     await done;
     const finalText = streamed || completedText;
     if (!streamed && finalText) onEvent({ type: 'delta', text: finalText });
-    onEvent({ type: 'done', text: finalText, sideThreadId: activeThreadId });
-    return { text: finalText, sideThreadId: activeThreadId };
+    const thinking = streamedThinking ? { thinking: streamedThinking } : {};
+    onEvent({ type: 'done', text: finalText, sideThreadId: activeThreadId, ...thinking });
+    return { text: finalText, sideThreadId: activeThreadId, ...thinking };
   } finally {
     signal?.removeEventListener('abort', onAbort);
     rpc?.close();
