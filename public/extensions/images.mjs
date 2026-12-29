@@ -129,6 +129,28 @@ export function messageGallery(session, tokens, local) {
   return gallery;
 }
 
+export function previewLocalImage(src, alt = '图片预览') {
+  const holder = document.createElement('div');
+  const thumb = document.createElement('img');
+  thumb.src = src;
+  ui(thumb, alt || '图片预览', 'alt');
+  holder.append(thumb);
+  const dialog = preview(thumb, holder, '查看图片');
+  const footer = dialog.querySelector('footer');
+  if (footer) {
+    const open = document.createElement('a');
+    open.className = 'button subtle';
+    open.href = src;
+    open.target = '_blank';
+    open.rel = 'noreferrer noopener';
+    ui(open, '打开原图 ↗');
+    const closeBtn = footer.lastElementChild;
+    if (closeBtn) closeBtn.before(open);
+    else footer.append(open);
+  }
+  return dialog;
+}
+
 export function activate({ signal, imageInput }) {
   const form = document.getElementById('route-form');
   const list = document.getElementById('route-images');
