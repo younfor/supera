@@ -390,3 +390,23 @@ export function chatInlines(text) {
   if (start < text.length) tokens.push({ kind: 'text', text: text.slice(start) });
   return tokens;
 }
+
+export function composerPrimaryAction({
+  shell = false,
+  creating = false,
+  interruptible = false,
+  mode = 'chat',
+  composingNew = false,
+  hasDraftSession = false,
+  handoffPending = false,
+  text = '',
+  imageCount = 0,
+  composing = false,
+}) {
+  if (shell || creating) return 'none';
+  const hasDraft = Boolean(String(text || '').trim() || imageCount > 0 || composing);
+  if (interruptible && mode === 'chat' && !composingNew && !hasDraftSession && !handoffPending && !hasDraft) {
+    return 'stop';
+  }
+  return 'send';
+}
