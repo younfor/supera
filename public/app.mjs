@@ -1,4 +1,4 @@
-import { imageCaption, messageGallery } from './extensions/images.mjs';
+import { imageCaption, messageGallery, previewLocalImage } from './extensions/images.mjs';
 import { renderUsage, replyStamp } from './chat-usage.mjs';
 import { monitorCodex } from './codex-startup.mjs';
 import { agyImageCaptionAllowed, agyMessage, agyModelMatches, agyReadyState, agyVisiblePrompt } from './antigravity-prompt.mjs';
@@ -12,7 +12,7 @@ import { attachTerminalTouch } from './terminal-touch.mjs';
 import { installLanguage, ui, original, t, translateLabel } from './i18n.mjs';
 import {
   compactWorkspaceQuery, pendingDraftState, chatReadDelay, visualFrame, drawerAction, atChatEnd,
-  cancelLatestJump, jumpToLatest, sessionTabs,
+  cancelLatestJump, jumpToLatest, sessionTabs, composerPrimaryAction,
   filterSessions, sessionAge, durationLabel, matchingSessions, rememberInput, stepInputHistory, chatBlocks, chatInlines,
   themeFamily, themePair, selectTheme,
 } from './workspace.mjs';
@@ -153,6 +153,59 @@ const routePromptHint = byId('route-prompt-hint');
 const routePromptHintText = byId('route-prompt-hint-text');
 const routeImageStatus = byId('route-image-status');
 const routeSend = byId('route-send');
+const codexStopButton = byId('codex-stop');
+const replyQuoteBox = byId('reply-quote');
+const replyQuoteText = byId('reply-quote-text');
+const replyQuoteClear = byId('reply-quote-clear');
+let activeTurnInterruptible = false;
+let replyQuoteState = null;
+
+function setReplyQuote(quote, sessionId = selected?.id || null) {
+  const clean = typeof quote === 'string' ? quote.trim() : '';
+  if (!clean) return clearReplyQuote();
+  replyQuoteState = { text: clean, sessionId };
+  if (replyQuoteText) {
+    replyQuoteText.textContent = clean.replace(/\s+/g, ' ');
+    replyQuoteText.title = clean;
+  }
+  if (replyQuoteBox) replyQuoteBox.hidden = false;
+  setComposerFolded(false);
+  renderRouteControls();
+}
+
+function clearReplyQuote() {
+  if (!replyQuoteState && (!replyQuoteBox || replyQuoteBox.hidden)) return;
+  replyQuoteState = null;
+  if (replyQuoteText) {
+    replyQuoteText.textContent = '';
+    replyQuoteText.removeAttribute('title');
+  }
+  if (replyQuoteBox) replyQuoteBox.hidden = true;
+}
+
+function composeWithReplyQuote(text, targetSessionId, harness = selected?.harness) {
+  if (!replyQuoteState) return text;
+  if (replyQuoteState.sessionId && targetSessionId && replyQuoteState.sessionId !== targetSessionId) return text;
+  const next = harness === 'claude'
+    ? '[回复：「' + replyQuoteState.text.replace(/\s+/g, ' ').trim() + '」] ' + text
+    : replyQuoteState.text.split(/\r?\n/).map(line => '> ' + line).join('\n') + (text ? '\n\n' + text : '');
+  return next.length <= routeInput.maxLength ? next : null;
+}
+
+replyQuoteClear?.addEventListener('click', () => {
+  clearReplyQuote();
+  inlineDraft.field().focus({ preventScroll: true });
+});
+
+document.addEventListener('click', event => {
+  const target = event.target?.closest?.('.chat-md-image-btn, a.chat-local-image-link');
+  if (!target) return;
+  const src = target.dataset.localImageSrc;
+  if (!src) return;
+  if (target.tagName === 'A' && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)) return;
+  event.preventDefault();
+  previewLocalImage(src, target.dataset.localImageAlt || '');
+});
 const conversationMode = byId('conversation-mode');
 try {
   if (localStorage.getItem('supera.view') === 'inbox') conversationMode.value = 'inbox';
@@ -3105,8 +3158,9 @@ function renderMode() {
   if (mode === 'terminal') {
     chatUsage.hidden = true;
     codexRequests?.clear();
-    if (codexStopButton) codexStopButton.hidden = true;
+    activeTurnInterruptible = false;
   }
+  syncPrimaryComposerAction();
   syncTerminalComposerState();
   syncCodexUiClass();
   renderTerminalInput();
@@ -3474,11 +3528,29 @@ function renderRouteControls() {
   byId('launch').classList.toggle('standalone', shell || creating);
   byId('route-image-pick').hidden = shell;
   byId('route-image-pick').disabled = !canAddImages();
-  routeSend.hidden = Boolean(shell || creating);
+  if (composingNew && replyQuoteState) clearReplyQuote();
   routeSend.disabled = Boolean(routeDraftSession) || cannotSubmitDraft();
+  syncPrimaryComposerAction();
   routeOriginal.hidden = routeInput.value === routeOriginal.textContent;
   renderPromptHint();
   renderDraftActions();
+}
+
+function syncPrimaryComposerAction() {
+  const action = composerPrimaryAction({
+    shell: composingNew && createHarness === 'shell',
+    creating,
+    interruptible: activeTurnInterruptible,
+    mode,
+    composingNew,
+    hasDraftSession: Boolean(routeDraftSession),
+    handoffPending: Boolean(handoffUI?.pending),
+    text: routeInput.value,
+    imageCount: routeImages.length,
+    composing: routeComposing,
+  });
+  if (codexStopButton) codexStopButton.hidden = action !== 'stop';
+  routeSend.hidden = action !== 'send';
 }
 
 function cannotSubmitDraft() {
@@ -3853,6 +3925,7 @@ function renderDraftActions() {
   routeOpenTerminal.hidden = phase === 'trust' ? visible && document.activeElement === attachment.terminal.textarea
     : !available || inTerminal || !['waiting', 'unknown'].includes(phase);
   ui(routeOpenTerminal, phase === 'trust' ? '去确认' : '打开终端');
+  syncPrimaryComposerAction();
 }
 
 function showRouteResult(result, text, plan, target = null, imageCount = 0) {
@@ -4030,7 +4103,13 @@ function scrollChatToBottom(view = activeChat, { smooth = false } = {}) {
   });
 }
 
-function previewPrompt(view, text, localImages, launch = false) {
+// A reply quoted from selected text answers something the user is still reading.
+// When they have scrolled up to it, sending must not pull them to the newest turn.
+function holdsReadingPosition(activeReplyQuote, chat) {
+  return Boolean(activeReplyQuote) && Boolean(chat) && !atChatEnd(chatScroll, 40);
+}
+
+function previewPrompt(view, text, localImages, launch = false, holdPosition = false) {
   const isNativeRich = Boolean(view.rich && activeChatStyle(view.session) !== 'classic');
   // In Rich mode, if a previous prompt was already dispatched and hasn't echoed into
   // transcript yet, promote it to followUps instead of deleting it so rapid multi-sends
@@ -4061,7 +4140,7 @@ function previewPrompt(view, text, localImages, launch = false) {
   body.dataset.source = text;
   row.append(body, messageActions(body, Date.now()));
   cancelLatestJump(chatScroll);
-  view.follow = true;
+  view.follow = !holdPosition;
   // In native Rich mode, codexThread.render() renders the optimistic bubble inside #chat-history;
   // never append a legacy .pending-prompt sibling outside #chat-history where it would duplicate or orphan.
   if (!isNativeRich) {
@@ -4120,7 +4199,8 @@ function previewPrompt(view, text, localImages, launch = false) {
   view.pendingPrompt = prompt;
   if (isNativeRich && view === activeChat) renderChat(view);
   else renderChatStatus(view);
-  scrollChatToBottom(view);
+  if (holdPosition) syncChatJump();
+  else scrollChatToBottom(view);
   return prompt;
 }
 
@@ -4166,7 +4246,7 @@ function restorePendingDraft(text, images, editorRevision, recipient) {
   if (images.length) renderRouteImages();
 }
 
-async function dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, recipient) {
+async function dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, recipient, holdPosition = false) {
   const plannedSession = plan.action === 'continue'
     ? sessions.find(session => session.id === plan.sessionId && !session.archived && session.state !== 'finished')
     : null;
@@ -4270,7 +4350,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
       }
     }
     if (!unified && activeChat?.sessionId === session.id) {
-      if (delivery === 'sent') scrollChatToBottom(activeChat);
+      if (delivery === 'sent' && !holdPosition) scrollChatToBottom(activeChat);
       if (result.turnId) void followReply(activeChat, result.turnId);
     }
     if (delivery === 'draft' && result.autoFill === true && canNavigate) {
@@ -4479,7 +4559,14 @@ async function planRoute(resume = false, chosen) {
       if (shared.target) target = shared.target;
     }
   }
-  const body = { inbox: true, text: routeMessageText(text, images.length) };
+  const activeReplyQuote = !fresh && replyQuoteState && (!replyQuoteState.sessionId || !target || replyQuoteState.sessionId === target.id)
+    ? replyQuoteState : null;
+  const composedInput = activeReplyQuote ? composeWithReplyQuote(text, target?.id || selected?.id, target?.harness || selected?.harness) : text;
+  if (composedInput === null) {
+    showRouteFeedback('引用回复与正文总长度超出上限，请缩短后重试。', 'notice');
+    return;
+  }
+  const body = { inbox: true, text: routeMessageText(composedInput, images.length) };
   if (images.length) body.imageCount = images.length;
   if (fresh) {
     Object.assign(body, newSessionOptions(), { createOnly: true, defaultHarness: createHarness });
@@ -4518,7 +4605,10 @@ async function planRoute(resume = false, chosen) {
   // The pending preview owns the submitted text and images together. Reset
   // without an input event so a failed send can still restore this revision.
   const recipient = replyTarget || draftRecipient(target);
+  const savedReplyQuote = activeReplyQuote;
+  const holdPosition = holdsReadingPosition(activeReplyQuote, chat);
   routeInput.value = '';
+  clearReplyQuote();
   notifyAgComposerTextChange(0);
   routeImages = [];
   pinnedDraft = null;
@@ -4528,7 +4618,7 @@ async function planRoute(resume = false, chosen) {
     const request = routeRequest('plan', body);
     if (fresh || chat) {
       const display = body.text || `[图片 ×${images.length}]`;
-      prompt = fresh ? previewNewChat(display, localImages) : previewPrompt(chat, display, localImages);
+      prompt = fresh ? previewNewChat(display, localImages) : previewPrompt(chat, display, localImages, false, holdPosition);
     }
     const plan = await request;
     if (!plan.routeId) throw new Error('服务未返回可用的发送目标。');
@@ -4545,10 +4635,12 @@ async function planRoute(resume = false, chosen) {
       }
       plan.reference = shared.reference;
     }
-    const delivered = await dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, recipient);
+    const delivered = await dispatchRoute(
+      plan, composedInput, revision, images, activity, editorRevision, unified, recipient, holdPosition);
     confirmed = Boolean(delivered);
   } catch (error) {
     if (unified) inbox.cancel();
+    if (savedReplyQuote && !replyQuoteState) setReplyQuote(savedReplyQuote.text, savedReplyQuote.sessionId);
     restorePendingDraft(text, images, editorRevision, recipient);
     if (!routeDraftSession) keepDraft(text, images, recipient, fresh ? '未创建会话 · 上条原文' : '上条未发送的原文');
     showRouteFeedback(fresh ? (error.message || '创建失败，原文已保留。') : target ? '当前会话无法接收消息，原文已保留。' : '暂时无法发送，原文已保留。', 'error', null, fresh ? '' : error.message);
@@ -4589,7 +4681,6 @@ function restoreChatPosition(view) {
 
 const activeChatStyle = session => themeFamily(session?.harness);
 const usesRichChat = session => activeChatStyle(session) !== 'classic';
-const codexStopButton = byId('codex-stop');
 const codexScrollBottom = byId('codex-scroll-bottom');
 codexScrollBottom?.addEventListener('click', () => {
   if (!activeChat) return;
@@ -5554,7 +5645,10 @@ function stopChat() {
   showApproval(false);
   byId('chat-approval')?.remove();
   codexRequests?.clear();
-  if (codexStopButton) codexStopButton.hidden = true;
+  activeTurnInterruptible = false;
+  if (replyQuoteState?.sessionId && replyQuoteState.sessionId !== selected?.id) clearReplyQuote();
+  window.dispatchEvent(new CustomEvent('supera:session-change', { detail: { sessionId: selected?.id || null } }));
+  syncPrimaryComposerAction();
   if (codexScrollBottom) codexScrollBottom.hidden = true;
   const ws = document.querySelector('.workspace');
   ws?.classList.remove('codex-ui');
@@ -6096,7 +6190,8 @@ function renderChatStatus(view) {
   const richRendered = Boolean(isNativeRich && Array.isArray(snapshot?.richTurns));
   const harness = view.session?.harness;
   const supportsRichStream = harness === 'codex' || harness === 'claude';
-  if (codexStopButton) codexStopButton.hidden = !(view.rich && supportsRichStream && mode === 'chat' && active);
+  activeTurnInterruptible = Boolean(view.rich && supportsRichStream && mode === 'chat' && active);
+  syncPrimaryComposerAction();
   if (view.rich) {
     ensureCodexChatModules();
     if (active && supportsRichStream) void followRichStream(view);
@@ -7193,6 +7288,11 @@ routeResume.addEventListener('click', () => void planRoute(true));
 routeDismiss.addEventListener('click', dismissRouteDraft);
 onDraft('keydown', event => {
   if (event.key !== 'Escape' || event.isComposing) return;
+  if (replyQuoteState && !routeDraftSession && !handoffUI.pending) {
+    event.preventDefault();
+    clearReplyQuote();
+    return;
+  }
   if (!routeDraftSession || routeDraftFillUnknown || handoffUI.pending || routeDismiss.disabled) return;
   event.preventDefault();
   dismissRouteDraft();
@@ -7825,6 +7925,11 @@ const syncExtensions = mountExtensions(byId('extensions-settings'), {
   },
   request, activeSession: detail => detail && inbox.pairedId() ? inbox.detailSession() :
     selected || sessions.find(item => item.id === inbox.selectedId()),
+  replyQuoteHost: {
+    set: (quote, sessionId) => setReplyQuote(quote, sessionId),
+    clear: () => clearReplyQuote(),
+  },
+  markdown,
   attentionHost: {
     sessions: () => sessions,
     label: session => toolLabel(session.harness),

@@ -21,7 +21,9 @@ import { claudeMarker, hookArgs, hookFile, readClaudeChat, readClaudeHistory, re
 import { createClaudeApprovalBridge } from './src/native/claude-approval-bridge.mjs';
 import { codexInteractiveRequest } from './src/native/codex-requests.mjs';
 import { createChatImages } from './src/native/chat-images.mjs';
+import { readLocalImage } from './src/native/local-image.mjs';
 import { chatSocket, createChat } from './src/native/chat.mjs';
+import { runClaudeSideAsk, runCodexSideAsk } from './src/native/side-ask.mjs';
 import { createAgyInputReceipt, createTerminalHistory, hasTerminalHistory, historyArgs } from './src/native/terminal-history.mjs';
 import { readPrivateCodexSocket } from './src/native/codex-rpc.mjs';
 import { claudeDefaultLabel, claudeDirectory, codexDiscovery } from './src/native/model-directory.mjs';
@@ -34,7 +36,7 @@ import { imageCaptionAllowed, imagePlan, isPiProcess, matchesImagePrompt, submit
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
 import { createRouteControl, validInitialModel } from './src/routing/route-control.mjs';
-import { hasNativeModelPrompt, readClaudeModel, readPiModel, usesNativeModelShortcut } from './src/native/native-model.mjs';
+import { hasNativeModelPrompt, readClaudeModel, readClaudeRegistration, readPiModel, usesNativeModelShortcut } from './src/native/native-model.mjs';
 import { chooseClaudeModel, claudeLaunchModel, claudeModelDisplay, claudePickerReceipt, readClaudeChoices } from './src/native/claude-picker.mjs';
 import { filterPiPicker, readPiChoices } from './src/native/pi-picker.mjs';
 import { isClaudeProcess, claudeMessage, canPrefillClaude, canSubmitClaude, hasEmptyClaudePrompt, readClaudePrefillPrompt } from './src/native/native-submit.mjs';
@@ -2275,6 +2277,23 @@ export async function createSuperA({
       }
       return response.writeHead(404).end();
     }
+    if (pathname === '/api/local-image' && request.method === 'GET') {
+      response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      response.setHeader('X-Content-Type-Options', 'nosniff');
+      response.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'");
+      const site = request.headers['sec-fetch-site'];
+      if (site && site !== 'same-origin' && site !== 'none') {
+        throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      }
+      const image = await readLocalImage(searchParams.get('path'));
+      if (!image) return response.writeHead(404).end();
+      response.writeHead(200, {
+        'Content-Type': image.type,
+        'Content-Length': image.bytes.length,
+        'Cache-Control': 'private, max-age=5',
+      });
+      return response.end(image.bytes);
+    }
     const requestRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/chat\/requests$/i);
     if (requestRoute && request.method === 'POST') {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
@@ -2321,6 +2340,76 @@ export async function createSuperA({
       const socket = sessionView(terminal).chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
       if (!socket) throw new RequestError(409, '当前会话不支持聊天中断。');
       return sendJson(response, 200, await chat.interrupt(socket));
+    }
+    const sideAskRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/chat\/side-ask$/i);
+    if (sideAskRoute && request.method === 'POST') {
+      if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
+      const terminal = await ownedSession(sideAskRoute[1]);
+      if (archiveState(terminal) || archiving.has(sideAskRoute[1])) throw new RequestError(409, '请先恢复已归档的会话。');
+      const body = await readJson(request, 64 * 1024);
+      const question = typeof body?.question === 'string' ? body.question.trim() : '';
+      if (!question) throw new RequestError(400, '请输入旁问内容。');
+      const quote = typeof body?.quote === 'string' ? body.quote : '';
+      const history = Array.isArray(body?.history) ? body.history : [];
+      const sideThreadId = typeof body?.sideThreadId === 'string' ? body.sideThreadId : null;
+      const hook = hookFile(env.XDG_RUNTIME_DIR, terminal.labels);
+      const socket = !hook && sessionView(terminal).chat ? chatSocket(env.XDG_RUNTIME_DIR, terminal.labels) : null;
+      if (!hook && !socket) throw new RequestError(409, '仅 Claude 和 Codex 会话支持旁问。');
+      let claudeSessionId = null;
+      let claudeExecutable = null;
+      if (hook) {
+        claudeExecutable = harnesses.find(item => item.id === 'claude')?.executable || null;
+        if (!claudeExecutable) throw new RequestError(409, '未找到可用的 Claude CLI，无法发起旁问。');
+        claudeSessionId = await readClaudeRegistration(terminal.pid, terminal.cwd).catch(() => null);
+        if (!claudeSessionId) {
+          claudeSessionId = await readFile(hook, 'utf8').then(raw => JSON.parse(raw)?.id || null).catch(() => null);
+        }
+        if (!claudeSessionId) {
+          claudeSessionId = (await readClaudeChat(terminal, hook, { inbox: true }).catch(() => null))?.threadId || null;
+        }
+        if (!claudeSessionId) throw new RequestError(409, '当前 Claude 会话尚未就绪，请先发送一条消息后再试旁问。');
+      }
+      const controller = new AbortController();
+      response.once('close', () => controller.abort());
+      response.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' });
+      response.flushHeaders();
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]);
+      const publish = event => {
+        if (!signal.aborted && !response.destroyed && !response.write(JSON.stringify(event) + '\n')) {
+          controller.abort();
+        }
+      };
+      try {
+        if (hook) {
+          await runClaudeSideAsk({
+            executable: claudeExecutable,
+            sessionId: claudeSessionId,
+            cwd: terminal.cwd,
+            quote,
+            question,
+            history,
+            signal,
+            onEvent: publish,
+          });
+        } else {
+          await runCodexSideAsk({
+            socket,
+            quote,
+            question,
+            sideThreadId,
+            history,
+            signal,
+            onEvent: publish,
+          });
+        }
+      } catch (error) {
+        if (!signal.aborted && !response.destroyed) {
+          publish({ type: 'error', error: errorMessage(error) });
+        }
+      } finally {
+        if (!response.destroyed) response.end();
+      }
+      return;
     }
     const chatRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/chat$/i);
     if (chatRoute && ['GET', 'POST'].includes(request.method)) {
