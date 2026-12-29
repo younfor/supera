@@ -127,4 +127,7 @@ test('SuperA rail-footer and popover markup wire SkyDive controls', () => {
   assert.match(html, /popovertarget="skydive-panel"/);
   assert.match(html, /id="skydive-panel"/);
   assert.match(html, /id="skydive-pin-reply"/);
+  const serverSource = fs.readFileSync(new URL('../server.mjs', import.meta.url), 'utf8');
+  assert.match(serverSource, /readSkyDiveStatus\(\{ home: homedir\(\) \}\)/);
+  assert.match(serverSource, /runSkyDiveAction\(body\.action, body, \{ home: homedir\(\) \}\)/);
 });
