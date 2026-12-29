@@ -911,6 +911,11 @@ html[data-theme="mint"] .codex-ui {
 .ag-progress-label {
   font-weight: 450;
 }
+.ag-step-body .cx-thought-body {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
 .ag-progress-list {
   display: flex;
   flex-direction: column;

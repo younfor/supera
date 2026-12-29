@@ -15,6 +15,7 @@ With Chrome and `playwright-core` available, run the following checks separately
 | `node bench/session-message-smoke.mjs` | Preview, confirmation, stale session rejection and preserving the main draft |
 | `node bench/deliverables-smoke.mjs` | Separating tool receipts from reply references, locating and copying results |
 | `node bench/subtask-lifecycle-smoke.mjs` | Waiting, idle and finished children, lazy history and keyboard focus |
+| `node bench/antigravity-worked-smoke.mjs` | Folding a finished Antigravity turn into one collapsed `Worked for` row with steps and thoughts inside |
 | `node bench/devices-smoke.mjs` | Opening saved SSH devices in Settings and copying a command without starting SSH |
 
 - Run `node bench/paired-smoke.mjs` with Chrome and `playwright-core` for independent drafts, terminal input, switching and stacked panes. Run `SUPERA_TEST_NATIVE=1 node --test test/paired.test.mjs` with the native core installed to check two isolated PTYs and stale connections.
