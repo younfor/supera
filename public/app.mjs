@@ -6,7 +6,6 @@ import { installPersonalModel } from './personal-model.mjs';
 import { trainingChats, trainingTag } from './training.mjs';
 import { sessionTraining } from './rsi.mjs';
 import { installSubscription } from './subscription.mjs';
-import { installSkyDive } from './skydive.mjs';
 import { attachTerminalLinks } from './terminal-links.mjs';
 import { attachTerminalIme } from './terminal-ime.mjs';
 import { attachTerminalTouch } from './terminal-touch.mjs';
@@ -8066,7 +8065,6 @@ if (startupLocal) personalModel = installPersonalModel({ request, sessions: () =
   closeDrawer: () => setDrawer(false), onClose: renderRouteControls });
 if (startupLocal) {
   subscription = installSubscription(request);
-  installSkyDive(request);
 }
 // Finish the original launch, without planning again or sending terminal keys.
 // The server only accepts this route once, against the same empty Codex thread.
@@ -8185,6 +8183,16 @@ conversationMode.addEventListener('change', () => {
 });
 inbox.setActive(true, !followsTask());
 void refreshSessions();
+// A slow or unavailable desktop integration must never gate the session list.
+if (startupLocal) {
+  void import('./skydive.mjs')
+    .then(({ installSkyDive }) => installSkyDive(request))
+    .catch(error => {
+      const trigger = byId('skydive-toggle');
+      if (trigger) trigger.hidden = true;
+      console.warn('SkyDive unavailable', error);
+    });
+}
 setInterval(() => {
   if (!document.hidden && !creating && !pendingReads) void refreshSessions();
 }, 7500);
