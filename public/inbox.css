@@ -243,6 +243,52 @@ html[data-theme-family="claude"] .rail .session-row[aria-current="true"] .tool-s
 }
 .rail-footer .engine-indicator { inset: auto -2px 0 auto; }
 .rail-footer > :is(.desktop-workspace, .engine + span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skydive-trigger { position: relative; }
+.skydive-dot {
+  position: absolute; right: 4px; bottom: 4px; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--muted); box-shadow: 0 0 0 1.5px var(--rail);
+}
+.skydive-dot[data-state="skydive"] { background: var(--category-green, #34d399); }
+.skydive-dot[data-state="standalone"] { background: var(--category-cyan, #38bdf8); }
+#skydive-panel {
+  width: min(304px, calc(100vw - 16px)); padding: 0; font-size: 13px; background: var(--panel);
+  border: 1px solid var(--line-strong); border-radius: 16px; box-shadow: 0 14px 40px #0003, 0 3px 9px #0002;
+}
+#skydive-panel:is(:popover-open, [data-popup="open"]) { display: flex; flex-direction: column; }
+#skydive-panel header {
+  display: flex; align-items: center; height: 44px; padding: 0 9px 0 16px;
+  border-bottom: 1px solid var(--line); gap: 8px;
+}
+#skydive-panel #skydive-refresh {
+  margin-left: auto; display: grid; place-items: center; width: 28px; height: 28px;
+  border: 0; border-radius: 8px; background: transparent; color: var(--muted);
+}
+#skydive-panel #skydive-refresh:hover { color: var(--ink); background: var(--hover); }
+.skydive-badge {
+  font-size: 11px; line-height: 18px; padding: 0 7px; border-radius: 999px;
+  color: var(--secondary); background: var(--hover);
+}
+.skydive-badge[data-state="skydive"] {
+  color: var(--category-green, #10b981); background: color-mix(in srgb, currentColor 13%, transparent);
+}
+.skydive-badge[data-state="standalone"] {
+  color: var(--category-cyan, #0ea5e9); background: color-mix(in srgb, currentColor 13%, transparent);
+}
+.skydive-body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+.skydive-meta { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
+.skydive-primary-row { display: flex; gap: 8px; }
+.skydive-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.skydive-action {
+  flex: 1; height: 32px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line);
+  background: transparent; color: var(--ink); font-size: 12.5px; cursor: pointer;
+}
+.skydive-action:hover:not(:disabled) { background: var(--hover); }
+.skydive-action:disabled { opacity: .45; cursor: default; }
+.skydive-action.primary {
+  border-color: transparent; background: var(--accent); color: var(--accent-ink, #fff); font-weight: 500;
+}
+.skydive-action.danger { color: var(--danger, #ef4444); }
+.skydive-feedback { margin: 0; font-size: 11.5px; color: var(--secondary); line-height: 1.4; }
 .rail-actions { display: flex; flex: none; align-items: center; gap: 4px; margin-inline-start: auto; }
 #open-settings { width: 32px; height: 32px; border-radius: 9px; color: var(--muted); }
 #open-settings:hover { background: var(--hover); color: var(--ink); }

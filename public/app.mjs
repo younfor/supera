@@ -6,6 +6,7 @@ import { installPersonalModel } from './personal-model.mjs';
 import { trainingChats, trainingTag } from './training.mjs';
 import { sessionTraining } from './rsi.mjs';
 import { installSubscription } from './subscription.mjs';
+import { installSkyDive } from './skydive.mjs';
 import { attachTerminalLinks } from './terminal-links.mjs';
 import { attachTerminalIme } from './terminal-ime.mjs';
 import { attachTerminalTouch } from './terminal-touch.mjs';
@@ -8063,7 +8064,10 @@ if (startupLocal) personalModel = installPersonalModel({ request, sessions: () =
     open: openTrainingChat,
   }),
   closeDrawer: () => setDrawer(false), onClose: renderRouteControls });
-if (startupLocal) subscription = installSubscription(request);
+if (startupLocal) {
+  subscription = installSubscription(request);
+  installSkyDive(request);
+}
 // Finish the original launch, without planning again or sending terminal keys.
 // The server only accepts this route once, against the same empty Codex thread.
 async function sendStartupDraft(session, pending, threadId) {
