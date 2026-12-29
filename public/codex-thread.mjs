@@ -10,6 +10,7 @@ const ICONS = {
   search: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   plan: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
   agent: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>',
+  thought: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>',
   tool: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>',
   copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
   check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
@@ -231,9 +232,10 @@ function claudeRowTitle(item) {
   return 'Step';
 }
 
-// Antigravity (AGW) groups consecutive execution steps (commands, reads, edits, subagents, tools)
-// into a single sleek "Progress Updates" container per segment, matching real AGW instead of
-// rendering 10+ heavy standalone rounded boxes.
+// Antigravity folds a turn's work into one collapsed "Worked for …" group per segment.
+// Reasoning next to a tool step belongs to that group and is listed inside it, so a turn
+// that thinks before every command shows one row instead of an alternating Thought/command list.
+// Only reasoning with no step before or after it stays a standalone Thought row.
 export function groupAntigravityBlocks(items) {
   const list = [];
   let planIdx = -1;
@@ -251,22 +253,34 @@ export function groupAntigravityBlocks(items) {
   }
   const blocks = [];
   let run = null;
-  const pushToRun = entry => {
+  let held = [];
+  const addToRun = entry => {
     if (!run) {
-      run = { type: 'agGroup', id: entry.id, entries: [entry] };
+      run = { type: 'agGroup', id: entry.id, entries: [] };
       blocks.push(run);
-    } else {
-      run.entries.push(entry);
     }
+    run.entries.push(entry);
+  };
+  const releaseHeld = () => {
+    for (const item of held) blocks.push(item);
+    held = [];
   };
   for (const block of groupTimelineItems(list)) {
-    if (block.type === 'reasoning' || block.type === 'commentary' || block.type === 'plan' || block.type === 'divider') {
+    if (block.type === 'reasoning') {
+      // Hold it until it is known whether a step follows; until then it streams as a live Thought.
+      if (run) run.entries.push(block);
+      else held.push(block);
+    } else if (block.type === 'commentary' || block.type === 'plan' || block.type === 'divider') {
+      releaseHeld();
       run = null;
       blocks.push(block);
     } else {
-      pushToRun(block);
+      for (const item of held) addToRun(item);
+      held = [];
+      addToRun(block);
     }
   }
+  releaseHeld();
   return blocks;
 }
 
@@ -303,7 +317,7 @@ function agStepTitle(item) {
   return item.server ? `${item.server} · ${item.tool}` : (item.tool || 'Used tool');
 }
 
-export function formatAntigravityGroupSummary(entries, { running = false } = {}) {
+export function formatAntigravityGroupSummary(entries, { running = false, workedMs = 0 } = {}) {
   let steps = 0;
   let cmds = 0;
   let explores = 0;
@@ -311,6 +325,7 @@ export function formatAntigravityGroupSummary(entries, { running = false } = {})
   let tools = 0;
   let active = null;
   for (const e of entries || []) {
+    if (e.type === 'reasoning') continue;
     if (e.type === 'exploreGroup') {
       const list = e.entries || [];
       steps += list.length || 1;
@@ -351,6 +366,9 @@ export function formatAntigravityGroupSummary(entries, { running = false } = {})
     if (explores) return 'Exploring files';
     return 'Working';
   }
+  // A finished turn reads as one line, as in Antigravity; the verb list is only the fallback
+  // for a turn whose duration is unknown or whose work is split by interim replies.
+  if (!running && workedMs > 0) return `Worked for ${formatElapsed(workedMs)}`;
   const phrases = [];
   if (explores) phrases.push(explores === 1 ? 'explored file' : 'explored files');
   if (cmds) phrases.push(cmds === 1 ? 'ran command' : 'ran commands');
@@ -1073,6 +1091,27 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
   }
 
   function renderAntigravityStepRow(item, keyPrefix, liveOutputMap) {
+    if (item.type === 'reasoning') {
+      const live = item.status === 'inProgress';
+      const det = bindDisclosure(el('details', 'ag-step-row'), `${keyPrefix}:agth:${item.id}`, live);
+      det.dataset.agStepKey = `reasoning:${item.id}`;
+      const sum = el('summary', 'ag-step-head');
+      const title = live ? 'Thinking' : (item.durationMs ? `Thought for ${formatElapsed(item.durationMs)}` : 'Thought');
+      sum.append(svgIcon('thought', 'ag-step-icon'), makeAgShimmer(title, live, 'ag-step-title'),
+        svgIcon('chevron', 'cx-chevron ag-hover-chevron'));
+      det.append(sum);
+      let built = false;
+      const buildBody = () => {
+        if (built) return;
+        built = true;
+        const body = el('div', 'ag-step-body');
+        body.append(renderMarkdownNode(item.summary || item.text || '', 'cx-thought-body'));
+        det.append(body);
+      };
+      if (det.open) buildBody();
+      det.addEventListener('toggle', () => { if (det.open) buildBody(); });
+      return det;
+    }
     if (item.type === 'exploreGroup') {
       const running = item.entries.some(e => e.status === 'inProgress');
       const det = bindDisclosure(el('details', 'ag-step-row'), `${keyPrefix}:agexp:${item.id}`, false);
@@ -1142,6 +1181,9 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
   }
 
   function agStepFingerprint(item, liveOutputMap) {
+    if (item.type === 'reasoning') {
+      return `reasoning:${item.id}:${item.status}:${item.durationMs ?? ''}:${(item.summary || item.text || '').length}`;
+    }
     if (item.type === 'exploreGroup') {
       return `exp:${item.id}:${item.entries.length}:${item.entries.map(e => `${e.id}:${e.status}`).join(',')}`;
     }
@@ -1152,14 +1194,15 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
 
   // Exact Antigravity `gtd` + `ctd` + `J0` tool-group collapsible:
   // Clean muted label + chevron (NO colored status dot, NO vertical left border rail).
-  function renderAntigravityGroup(block, keyPrefix, liveOutputMap, isRunning, hasFinal) {
+  function renderAntigravityGroup(block, keyPrefix, liveOutputMap, isRunning, hasFinal, workedMs = 0) {
     const running = block.entries.some(e =>
       e.type === 'exploreGroup' ? e.entries.some(x => x.status === 'inProgress') : e.status === 'inProgress',
     );
     const active = Boolean(running || (isRunning && !hasFinal));
     const defaultOpen = active;
     const sum = el('summary', 'ag-progress-summary');
-    const shimmerLabel = makeAgShimmer(formatAntigravityGroupSummary(block.entries, { running: active }), active, 'ag-progress-label');
+    const shimmerLabel = makeAgShimmer(
+      formatAntigravityGroupSummary(block.entries, { running: active, workedMs }), active, 'ag-progress-label');
     sum.append(shimmerLabel, svgIcon('chevron', 'cx-chevron'));
     const det = el('details', 'ag-progress-group');
     det.dataset.agBlockKey = `${keyPrefix}:agg:${block.id}`;
@@ -1201,24 +1244,27 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
 
     bindLazyDisclosure(det, `${keyPrefix}:agg:${block.id}`, defaultOpen, () => syncList(block.entries));
 
-    det._agPatchGroup = (nextBlock, nextLiveOutputMap, nextIsRunning, nextHasFinal) => {
+    det._agPatchGroup = (nextBlock, nextLiveOutputMap, nextIsRunning, nextHasFinal, nextWorkedMs = 0) => {
       liveOutputMap = nextLiveOutputMap;
       const nextRunning = nextBlock.entries.some(e =>
         e.type === 'exploreGroup' ? e.entries.some(x => x.status === 'inProgress') : e.status === 'inProgress',
       );
       const nextActive = Boolean(nextRunning || (nextIsRunning && !nextHasFinal));
-      setAgShimmer(shimmerLabel, formatAntigravityGroupSummary(nextBlock.entries, { running: nextActive }), nextActive);
+      setAgShimmer(shimmerLabel,
+        formatAntigravityGroupSummary(nextBlock.entries, { running: nextActive, workedMs: nextWorkedMs }), nextActive);
       if (listNode) syncList(nextBlock.entries);
     };
     return det;
   }
 
-  function renderAntigravityTimeline(items, keyPrefix, liveOutputMap, isRunning = false, hasFinal = false) {
+  function renderAntigravityTimeline(items, keyPrefix, liveOutputMap, isRunning = false, hasFinal = false, turnMs = 0) {
     const wrap = el('div', 'cx-timeline cx-timeline-ag');
     const blockNodes = new Map();
 
-    const syncTimeline = (nextItems, nextLiveOutputMap, nextRunning, nextHasFinal) => {
+    const syncTimeline = (nextItems, nextLiveOutputMap, nextRunning, nextHasFinal, nextTurnMs = 0) => {
       const blocks = groupAntigravityBlocks(nextItems);
+      // Only a turn with a single group can honestly carry the whole turn's duration.
+      const workedMs = blocks.filter(block => block.type === 'agGroup').length === 1 ? nextTurnMs : 0;
       const nextMap = new Map();
       const desired = [];
       for (let i = 0; i < blocks.length; i++) {
@@ -1236,10 +1282,10 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
           }
         } else if (block.type === 'agGroup') {
           if (prev && prev._agPatchGroup) {
-            prev._agPatchGroup(block, nextLiveOutputMap, nextRunning, nextHasFinal);
+            prev._agPatchGroup(block, nextLiveOutputMap, nextRunning, nextHasFinal, workedMs);
             node = prev;
           } else {
-            node = renderAntigravityGroup(block, keyPrefix, nextLiveOutputMap, nextRunning, nextHasFinal);
+            node = renderAntigravityGroup(block, keyPrefix, nextLiveOutputMap, nextRunning, nextHasFinal, workedMs);
           }
         } else if (block.type === 'commentary') {
           if (prev && prev._agText === block.text) {
@@ -1284,7 +1330,7 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
       }
     };
 
-    syncTimeline(items, liveOutputMap, isRunning, hasFinal);
+    syncTimeline(items, liveOutputMap, isRunning, hasFinal, turnMs);
     wrap._agSyncTimeline = syncTimeline;
     return wrap;
   }
@@ -1432,6 +1478,11 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     return diffSummary;
   }
 
+  // Time from the prompt to the reply; older records without a duration keep the verb summary.
+  function turnWorkedMs(turn) {
+    return Number.isSafeInteger(turn?.durationMs) && turn.durationMs > 0 ? turn.durationMs : 0;
+  }
+
   function patchAntigravityTurn(section, turn, { session, live, isLast, style, hasPendingBelow = false }) {
     const running = isLast && turn.status === 'inProgress';
     const items = collectTurnItems(turn, live, running);
@@ -1445,9 +1496,9 @@ export function createCodexThreadRenderer({ markdown, chatMessageBody }) {
     let timeline = section._agTimeline || null;
     if (items.length > 0) {
       if (timeline && timeline._agSyncTimeline) {
-        timeline._agSyncTimeline(items, live?.commandOutputs, running, Boolean(finalText));
+        timeline._agSyncTimeline(items, live?.commandOutputs, running, Boolean(finalText), turnWorkedMs(turn));
       } else {
-        timeline = renderAntigravityTimeline(items, turn.id, live?.commandOutputs, running, Boolean(finalText));
+        timeline = renderAntigravityTimeline(items, turn.id, live?.commandOutputs, running, Boolean(finalText), turnWorkedMs(turn));
         section._agTimeline = timeline;
       }
     } else if (timeline) {
