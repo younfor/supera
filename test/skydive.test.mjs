@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { ALLOWED_ACTIONS, readSkyDiveStatus, runSkyDiveAction, sendUnixJson } from '../src/workspace/skydive.mjs';
+import { sourceTerminal, ALLOWED_ACTIONS, readSkyDiveStatus, runSkyDiveAction, sendUnixJson } from '../src/workspace/skydive.mjs';
 
 function startMockUnixServer(sockPath, handler) {
   return new Promise((resolve, reject) => {
@@ -129,5 +129,31 @@ test('SuperA rail-footer and popover markup wire SkyDive controls', () => {
   assert.match(html, /id="skydive-pin-reply"/);
   const serverSource = fs.readFileSync(new URL('../server.mjs', import.meta.url), 'utf8');
   assert.match(serverSource, /readSkyDiveStatus\(\{ home: homedir\(\) \}\)/);
-  assert.match(serverSource, /runSkyDiveAction\(body\.action, body, \{ home: homedir\(\) \}\)/);
+  assert.match(serverSource, /runSkyDiveAction\(body\.action, body, \{ home: homedir\(\), port: server\.address\(\)\.port \}\)/);
+});
+
+
+test('pinned card binds the actual session generation and the local desktop port', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lf-pin-'));
+  const overlaySock = path.join(dir, 'overlay.sock');
+  let packet;
+  const server = await startMockUnixServer(overlaySock, req => { packet = req; return { ok: true }; });
+  t.after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const source = { id: 't21', createdAt: 762, harness: 'codex', revision: 'a' };
+  const opts = { home: dir, overlaySock, port: 45678 };
+  const res = await runSkyDiveAction('card', { text: 'test', source: { ...source, port: 7, cwd: '/unused' } }, opts);
+  assert.ok(res.ok);
+  assert.deepEqual(packet.superaSource, { ...source, port: 45678 });
+  assert.equal((await runSkyDiveAction('card', { text: 'test', source: { id: 'latest' } }, opts)).ok, false);
+});
+
+test('identify only an unambiguous ancestor that existed when the card appeared', () => {
+  const outer = { state: 'live', pid: 42, created_ms: 10 };
+  const inner = { state: 'live', pid: 82, created_ms: 11, foreground: { pid: 83 } };
+  const source = { parents: [83, 82, 42], issuedAt: 15 };
+  assert.equal(sourceTerminal([outer, inner], source), inner);
+  assert.equal(sourceTerminal([inner, { ...inner }], source), null);
+  assert.equal(sourceTerminal([{ ...inner, created_ms: 18 }], source), null);
+  assert.equal(sourceTerminal([outer], { ...source, parents: [1] }), null);
+  assert.equal(sourceTerminal([{ ...inner, state: 'finished' }], source), null);
 });

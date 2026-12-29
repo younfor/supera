@@ -17,6 +17,20 @@ export const ALLOWED_ACTIONS = new Set([
   'run',
 ]);
 
+// A CLI launched by a terminal can provide the PID chain of its own parents.
+// Never guess from a session title, active tab, cwd or last-used time.
+export function sourceTerminal(terminals, { parents, issuedAt } = {}) {
+  if (!Array.isArray(parents) || parents.length > 16 ||
+      !parents.every(pid => Number.isSafeInteger(pid) && pid > 1) ||
+      !Number.isSafeInteger(issuedAt) || issuedAt > Date.now()) return null;
+  for (const pid of parents) {
+    const matches = terminals.filter(t => t.state === 'live' && t.created_ms <= issuedAt &&
+      (t.pid === pid || t.foreground?.pid === pid));
+    if (matches.length) return matches.length === 1 ? matches[0] : null;
+  }
+  return null;
+}
+
 export function defaultSockets(home = os.homedir()) {
   return {
     controlSock: path.join(home, '.local', 'state', 'skydive', 'control.sock'),
@@ -142,9 +156,13 @@ export async function readSkyDiveStatus(opts = {}) {
   };
 }
 
-function runCommand(cmd, args, timeoutMs = 6000) {
+function runCommand(cmd, args, timeoutMs = 6000, input) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(cmd, args, { stdio: [input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+    if (input != null) {
+      child.stdin.on('error', () => {}); // child exit is handled below
+      child.stdin.end(input);
+    }
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => {
@@ -246,8 +264,17 @@ export async function runSkyDiveAction(action, body = {}, opts = {}) {
     const text = String(body.text || '').trim().slice(0, 2400);
     if (!text) return { ok: false, error: 'empty_text' };
     const title = String(body.title || 'SuperA').trim().slice(0, 80);
+    // The local server owns the port. Pass only the identity of the displayed
+    // terminal, never a cached title, a working directory or an arbitrary URL.
+    const { id, createdAt, harness, revision = '' } = body.source || {};
+    if (body.source && (!/^t[0-9a-z]+$/.test(id) || !Number.isSafeInteger(createdAt) ||
+        createdAt < 1 || typeof harness !== 'string' || !harness || typeof revision !== 'string')) {
+      return { ok: false, error: 'invalid_card_source' };
+    }
+    const source = { ...(body.source && { id, createdAt, harness, revision }), port: opts.port };
     const payload = {
       op: 'card',
+      superaSource: source,
       title,
       text,
       position: 'top_right',
@@ -260,7 +287,9 @@ export async function runSkyDiveAction(action, body = {}, opts = {}) {
       || await sendUnixJson(sockets.overlaySock, payload, 1500);
     if (direct && direct.ok) return { ok: true, action, result: direct };
     if (install.cliPath) {
-      const r = await runCommand(install.cliPath, ['card', '--title', title, '--duration', '45', text], 8000);
+      const origin = path.basename(install.cliPath) === 'lightfield-cli'
+        ? ['--supera-source', JSON.stringify(source)] : [];
+      const r = await runCommand(install.cliPath, [...origin, 'card', '--title', title, '--duration', '45', '--stdin'], 30000, text);
       return { ok: r.code === 0, action, output: r.stdout || r.stderr };
     }
     return { ok: false, error: 'no_running_host' };

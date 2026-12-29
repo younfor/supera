@@ -74,6 +74,7 @@ private enum WorkspaceNotice {
 }
 
 final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, NSMenuItemValidation {
+    private let agentDictation = AgentDictation()
     lazy var web: WKWebView = WorkspaceWebView(frame: .zero)
     lazy var window = WorkspaceWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -158,6 +159,14 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         if let file = Bundle.main.url(forResource: "window", withExtension: "js"),
            let source = try? String(contentsOf: file, encoding: .utf8) {
             let controller = web.configuration.userContentController
+            controller.add(self, contentWorld: .defaultClient, name: "agentDictation")
+            agentDictation.report = { [weak self] id, phase, text in
+                guard let self, !self.quitting, !self.failed, !self.web.isLoading,
+                      self.web.url?.host == self.origin?.host, self.web.url?.port == self.origin?.port else { return }
+                self.web.callAsyncJavaScript(
+                    "document.dispatchEvent(new CustomEvent('supera:dictation', {detail:{id,phase,text}}))",
+                    arguments: ["id": id, "phase": phase, "text": text], in: nil, in: .page, completionHandler: nil)
+            }
             controller.add(self, contentWorld: .defaultClient, name: "dragWindow")
             controller.add(self, contentWorld: .defaultClient, name: "terminalLink")
             controller.add(self, contentWorld: .defaultClient, name: "runPreview")
@@ -216,6 +225,11 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     @MainActor func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard WorkspaceBridge.allows(message, web: web, origin: origin) else { return }
         switch message.name {
+        case "agentDictation":
+            guard let payload = message.body as? [String: String], let id = payload["id"],
+                  let action = payload["action"], !quitting, !failed,
+                  action == "cancel" || (window.isKeyWindow && NSApp.isActive) else { return }
+            agentDictation.receive(action, id)
         case "taskNotifications":
             guard !quitting, !failed, let action = message.body as? String else { return }
             if action == "toggle" { Task { await taskNotifications.toggle() } }
@@ -284,7 +298,12 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         """)
     }
 
+    func windowDidResignKey(_ notification: Notification) {
+        if notification.object as? NSWindow === window { agentDictation.cancel() }
+    }
+
     func windowWillClose(_ notification: Notification) {
+        agentDictation.cancel()
         guard notification.object as? NSWindow === window else { return }
         preview?.window.close()
         reader?.close()
@@ -296,11 +315,12 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
 
     func applicationWillTerminate(_ notification: Notification) {
         quitting = true
+        agentDictation.cancel()
         waiting?.cancel()
         updateSleepAssertion(active: false)
         preview?.window.close()
         reader?.close()
-        for name in ["dragWindow", "language", "runPreview", "sessionWindow", "terminalLink", "taskNotifications"] {
+        for name in ["agentDictation", "dragWindow", "language", "runPreview", "sessionWindow", "terminalLink", "taskNotifications"] {
             web.configuration.userContentController.removeScriptMessageHandler(forName: name, contentWorld: .defaultClient)
         }
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -580,6 +600,7 @@ final class SuperA: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        agentDictation.cancel()
         guard origin != nil, !failed, !quitting, notice != .loadFailed else { return }
         waitForWorkspace()
         loadWorkspace()

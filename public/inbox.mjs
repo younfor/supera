@@ -143,6 +143,11 @@ export function sameRecipient(a, b) {
   return (!a && !b) || (sameSession(a, b) && a.createdAt === b.createdAt);
 }
 
+export function voiceTargetMatches(hold, selected, viewRevision, editor) {
+  return Boolean(hold?.target && selected && hold.viewRevision === viewRevision &&
+    hold.editor === editor && sameRecipient(hold.target, selected));
+}
+
 export function draftRecipient(session) {
   if (!session) return null;
   const { id, harness, cwd, revision, createdAt, title, category, stale } = session;

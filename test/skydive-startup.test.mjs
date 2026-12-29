@@ -63,3 +63,16 @@ test('an explicit SkyDive checkout wins, then the personal installation', async 
   const selected = findLocalInstall({ home, env: { SKYDIVE_REPO_DIR: override } });
   assert.equal(selected.launcherPath, join(override, 'SkyDive-Desktop.command'));
 });
+
+test('direct dictation requires the same Agent, terminal generation, view and untouched composer', async () => {
+  const { voiceTargetMatches, draftRecipient } = await import('../public/inbox.mjs');
+  const agent = { id: 't1', createdAt: 201, revision: 'r', cwd: '/example', harness: 'codex' };
+  const held = { target: draftRecipient(agent), viewRevision: 8, editor: 9 };
+  assert.equal(voiceTargetMatches(held, agent, 8, 9), true);
+  for (const change of [{ id: 't2' }, { createdAt: 202 }, { revision: 's' }, { harness: 'claude' }]) {
+    assert.equal(voiceTargetMatches(held, { ...agent, ...change }, 8, 9), false);
+  }
+  assert.equal(voiceTargetMatches(held, agent, 9, 9), false);
+  assert.equal(voiceTargetMatches(held, agent, 8, 10), false);
+  assert.equal(voiceTargetMatches(held, null, 8, 9), false);
+});
