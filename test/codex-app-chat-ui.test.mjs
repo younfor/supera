@@ -603,27 +603,26 @@ test('frontend diff, timeline grouping and Codex themes work cleanly', () => {
   assert.equal(rImg.echoed.length, 2);
   assert.equal(rImg.pending.length, 0);
 
-  // Antigravity groups consecutive commands/explores/edits into one compact progress block
+  // Antigravity folds a turn's steps, and the reasoning between them, into one compact progress block
   const agBlocks = groupAntigravityBlocks([
     { id: 'r1', type: 'reasoning', summary: 'Checking panel', status: 'completed' },
     { id: 'c1', type: 'command', label: 'Inspect screenshot', status: 'completed', exitCode: 0 },
+    { id: 'r2', type: 'reasoning', summary: 'Read the two files', status: 'completed' },
     { id: 'e1', type: 'explore', action: 'read', target: 'a.swift', status: 'completed' },
     { id: 'e2', type: 'explore', action: 'read', target: 'b.swift', status: 'completed' },
     { id: 'c2', type: 'command', label: 'Run tests', status: 'failed', exitCode: 1 },
+    { id: 'r3', type: 'reasoning', summary: 'Tests failed', status: 'completed' },
     { id: 'm1', type: 'commentary', text: 'Found the root cause.' },
+    { id: 'r4', type: 'reasoning', summary: 'Only thinking after the reply', status: 'completed' },
   ]);
-  assert.equal(agBlocks.length, 3);
-  assert.equal(agBlocks[0].type, 'reasoning');
-  assert.equal(agBlocks[1].type, 'agGroup');
-  assert.equal(agBlocks[1].entries.length, 3);
-  assert.equal(formatAntigravityGroupSummary(agBlocks[1].entries), 'Explored files, ran commands');
-  assert.equal(formatAntigravityGroupSummary([
-    { id: 'f1', type: 'fileChange', status: 'completed', changes: [{ path: '/a/b/foo.mjs', kind: 'update', added: 2, removed: 1 }] },
-  ]), 'Edited file');
-  assert.equal(formatAntigravityGroupSummary([
-    { id: 'c3', type: 'command', label: 'Run tests', status: 'inProgress' },
-  ], { running: true }), 'Running Run tests');
-  assert.equal(agBlocks[2].type, 'commentary');
+  assert.deepEqual(agBlocks.map(block => block.type), ['agGroup', 'commentary', 'reasoning']);
+  assert.deepEqual(agBlocks[0].entries.map(entry => entry.type === 'exploreGroup' ? 'files' : entry.id),
+    ['r1', 'c1', 'r2', 'files', 'c2', 'r3']);
+  assert.equal(agBlocks[2].id, 'r4', 'reasoning with no step beside it stays a Thought row');
+  assert.equal(formatAntigravityGroupSummary(agBlocks[0].entries), 'Explored files, ran commands');
+  assert.equal(formatAntigravityGroupSummary(agBlocks[0].entries, { workedMs: 74000 }), 'Worked for 1m 14s');
+  // A running group keeps its live label; the duration only applies once the turn is over.
+  assert.equal(formatAntigravityGroupSummary(agBlocks[0].entries, { workedMs: 74000, running: true }), 'Running commands');
 
   // Antigravity rich turns preserve uploaded media via chat-images projection
   const threadId = 'bc827c8f-0b84-452d-9031-10c17ec0c5a9';
@@ -754,6 +753,8 @@ test('createCodexThreadRenderer reuses completed turn DOM nodes and lazily build
   };
   try {
     let mdCalls = 0;
+    // The fake DOM does not aggregate text, so read the shimmer label node directly.
+    const shimmerText = summary => summary.children.find(child => child._shimmerContent)?._shimmerContent.textContent;
     const renderer = createCodexThreadRenderer({
       markdown: (el, text) => { mdCalls++; el.textContent = text; },
       chatMessageBody: text => { const wrap = makeNode('div'); const p = makeNode('p'); p.textContent = text; wrap.append(p); return wrap; },
@@ -859,6 +860,64 @@ test('createCodexThreadRenderer reuses completed turn DOM nodes and lazily build
     assert.ok(agTime);
     assert.equal(agTime.dataset.relative, 'true');
     assert.equal(agTime.textContent, 'just now');
+
+    // A finished turn that thought before each step shows one collapsed "Worked for" row,
+    // not an alternating list; the thoughts are listed inside it and stay unparsed until opened.
+    const workedTurns = [
+      ...turns,
+      {
+        id: 't4',
+        status: 'completed',
+        durationMs: 83000,
+        userMessages: [{ id: 'u4', text: 'mixed work' }],
+        items: [
+          { id: 'w1', type: 'reasoning', summary: 'plan first', status: 'completed', durationMs: 2100 },
+          { id: 'wc1', type: 'command', command: 'ls', status: 'completed', exitCode: 0 },
+          { id: 'w2', type: 'reasoning', summary: 'now read', status: 'completed' },
+          { id: 'we1', type: 'explore', action: 'read', target: 'app.mjs', status: 'completed' },
+          { id: 'w3', type: 'reasoning', summary: 'then run', status: 'completed' },
+          { id: 'wc2', type: 'command', command: 'npm test', status: 'completed', exitCode: 0 },
+        ],
+        finalMessage: { id: 'a4', text: 'all good' },
+      },
+    ];
+    const workedBox = makeNode('div');
+    renderer.render({ container: workedBox, turns: [workedTurns.at(-1)], session, live: null, pendingPrompts: [], style: 'antigravity' });
+    const workedTimeline = workedBox.firstChild._agTimeline;
+    assert.equal(workedTimeline.children.length, 1, 'one row for the whole turn');
+    const workedGroup = workedTimeline.children[0];
+    assert.equal(workedGroup.className, 'ag-progress-group');
+    assert.equal(workedGroup.open, false);
+    assert.match(shimmerText(workedGroup.children[0]), /Worked for 1m 23s/);
+    assert.doesNotMatch(workedGroup.textContent, /Thought|Ran/);
+    workedGroup.open = true;
+    workedGroup.dispatch('toggle');
+    const workedRows = workedGroup.children[1].children;
+    assert.deepEqual(workedRows.map(row => row.dataset.agStepKey), ['reasoning:w1', 'command:wc1', 'reasoning:w2', 'exp:we1', 'reasoning:w3', 'command:wc2']);
+    assert.match(shimmerText(workedRows[0].children[0]), /Thought for 2s/);
+    assert.match(shimmerText(workedRows[1].children[0]), /Ran ls/);
+    const parsedBefore = mdCalls;
+    workedRows[0].open = true;
+    workedRows[0].dispatch('toggle');
+    assert.equal(mdCalls, parsedBefore + 1, 'a thought is parsed only when its row is opened');
+    assert.equal(workedRows[0].children[1].children[0].textContent, 'plan first');
+
+    // While the same shape is still running it stays one live group, open, until the reply lands.
+    const inFlight = [{
+      id: 't5', status: 'inProgress', startedAt: Date.now() - 4000,
+      userMessages: [{ id: 'u5', text: 'live mixed work' }],
+      items: [
+        { id: 'v1', type: 'reasoning', summary: 'planning', status: 'completed' },
+        { id: 'vc1', type: 'command', command: 'ls', status: 'inProgress' },
+      ],
+      finalMessage: null,
+    }];
+    const liveBox = makeNode('div');
+    renderer.render({ container: liveBox, turns: inFlight, session, live: null, pendingPrompts: [], style: 'antigravity' });
+    const liveGroup = liveBox.firstChild._agTimeline.children[0];
+    assert.equal(liveGroup.className, 'ag-progress-group');
+    assert.equal(liveGroup.open, true);
+    assert.match(shimmerText(liveGroup.children[0]), /Running ls/);
 
     // Pending prompt row renders matching .cx-msg-actions row so Working never shifts down on echo.
     const pendingUserRow = pending._richNode.children.find(n => n.className === 'cx-user-row');
