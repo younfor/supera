@@ -53,6 +53,97 @@ test('parseClaudeStreamLine handles stream deltas, assistant fallback and result
     { kind: 'result', text: 'Session not found', isError: true, error: 'Session not found' },
   );
   assert.equal(parseClaudeStreamLine('not json'), null);
+  assert.deepEqual(
+    parseClaudeStreamLine(JSON.stringify({
+      type: 'stream_event',
+      event: { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'Compare the schemas' } },
+    })),
+    { kind: 'thinking', text: 'Compare the schemas' },
+  );
+  // Without partial events a finished thinking block arrives inside the assistant message.
+  assert.deepEqual(
+    parseClaudeStreamLine(JSON.stringify({
+      type: 'assistant',
+      message: { content: [{ type: 'thinking', thinking: 'Check audit_log' }, { type: 'text', text: 'Answer' }] },
+    })),
+    { kind: 'assistantThinking', text: 'Check audit_log', text: 'Answer' },
+  );
+  assert.equal(parseClaudeStreamLine(JSON.stringify({
+    type: 'stream_event',
+    event: { type: 'content_block_delta', delta: { type: 'signature_delta', signature: 'abc' } },
+  })), null);
+});
+
+test('runClaudeSideAsk forwards reasoning separately from the answer and reports it once', async () => {
+  const lines = [
+    { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'Look at ' } } },
+    { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'audit_log.' } } },
+    { type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'Look at audit_log.' }, { type: 'text', text: 'Hi' }] } },
+    { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Hi' } } },
+    { type: 'result', is_error: false, result: 'Hi' },
+  ];
+  const fakeSpawn = () => {
+    const child = new EventEmitter();
+    child.pid = 0;
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => {};
+    queueMicrotask(() => {
+      for (const line of lines) child.stdout.write(JSON.stringify(line) + '\n');
+      child.stdout.end();
+      child.emit('close', 0);
+    });
+    return child;
+  };
+  const events = [];
+  const result = await runClaudeSideAsk({
+    executable: '/usr/local/bin/claude',
+    sessionId: '11111111-2222-3333-4444-555555555555',
+    question: 'Which table?',
+    onEvent: event => events.push(event),
+    spawnFn: fakeSpawn,
+  });
+  assert.deepEqual(result, { text: 'Hi', thinking: 'Look at audit_log.' });
+  assert.deepEqual(events, [
+    { type: 'meta', harness: 'claude' },
+    { type: 'thinking', text: 'Look at ' },
+    { type: 'thinking', text: 'audit_log.' },
+    { type: 'delta', text: 'Hi' },
+    { type: 'done', text: 'Hi', thinking: 'Look at audit_log.' },
+  ]);
+});
+
+test('runClaudeSideAsk emits a whole thinking block when the CLI sends no partial events', async () => {
+  const fakeSpawn = () => {
+    const child = new EventEmitter();
+    child.pid = 0;
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => {};
+    queueMicrotask(() => {
+      child.stdout.write(JSON.stringify({
+        type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'Reasoned once.' }] },
+      }) + '\n');
+      child.stdout.write(JSON.stringify({
+        type: 'assistant', message: { content: [{ type: 'text', text: 'Plain answer' }] },
+      }) + '\n');
+      child.stdout.end();
+      child.emit('close', 0);
+    });
+    return child;
+  };
+  const events = [];
+  const result = await runClaudeSideAsk({
+    executable: '/usr/local/bin/claude',
+    sessionId: '11111111-2222-3333-4444-555555555555',
+    question: 'Which table?',
+    onEvent: event => events.push(event),
+    spawnFn: fakeSpawn,
+  });
+  assert.deepEqual(result, { text: 'Plain answer', thinking: 'Reasoned once.' });
+  assert.deepEqual(events.map(event => event.type), ['meta', 'thinking', 'delta', 'done']);
 });
 
 test('runClaudeSideAsk spawns fork-session without persistence or tools and streams deltas', async () => {
@@ -136,6 +227,9 @@ test('runCodexSideAsk forks an ephemeral read-only thread and reuses it on follo
       }
       if (method === 'turn/start') {
         queueMicrotask(() => {
+          onNotification('item/reasoning/summaryTextDelta', { threadId: sideId, turnId: 'turn-1', itemId: 'r1', summaryIndex: 0, delta: 'Checking retry.' });
+          // Reasoning from another turn on the same thread is not this answer's.
+          onNotification('item/reasoning/summaryTextDelta', { threadId: sideId, turnId: 'turn-old', itemId: 'r0', summaryIndex: 0, delta: 'Stale.' });
           onNotification('item/agentMessage/delta', { threadId: sideId, turnId: 'turn-1', delta: 'Codex ' });
           onNotification('item/agentMessage/delta', { threadId: sideId, turnId: 'turn-1', delta: 'answer' });
           onNotification('turn/completed', { threadId: sideId, turnId: 'turn-1', turn: { status: 'completed' } });
@@ -155,13 +249,14 @@ test('runCodexSideAsk forks an ephemeral read-only thread and reuses it on follo
     onEvent: e => firstEvents.push(e),
     openRpc,
   });
-  assert.deepEqual(first, { text: 'Codex answer', sideThreadId: sideId });
+  assert.deepEqual(first, { text: 'Codex answer', sideThreadId: sideId, thinking: 'Checking retry.' });
   assert.equal(calls.filter(([m]) => m === 'thread/fork').length, 1);
   assert.deepEqual(firstEvents, [
     { type: 'meta', harness: 'codex', sideThreadId: sideId },
+    { type: 'thinking', text: 'Checking retry.' },
     { type: 'delta', text: 'Codex ' },
     { type: 'delta', text: 'answer' },
-    { type: 'done', text: 'Codex answer', sideThreadId: sideId },
+    { type: 'done', text: 'Codex answer', sideThreadId: sideId, thinking: 'Checking retry.' },
   ]);
 
   calls.length = 0;
@@ -173,7 +268,7 @@ test('runCodexSideAsk forks an ephemeral read-only thread and reuses it on follo
     history: [{ role: 'user', text: 'What does retry do?' }, { role: 'assistant', text: 'Codex answer' }],
     openRpc,
   });
-  assert.deepEqual(second, { text: 'Codex answer', sideThreadId: sideId });
+  assert.deepEqual(second, { text: 'Codex answer', sideThreadId: sideId, thinking: 'Checking retry.' });
   assert.equal(calls.filter(([m]) => m === 'thread/fork').length, 0, 'follow-up should reuse ephemeral thread');
   const startCall = calls.find(([m]) => m === 'turn/start');
   assert.equal(startCall[1].input[0].text, 'And on timeout?');

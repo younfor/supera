@@ -4103,7 +4103,13 @@ function scrollChatToBottom(view = activeChat, { smooth = false } = {}) {
   });
 }
 
-function previewPrompt(view, text, localImages, launch = false) {
+// A reply quoted from selected text answers something the user is still reading.
+// When they have scrolled up to it, sending must not pull them to the newest turn.
+function holdsReadingPosition(activeReplyQuote, chat) {
+  return Boolean(activeReplyQuote) && Boolean(chat) && !atChatEnd(chatScroll, 40);
+}
+
+function previewPrompt(view, text, localImages, launch = false, holdPosition = false) {
   const isNativeRich = Boolean(view.rich && activeChatStyle(view.session) !== 'classic');
   // In Rich mode, if a previous prompt was already dispatched and hasn't echoed into
   // transcript yet, promote it to followUps instead of deleting it so rapid multi-sends
@@ -4134,7 +4140,7 @@ function previewPrompt(view, text, localImages, launch = false) {
   body.dataset.source = text;
   row.append(body, messageActions(body, Date.now()));
   cancelLatestJump(chatScroll);
-  view.follow = true;
+  view.follow = !holdPosition;
   // In native Rich mode, codexThread.render() renders the optimistic bubble inside #chat-history;
   // never append a legacy .pending-prompt sibling outside #chat-history where it would duplicate or orphan.
   if (!isNativeRich) {
@@ -4193,7 +4199,8 @@ function previewPrompt(view, text, localImages, launch = false) {
   view.pendingPrompt = prompt;
   if (isNativeRich && view === activeChat) renderChat(view);
   else renderChatStatus(view);
-  scrollChatToBottom(view);
+  if (holdPosition) syncChatJump();
+  else scrollChatToBottom(view);
   return prompt;
 }
 
@@ -4239,7 +4246,7 @@ function restorePendingDraft(text, images, editorRevision, recipient) {
   if (images.length) renderRouteImages();
 }
 
-async function dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, recipient) {
+async function dispatchRoute(plan, text, revision, images, activity, editorRevision, unified, recipient, holdPosition = false) {
   const plannedSession = plan.action === 'continue'
     ? sessions.find(session => session.id === plan.sessionId && !session.archived && session.state !== 'finished')
     : null;
@@ -4343,7 +4350,7 @@ async function dispatchRoute(plan, text, revision, images, activity, editorRevis
       }
     }
     if (!unified && activeChat?.sessionId === session.id) {
-      if (delivery === 'sent') scrollChatToBottom(activeChat);
+      if (delivery === 'sent' && !holdPosition) scrollChatToBottom(activeChat);
       if (result.turnId) void followReply(activeChat, result.turnId);
     }
     if (delivery === 'draft' && result.autoFill === true && canNavigate) {
@@ -4599,6 +4606,7 @@ async function planRoute(resume = false, chosen) {
   // without an input event so a failed send can still restore this revision.
   const recipient = replyTarget || draftRecipient(target);
   const savedReplyQuote = activeReplyQuote;
+  const holdPosition = holdsReadingPosition(activeReplyQuote, chat);
   routeInput.value = '';
   clearReplyQuote();
   notifyAgComposerTextChange(0);
@@ -4610,7 +4618,7 @@ async function planRoute(resume = false, chosen) {
     const request = routeRequest('plan', body);
     if (fresh || chat) {
       const display = body.text || `[图片 ×${images.length}]`;
-      prompt = fresh ? previewNewChat(display, localImages) : previewPrompt(chat, display, localImages);
+      prompt = fresh ? previewNewChat(display, localImages) : previewPrompt(chat, display, localImages, false, holdPosition);
     }
     const plan = await request;
     if (!plan.routeId) throw new Error('服务未返回可用的发送目标。');
@@ -4627,7 +4635,8 @@ async function planRoute(resume = false, chosen) {
       }
       plan.reference = shared.reference;
     }
-    const delivered = await dispatchRoute(plan, composedInput, revision, images, activity, editorRevision, unified, recipient);
+    const delivered = await dispatchRoute(
+      plan, composedInput, revision, images, activity, editorRevision, unified, recipient, holdPosition);
     confirmed = Boolean(delivered);
   } catch (error) {
     if (unified) inbox.cancel();
