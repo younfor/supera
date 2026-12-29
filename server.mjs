@@ -1954,6 +1954,21 @@ export async function createSuperA({
         throw new RequestError(503, '无法读取本机设备列表。');
       }
     }
+    if (request.method === 'GET' && pathname === '/api/skydive/status') {
+      if (request.headers['x-supera-local'] !== '1') throw new RequestError(403, '请从本机工作区操作。');
+      const { readSkyDiveStatus } = await import('./src/workspace/skydive.mjs');
+      return sendJson(response, 200, await readSkyDiveStatus({ home }));
+    }
+    if (request.method === 'POST' && pathname === '/api/skydive/action') {
+      if (request.headers.origin !== origin || request.headers['x-supera-local'] !== '1') {
+        throw new RequestError(403, '请从本机工作区操作。');
+      }
+      const body = await readJson(request, 16384);
+      const { ALLOWED_ACTIONS, runSkyDiveAction } = await import('./src/workspace/skydive.mjs');
+      if (!ALLOWED_ACTIONS.has(body?.action)) throw new RequestError(400, '不支持的 SkyDive 操作。');
+      const result = await runSkyDiveAction(body.action, body, { home });
+      return sendJson(response, result.ok ? 200 : 503, result);
+    }
     if (request.method === 'POST' && pathname === '/api/startup/codex') {
       if (request.headers.origin !== origin || request.headers['x-supera-local'] !== '1') {
         throw new RequestError(403, '请从本机工作区操作。');
