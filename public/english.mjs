@@ -1086,6 +1086,8 @@ export const english = {
   "转入主输入框": "Quote in main composer",
   "模型未返回内容。": "No response returned.",
   "引用回复与正文总长度超出上限，请缩短后重试。": "Quoted reply plus message exceeds the length limit. Shorten it and try again.",
+  "打开原图 ↗": "Open image ↗",
+  "图片预览": "Image preview",
   "选文过长，请缩短": "Shorten your selection",
   "来源取自消息中的标记，未经身份验证": "Source is an unverified marker in the message",
   "子任务通知": "Subtask update",
