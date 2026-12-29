@@ -27,6 +27,7 @@ All notable changes to SuperA are documented here. The format follows [Keep a Ch
 ### Changed
 
 - Antigravity sessions fold a finished turn into one collapsed `Worked for` row, matching Antigravity. Reasoning that sits beside a tool step is listed inside it instead of breaking the turn into alternating Thought and step rows; reasoning on its own still shows as a Thought row.
+- The Claude mark beside sessions and in the header is the official Claude logomark, filled like the Codex mark, instead of a stroked asterisk.
 
 - The RSI training entry in the sidebar is hidden by default. Turn on **Show RSI training** in Settings to show it again.
 - On desktop, paste or drop images into the composer. Touch devices keep the image picker.
