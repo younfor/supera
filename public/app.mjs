@@ -8066,7 +8066,14 @@ if (startupLocal) personalModel = installPersonalModel({ request, sessions: () =
   closeDrawer: () => setDrawer(false), onClose: renderRouteControls });
 if (startupLocal) {
   subscription = installSubscription(request);
-  installSkyDive(request);
+  installSkyDive(request, () => {
+    if (mode !== 'chat' || composingNew || !selected || !ordinaryTask(selected) ||
+        !activeChat?.verified || !sameRecipient(selected, activeChat.session)) return null;
+    const text = activeChat.snapshot?.messages?.findLast(m => m.role === 'assistant' && m.text?.trim())?.text;
+    if (!text) return null;
+    const { id, createdAt, harness, revision = '', title } = selected;
+    return { title, text: text.slice(0, 2000), source: { id, createdAt, harness, revision } };
+  });
 }
 // Finish the original launch, without planning again or sending terminal keys.
 // The server only accepts this route once, against the same empty Codex thread.

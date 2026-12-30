@@ -142,9 +142,13 @@ export async function readSkyDiveStatus(opts = {}) {
   };
 }
 
-function runCommand(cmd, args, timeoutMs = 6000) {
+function runCommand(cmd, args, timeoutMs = 6000, input = '') {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(cmd, args, { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+    if (input) {
+      child.stdin.on('error', reject);
+      child.stdin.end(input);
+    }
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => {
@@ -245,25 +249,26 @@ export async function runSkyDiveAction(action, body = {}, opts = {}) {
   if (action === 'card') {
     const text = String(body.text || '').trim().slice(0, 2400);
     if (!text) return { ok: false, error: 'empty_text' };
-    const title = String(body.title || 'SuperA').trim().slice(0, 80);
-    const payload = {
-      op: 'card',
-      title,
-      text,
-      position: 'top_right',
-      color: 'cyan',
-      duration: 45,
-      replace: true,
-      animate: true,
-    };
-    const direct = await sendUnixJson(sockets.controlSock, payload, 1500)
-      || await sendUnixJson(sockets.overlaySock, payload, 1500);
-    if (direct && direct.ok) return { ok: true, action, result: direct };
-    if (install.cliPath) {
-      const r = await runCommand(install.cliPath, ['card', '--title', title, '--duration', '45', text], 8000);
-      return { ok: r.code === 0, action, output: r.stdout || r.stderr };
+    const { id, createdAt, harness, revision = '' } = body.source || {};
+    if (typeof id !== 'string' || !/^t[0-9a-z]+$/.test(id) || !Number.isSafeInteger(createdAt) ||
+        createdAt < 1 || typeof harness !== 'string' || !harness || typeof revision !== 'string') {
+      return { ok: false, error: 'invalid_card_source' };
     }
-    return { ok: false, error: 'no_running_host' };
+    if (!install.cliPath || path.basename(install.cliPath) !== 'lightfield-cli') {
+      return { ok: false, error: 'lightfield_cli_required' };
+    }
+    // Capture the displayed session before any async work. Only the server
+    // supplies the port. Keep the answer out of process arguments.
+    const origin = JSON.stringify({ id, createdAt, harness, revision, port: opts.port });
+    const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;').replaceAll('{', '&#123;');
+    const title = escape(String(body.title || 'SuperA').slice(0, 80));
+    const markup = `<article style="min-height:180px;background:#122435;color:#eef5fa;padding:20px 24px">` +
+      `<header style="color:#78dfcf;font-size:14px;margin-bottom:10px">${title}</header>` +
+      `<div style="white-space:pre-wrap;font-size:16px;line-height:1.7">${escape(text)}</div></article>`;
+    const result = await runCommand(install.cliPath,
+      ['--supera-source', origin, 'render', '--height', '180', '--duration', '0', '--stdin'], 100000, markup);
+    return { ok: result.code === 0, action, ...(result.code !== 0 && { error: 'card_render_failed' }) };
   }
 
   if (action === 'run') {

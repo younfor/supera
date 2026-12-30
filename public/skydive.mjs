@@ -1,26 +1,7 @@
 import { bindPopover } from './controls.mjs';
 import { t } from './i18n.mjs';
 
-function latestAssistantReply() {
-  const history = document.getElementById('chat-history');
-  if (!history) return '';
-  const candidates = history.querySelectorAll(
-    'article[data-role="assistant"] .msg-body, .message.assistant .message-body, .chat-assistant, [data-role="assistant"]',
-  );
-  for (let i = candidates.length - 1; i >= 0; i -= 1) {
-    const text = (candidates[i].innerText || candidates[i].textContent || '').trim();
-    if (text) return text.slice(0, 2000);
-  }
-  return '';
-}
-
-function activeSessionTitle() {
-  const heading = document.querySelector('#session-bar h1, #session-title, .session-title');
-  const title = (heading?.textContent || '').trim();
-  return title ? `SuperA · ${title.slice(0, 48)}` : 'SuperA';
-}
-
-export function installSkyDive(request) {
+export function installSkyDive(request, currentCard) {
   const trigger = document.getElementById('skydive-toggle');
   const panel = document.getElementById('skydive-panel');
   if (!trigger || !panel) return null;
@@ -137,12 +118,12 @@ export function installSkyDive(request) {
   noteBtn.addEventListener('click', () => void runAction('note', {}, '切换桌面便签…'));
   clearBtn.addEventListener('click', () => void runAction('clear', {}, '正在清空桌面浮层…'));
   pinBtn.addEventListener('click', () => {
-    const text = latestAssistantReply();
-    if (!text) {
+    const card = currentCard?.();
+    if (!card) {
       setFeedback(t('当前会话还没有可上屏的助理回复。'));
       return;
     }
-    void runAction('card', { title: activeSessionTitle(), text }, '正在渲染到桌面卡片…');
+    void runAction('card', card, '正在渲染到桌面卡片…');
   });
 
   void refresh();
