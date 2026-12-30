@@ -6,7 +6,7 @@ import { installPersonalModel } from './personal-model.mjs';
 import { trainingChats, trainingTag } from './training.mjs';
 import { sessionTraining } from './rsi.mjs';
 import { installSubscription } from './subscription.mjs';
-import { installSkyDive } from './skydive.mjs';
+import { cardSession, installSkyDive } from './skydive.mjs';
 import { attachTerminalLinks } from './terminal-links.mjs';
 import { attachTerminalIme } from './terminal-ime.mjs';
 import { attachTerminalTouch } from './terminal-touch.mjs';
@@ -893,7 +893,14 @@ async function refreshSessions() {
     inbox.update(sessions);
     if (initialView) {
       initialView = false;
-      if (followsTask() && !selected && !routeBusy && !viewRevision) showLatestTask(false);
+      const issuer = startupLocal ? cardSession(location.hash, sessions) : undefined;
+      if (issuer !== undefined) {
+        history.replaceState(history.state, '', location.pathname + location.search);
+        if (!routeBusy && !viewRevision && !composingNew) {
+          if (issuer) openRouteTarget(issuer, { animate: false, terminal: false });
+          else showRouteFeedback('原会话已失效或已归档，请从侧栏选择会话。', 'error');
+        }
+      } else if (followsTask() && !selected && !routeBusy && !viewRevision) showLatestTask(false);
     }
     syncSubtasks();
     engineIndicator.dataset.ready = 'true';
