@@ -13,7 +13,7 @@ function standalone(t) {
 export function interrupted(t) {
   return standalone(t) && t.state === 'finished' && (t.reason === 'stopped_by_restart' ||
     (t.labels['supera.harness'] === 'antigravity' && t.labels['supera.agyReload'] === String(t.created_ms) &&
-      t.labels['supera.agyModel']?.startsWith('magpie/') && sessionId.test(t.labels['supera.nativeId'])));
+      Boolean(t.labels['supera.agyModel']) && sessionId.test(t.labels['supera.nativeId'])));
 }
 
 const key = t => t.address + '/' + t.created_ms;
@@ -83,6 +83,7 @@ export function createResume({ list, get, label, launch, probe, readScreen, disc
         t.cwd === original.cwd && t.labels['supera.harness'] === harness &&
         t.labels['supera.nativeId'] === original.labels['supera.nativeId'] &&
         t.labels['supera.agyModel'] === original.labels['supera.agyModel'] &&
+        t.labels['supera.agyGateway'] === original.labels['supera.agyGateway'] &&
         t.labels['supera.agyCwd'] === original.labels['supera.agyCwd'] &&
         t.labels['supera.transcript'] === original.labels['supera.transcript'];
     }

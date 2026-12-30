@@ -951,6 +951,7 @@ function pickerModelId(state) {
 }
 
 function modelLabel(state) {
+  if (!state.display && selected?.harness === 'antigravity' && state.model?.includes('/')) return '已选模型';
   if (state.display?.variants) return state.display.source.title;
   return (state.display?.label || state.model)?.split(' · ')[0].replace(
     /^(?:codex\/)?gpt-(\d+\.\d+)-(astra|sol|luna|terra)$/i,
@@ -985,7 +986,7 @@ function paintSessionModel() {
   const text = (model && modelLabel(state)) || hint || (model === undefined ? '—' : '选择模型');
   const source = hint ? (last ? '最近使用' : state.launchLabel ? '启动模型' : '配置默认')
     : model && recent ? '最近使用' : (effortLabels.get(effort) || effort || '');
-  const label = model ? (recent ? '终端最近使用的模型 ' : '当前会话模型 ') + model
+  const label = model ? (recent ? '终端最近使用的模型 ' : '当前会话模型 ') + (selected?.harness === 'antigravity' ? text : model)
     : hint ? source + ' · ' + hint + ' · 当前模型尚未确认'
     : model === undefined ? '正在读取当前会话模型' : '当前模型尚未确认';
   activeModel.dataset.known = String(Boolean(model));
@@ -1124,16 +1125,16 @@ function renderAgyRoute() {
   const state = activeModelState;
   agyRoute.hidden = selected?.harness !== 'antigravity' || !state || state.id !== selected.id || !!launchTarget;
   if (agyRoute.hidden) return;
-  const magpie = state.model?.startsWith('magpie/');
-  const channel = state.display?.channel || (magpie ? state.display?.source?.name || 'Magpie' : '原生');
+  const gateway = state.display?.channel || state.display?.source?.gateway;
+  const channel = gateway || (state.model?.includes('/') ? '渠道待确认' : '原生');
   const name = state.model ? modelLabel(state) : '选择模型';
   const quota = state.quota;
   agyRoute.disabled = Boolean(modelAction);
   agyRoute.setAttribute('aria-expanded', String(modelPicker.open && modelPickerView?.trigger === agyRoute));
   agyRoute.dataset.quota = String(Boolean(quota || state.authError));
   ui(byId('agy-route-name'), name);
-  ui(byId('agy-route-channel'), state.authError ? channel + ' · 认证失败' : quota ? (magpie ? channel + ' · 额度提示' : '额度提示') : state.model ? channel : '切换');
-  ui(agyRoute, [name, state.model && channel, state.authError && 'Magpie 拒绝了本次请求的认证', quota && '终端曾提示个人额度用尽',
+  ui(byId('agy-route-channel'), state.authError ? channel + ' · 认证失败' : quota ? (gateway ? channel + ' · 额度提示' : '额度提示') : state.model ? channel : '切换');
+  ui(agyRoute, [name, state.model && channel, state.authError && '网关拒绝了本次请求的认证', quota && '终端曾提示个人额度用尽',
     quota?.reset, '切换会话模型'].filter(Boolean).join(' · '), 'title');
 }
 
@@ -1181,7 +1182,7 @@ function renderModelTrigger() {
     activeModel.dataset.known = String(Boolean(state));
     const name = state?.source.title;
     ui(activeModelName, name || '默认模型', '', name);
-    const detail = state ? [name, sourceLabel(state.source), state.id].join(' · ') : '默认模型';
+    const detail = state ? [name, sourceLabel(state.source), !state.source.gateway && state.id].filter(Boolean).join(' · ') : '默认模型';
     const scope = composingNew ? '' : '新任务 · ' + toolLabel(launchTarget.harness) + ' · ';
     const en = composingNew ? '' : 'New tasks · ' + toolLabel(launchTarget.harness) + ' · ';
     for (const attr of ['title', 'aria-label']) ui(activeModel, scope + detail, attr, en + (state ? detail : 'Default model'));
@@ -1632,9 +1633,9 @@ function catalogOption(view, choice, index, favorites, recent) {
   else if (choice.follow) ui(label, title);
   text.append(label);
   if (view.route && multiple && selected) text.append(ui(element('span', 'quick-id'), selected.source.name));
-  else if (view.drill || (view.route && !multiple && id && id !== title)) text.append(element('span', 'quick-id', id));
+  else if (!source.gateway && (view.drill || (view.route && !multiple && id && id !== title))) text.append(element('span', 'quick-id', id));
   option.append(icon(source.symbol), text);
-  option.title = multiple ? title : [title, provider, id, !view.route && source.magpie && 'via Magpie'].filter(Boolean).join(' · ');
+  option.title = multiple ? title : [title, provider, !source.gateway && id, !view.route && source.magpie && 'via Magpie'].filter(Boolean).join(' · ');
   const value = element('span', 'quick-value');
   if (multiple) {
     option.dataset.group = choice.key;
@@ -1679,7 +1680,7 @@ function catalogOption(view, choice, index, favorites, recent) {
       view.route.choose(targetId);
       return closeModelPicker();
     }
-    if (current && view.harness === 'antigravity' && targetId?.startsWith('magpie/')) {
+    if (current && view.harness === 'antigravity' && source.gateway) {
       return void applySessionModel(view, { model: targetId, prepareReload: true }, quickSearch);
     }
     if (current) return closeModelPicker();
@@ -2112,7 +2113,7 @@ async function readModelCatalog(view) {
     if (native && view.harness === 'antigravity' && !foreign && activeModelState?.picker) {
       view.quotaNotice = '请先在终端按 Esc 退出 /model，再从顶栏切换。';
     } else if (native && view.harness === 'antigravity' && !foreign && activeModelState?.authError) {
-      view.quotaNotice = 'Magpie 网关拒绝了上次请求的认证。点选当前模型可重新加载授权，保留原对话。';
+      view.quotaNotice = '网关拒绝了上次请求的认证。点选当前模型可重新加载授权，保留原对话。';
     } else if (native && view.harness === 'antigravity' && !foreign && activeModelState?.quota) {
       const quota = activeModelState.quota;
       view.quotaNotice = '终端提示个人额度用尽' + (quota.reset ? '（' + quota.reset + '）' : '') +
@@ -2263,7 +2264,7 @@ function offerAgyReload(view, id, cwd) {
   if (!cwd) return setModelPickerStatus('请在本机 SuperA 确认重新加载。', true);
   view.reloadId = id;
   view.reloadCwd = cwd;
-  const name = view.models.find(option => option.id === id)?.label || 'Magpie';
+  const name = view.models.find(option => option.id === id)?.label || '网关模型';
   setModelPickerStatus('将退出空闲的 Antigravity 进程，用 ' + name + ' 在 ' + cwd + ' 恢复原对话。不会重发消息。');
   agyReload.hidden = false;
   placeModelPicker();
@@ -2294,7 +2295,7 @@ async function applySessionModel(view, body, trigger) {
     const result = await request('/api/sessions/' + encodeURIComponent(view.id) + path, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json',
         ...(agy && startupLocal && { 'X-SuperA-Local': '1' }) }, body: JSON.stringify(payload),
-    }, body.reload ? 70000 : 15000);
+    }, body.reload ? 70000 : agy ? agyCatalogTimeout + 15000 : 15000);
     if (agy && result.needsReload) return offerAgyReload(view, body.model, result.cwd);
     if (agy && result.session) {
       if (modelPickerOwns(view)) closeModelPicker(false);

@@ -13,12 +13,12 @@ export async function agyAdapter(home, override) {
 }
 
 export const routeKey = 'supera.agyModel';
-export const viaMagpie = id => typeof id === 'string' && id.startsWith('magpie/');
+export const gatewayKey = 'supera.agyGateway';
 
 export function launchArgs(option) {
-  // A shared language server can predate the gateway environment. Only
-  // isolate gateway launches. Native agy expects its display name.
-  return viaMagpie(option.id) ? ['--no-server', '--model', option.id] : ['--model', option.label];
+  // The per-user launcher owns provider selection and process isolation.
+  // Unadapted native agy accepts the interactive label, not always its ID.
+  return ['--model', option.gateway ? option.id : option.label];
 }
 
 export function resumeModel(source) {
@@ -35,7 +35,7 @@ export function pickerRoute(screen) {
   const index = lines.findLastIndex(line => line.trim() === 'Switch Model');
   if (index < 0 || !lines.slice(index + 1, index + 5).some(line => line.trim().startsWith('Search:'))) return;
   const hits = lines.slice(index + 1).flatMap(line => {
-    const hit = /^\s*(?:[>❯] )?(magpie\/[a-z0-9_.:/+-]{1,113})\s+\(current(?: · [^)]{1,20})?\)/i.exec(line);
+    const hit = /^\s*(?:[>❯] )?([a-z0-9][a-z0-9_.:/+-]{0,119})\s+\(current(?: · [^)]{1,20})?\)/i.exec(line);
     return hit ? [hit[1]] : [];
   });
   if (hits.length === 1) return { model: hits[0], picker: true };
@@ -48,7 +48,7 @@ export function gatewayRejected(screen) {
   const lines = screen.text.trimEnd().split('\n');
   if (!lines.at(-1)?.startsWith('? for shortcuts ') || !lines.at(-2)?.startsWith('──')) return false;
   const tail = lines.slice(-12, -4).join(' ').replace(/\s+/g, ' ').trim();
-  return /the API key sent is not an enabled magpie gateway key\b[^>]{0,300}Error ID: [\w-]+$/i.test(tail);
+  return /the API key sent is not an enabled (?:[\w.-]+ )?gateway key\b[^>]{0,300}Error ID: [\w-]+$/i.test(tail);
 }
 
 // Inspect the last diagnostic block, not older errors in the restored transcript.
@@ -78,18 +78,18 @@ export function quotaNotice(screen) {
 }
 
 export function describeRoute(current, models) {
-  const id = current.model;
-  if (!viaMagpie(id)) return;
-  const option = models.find(m => m.id === id);
-  const team = id.startsWith('magpie/flux-teamplan/');
-  const label = option && !option.label.includes('/') && option.label !== id
-    ? option.label : team ? 'TeamPlan · ' + id.slice(-6) : 'Magpie · ' + id.slice(-6);
-  return { id, label, channel: team ? 'Flux TeamPlan' : 'Magpie' };
+  const option = models.find(m => m.id === current.model);
+  if (!option?.gateway) return;
+  return { id: option.id, label: option.label, channel: option.gateway };
 }
 
-export function needsGateway(terminal, option) {
-  if (!viaMagpie(option?.id)) return false;
+// Labels from a previous SuperA build can be missing. In that case accept
+// only the active process's exact --model argument from this same catalog.
+export function needsGateway(terminal, option, models = []) {
+  if (!option?.gateway) return false;
+  const active = terminal.labels[gatewayKey];
+  if (active) return active !== option.gateway;
   const args = terminal.foreground?.argv ?? [];
-  return !args.some(a => a === '--settings' || a.startsWith('--settings=')) &&
-    !args.some(viaMagpie) && !viaMagpie(terminal.labels[routeKey]);
+  const index = args.indexOf('--model');
+  return index < 0 || !models.some(m => m.gateway === option.gateway && m.id === args[index + 1]);
 }

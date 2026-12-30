@@ -5,12 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { agyAdapter, describeRoute, gatewayRejected, launchArgs, needsGateway, pickerRoute, quotaNotice, resumeModel, routeKey } from '../src/native/agy-routing.mjs';
+import { agyCatalog, parseAgyModels } from '../src/native/antigravity.mjs';
 import { coreEnvironment, createSuperA } from '../server.mjs';
 import { HerdrClient } from '../src/native/herdr.mjs';
 import { interrupted, projectResumes } from '../src/sessions/resume.mjs';
 import { modelSource } from '../public/controls.mjs';
 
-const fast = { id: 'magpie/flux-teamplan/flux-test-fast', label: 'Gemini Neon Fast · Flux TeamPlan' };
+const fast = { id: 'remote/test-fast', label: 'Neon Fast', gateway: 'Example Gateway' };
 const native = { id: 'neon-high', label: 'Gemini Neon (High)' };
 const frame = (model, prompt = '>', prefix = '') => ({
   how: 'screen', complete: true,
@@ -34,14 +35,37 @@ test('user adapter requires an executable owned file and respects explicit selec
 });
 
 test('gateway launch uses a stable ID and the picker shows its channel', () => {
-  assert.deepEqual(launchArgs(fast), ['--no-server', '--model', fast.id]);
+  assert.deepEqual(launchArgs(fast), ['--model', fast.id]);
   assert.deepEqual(launchArgs(native), ['--model', native.label]);
-  assert.deepEqual(describeRoute({ model: fast.id }, [fast]), { ...fast, channel: 'Flux TeamPlan' });
+  assert.deepEqual(describeRoute({ model: fast.id }, [fast]), { id: fast.id, label: fast.label, channel: fast.gateway });
   assert.equal(describeRoute({ model: native.id }, [native]), undefined);
-  assert.equal(modelSource({ harness: 'antigravity' }, fast).magpie, true);
-  assert.equal(needsGateway({ labels: {}, foreground: { argv: ['agy', '--settings', 'config'] } }, fast), false);
+  assert.equal(modelSource({ harness: 'antigravity' }, fast).gateway, fast.gateway);
+  assert.equal(needsGateway({ labels: {}, foreground: { argv: ['agy', '--settings', 'config'] } }, fast), true);
   assert.equal(needsGateway({ labels: {}, foreground: { argv: ['agy'] } }, fast), true);
+  assert.equal(needsGateway({ labels: {}, foreground: { argv: ['agy', '--model', fast.id] } }, fast, [fast]), false);
+  assert.equal(needsGateway({ labels: { 'supera.agyGateway': 'Other' } }, fast, [fast]), true);
+  assert.equal(needsGateway({ labels: {} }, native), false);
   assert.equal(resumeModel({ labels: { 'supera.harness': 'claude', [routeKey]: fast.id } }), undefined);
+});
+
+test('only a validated adapter field identifies a gateway and survives the private preview', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'agy-models-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cacheFile = join(dir, 'models.json');
+  const stdout = [fast.id + '\t' + fast.label + '\tgateway=' + fast.gateway,
+    'native/slash\tA native name', 'a\tName\tgarbage', 'b\tName\tgateway=bad/label',
+    'c\tName\tgateway=good\tbad', 'd\tName\tgateway='].join('\n');
+  const models = [fast, { id: 'native/slash', label: 'A native name' }];
+  assert.deepEqual(parseAgyModels(stdout), models);
+  assert.equal(describeRoute({ model: 'native/slash' }, models), undefined);
+  const load = agyCatalog('adapter', dir, { cacheFile, run: async (_, args, { env }) => {
+    assert.equal(env.SUPERA_AGY_CATALOG_VERSION, '2');
+    return { stdout };
+  } });
+  assert.deepEqual(await load(), { models });
+  const offline = agyCatalog('adapter', dir, { cacheFile, run: async () => { throw Error(); } });
+  assert.deepEqual(await offline({ cachedOnly: true }), { models });
+  assert.deepEqual(await offline(), { models: [], issue: 'unavailable' });
 });
 
 test('quota detection only recognizes terminal diagnostics and suppresses resolved history', () => {
@@ -50,12 +74,12 @@ test('quota detection only recognizes terminal diagnostics and suppresses resolv
   assert.equal(quotaNotice(frame(fast.id, '>', msg + '\n> again\nDone')), undefined);
   assert.equal(quotaNotice(frame(fast.id, '> Individual quota reached.')), undefined);
   assert.equal(quotaNotice({ ...frame(fast.id, '>', msg), complete: false }), undefined);
-  assert.deepEqual(quotaNotice({ how: 'screen', complete: true, text: msg + '\n───\nSwitch Model\nSearch: flux' }),
+  assert.deepEqual(quotaNotice({ how: 'screen', complete: true, text: msg + '\n───\nSwitch Model\nSearch: remote' }),
     { reset: '1h20m17s' });
 });
 
 test('a gateway authentication failure is distinct from a subscription quota warning', () => {
-  const msg = 'Error: the API key sent is not an enabled magpie gateway key: disabled, removed or\n' +
+  const msg = 'Error: the API key sent is not an enabled Example gateway key: disabled, removed or\n' +
     'mistyped, Status: , Details: []\nError ID: fixture-1';
   assert.ok(gatewayRejected(frame(fast.id, '>', msg)));
   assert.equal(quotaNotice(frame(fast.id, '>', msg)), undefined);
@@ -64,10 +88,10 @@ test('a gateway authentication failure is distinct from a subscription quota war
 
 test('native picker only exposes an unambiguous current route', () => {
   const picker = { how: 'screen', complete: true,
-    text: 'Switch Model\nSearch: flux\n> magpie/flux-teamplan/other\n  ' + fast.id + ' (current · 512K)' };
+    text: 'Switch Model\nSearch: remote\n> remote/other\n  ' + fast.id + ' (current · 512K)' };
   assert.deepEqual(pickerRoute(picker), { model: fast.id, picker: true });
   assert.equal(pickerRoute({ ...picker, text: picker.text.replace('current', 'available') }), undefined);
-  assert.equal(pickerRoute({ ...picker, text: picker.text + '\nmagpie/duplicate (current)' }), undefined);
+  assert.equal(pickerRoute({ ...picker, text: picker.text + '\nelsewhere/duplicate (current)' }), undefined);
 });
 
 test('local gateway reload verifies a real fixture history, protects drafts and resumes exactly once',
@@ -86,7 +110,7 @@ test('local gateway reload verifies a real fixture history, protects drafts and 
       await rm(env.XDG_RUNTIME_DIR, { recursive: true, force: true });
       await rm(home, { recursive: true, force: true });
     });
-    await writeFile(exe, '#!/bin/sh\nprintf "neon-high\\tGemini Neon (High)\\n' + fast.id + '\\t' + fast.label + '\\n"\n', { mode: 0o700 });
+    await writeFile(exe, '#!/bin/sh\nprintf "neon-high\\tGemini Neon (High)\\n' + fast.id + '\\t' + fast.label + '\\tgateway=' + fast.gateway + '\\n"\n', { mode: 0o700 });
     const root = join(home, '.gemini/antigravity-cli');
     const id = randomUUID();
     const logs = join(root, 'brain', id, '.system_generated/logs');
@@ -151,7 +175,7 @@ test('local gateway reload verifies a real fixture history, protects drafts and 
     assert.equal(result.session.title, 'fixture');
     assert.equal(result.session.cwd, home);
     assert.deepEqual(commands, ['/exit']);
-    assert.deepEqual(launches, [[exe, '--no-server', '--model', fast.id, '--conversation', id]]);
+    assert.deepEqual(launches, [[exe, '--model', fast.id, '--conversation', id]]);
     assert.ok(interrupted(old));
     assert.equal(resumeModel(terminals[1]), fast.id);
     assert.deepEqual(projectResumes(terminals).map(t => t.address), ['t2']);

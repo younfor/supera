@@ -1,4 +1,4 @@
-import { agyAdapter, describeRoute, gatewayRejected, launchArgs, needsGateway, pickerRoute, quotaNotice, resumeModel, routeKey, viaMagpie } from './src/native/agy-routing.mjs';
+import { agyAdapter, describeRoute, gatewayRejected, launchArgs, needsGateway, pickerRoute, quotaNotice, resumeModel, routeKey, gatewayKey } from './src/native/agy-routing.mjs';
 import { findResumeId } from './src/native/resume-history.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
@@ -1099,7 +1099,10 @@ export async function createSuperA({
     let agyChoice;
     if (antigravityModel !== undefined) {
       agyChoice = harness === 'antigravity' && (await agyModels()).models.find(option => option.id === antigravityModel);
-      if (!agyChoice) throw new RequestError(400, 'Antigravity 模型不可用，请重新选择。');
+      const expected = resume?.source.labels[gatewayKey];
+      if (!agyChoice || (expected && agyChoice.gateway !== expected)) {
+        throw new RequestError(400, 'Antigravity 模型或原渠道不可用，请重新选择。');
+      }
     }
     const directory = await resolveWorkingDirectory(cwd ?? localCwd);
     if (initialModel !== undefined || initialEffort !== undefined || initialFast !== undefined) {
@@ -1146,6 +1149,7 @@ export async function createSuperA({
     if (agyChoice) {
       argv.push(...launchArgs(agyChoice));
       labels[routeKey] = agyChoice.id;
+      if (agyChoice.gateway) labels[gatewayKey] = agyChoice.gateway;
     }
     if (choice.id === 'codex' && extensions.preferences()['codex-http']) {
       await checkHttpMode(directory);
@@ -1357,6 +1361,7 @@ export async function createSuperA({
     return terminal.state === 'live' && !archiveState(terminal) && !archiving.has(terminal.address);
   }
 
+  let nextAgyPreview = 0;
   async function sessionModel(id, includeControls, local) {
     return withCore(async request => {
       const terminal = await ownedSession(id, request);
@@ -1407,8 +1412,13 @@ export async function createSuperA({
           const current = readAgyModel(screen) || pickerRoute(screen);
           const quota = quotaNotice(screen);
           const authError = terminal.status?.state === 'error' && gatewayRejected(screen);
-          const models = current && viaMagpie(current.model) ? (await agyModels({ cachedOnly: true })).models : [];
+          const models = current ? (await agyModels({ cachedOnly: true })).models : [];
           const display = current && describeRoute(current, models);
+          // Cold starts never wait for a catalog command in the session poll.
+          if (current && !models.length && Date.now() >= nextAgyPreview) {
+            nextAgyPreview = Date.now() + 60000;
+            void agyModels().catch(() => {});
+          }
           if (current || quota) return { ...(current ? { ...current, source } : { model: null }), display, quota, ...(authError && { authError }) };
           break;
         }
@@ -1429,7 +1439,7 @@ export async function createSuperA({
       throw new RequestError(409, '请等原生终端回到输入界面后再切换模型。');
     }
     const catalog = harness === 'pi' ? { models: await readPiChoices() }
-      : harness === 'antigravity' ? await agyModels({ browse: true })
+      : harness === 'antigravity' ? await agyModels({ browse })
       : browse ? await claudeDirectory(terminal.cwd) : { models: await readClaudeChoices() };
     const { models } = catalog;
     const revision = createHash('sha256').update(JSON.stringify([
@@ -1453,9 +1463,10 @@ export async function createSuperA({
         }
         const shortcut = nativeModelShortcut(terminal);
         if (!availableModelSession(terminal) || !shortcut) throw new RequestError(409, '请等原生终端回到输入界面后再切换模型。');
-        let option;
+        let option, choices;
         if (choice) {
           const { models, revision } = await nativeCatalog(terminal, choice.harness);
+          choices = models;
           option = models.find(item => item.id === choice.model);
           if (!option || revision !== choice.revision) throw new RequestError(409, '模型列表已变化，请重新打开。');
         }
@@ -1468,7 +1479,7 @@ export async function createSuperA({
           if (terminal.status?.state === 'error' && !matchesAgyPrompt(terminal, await read())) {
             throw new RequestError(409, '请先按 Esc 退出终端提示，并确认输入框为空。');
           }
-          if (needsGateway(terminal, option) || ((choice?.reload || choice?.prepareReload) && viaMagpie(option?.id))) {
+          if (needsGateway(terminal, option, choices) || ((choice?.reload || choice?.prepareReload) && option?.gateway)) {
             const cwd = terminal.foreground.cwd || terminal.cwd;
             if (!choice.reload) return { needsReload: true, ...(choice.local && { cwd }) };
             if (!choice.local || id !== terminal.address || terminal.link || terminal.parent ||
@@ -1505,7 +1516,8 @@ export async function createSuperA({
               if (now.created_ms !== terminal.created_ms || now.cwd !== terminal.cwd) break;
               if (now.state === 'finished') {
                 await request('terminal.label', { ...target, labels: {
-                  'supera.nativeId': nativeId, [routeKey]: option.id, 'supera.agyCwd': cwd, 'supera.agyReload': String(now.created_ms),
+                  'supera.nativeId': nativeId, [routeKey]: option.id, [gatewayKey]: option.gateway,
+                  'supera.agyCwd': cwd, 'supera.agyReload': String(now.created_ms),
                 } });
                 const next = await recovery.resume(id, now.created_ms);
                 const snapshot = await request('terminal.read', { terminal: next.address, lines: 0 }, 1000).catch(() => null);
@@ -1532,7 +1544,7 @@ export async function createSuperA({
             if (now.pid !== terminal.pid || now.created_ms !== terminal.created_ms || now.address !== terminal.address) {
               throw new RequestError(409, '会话已变化，未保存模型。');
             }
-            await request('terminal.label', { ...target, labels: { [routeKey]: option.id } });
+            await request('terminal.label', { ...target, labels: { [routeKey]: option.id, [gatewayKey]: option.gateway || '' } });
             return { model: outcome.model, source: 'current' };
           }
           if (outcome.status === 'requested') return { requested: true };

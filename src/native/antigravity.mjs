@@ -11,14 +11,17 @@ const execute = promisify(execFile);
 const modelId = /^[a-z0-9][a-z0-9_.:/+-]{0,119}$/i;
 
 // agy models prints a tab-separated ID and display name. Ignore diagnostics
-// and keep arbitrary command output out of the browser.
+// and keep arbitrary command output out of the browser. An optional adapter
+// can mark a routed row with a third field, gateway=<display name>.
 export function parseAgyModels(output) {
   const models = new Map();
   for (const line of output.split(/\r?\n/)) {
-    const [id, label, extra] = line.split('\t');
+    const [id, label, tag, extra] = line.split('\t');
+    const gateway = tag && /^gateway=([\p{L}\p{N}][\p{L}\p{N} ._+-]{0,39})$/u.exec(tag)?.[1]?.trim();
+    if (tag !== undefined && !gateway) continue;
     if (extra !== undefined || !modelId.test(id) || !label || label.length > 96 ||
         !/^[\p{L}\p{N}][\p{L}\p{N} _.,()·/+:&-]*$/u.test(label) || models.has(id)) continue;
-    models.set(id, { id, label });
+    models.set(id, gateway ? { id, label, gateway } : { id, label });
     if (models.size === 128) break;
   }
   return [...models.values()];
@@ -27,14 +30,14 @@ export function parseAgyModels(output) {
 const previewLifetime = 7 * 24 * 60 * 60 * 1000;
 
 function catalogRows(models) {
-  return models.map(({ id, label }) => id + '\t' + label).join('\n');
+  return models.map(({ id, label, gateway }) => id + '\t' + label + (gateway ? '\tgateway=' + gateway : '')).join('\n');
 }
 
 // Persist only accepted rows in the private SuperA state directory. Parse
 // them again on read, even when written by a previous version of SuperA.
 async function readPreview(file, cli) {
   const snapshot = JSON.parse(await readBounded(file, 128 * 1024));
-  if (snapshot?.version !== 1 || snapshot.cli !== cli || !Number.isSafeInteger(snapshot.at) ||
+  if (snapshot?.version !== 2 || snapshot.cli !== cli || !Number.isSafeInteger(snapshot.at) ||
       typeof snapshot.rows !== 'string') return;
   const models = parseAgyModels(snapshot.rows);
   if (models.length && catalogRows(models) === snapshot.rows) {
@@ -45,7 +48,7 @@ async function readPreview(file, cli) {
 async function savePreview(file, cli, { models, at }) {
   const temp = file + '.' + randomUUID();
   try {
-    await writeFile(temp, JSON.stringify({ version: 1, cli, at, rows: catalogRows(models) }),
+    await writeFile(temp, JSON.stringify({ version: 2, cli, at, rows: catalogRows(models) }),
       { flag: 'wx', mode: 0o600 });
     await rename(temp, file);
   } catch (error) {
@@ -61,7 +64,7 @@ export function agyCatalog(executable, cwd, { run = execute, now = Date.now, cac
   const cli = executable && cacheFile && createHash('sha256').update(executable).digest('hex');
   const restore = cli && readPreview(cacheFile, cli).then(preview => { cached = preview; }).catch(() => {});
   async function refresh() {
-    const env = { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+    const env = { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true', SUPERA_AGY_CATALOG_VERSION: '2' };
     delete env.SUPERA_ROUTE_API_KEY;
     delete env.DEEPSEEK_API_KEY;
     try {

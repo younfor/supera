@@ -7,10 +7,10 @@ import { serve } from './serve.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 const server = await serve();
-const fast = 'magpie/flux-teamplan/flux-test-fast';
-const regular = 'magpie/flux-teamplan/flux-test-full';
-const models = [{ id: fast, label: 'Neon Fast · Flux TeamPlan' },
-  { id: regular, label: 'Neon · Flux TeamPlan' }, { id: 'personal', label: 'Personal' }];
+const fast = 'internal/opaque-fast';
+const regular = 'internal/opaque-full';
+const models = [{ id: fast, label: 'Neon Fast', gateway: 'Example Gateway' },
+  { id: regular, label: 'Neon', gateway: 'Example Gateway' }, { id: 'personal', label: 'Personal' }];
 let browser;
 try {
   browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-background-networking'] });
@@ -41,7 +41,7 @@ try {
       router: { configured: true, provider: 'http', model: 'fixture' } });
     if (path.endsWith('/chat')) return ok({ threadId: 'fixture', status: 'ready', trace: [], messages: [] });
     if (path.endsWith('/model')) return ok({ source: 'current', model: selected,
-      display: { ...models.find(m => m.id === selected), channel: 'Flux TeamPlan' },
+      display: { ...models.find(m => m.id === selected), channel: 'Example Gateway' },
       ...(selected === fast && { quota: { reset: '1h20m17s' } }) });
     if (path.endsWith('/antigravity-models')) {
       if (req.method() === 'GET') return ok({ models, revision: 'test' });
@@ -67,14 +67,16 @@ try {
   assert.equal(writes[0].prepareReload, true);
   await page.keyboard.press('Escape');
   await route.click();
-  await page.locator('#quick-search').fill('flux');
+  await page.locator('#quick-search').fill('example');
   await rows.filter({ hasText: 'Neon' }).first().waitFor();
   assert.equal(await rows.count(), 2);
+  assert.doesNotMatch(await rows.first().getAttribute('title'), /opaque/);
+  assert.doesNotMatch(await route.getAttribute('title'), /opaque/);
   await rows.filter({ hasNotText: 'Fast' }).click();
   await page.locator('#model-picker').waitFor({ state: 'hidden' });
   assert.deepEqual(writes[1], { model: regular, revision: 'test' });
   assert.equal(await page.locator('#agy-route-name').textContent(), 'Neon');
-  assert.equal(await page.locator('#agy-route-channel').textContent(), 'Flux TeamPlan');
+  assert.equal(await page.locator('#agy-route-channel').textContent(), 'Example Gateway');
   assert.deepEqual(errors, []);
   console.log('Terminal header, quota, explicit reload, cancel, search and switch passed.');
 } finally {
