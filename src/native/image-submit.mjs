@@ -159,7 +159,7 @@ export function matchesImagePrompt(t, screen, step) {
 
 // Check the process, current session generation and prompt again at every
 // transition. A partial paste or unconfirmed Enter is never retried.
-export async function submitNativeInput(terminal, plan, { newClient, available, created = false, claudeHook, agyHistory, agyInputReceipt, matchUploads }) {
+export async function submitNativeInput(terminal, plan, { newClient, available, created = false, claudeHook, agyHistory, agyInputReceipt, matchUploads, startupTimeout }) {
   const harness = terminal.labels['supera.harness'];
   const target = { terminal: terminal.address };
   const client = newClient();
@@ -178,7 +178,8 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
   try {
     await client.connect();
     // Core may report a running process well before its first input frame.
-    const startup = Date.now() + (created ? 9000 : 800);
+    // Cold Antigravity launches also wait on auth, model catalog and config.
+    const startup = Date.now() + (startupTimeout ?? (created ? (harness === 'antigravity' ? 20000 : 9000) : 800));
     let ready;
     for (;;) {
       const screen = await read();
@@ -188,7 +189,15 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
           (!created && (t.status_ms !== terminal.status_ms || t.status?.state !== terminal.status?.state))) return draft(changed);
       if (harness === 'antigravity' && agyForeground(t) && agyTrustChoice(screen)) return agyTrustDraft();
       if (t.status?.state === 'blocked') return draft('目标终端在等待确认。原文已保留。');
-      if (!writable(t)) return draft(changed);
+      if (!writable(t)) {
+        // Core can detect Antigravity's startup sign-in spinner as working
+        // before the first turn; wait for idle rather than aborting early.
+        if (created && harness === 'antigravity' && !t.turn && t.status?.state === 'working' && Date.now() < startup) {
+          await delay(180);
+          continue;
+        }
+        return draft(changed);
+      }
       const setup = setupPrompt.test(screen?.text || '');
       if (agyBusy && !agyForeground(t)) return draft(changed);
       if (created && harness === 'claude' && setup) return draft(waitForPrompt);

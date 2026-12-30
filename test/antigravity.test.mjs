@@ -1014,3 +1014,58 @@ test('Antigravity waits through incomplete frames, width redraws, and ignores to
   assert.equal(draftReads, 1);
   assert.deepEqual(fDraft.writes, []);
 });
+
+test('fresh Antigravity image sends wait through startup sign-in spinner and bare footer, and abort safely on timeout or active turns', async () => {
+  const bareFooter = { how: 'screen', complete: true, text: [rule, '>', rule, '? for shortcuts', ''].join('\n') };
+  const signIn = { how: 'screen', complete: true, text: ' Welcome to the Antigravity CLI.\n ⣷  Signing in...\n' };
+  let poll = 0;
+  const writes = [];
+  const base = { ...terminal, turn: 0, status: { app: 'antigravity', state: 'idle' } };
+  const sendFresh = (readFn, currentFn, startupTimeout = 3000) => {
+    const client = {
+      async connect() {},
+      async request(method) {
+        if (method === 'terminal.read') return readFn();
+        if (method === 'terminal.get') return currentFn();
+        throw Error(method);
+      },
+      async attach(address, { verify }) {
+        const cur = currentFn();
+        if (address !== base.address || !verify(cur)) throw Error('verify failed');
+        return { send(bytes) { writes.push(bytes.toString()); } };
+      },
+      close() {},
+    };
+    return deliverNative(base, '看看截图', async () => { throw Error('unexpected query'); }, new Set(), {
+      files: ['/tmp/shot.png'], created: true, available: () => true, newClient: () => client, startupTimeout,
+    });
+  };
+  const result = await sendFresh(
+    () => {
+      if (writes.length === 1) return imageScreen(1);
+      if (writes.length === 2) return imageScreen(1, '看看截图');
+      if (writes.at(-1) === '\r') return screen();
+      poll++;
+      if (poll === 1) return signIn;
+      if (poll === 2) return bareFooter;
+      return screen();
+    },
+    () => {
+      if (writes.at(-1) === '\r') return { ...base, turn: 1, status: { app: 'antigravity', state: 'working' } };
+      return poll === 1 ? { ...base, status: { app: 'antigravity', state: 'working' } } : base;
+    },
+  );
+  assert.deepEqual(result, { delivery: 'sent' });
+  assert.deepEqual(writes, ['\x1b[200~/tmp/shot.png\x1b[201~', '\x1b[200~看看截图\x1b[201~', '\r']);
+
+  // Staying in working past startupTimeout never writes any bytes.
+  writes.length = 0;
+  const timedOut = await sendFresh(
+    () => signIn,
+    () => ({ ...base, status: { app: 'antigravity', state: 'working' } }),
+    20,
+  );
+  assert.equal(timedOut.delivery, 'draft');
+  assert.equal(timedOut.fillUnknown, undefined);
+  assert.deepEqual(writes, []);
+});

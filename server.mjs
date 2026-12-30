@@ -799,6 +799,7 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
       result = await submitNativeInput(terminal, plan, {
         newClient, available, created, claudeHook: options.claudeHook, agyHistory: options.agyHistory,
         agyInputReceipt: options.agyInputReceipt, matchUploads: options.matchUploads,
+        startupTimeout: options.startupTimeout,
       });
     } finally {
       nativeSubmitting.delete(id);
@@ -1669,14 +1670,15 @@ export async function createSuperA({
         throw notSent(503, '暂时无法读取目标会话，请稍后再试。');
       });
       if (created && !images.length && session.harness === 'antigravity' && agyMessage(text)) {
-        // Core reports idle before the foreground process and the input frame are ready.
-        // Stop on the first rendered prompt, even if it contains an unsent draft.
-        const deadline = Date.now() + 6000;
+        // Core reports idle (or a transient sign-in spinner as working) before
+        // the foreground process and model footer are ready. Stop on the first
+        // rendered prompt, even if it contains an unsent draft.
+        const deadline = Date.now() + 20000;
         const pid = terminal.pid;
-        while (terminal.state === 'live' && (!terminal.status?.state || terminal.status.state === 'idle') &&
+        while (terminal.state === 'live' && (!terminal.status?.state || ['idle', 'working'].includes(terminal.status.state)) &&
             !terminal.turn && Date.now() < deadline) {
           if (terminal.status?.app && terminal.status.app !== 'antigravity') break;
-          if (agyForeground(terminal)) {
+          if (agyForeground(terminal) && terminal.status?.state !== 'working') {
             const screen = await query('terminal.read', { terminal: session.id, lines: 0 }, 1000).catch(() => null);
             if (!screen || readAgyModel(screen) || agyTrustChoice(screen)) break;
           }

@@ -358,3 +358,39 @@ test('Antigravity hydrates truncated visible message content from transcript_ful
   assert.equal(hydrated.richTurns[0].userMessages[0].text, '请对比这些模型：' + '详细背景'.repeat(20));
   assert.equal(hydrated.richTurns[0].finalMessage.text, fullTable);
 });
+
+test('new Antigravity editors are ready before the first turn, while trust dialogs, drafts and later turns stay guarded', async t => {
+  const f = await fixture(t, 'antigravity');
+  const cols = 100;
+  const rule = '─'.repeat(cols);
+  const terminal = {
+    ...f.terminal, cols, turn: 0, status: { app: 'antigravity', state: 'idle' },
+    foreground: { pid: f.terminal.pid, name: 'agy' },
+  };
+  const emptyPrompt = [rule, '>', rule, '? for shortcuts     auto · Gemini Neon · high', ''].join('\n');
+  const frame = { how: 'screen', complete: true, text: emptyPrompt };
+  const read = createTerminalHistory({ env: f.env, descriptors: async () => [], readScreen: () => frame });
+  assert.equal((await read(terminal, async () => terminal)).status, 'ready');
+
+  // An unsent draft stays unavailable so the user checks Terminal.
+  frame.text = [rule, '> unsent', rule, '? for shortcuts     auto · Gemini Neon · high', ''].join('\n');
+  assert.equal((await read(terminal, async () => terminal)).status, 'unavailable');
+
+  // A workspace trust dialog surfaces the confirmation hint immediately.
+  frame.text = [
+    'Do you trust the contents of this project?',
+    '> Yes, I trust this folder',
+    '  No, exit',
+    '  ↑/↓ Navigate · enter Confirm',
+    '     Gemini Neon · high',
+  ].join('\n');
+  const trust = await read(terminal, async () => terminal);
+  assert.equal(trust.status, 'unavailable');
+  assert.match(trust.message, /登录或确认/);
+
+  // Once a turn has started or foreground is not agy, a missing transcript is never masked as ready.
+  frame.text = emptyPrompt;
+  assert.equal((await read({ ...terminal, turn: 1 }, async () => ({ ...terminal, turn: 1 }))).status, 'unavailable');
+  const shellFg = { ...terminal, foreground: { pid: terminal.pid, name: 'zsh' } };
+  assert.equal((await read(shellFg, async () => shellFg)).status, 'unavailable');
+});
