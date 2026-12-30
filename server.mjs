@@ -1,4 +1,4 @@
-import { agyAdapter, describeRoute, launchArgs, needsGateway, pickerRoute, quotaNotice, resumeModel, routeKey, viaMagpie } from './src/native/agy-routing.mjs';
+import { agyAdapter, describeRoute, gatewayRejected, launchArgs, needsGateway, pickerRoute, quotaNotice, resumeModel, routeKey, viaMagpie } from './src/native/agy-routing.mjs';
 import { findResumeId } from './src/native/resume-history.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
@@ -400,7 +400,7 @@ function nativeModelShortcut(terminal) {
       (!status || (status.app === 'claude-code' && ['idle', 'done'].includes(status.state)))) return 'alt+p';
   if (harness === 'pi' && ['pi', 'node', 'node.exe'].includes(foreground.name) &&
       (!status || ['idle', 'done'].includes(status.state))) return 'ctrl+l';
-  if (harness === 'antigravity' && agyForeground(terminal) && (agyReadyState(status?.state) || status?.state === 'working')) return 'agy-model';
+  if (harness === 'antigravity' && agyForeground(terminal) && (agyReadyState(status?.state) || ['working', 'error'].includes(status?.state))) return 'agy-model';
   return null;
 }
 
@@ -1406,9 +1406,10 @@ export async function createSuperA({
           const screen = await request('terminal.read', { terminal: terminal.address, lines: 0 }, 1000).catch(() => null);
           const current = readAgyModel(screen) || pickerRoute(screen);
           const quota = quotaNotice(screen);
+          const authError = terminal.status?.state === 'error' && gatewayRejected(screen);
           const models = current && viaMagpie(current.model) ? (await agyModels({ cachedOnly: true })).models : [];
           const display = current && describeRoute(current, models);
-          if (current || quota) return { ...(current ? { ...current, source } : { model: null }), display, quota };
+          if (current || quota) return { ...(current ? { ...current, source } : { model: null }), display, quota, ...(authError && { authError }) };
           break;
         }
       }
@@ -1464,12 +1465,15 @@ export async function createSuperA({
         const target = { terminal: terminal.address };
         const read = () => request('terminal.read', { ...target, lines: 0 }, 1000);
         if (shortcut === 'agy-model') {
+          if (terminal.status?.state === 'error' && !matchesAgyPrompt(terminal, await read())) {
+            throw new RequestError(409, '请先按 Esc 退出终端提示，并确认输入框为空。');
+          }
           if (needsGateway(terminal, option) || ((choice?.reload || choice?.prepareReload) && viaMagpie(option?.id))) {
             const cwd = terminal.foreground.cwd || terminal.cwd;
             if (!choice.reload) return { needsReload: true, ...(choice.local && { cwd }) };
             if (!choice.local || id !== terminal.address || terminal.link || terminal.parent ||
                 terminal.labels['supera.parent'] || isTemporary(terminal) || handoff.busy(id) ||
-                !agyReadyState(terminal.status?.state) || choice.cwd !== cwd ||
+                (!agyReadyState(terminal.status?.state) && terminal.status?.state !== 'error') || choice.cwd !== cwd ||
                 (await resolveWorkingDirectory(cwd)) !== cwd) {
               throw new RequestError(409, '请在本机空闲的独立会话里确认当前工作目录后重新加载。');
             }

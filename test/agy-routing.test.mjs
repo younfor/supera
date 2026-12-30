@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, open, realpath, rm, symlink, writeFile } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { agyAdapter, describeRoute, launchArgs, needsGateway, pickerRoute, quotaNotice, resumeModel, routeKey } from '../src/native/agy-routing.mjs';
+import { agyAdapter, describeRoute, gatewayRejected, launchArgs, needsGateway, pickerRoute, quotaNotice, resumeModel, routeKey } from '../src/native/agy-routing.mjs';
 import { coreEnvironment, createSuperA } from '../server.mjs';
 import { HerdrClient } from '../src/native/herdr.mjs';
 import { interrupted, projectResumes } from '../src/sessions/resume.mjs';
@@ -52,6 +52,14 @@ test('quota detection only recognizes terminal diagnostics and suppresses resolv
   assert.equal(quotaNotice({ ...frame(fast.id, '>', msg), complete: false }), undefined);
   assert.deepEqual(quotaNotice({ how: 'screen', complete: true, text: msg + '\n───\nSwitch Model\nSearch: flux' }),
     { reset: '1h20m17s' });
+});
+
+test('a gateway authentication failure is distinct from a subscription quota warning', () => {
+  const msg = 'Error: the API key sent is not an enabled magpie gateway key: disabled, removed or\n' +
+    'mistyped, Status: , Details: []\nError ID: fixture-1';
+  assert.ok(gatewayRejected(frame(fast.id, '>', msg)));
+  assert.equal(quotaNotice(frame(fast.id, '>', msg)), undefined);
+  assert.equal(gatewayRejected(frame(fast.id, '>', msg + '\n> retry\nDone')), false);
 });
 
 test('native picker only exposes an unambiguous current route', () => {
@@ -136,6 +144,7 @@ test('local gateway reload verifies a real fixture history, protects drafts and 
     assert.equal((await change({ reload: true, cwd: home })).status, 409);
     assert.deepEqual(commands, []);
     draft = false;
+    old.status = { app: 'antigravity', state: 'error' };
     const result = await change({ reload: true, cwd: home });
     assert.equal(result.status, 200, JSON.stringify(result));
     assert.equal(result.confirmed, true);

@@ -41,6 +41,16 @@ export function pickerRoute(screen) {
   if (hits.length === 1) return { model: hits[0], picker: true };
 }
 
+// Match the gateway's own diagnostic at the end of the last failed turn.
+// No request body, credential or raw server error is sent to the UI.
+export function gatewayRejected(screen) {
+  if (screen?.how !== 'screen' || !screen.complete || typeof screen.text !== 'string') return false;
+  const lines = screen.text.trimEnd().split('\n');
+  if (!lines.at(-1)?.startsWith('? for shortcuts ') || !lines.at(-2)?.startsWith('──')) return false;
+  const tail = lines.slice(-12, -4).join(' ').replace(/\s+/g, ' ').trim();
+  return /the API key sent is not an enabled magpie gateway key\b[^>]{0,300}Error ID: [\w-]+$/i.test(tail);
+}
+
 // Inspect the last diagnostic block, not older errors in the restored transcript.
 // A quota error is a symptom. The selected model alone is no billing receipt.
 export function quotaNotice(screen) {

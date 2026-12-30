@@ -1060,12 +1060,13 @@ async function refreshActiveModel() {
       (!state.controlsChecked || Date.now() - state.controlsChecked >= 60000);
     const path = '/api/sessions/' + encodeURIComponent(id) + '/model' + (controls ? '?controls=1' : '');
     const headers = startupLocal && selected.harness === 'claude' ? { 'X-SuperA-Local': '1' } : {};
-    const { model, source, effort, display, fast, efforts, launchLabel, configuredLabel, quota, picker } =
+    const { model, source, effort, display, fast, efforts, launchLabel, configuredLabel, quota, picker, authError } =
       await request(path, { signal: pending.signal, headers }, 6000);
     if (state.pending !== pending || state !== activeModelState) return;
     const next = typeof model === 'string' ? model.trim() : '';
     state.quota = quota || null;
     state.picker = picker === true;
+    state.authError = authError === true;
     state.launchLabel = validModelValue(launchLabel) ? launchLabel.split(' · ')[0] : null;
     state.configuredLabel = validModelValue(configuredLabel) ? configuredLabel.split(' · ')[0] : null;
     if (!validModelValue(next) || /^(unknown|none|no-model|synthetic)$/i.test(next)) return;
@@ -1129,10 +1130,10 @@ function renderAgyRoute() {
   const quota = state.quota;
   agyRoute.disabled = Boolean(modelAction);
   agyRoute.setAttribute('aria-expanded', String(modelPicker.open && modelPickerView?.trigger === agyRoute));
-  agyRoute.dataset.quota = String(Boolean(quota));
+  agyRoute.dataset.quota = String(Boolean(quota || state.authError));
   ui(byId('agy-route-name'), name);
-  ui(byId('agy-route-channel'), quota ? (magpie ? channel + ' · 额度提示' : '额度提示') : state.model ? channel : '切换');
-  ui(agyRoute, [name, state.model && channel, quota && '终端曾提示个人额度用尽',
+  ui(byId('agy-route-channel'), state.authError ? channel + ' · 认证失败' : quota ? (magpie ? channel + ' · 额度提示' : '额度提示') : state.model ? channel : '切换');
+  ui(agyRoute, [name, state.model && channel, state.authError && 'Magpie 拒绝了本次请求的认证', quota && '终端曾提示个人额度用尽',
     quota?.reset, '切换会话模型'].filter(Boolean).join(' · '), 'title');
 }
 
@@ -2110,6 +2111,8 @@ async function readModelCatalog(view) {
     else if (view.harness !== 'codex') agyEffortCatalog(catalog);
     if (native && view.harness === 'antigravity' && !foreign && activeModelState?.picker) {
       view.quotaNotice = '请先在终端按 Esc 退出 /model，再从顶栏切换。';
+    } else if (native && view.harness === 'antigravity' && !foreign && activeModelState?.authError) {
+      view.quotaNotice = 'Magpie 网关拒绝了上次请求的认证。点选当前模型可重新加载授权，保留原对话。';
     } else if (native && view.harness === 'antigravity' && !foreign && activeModelState?.quota) {
       const quota = activeModelState.quota;
       view.quotaNotice = '终端提示个人额度用尽' + (quota.reset ? '（' + quota.reset + '）' : '') +
@@ -2312,6 +2315,7 @@ async function applySessionModel(view, body, trigger) {
       if (state.model !== result.model) resetModelControls(state);
       state.model = result.model;
       state.quota = null;
+      state.authError = false;
       state.display = view.models.find(option => option.id === result.model);
       state.effort = agy ? state.display?.defaultEffort ?? null
         : validModelValue(result.effort) ? result.effort : null;
