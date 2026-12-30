@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { coreEnvironment, createSuperA, deliverNative } from '../server.mjs';
 import { HerdrClient } from '../src/native/herdr.mjs';
-import { agyCatalog, chooseAgyModel, matchesAgyPrompt, parseAgyModels, readAgyModel } from '../src/native/antigravity.mjs';
+import { agyCatalog, chooseAgyModel, matchesAgyPrompt, parseAgyModels, readAgyModel, resolveLocalAgyAdapter } from '../src/native/antigravity.mjs';
 import { agyModelCommand, agyModelMatches, agyQueueHint, agyTrustChoice, agyVisiblePrompt } from '../public/antigravity-prompt.mjs';
 import { createChatImages } from '../src/native/chat-images.mjs';
 import { terminalTurns } from '../src/native/terminal-history.mjs';
@@ -1068,4 +1068,78 @@ test('fresh Antigravity image sends wait through startup sign-in spinner and bar
   assert.equal(timedOut.delivery, 'draft');
   assert.equal(timedOut.fillUnknown, undefined);
   assert.deepEqual(writes, []);
+});
+
+test('resolveLocalAgyAdapter accepts only a user-owned, non-symlink, non-group-writable executable', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'supera-agy-adapter-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  assert.equal(await resolveLocalAgyAdapter(home), null);
+
+  const binDir = join(home, '.local', 'bin');
+  const adapter = join(binDir, 'supera-agy');
+  await mkdir(binDir, { recursive: true });
+  await writeFile(adapter, '#!/bin/sh\nexit 0\n', { mode: 0o600 });
+  assert.equal(await resolveLocalAgyAdapter(home), null);
+
+  await chmod(adapter, 0o770);
+  assert.equal(await resolveLocalAgyAdapter(home), null);
+
+  await chmod(adapter, 0o700);
+  assert.equal(await resolveLocalAgyAdapter(home), adapter);
+
+  const realTarget = join(binDir, 'real-agy');
+  await writeFile(realTarget, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  await rm(adapter);
+  await symlink(realTarget, adapter);
+  assert.equal(await resolveLocalAgyAdapter(home), null);
+});
+
+test('Antigravity recognizes hyphenated model IDs and narrow single-space shortcut footers', () => {
+  for (const [id, effort] of [
+    ['gemini-4-neon-high', 'high'],
+    ['gemini-4-neon-xhigh', 'xhigh'],
+    ['gemini-4-neon-medium', 'medium'],
+    ['gemini-4-neon-low', 'low'],
+  ]) {
+    const view = screen('>', '? for shortcuts     ' + id);
+    assert.deepEqual(readAgyModel(view), { model: id, effort });
+    assert.equal(matchesAgyPrompt(terminal, view), true);
+  }
+  const narrow = { ...terminal, cols: 100 };
+  const narrowRule = '─'.repeat(100);
+  const narrowView = {
+    how: 'screen', complete: true,
+    text: [narrowRule, '>', narrowRule, '? for shortcuts magpie/flux-teamplan/flux-75c37d1e-9811-4f69-899f-f598a9559e86', ''].join('\n'),
+  };
+  assert.deepEqual(readAgyModel(narrowView), { model: 'magpie/flux-teamplan/flux-75c37d1e-9811-4f69-899f-f598a9559e86' });
+  assert.equal(matchesAgyPrompt(narrow, narrowView), true);
+  // Exact bare "? for shortcuts" on a fresh idle prompt is writable, while readAgyModel stays null.
+  const bareIdle = screen('>', '? for shortcuts');
+  assert.equal(readAgyModel(bareIdle), null);
+  assert.equal(matchesAgyPrompt(terminal, bareIdle), true);
+  assert.equal(matchesAgyPrompt(terminal, screen('> unsent', '? for shortcuts')), false);
+  assert.equal(readAgyModel(screen('>', '? for shortcuts login')), null);
+  assert.equal(matchesAgyPrompt(terminal, screen('>', '? for shortcuts login')), false);
+  assert.equal(readAgyModel(screen('>', '? for shortcuts unknown')), null);
+});
+
+test('fresh Antigravity single-line delivery tolerates status_ms ticks, boot turn 1 and initial terminal resize before send', async () => {
+  const base = { ...terminal, turn: 1, status_ms: 100, cols: 100, rows: 30 };
+  const resized = { ...base, status_ms: 250, cols: 150, rows: 49 };
+  const rule100 = '─'.repeat(100);
+  const rule150 = '─'.repeat(150);
+  const view100 = { how: 'screen', complete: true, text: [rule100, '>', rule100, '? for shortcuts', ''].join('\n') };
+  const view150 = { how: 'screen', complete: true, text: [rule150, '>', rule150, footer, ''].join('\n') };
+  let gets = 0, reads = 0;
+  const sends = [];
+  const result = await deliverNative(base, '发到 dev-review 群 https://github.com/example/project/pull/49', async (method, params) => {
+    if (method === 'terminal.read') return ++reads === 1 ? view100 : view150;
+    if (method === 'terminal.get') return ++gets === 1 ? resized : { ...resized, status_ms: 300 };
+    assert.equal(method, 'terminal.send');
+    sends.push(params.text);
+    return { started: true };
+  }, new Set(), { created: true, available: () => true });
+  assert.deepEqual(result, { delivery: 'sent' });
+  assert.equal(reads, 2);
+  assert.deepEqual(sends, ['发到 dev-review 群 https://github.com/example/project/pull/49']);
 });

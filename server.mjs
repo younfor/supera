@@ -31,7 +31,7 @@ import { trainingControl } from './src/workspace/training.mjs';
 import { readPersonalModel } from './src/workspace/personal-model.mjs';
 import { accessPassword } from './src/workspace/access-password.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
-import { agyCatalog, agyForeground, agyIdleDraft, agyImageCaptionAllowed, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, chooseAgyModel, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
+import { agyCatalog, agyForeground, agyIdleDraft, agyImageCaptionAllowed, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, chooseAgyModel, matchesAgyPrompt, readAgyModel, resolveLocalAgyAdapter } from './src/native/antigravity.mjs';
 import { imageCaptionAllowed, imagePlan, isPiProcess, matchesImagePrompt, submitNativeInput } from './src/native/image-submit.mjs';
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
@@ -770,7 +770,7 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
   const agyText = !files && (agyWorking || (harness === 'antigravity' && newClient && agyReadyState(state) &&
     (state === 'done' || (typeof text === 'string' && text.includes('\n')))));
   const nativeText = !files && newClient && ['pi', 'trae'].includes(harness);
-  if (!files && !claudeText && !agyText && !nativeText) return deliverText(terminal, text, query, nativeSubmitting, available);
+  if (!files && !claudeText && !agyText && !nativeText) return deliverText(terminal, text, query, nativeSubmitting, available, created);
   if (!owned(terminal)) return { delivery: 'draft', message: '目标终端状态已变化。原文已保留。' };
   const plan = files ? imagePlan(harness, files, text) : { steps: [{ paste: text, echo: text, textOnly: !!nativeText }] };
   if (!plan) return { delivery: 'draft', message: '图片已保留，请在原生终端粘贴。' };
@@ -808,7 +808,7 @@ export async function deliverNative(terminal, text, query, nativeSubmitting, opt
   return files && result.delivery === 'draft' ? { ...result, nativeInput: plan.nativeInput } : result;
 }
 
-async function deliverText(terminal, text, query, nativeSubmitting, available = () => true) {
+async function deliverText(terminal, text, query, nativeSubmitting, available = () => true, created = false) {
   const id = terminal.address;
   const draft = (message = '原文待在终端提交。') => ({ delivery: 'draft', message });
   const blocked = draft('目标终端在等待确认。原文已保留。');
@@ -823,34 +823,47 @@ async function deliverText(terminal, text, query, nativeSubmitting, available = 
   if (agy && !agyMessage(text)) return draft('请在终端中发送命令或特殊字符。');
   const canSubmit = t => agy ? canSubmitAgy(t, text) : canSubmitClaude(t, text);
   if (!owned(terminal) || !canSubmit(terminal)) return draft();
+  // On a brand-new Antigravity launch (idle, turn 0 or boot-settled turn 1), core can
+  // refresh status_ms while the TUI settles without any user turn having started.
+  const freshAgy = agy && created && (terminal.turn ?? 0) <= 1 && state === 'idle';
   const sameTarget = current => owned(current) && !archiveState(current) && canSubmit(current) &&
     current.address === id && current.status.state === state && current.cwd === terminal.cwd &&
     current.created_ms === terminal.created_ms && current.pid === terminal.pid &&
     current.foreground.pid === terminal.foreground.pid && current.turn === terminal.turn &&
-    current.status_ms === terminal.status_ms && available(current);
+    (freshAgy || current.status_ms === terminal.status_ms) && available(current);
   const verify = current => sameTarget(current) && current.cols === terminal.cols && current.rows === terminal.rows;
   if (nativeSubmitting.has(id)) return draft('目标终端已有消息正在提交。原文已保留。');
   nativeSubmitting.add(id);
   try {
     try {
       const read = () => query('terminal.read', { terminal: id, lines: 0 }, 2000);
-      let screen = await read();
-      // A thumbnail or progress indicator can resize an already open terminal.
-      // Retry an incomplete or resized repaint before writing any bytes.
-      for (let attempt = 0; agy && agyRedrawing(screen, terminal) && attempt < 8; attempt++) {
-        await delay(100);
-        const resized = await query('terminal.get', { terminal: id }, 1000);
-        if (!sameTarget(resized)) return changed;
-        terminal = resized;
-        screen = await read();
+      for (let settle = 0; ; settle++) {
+        let screen = await read();
+        // A thumbnail or progress indicator can resize an already open terminal.
+        // Retry an incomplete or resized repaint before writing any bytes.
+        for (let attempt = 0; agy && agyRedrawing(screen, terminal) && attempt < 8; attempt++) {
+          await delay(100);
+          const resized = await query('terminal.get', { terminal: id }, 1000);
+          if (!sameTarget(resized)) return changed;
+          terminal = resized;
+          screen = await read();
+        }
+        if (agy && agyTrustChoice(screen)) return agyTrustDraft();
+        if (agy ? !matchesAgyPrompt(terminal, screen) : !hasEmptyClaudePrompt(terminal, screen)) {
+          return draft(agy ? '未确认 Antigravity 输入框为空。原文已保留。' : '未确认 Claude 输入框为空。原文已保留。');
+        }
+        const current = await query('terminal.get', { terminal: id }, 2000);
+        if (owned(current) && current.status?.state === 'blocked') return blocked;
+        if (verify(current)) break;
+        // If a newly created Antigravity terminal only changed cols/rows as the view attached,
+        // re-read and re-verify the empty prompt at the new geometry before giving up.
+        if (freshAgy && sameTarget(current) && settle < 3) {
+          terminal = current;
+          await delay(100);
+          continue;
+        }
+        return changed;
       }
-      if (agy && agyTrustChoice(screen)) return agyTrustDraft();
-      if (agy ? !matchesAgyPrompt(terminal, screen) : !hasEmptyClaudePrompt(terminal, screen)) {
-        return draft(agy ? '未确认 Antigravity 输入框为空。原文已保留。' : '未确认 Claude 输入框为空。原文已保留。');
-      }
-      const current = await query('terminal.get', { terminal: id }, 2000);
-      if (owned(current) && current.status?.state === 'blocked') return blocked;
-      if (!verify(current)) return changed;
     } catch {
       return draft('暂时无法检查目标终端。原文已保留。');
     }
@@ -986,12 +999,13 @@ export async function createSuperA({
       if (process.env[name]) harnessEnv[name] = process.env[name];
     }
   }
+  const agyExecutable = process.env.SUPERA_AGY || await resolveLocalAgyAdapter(process.env.HOME || homedir()) || 'agy';
   const harnesses = await Promise.all([
     ['codex', 'Codex', process.env.SUPERA_CODEX || 'codex'],
     ['claude', 'Claude Code', 'claude'],
     ['pi', 'Pi', 'pi'],
     ['trae', 'TRAE CLI', process.env.SUPERA_TRAE || 'traecli'],
-    ['antigravity', 'Antigravity CLI', process.env.SUPERA_AGY || 'agy'],
+    ['antigravity', 'Antigravity CLI', agyExecutable],
     ['shell', 'Shell', process.env.SHELL || '/bin/sh'],
   ].map(async ([id, label, name]) => ({ id, label, executable: await findExecutable(name, path) })));
   const chat = createChat();
@@ -1670,21 +1684,23 @@ export async function createSuperA({
         throw notSent(503, '暂时无法读取目标会话，请稍后再试。');
       });
       if (created && !images.length && session.harness === 'antigravity' && agyMessage(text)) {
-        // Core reports idle (or a transient sign-in spinner as working) before
-        // the foreground process and model footer are ready. Stop on the first
-        // rendered prompt, even if it contains an unsent draft.
-        const deadline = Date.now() + 20000;
+        // Core reports idle (or a transient sign-in spinner as working, which can
+        // bump turn from 0 to 1 when settling to idle) before the foreground process
+        // and empty prompt border are ready. Wait until the actual empty editor (or
+        // trust dialog) is rendered before handing off to deliverNative.
+        const deadline = Date.now() + 25000;
         const pid = terminal.pid;
+        const bootTurnOk = t => (t.turn ?? 0) <= 1 && t.status?.state !== 'done';
         while (terminal.state === 'live' && (!terminal.status?.state || ['idle', 'working'].includes(terminal.status.state)) &&
-            !terminal.turn && Date.now() < deadline) {
+            bootTurnOk(terminal) && Date.now() < deadline) {
           if (terminal.status?.app && terminal.status.app !== 'antigravity') break;
-          if (agyForeground(terminal) && terminal.status?.state !== 'working') {
+          if (agyForeground(terminal) && terminal.status?.state === 'idle') {
             const screen = await query('terminal.read', { terminal: session.id, lines: 0 }, 1000).catch(() => null);
-            if (!screen || readAgyModel(screen) || agyTrustChoice(screen)) break;
+            if (screen && (matchesAgyPrompt(terminal, screen) || agyTrustChoice(screen))) break;
           }
           await delay(250);
           terminal = await ownedSession(session.id).catch(() => null);
-          if (!terminal || terminal.pid !== pid || terminal.turn || !sameDestination(terminal, session) ||
+          if (!terminal || terminal.pid !== pid || !bootTurnOk(terminal) || !sameDestination(terminal, session) ||
               archiveState(terminal) || archiving.has(session.id)) {
             return { delivery: 'draft', message: '目标终端状态已变化。原文已保留。' };
           }
