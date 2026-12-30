@@ -18,7 +18,7 @@ async function openTerminal(url, id, cols = 93, rows = 27, child) {
   address.search = new URLSearchParams({ sessionId: id, cols, rows, ...(child && { child: child.id, created: child.created, revision: '' }) });
   const socket = new WebSocket(address, { origin: url });
   const chunks = [];
-  let status;
+  let attached = false;
   let failure;
   socket.on('error', error => { failure = error; });
   socket.on('message', (data, binary) => {
@@ -27,7 +27,8 @@ async function openTerminal(url, id, cols = 93, rows = 27, child) {
       socket.send(JSON.stringify({ type: 'credit', bytes: data.length }));
     } else {
       const event = JSON.parse(data);
-      if (event.type === 'status') status = event.status;
+      // Replay can finish and emit 'hydrated' between two waitUntil polls.
+      if (event.type === 'status' && event.status === 'attached') attached = true;
       if (event.type === 'error') failure = new Error(event.error);
     }
   });
@@ -40,7 +41,7 @@ async function openTerminal(url, id, cols = 93, rows = 27, child) {
     throw new Error('Timed out waiting for PTY output or acknowledgment');
   }
   try {
-    await waitUntil(() => status === 'attached');
+    await waitUntil(() => attached);
   } catch (error) {
     socket.terminate();
     throw error;

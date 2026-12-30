@@ -175,7 +175,7 @@ try {
   await tool('antigravity');
   await page.setViewportSize({ width: 390, height: 844 });
   await model.click();
-  await rows.getByText('Gemini Neon (High)').waitFor();
+  await rows.getByText('Gemini Neon', { exact: true }).waitFor();
   if (process.env.SUPERA_CAPTURE) await page.screenshot({ path: 'new-model-mobile.png' });
   await page.keyboard.press('Escape');
   await tool('shell');

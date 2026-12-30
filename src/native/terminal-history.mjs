@@ -50,14 +50,14 @@ async function openFiles(pid) {
   return stdout.split('\n').filter(line => line.startsWith('n/')).map(line => line.slice(1));
 }
 
-async function pickAgyLog(candidates, pid) {
+async function pickAgyLog(candidates, pid, requirePid) {
   const unique = [...new Set(candidates)];
   if (!unique.length) return undefined;
-  if (unique.length === 1) return unique[0];
+  if (!requirePid && unique.length === 1) return unique[0];
   // agy opens its own cli-*.log for writing (stdout/stderr) and may also hold
   // read-only FDs to other cli-*.log files when inspecting/reading logs.
   // Identify the process's own log by matching "Starting language server process with pid <pid>".
-  const pidMarker = `Starting language server process with pid ${pid}`;
+  const pidMarker = new RegExp(`Starting language server process with pid ${pid}(?![0-9])`);
   const matched = [];
   for (const candidate of unique) {
     let fh;
@@ -66,7 +66,7 @@ async function pickAgyLog(candidates, pid) {
       const st = await fh.stat();
       if (!st.isFile() || st.nlink !== 1 || (process.getuid && st.uid !== process.getuid())) continue;
       const head = await readBytes(fh, 0, Math.min(st.size, 8192));
-      if (head.includes(pidMarker)) matched.push(candidate);
+      if (pidMarker.test(head)) matched.push(candidate);
     } catch { /* ignore unreadable candidates */ } finally {
       await fh?.close().catch(() => {});
     }
@@ -146,7 +146,7 @@ async function traeFile(root, files) {
   }
 }
 
-async function locate(terminal, env, descriptors) {
+async function locate(terminal, env, descriptors, inputOnly = false) {
   const { labels, pid, cwd } = terminal;
   const harness = labels['supera.harness'];
   const id = labels[binding];
@@ -164,14 +164,19 @@ async function locate(terminal, env, descriptors) {
   const locks = files.filter(file => dirname(file) === join(root, 'presence') && file.endsWith('.lock'))
     .map(file => basename(file, '.lock')).filter(key => uuid.test(key));
   const key = single(locks);
-  if (!key) return;
+  const inputLog = async () => ({ log: await pickAgyLog(
+    files.filter(file => dirname(file) === join(root, 'log') && /^cli-.*\.log$/.test(basename(file))),
+    pid, !key,
+  ) });
+  // A fresh agy has a process log before its first conversation lock. Require
+  // the exact PID header here and never use this fallback for history.
+  if (!key) {
+    if (inputOnly && !locks.length && !terminal.turn && agyForeground(terminal)) return inputLog();
+    return;
+  }
   const databases = join(root, 'conversations');
   const brains = join(root, 'brain');
   const brain = join(brains, key);
-  const log = await pickAgyLog(
-    files.filter(file => dirname(file) === join(root, 'log') && /^cli-.*\.log$/.test(basename(file))),
-    pid,
-  );
   const directoryOnly = !files.includes(join(databases, key + '.db'));
   if (directoryOnly) {
     // agy can close SQLite after a turn while retaining its presence lock
@@ -180,8 +185,8 @@ async function locate(terminal, env, descriptors) {
     if (files.some(file => dirname(file) === databases && file.endsWith('.db'))) return;
     if (files.some(file => dirname(file) === brains && uuid.test(basename(file)) && file !== brain)) return;
   }
-  return { id: key, root, directoryOnly, path: join(brain, '.system_generated', 'logs', 'transcript.jsonl'),
-    ...(log && { log }) };
+  if (inputOnly) return inputLog();
+  return { id: key, root, directoryOnly, path: join(brain, '.system_generated', 'logs', 'transcript.jsonl') };
 }
 
 // Only visible text blocks are eligible. Logs also contain private reasoning,
@@ -540,7 +545,7 @@ export function createTerminalHistory({ env = process.env, descriptors = openFil
 export function createAgyInputReceipt({ env = process.env, descriptors = openFiles } = {}) {
   return async function receipt(terminal, text) {
     if (typeof text !== 'string') return null;
-    const source = await locate(terminal, env, descriptors).catch(() => null);
+    const source = await locate(terminal, env, descriptors, true).catch(() => null);
     if (!source?.log) return null;
     const file = await open(source.log, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const before = await file.stat();

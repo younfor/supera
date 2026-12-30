@@ -99,6 +99,21 @@ export function agyForeground(terminal) {
     terminal.foreground?.pid === terminal.pid && ['agy', 'agy.exe'].includes(terminal.foreground.name);
 }
 
+// agy 1.6.4 stores a large bracketed paste as one native token. The
+// count is a pre-submit check only. The caller still needs a fresh, exact
+// HandleUserInput receipt. A scrolling editor ("↑ N more lines") isn't a token.
+export function agyPasteToken(terminal, screen, count, text) {
+  if (!text || typeof screen?.text !== 'string') return;
+  const row = screen.text.trimEnd().split('\n').at(-3)?.trimEnd();
+  const token = /^> (\[Pasted text #[1-9]\d* (\+[1-9]\d* lines|[1-9]\d* chars)\])$/.exec(row);
+  if (!token || !matchesAgyPrompt(terminal, screen, count, token[1])) return;
+  const pasted = text.replace(/\n+$/, '');
+  const lines = pasted.split('\n').length;
+  const chars = Array.from(pasted).length;
+  const size = lines > 15 ? '+' + lines + ' lines' : chars > 1000 ? chars + ' chars' : null;
+  if (token[2] === size) return token[1];
+}
+
 export function agyTrustDraft() {
   return { delivery: 'draft', waitingFor: 'workspace-trust', message: '请在 Antigravity 终端确认是否信任工作目录。' };
 }

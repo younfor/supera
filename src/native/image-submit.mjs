@@ -1,12 +1,13 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { basename } from 'node:path';
-import { agyForeground, agyIdleDraft, agyQueueHint, agyQueueReceipt, agyRedrawing, agyTrustChoice, agyTrustDraft, matchesAgyPrompt } from './antigravity.mjs';
+import { agyForeground, agyIdleDraft, agyPasteToken, agyQueueHint, agyQueueReceipt, agyRedrawing, agyTrustChoice, agyTrustDraft, matchesAgyPrompt } from './antigravity.mjs';
 import { readPiModel } from './native-model.mjs';
 import { claudeQueueReceipt } from './claude-hook.mjs';
 import { claudeEditor, claudeRedrawing, isClaudeProcess, hasClaudeImageFooter } from './native-submit.mjs';
 
 const changed = '目标终端状态已变化。原文已保留。';
 const review = '未确认终端中的图片或文字，请先核对，避免重复发送。';
+const reviewAgy = '未能核对输入框内容，SuperA 未按回车。请打开终端检查，避免重复粘贴。';
 const setupPrompt = /Do you trust the (?:contents|files)|Trust folder|Not logged in|Please run \/login|Sign in to use|Hooks need review|Use Enter to select|Proceed with selected/i;
 const waitForPrompt = '请先在终端完成登录或确认，清空输入框后再发送。';
 const unconfirmedClaude = '未确认 Claude 输入框为空。原文已保留。';
@@ -218,7 +219,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
     const stream = await client.attach(terminal.address, {
       cols: ready.cols, rows: ready.rows, verify, onData() {}, onClose() {},
     });
-    let previousQueue;
+    let previousQueue, pasteToken;
     async function check(step) {
       const deadline = Date.now() + (step ? 2000 : 750);
       do {
@@ -229,6 +230,18 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
           if (queueing && !step) previousQueue = claudeEditor(ready, screen).queue;
           return true;
         }
+        if (agyInput && step?.echo && step.paste === step.echo) {
+          const token = agyPasteToken(ready, screen, step.count, step.echo);
+          if (token) {
+            // Require the same isolated token in two frames. Never press
+            // Enter on a stale marker, a changed draft, or an extra attachment.
+            await delay(60);
+            const next = await read();
+            if (!verify(await current(), true) || agyPasteToken(ready, next, step.count, step.echo) !== token) return false;
+            pasteToken = token;
+            return true;
+          }
+        }
         if (!step && !(queueing ? claudeRedrawing(ready, screen) : agyRedrawing(screen, ready))) return false;
         await delay(60);
       } while (Date.now() < deadline);
@@ -238,8 +251,10 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
     const existingQueue = agyBusy && agyQueueHint(ready, readyScreen, true);
     const receipt = queueing && await claudeQueueReceipt(ready, claudeHook, expected);
     const agyReceipt = agyBusy && await agyQueueReceipt(ready, agyHistory, current, expected, count, matchUploads);
+    // agy removes terminal newlines from a bracketed paste, including
+    // native paste tokens. Keep all internal blank lines and indentation.
     agyInput = harness === 'antigravity' && agyInputReceipt
-      ? await agyInputReceipt(ready, expected).catch(() => null) : null;
+      ? await agyInputReceipt(ready, expected.replace(/\n+$/, '')).catch(() => null) : null;
     let nextHistoryRead = 0, checkedQueueHint = false;
     // The CLI can finish, resize or repaint while the stream is attaching.
     // Recheck the destination before deferring, and only before the first byte.
@@ -250,7 +265,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
     for (const step of plan.steps) {
       writing = true;
       stream.send(Buffer.from('\x1b[200~' + step.paste + '\x1b[201~'));
-      if (!await check(step)) return draft(review, true);
+      if (!await check(step)) return draft(harness === 'antigravity' ? reviewAgy : review, true);
     }
     submitted = true;
     const submittedAt = Date.now();
@@ -261,6 +276,8 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
       const t = await current();
       if (!same(t) || !foreground(t, harness)) break;
       if (agyInput && await agyInput.check().catch(() => false)) return { delivery: 'sent', queued: true };
+      // A turn change or queue hint cannot certify what the token expanded to.
+      if (pasteToken) continue;
       if (agyBusy) {
         const hint = t.cols === ready.cols && t.rows === ready.rows && agyQueueHint(t, await read(), count > 0 && !expected);
         if (hint && !count && !existingQueue) return { delivery: 'sent', queued: true };
