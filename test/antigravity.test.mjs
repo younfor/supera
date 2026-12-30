@@ -1142,4 +1142,19 @@ test('fresh Antigravity single-line delivery tolerates status_ms ticks, boot tur
   assert.deepEqual(result, { delivery: 'sent' });
   assert.equal(reads, 2);
   assert.deepEqual(sends, ['发到 dev-review 群 https://github.com/example/project/pull/49']);
+
+  // If herdr-core's terminal.send reports started:false on a fresh launch while agy
+  // actually transitions to working/done right after, confirm delivery instead of 502.
+  let confirmGets = 0;
+  const delayed = await deliverNative(base, '你好', async method => {
+    if (method === 'terminal.read') return view100;
+    if (method === 'terminal.get') {
+      confirmGets++;
+      if (confirmGets <= 1) return base;
+      return { ...base, turn: 2, status: { app: 'antigravity', state: 'done', msg: '你好！' } };
+    }
+    assert.equal(method, 'terminal.send');
+    return { started: false, status: 'idle', turn: 1 };
+  }, new Set(), { created: true, available: () => true });
+  assert.deepEqual(delayed, { delivery: 'sent' });
 });

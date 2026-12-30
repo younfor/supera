@@ -884,6 +884,22 @@ async function deliverText(terminal, text, query, nativeSubmitting, available = 
       return { delivery: 'sent', queued: true, message: '等待 Claude 处理。' };
     }
     if (receipt?.started !== true) {
+      if (agy && created) {
+        // On a freshly started Antigravity CLI, auth/model init can finish a moment
+        // after terminal.send writes stdin, so herdr-core's short start window may
+        // report started:false even though agy immediately began or finished the turn.
+        const beforeTurn = terminal.turn ?? 0;
+        const confirmDeadline = Date.now() + 4500;
+        while (Date.now() < confirmDeadline) {
+          const after = await query('terminal.get', { terminal: id }, 1000).catch(() => null);
+          if (!after || after.pid !== terminal.pid) break;
+          if (after.status?.state === 'working' || after.status?.state === 'done' ||
+              (after.turn ?? 0) > beforeTurn) {
+            return { delivery: 'sent' };
+          }
+          await delay(200);
+        }
+      }
       if (agy) throw new RequestError(502, 'Antigravity 未确认投递结果。请先查看目标终端，原文已保留。');
       throw new RequestError(502, '已提交到 Claude 终端，但尚未确认开始处理。请先查看目标终端。');
     }
@@ -1686,9 +1702,12 @@ export async function createSuperA({
       if (created && !images.length && session.harness === 'antigravity' && agyMessage(text)) {
         // Core reports idle (or a transient sign-in spinner as working, which can
         // bump turn from 0 to 1 when settling to idle) before the foreground process
-        // and empty prompt border are ready. Wait until the actual empty editor (or
-        // trust dialog) is rendered before handing off to deliverNative.
-        const deadline = Date.now() + 25000;
+        // and empty prompt border are ready. Prefer waiting up to 7s for the full
+        // model footer (so Google AI Pro sign-in/model init completes before stdin is
+        // written), then accept an exact bare "? for shortcuts" empty prompt.
+        const startedAt = Date.now();
+        const modelGraceUntil = startedAt + 7000;
+        const deadline = startedAt + 25000;
         const pid = terminal.pid;
         const bootTurnOk = t => (t.turn ?? 0) <= 1 && t.status?.state !== 'done';
         while (terminal.state === 'live' && (!terminal.status?.state || ['idle', 'working'].includes(terminal.status.state)) &&
@@ -1696,7 +1715,8 @@ export async function createSuperA({
           if (terminal.status?.app && terminal.status.app !== 'antigravity') break;
           if (agyForeground(terminal) && terminal.status?.state === 'idle') {
             const screen = await query('terminal.read', { terminal: session.id, lines: 0 }, 1000).catch(() => null);
-            if (screen && (matchesAgyPrompt(terminal, screen) || agyTrustChoice(screen))) break;
+            if (screen && (agyTrustChoice(screen) || (matchesAgyPrompt(terminal, screen) &&
+                (readAgyModel(screen) || Date.now() >= modelGraceUntil)))) break;
           }
           await delay(250);
           terminal = await ownedSession(session.id).catch(() => null);
