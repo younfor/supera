@@ -29,7 +29,7 @@ import { installLegacyHistory } from './legacy-history.mjs';
 import { installSessionBrief } from './session-brief.mjs';
 import { createActivityView, processLabel, sameTrace, stepCountLabel, turnSummary } from './activity-view.mjs';
 import { bindPopover, choiceControl, codexWheel, icon, keepPressTarget, matchingModels, agyEffortCatalog, agyModelRows, catalogRows, alternateModels, modelGroups, modelChoices, modelSource, popoverOpen, readingAnchor, resizablePanels, restoreReadingAnchor, taskDirectory, trimChatRows, unavailableConfigured } from './controls.mjs';
-import { createInbox, categoryColor, deliveryNotice, directRoute, draftKeyFor, draftRecipient, explainRoute, readChatSnapshot, readReplyStream, recentChats, routeIdentity, sameRecipient, sameSession, sessionKey } from './inbox.mjs';
+import { createInbox, categoryColor, deliveryNotice, directRoute, draftKeyFor, draftRecipient, explainRoute, readChatSnapshot, readReplyStream, recentChats, routeIdentity, sameRecipient, sameSession, sessionKey, voiceTargetMatches } from './inbox.mjs';
 
 installLanguage();
 
@@ -8183,10 +8183,74 @@ conversationMode.addEventListener('change', () => {
 });
 inbox.setActive(true, !followsTask());
 void refreshSessions();
+// The macOS bridge only supplies a transcript. SuperA owns the destination,
+// preview, draft protections and delivery, exactly as for typed messages.
+if (startupLocal && byId('agent-dictation')) {
+  const mic = byId('agent-dictation');
+  let held = null;
+  function readyForVoice() {
+    return selected && selected.harness !== 'shell' && mode === 'chat' && !document.hidden &&
+      !document.querySelector('dialog[open]') && !composingNew && !routeBusy && !creating &&
+      !handoffUI.pending && !routeComposing && !routeInput.readOnly && !routeInput.value &&
+      !routeImages.length && !replyQuoteState && !routeDraftSession && !inbox.replyTarget() &&
+      !personalModel?.visible() && !routePrefill?.sent && availableTarget(selected);
+  }
+  function clearHold() {
+    held = null;
+    delete mic.dataset.hold;
+    delete mic.dataset.accepted;
+    mic.removeAttribute('aria-pressed');
+    byId('dictation-preview').hidden = true;
+  }
+  mic.addEventListener('supera:hold', () => {
+    const id = mic.dataset.hold;
+    if (!id || !readyForVoice()) {
+      showRouteFeedback('请选中一个 Agent 对话，并保留空白输入框。已有草稿不会被覆盖。', 'notice');
+      return;
+    }
+    held = { id, target: draftRecipient(selected), viewRevision, editor: routeEditorRevision };
+    mic.dataset.accepted = id;
+    mic.setAttribute('aria-pressed', 'true');
+  });
+  mic.addEventListener('supera:cancel-hold', clearHold);
+  document.addEventListener('supera:dictation', ({ detail }) => {
+    if (!held || detail?.id !== held.id || typeof detail.text !== 'string') return;
+    if (detail.phase === 'cancel') {
+      clearHold();
+      showRouteFeedback(detail.text, 'notice');
+      return;
+    }
+    if (!readyForVoice() || !voiceTargetMatches(held, selected, viewRevision, routeEditorRevision)) {
+      mic.dispatchEvent(new Event('supera:abort'));
+      clearHold();
+      showRouteFeedback('会话或输入框已变化，语音未发送。', 'notice');
+      return;
+    }
+    if (detail.phase === 'progress') {
+      const preview = byId('dictation-preview');
+      preview.textContent = detail.text;
+      preview.hidden = false;
+    } else if (detail.phase === 'send' && detail.text.trim()) {
+      const target = held.target;
+      clearHold();
+      routeInput.value = detail.text;
+      routeInput.dispatchEvent(new Event('input', { bubbles: true }));
+      void planRoute(false, target);
+    }
+  });
+}
 // A slow or unavailable desktop integration must never gate the session list.
 if (startupLocal) {
   void import('./skydive.mjs')
-    .then(({ installSkyDive }) => installSkyDive(request))
+    .then(({ installSkyDive }) => installSkyDive(request, () => {
+      if (!selected || mode !== 'chat' || composingNew || isTemporary() ||
+          !activeChat?.verified || !sameRecipient(selected, activeChat.session)) return null;
+      const text = activeChat.snapshot?.messages?.findLast(message =>
+        message.role === 'assistant' && message.text?.trim())?.text;
+      if (!text) return null;
+      const { id, createdAt, harness, revision = '', title } = selected;
+      return { text: text.slice(0, 2000), title: 'SuperA · ' + title, source: { id, createdAt, harness, revision } };
+    }))
     .catch(error => {
       const trigger = byId('skydive-toggle');
       if (trigger) trigger.hidden = true;

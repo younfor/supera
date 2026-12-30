@@ -2,6 +2,68 @@
 (() => {
   if (!document.querySelector('.rail-footer')) return;
   document.documentElement.dataset.superaMac = 'true';
+  // Trusted, local-only holds. No page script or microphone click generated
+  // by a model can request access through this isolated WebKit world.
+  const voice = window.webkit?.messageHandlers?.agentDictation;
+  const mic = document.getElementById('agent-dictation');
+  if (voice && mic) {
+    mic.hidden = false;
+    let hold;
+    const begin = (key, pointer) => {
+      if (hold || mic.dataset.hold) return;
+      const id = crypto.randomUUID();
+      mic.dataset.hold = id;
+      mic.dispatchEvent(new Event('supera:hold'));
+      if (mic.dataset.accepted !== id) { delete mic.dataset.hold; return; }
+      hold = { id, key, pointer };
+      voice.postMessage({ action: 'start', id });
+    };
+    const finish = action => {
+      if (!hold) return;
+      const { id } = hold;
+      hold = null;
+      if (action === 'cancel') {
+        delete mic.dataset.hold;
+        mic.dispatchEvent(new Event('supera:cancel-hold'));
+      }
+      voice.postMessage({ action, id });
+    };
+    mic.addEventListener('pointerdown', event => {
+      if (!event.isTrusted || event.button !== 0 || !event.isPrimary || hold) return;
+      event.preventDefault();
+      mic.setPointerCapture(event.pointerId);
+      begin(false, event.pointerId);
+    });
+    mic.addEventListener('pointerup', event => {
+      if (event.isTrusted && hold?.pointer === event.pointerId) finish('release');
+    });
+    for (const kind of ['pointercancel','lostpointercapture']) mic.addEventListener(kind, event => {
+      if (hold?.pointer === event.pointerId) finish('cancel');
+    });
+    window.addEventListener('keydown', event => {
+      if (!event.isTrusted || event.isComposing) return;
+      if (event.key === 'Escape' && mic.dataset.hold) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        cancelPending();
+      } else if (event.code === 'KeyD' && event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        if (!event.repeat) begin(true);
+      }
+    }, true);
+    window.addEventListener('keyup', event => {
+      if (event.isTrusted && hold?.key && event.code === 'KeyD') finish('release');
+    }, true);
+    function cancelPending() {
+      if (hold) return finish('cancel');
+      // A released hold can still be waiting for the recognizer's final result.
+      if (!mic.dataset.hold) return;
+      voice.postMessage({ action: 'cancel', id: mic.dataset.hold });
+      delete mic.dataset.hold;
+      mic.dispatchEvent(new Event('supera:cancel-hold'));
+    }
+    window.addEventListener('blur', cancelPending);
+    mic.addEventListener('supera:abort', cancelPending);
+  }
   // Only a real click on the settings button can request system permission
   // or open System Settings. Task events cannot supply an action or a URL.
   const notifications = window.webkit?.messageHandlers?.taskNotifications;

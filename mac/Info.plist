@@ -14,6 +14,8 @@
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>按住说话时录音，松手后将文字发送给选中的 Agent。</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>仅在本机将中文语音转成文字。</string>
   <key>NSLocalNetworkUsageDescription</key><string>开启手机扫码后，允许同一网络中的手机连接此工作区。</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>
