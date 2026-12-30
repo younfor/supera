@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, rename, rm, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { readBounded } from './native-model.mjs';
@@ -203,4 +205,20 @@ export function agyRedrawing(screen, terminal) {
 // Core’s status-guarded send is reserved for single-line idle turns.
 export function canSubmitAgy(terminal, text) {
   return agyForeground(terminal) && terminal.status.state === 'idle' && agyMessage(text) && !text.includes('\n');
+}
+
+// Resolve an optional user-owned ~/.local/bin/supera-agy adapter when
+// SUPERA_AGY is not explicitly set. Reject symlinks and group/world-writable
+// files so another local account or stray link cannot hijack Antigravity.
+export async function resolveLocalAgyAdapter(homeDir = homedir()) {
+  if (!homeDir || process.platform === 'win32') return null;
+  const candidate = join(homeDir, '.local', 'bin', 'supera-agy');
+  try {
+    const info = await lstat(candidate);
+    if (!info.isFile() || (info.mode & 0o111) === 0 || (info.mode & 0o022) !== 0) return null;
+    if (typeof process.getuid === 'function' && info.uid !== process.getuid()) return null;
+    return candidate;
+  } catch {
+    return null;
+  }
 }

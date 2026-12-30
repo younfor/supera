@@ -31,7 +31,7 @@ import { trainingControl } from './src/workspace/training.mjs';
 import { readPersonalModel } from './src/workspace/personal-model.mjs';
 import { accessPassword } from './src/workspace/access-password.mjs';
 import { subscriptionReader } from './src/native/subscription.mjs';
-import { agyCatalog, agyForeground, agyIdleDraft, agyImageCaptionAllowed, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, chooseAgyModel, matchesAgyPrompt, readAgyModel } from './src/native/antigravity.mjs';
+import { agyCatalog, agyForeground, agyIdleDraft, agyImageCaptionAllowed, agyMessage, agyReadyState, agyRedrawing, agyTrustChoice, agyTrustDraft, canSubmitAgy, chooseAgyModel, matchesAgyPrompt, readAgyModel, resolveLocalAgyAdapter } from './src/native/antigravity.mjs';
 import { imageCaptionAllowed, imagePlan, isPiProcess, matchesImagePrompt, submitNativeInput } from './src/native/image-submit.mjs';
 import { categoryLabel } from './src/routing/router.mjs';
 import { createRouteProfiles } from './src/routing/route-profiles.mjs';
@@ -985,12 +985,13 @@ export async function createSuperA({
       if (process.env[name]) harnessEnv[name] = process.env[name];
     }
   }
+  const agyExecutable = process.env.SUPERA_AGY || await resolveLocalAgyAdapter(process.env.HOME || homedir()) || 'agy';
   const harnesses = await Promise.all([
     ['codex', 'Codex', process.env.SUPERA_CODEX || 'codex'],
     ['claude', 'Claude Code', 'claude'],
     ['pi', 'Pi', 'pi'],
     ['trae', 'TRAE CLI', process.env.SUPERA_TRAE || 'traecli'],
-    ['antigravity', 'Antigravity CLI', process.env.SUPERA_AGY || 'agy'],
+    ['antigravity', 'Antigravity CLI', agyExecutable],
     ['shell', 'Shell', process.env.SHELL || '/bin/sh'],
   ].map(async ([id, label, name]) => ({ id, label, executable: await findExecutable(name, path) })));
   const chat = createChat();

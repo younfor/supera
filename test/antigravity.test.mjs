@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { coreEnvironment, createSuperA, deliverNative } from '../server.mjs';
 import { HerdrClient } from '../src/native/herdr.mjs';
-import { agyCatalog, chooseAgyModel, matchesAgyPrompt, parseAgyModels, readAgyModel } from '../src/native/antigravity.mjs';
+import { agyCatalog, chooseAgyModel, matchesAgyPrompt, parseAgyModels, readAgyModel, resolveLocalAgyAdapter } from '../src/native/antigravity.mjs';
 import { agyModelCommand, agyModelMatches, agyQueueHint, agyTrustChoice, agyVisiblePrompt } from '../public/antigravity-prompt.mjs';
 import { createChatImages } from '../src/native/chat-images.mjs';
 import { terminalTurns } from '../src/native/terminal-history.mjs';
@@ -1013,4 +1013,28 @@ test('Antigravity waits through incomplete frames, width redraws, and ignores to
   assert.equal((await fDraft.send('这里不太好')).delivery, 'draft');
   assert.equal(draftReads, 1);
   assert.deepEqual(fDraft.writes, []);
+});
+
+test('resolveLocalAgyAdapter accepts only a user-owned, non-symlink, non-group-writable executable', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'supera-agy-adapter-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  assert.equal(await resolveLocalAgyAdapter(home), null);
+
+  const binDir = join(home, '.local', 'bin');
+  const adapter = join(binDir, 'supera-agy');
+  await mkdir(binDir, { recursive: true });
+  await writeFile(adapter, '#!/bin/sh\nexit 0\n', { mode: 0o600 });
+  assert.equal(await resolveLocalAgyAdapter(home), null);
+
+  await chmod(adapter, 0o770);
+  assert.equal(await resolveLocalAgyAdapter(home), null);
+
+  await chmod(adapter, 0o700);
+  assert.equal(await resolveLocalAgyAdapter(home), adapter);
+
+  const realTarget = join(binDir, 'real-agy');
+  await writeFile(realTarget, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  await rm(adapter);
+  await symlink(realTarget, adapter);
+  assert.equal(await resolveLocalAgyAdapter(home), null);
 });
