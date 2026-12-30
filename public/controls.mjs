@@ -215,7 +215,8 @@ export function modelSource({ harness, provider, subscription, magpie }, model) 
       title: model.label, detail: '', symbol: harness, magpie: model.magpie === true, origin: model.origin,
     };
   }
-  const via = magpie === true || model.magpie === true;
+  const via = magpie === true || model.magpie === true ||
+    (harness === 'antigravity' && model.id?.startsWith('magpie/') === true);
   const parts = model.label.split(' · ');
   const channel = parts[1] || '';
   const configured = model.provider || provider || '';

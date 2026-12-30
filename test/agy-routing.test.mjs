@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { chmod, mkdir, mkdtemp, open, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { agyAdapter, describeRoute, launchArgs, needsGateway, pickerRoute, quotaNotice, resumeModel, routeKey } from '../src/native/agy-routing.mjs';
+import { coreEnvironment, createSuperA } from '../server.mjs';
+import { HerdrClient } from '../src/native/herdr.mjs';
+import { interrupted, projectResumes } from '../src/sessions/resume.mjs';
+import { modelSource } from '../public/controls.mjs';
+
+const fast = { id: 'magpie/flux-teamplan/flux-test-fast', label: 'Gemini Neon Fast · Flux TeamPlan' };
+const native = { id: 'neon-high', label: 'Gemini Neon (High)' };
+const frame = (model, prompt = '>', prefix = '') => ({
+  how: 'screen', complete: true,
+  text: [prefix, '─'.repeat(120), prompt, '─'.repeat(120), '? for shortcuts     ' + model].join('\n'),
+});
+
+test('user adapter requires an executable owned file and respects explicit selection', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'agy-adapter-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, '.local/bin'), { recursive: true });
+  const path = join(dir, '.local/bin/supera-agy');
+  assert.equal(await agyAdapter(dir), 'agy');
+  await symlink('/bin/sh', path);
+  assert.equal(await agyAdapter(dir), 'agy');
+  await rm(path);
+  await writeFile(path, '', { mode: 0o700 });
+  assert.equal(await agyAdapter(dir, 'override'), 'override');
+  if (process.platform !== 'win32') assert.equal(await agyAdapter(dir), path);
+  await chmod(path, 0o722);
+  assert.equal(await agyAdapter(dir), 'agy');
+});
+
+test('gateway launch uses a stable ID and the picker shows its channel', () => {
+  assert.deepEqual(launchArgs(fast), ['--no-server', '--model', fast.id]);
+  assert.deepEqual(launchArgs(native), ['--model', native.label]);
+  assert.deepEqual(describeRoute({ model: fast.id }, [fast]), { ...fast, channel: 'Flux TeamPlan' });
+  assert.equal(describeRoute({ model: native.id }, [native]), undefined);
+  assert.equal(modelSource({ harness: 'antigravity' }, fast).magpie, true);
+  assert.equal(needsGateway({ labels: {}, foreground: { argv: ['agy', '--settings', 'config'] } }, fast), false);
+  assert.equal(needsGateway({ labels: {}, foreground: { argv: ['agy'] } }, fast), true);
+  assert.equal(resumeModel({ labels: { 'supera.harness': 'claude', [routeKey]: fast.id } }), undefined);
+});
+
+test('quota detection only recognizes terminal diagnostics and suppresses resolved history', () => {
+  const msg = '⚠ Individual quota reached. Please upgrade. Resets in 1h20m17s.\nError ID: test';
+  assert.deepEqual(quotaNotice(frame(fast.id, '>', msg)), { reset: '1h20m17s' });
+  assert.equal(quotaNotice(frame(fast.id, '>', msg + '\n> again\nDone')), undefined);
+  assert.equal(quotaNotice(frame(fast.id, '> Individual quota reached.')), undefined);
+  assert.equal(quotaNotice({ ...frame(fast.id, '>', msg), complete: false }), undefined);
+  assert.deepEqual(quotaNotice({ how: 'screen', complete: true, text: msg + '\n───\nSwitch Model\nSearch: flux' }),
+    { reset: '1h20m17s' });
+});
+
+test('native picker only exposes an unambiguous current route', () => {
+  const picker = { how: 'screen', complete: true,
+    text: 'Switch Model\nSearch: flux\n> magpie/flux-teamplan/other\n  ' + fast.id + ' (current · 512K)' };
+  assert.deepEqual(pickerRoute(picker), { model: fast.id, picker: true });
+  assert.equal(pickerRoute({ ...picker, text: picker.text.replace('current', 'available') }), undefined);
+  assert.equal(pickerRoute({ ...picker, text: picker.text + '\nmagpie/duplicate (current)' }), undefined);
+});
+
+test('local gateway reload verifies a real fixture history, protects drafts and resumes exactly once',
+  { skip: process.platform === 'win32' }, async t => {
+    const home = await realpath(await mkdtemp(join(tmpdir(), 'agy-routing-')));
+    const saved = process.env;
+    const exe = join(home, 'agy');
+    process.env = { HOME: home, PATH: home, SUPERA_AGY: exe, SUPERA_HC: process.execPath, XDG_CONFIG_HOME: home };
+    const env = await coreEnvironment(home);
+    const files = [];
+    let app;
+    t.after(async () => {
+      process.env = saved;
+      await app?.close();
+      for (const file of files) await file.close();
+      await rm(env.XDG_RUNTIME_DIR, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+    });
+    await writeFile(exe, '#!/bin/sh\nprintf "neon-high\\tGemini Neon (High)\\n' + fast.id + '\\t' + fast.label + '\\n"\n', { mode: 0o700 });
+    const root = join(home, '.gemini/antigravity-cli');
+    const id = randomUUID();
+    const logs = join(root, 'brain', id, '.system_generated/logs');
+    for (const dir of [logs, join(root, 'presence'), join(root, 'conversations')]) await mkdir(dir, { recursive: true });
+    for (const file of ['presence/' + id + '.lock', 'conversations/' + id + '.db']) {
+      const fd = await open(join(root, file), 'w+');
+      files.push(fd);
+      await fd.writeFile('test');
+    }
+    await writeFile(join(logs, 'transcript.jsonl'), JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT',
+      type: 'USER_INPUT', created_at: new Date().toISOString(), content: '<USER_REQUEST>fixture</USER_REQUEST>' }) + '\n');
+    const base = { state: 'live', pid: process.pid, cols: 120, rows: 30, turn: 0,
+      foreground: { pid: process.pid, name: 'agy', argv: ['agy'], cwd: home },
+      status: { app: 'antigravity', state: 'idle' } };
+    const old = { ...base, cwd: join(home, 'previous'), address: 't1', created_ms: 1,
+      labels: { 'supera.owner': 'native', 'supera.harness': 'antigravity', 'supera.nativeId': id, 'supera.manualTitle': 'fixture' } };
+    const terminals = [old], commands = [], launches = [];
+    let draft = true;
+    t.mock.method(HerdrClient.prototype, 'connect', async () => {});
+    t.mock.method(HerdrClient.prototype, 'request', async (method, params) => {
+      const current = terminals.find(item => item.address === params.terminal);
+      if (method === 'terminal.list') return { terminals };
+      if (method === 'terminal.get') return current;
+      if (method === 'terminal.label') {
+        Object.assign(current.labels, params.labels);
+        return current;
+      }
+      if (method === 'terminal.read') return frame(current === old ? 'Gemini Neon · high' : fast.id, draft ? '> unsent' : '>');
+      if (method === 'terminal.send') {
+        commands.push(params.text);
+        assert.equal(params.force, false);
+        old.state = 'finished';
+        return { started: true };
+      }
+      if (method === 'terminal.run') {
+        launches.push(params.argv);
+        const next = { ...base, address: 't2', cwd: params.cwd, created_ms: 2, labels: params.labels };
+        terminals.push(next);
+        return next;
+      }
+      throw Error(method);
+    });
+    app = await createSuperA({ port: 0, home, defaultCwd: home });
+    const url = app.url + '/api/sessions/t1/antigravity-models';
+    const headers = { Origin: app.url, 'Content-Type': 'application/json', 'X-SuperA-Local': '1' };
+    const { revision } = await (await fetch(url, { headers })).json();
+    assert.ok(revision);
+    const change = async (body, head = headers) => {
+      const res = await fetch(url, { method: 'PATCH', headers: head, body: JSON.stringify({ revision, model: fast.id, ...body }) });
+      return { status: res.status, ...await res.json() };
+    };
+    assert.deepEqual(await change({}), { status: 200, needsReload: true, cwd: home });
+    assert.equal((await change({ reload: true, cwd: home }, { ...headers, 'X-SuperA-Local': '0' })).status, 409);
+    assert.equal((await change({ reload: true, cwd: home, revision: 'stale' })).status, 409);
+    assert.equal((await change({ reload: true, cwd: home })).status, 409);
+    assert.deepEqual(commands, []);
+    draft = false;
+    const result = await change({ reload: true, cwd: home });
+    assert.equal(result.status, 200, JSON.stringify(result));
+    assert.equal(result.confirmed, true);
+    assert.equal(result.session.title, 'fixture');
+    assert.equal(result.session.cwd, home);
+    assert.deepEqual(commands, ['/exit']);
+    assert.deepEqual(launches, [[exe, '--no-server', '--model', fast.id, '--conversation', id]]);
+    assert.ok(interrupted(old));
+    assert.equal(resumeModel(terminals[1]), fast.id);
+    assert.deepEqual(projectResumes(terminals).map(t => t.address), ['t2']);
+    assert.equal((await change({ reload: true, cwd: home })).status, 409);
+    assert.equal(launches.length, 1);
+  });

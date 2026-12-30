@@ -182,6 +182,9 @@
               <button id="active-generate" type="button" class="button subtle icon-button" aria-label="智能生成标题" title="智能生成标题 · 使用最近 4 轮问答" aria-haspopup="dialog" aria-controls="rename-dialog" hidden></button>
             </div>
           </div>
+          <button type="button" id="agy-route" hidden aria-haspopup="dialog" aria-controls="model-picker">
+            <span id="agy-route-name"></span><span id="agy-route-channel"></span><span aria-hidden="true">⌄</span>
+          </button>
           <div class="session-actions">
             <button id="chat-jump" class="button subtle chat-jump" type="button" aria-label="回到最新" title="回到最新" aria-controls="chat-scroll" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg><span>最新</span></button>
             <button id="session-brief" class="button subtle icon-button" type="button" aria-label="会话摘要" title="会话摘要" aria-haspopup="dialog" aria-expanded="false" popovertarget="brief-panel" hidden>
@@ -547,6 +550,7 @@
       </div>
       <button id="model-picker-close" class="button subtle icon-button" type="button" aria-label="关闭模型选择">×</button>
     </div>
+    <button id="agy-reload" type="button" class="button subtle" hidden>重新加载并恢复原会话</button>
     <p id="model-picker-status" class="model-picker-status" role="status" hidden></p>
     <section id="model-picker-managed" hidden>
       <div class="model-picker-toolbar">

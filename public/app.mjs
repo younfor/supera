@@ -74,6 +74,8 @@ const modelOrigin = byId('model-origin');
 const modelTerminal = byId('model-terminal');
 const modelTerminalOpen = byId('model-terminal-open');
 const activeModelName = byId('active-model-name');
+const agyRoute = byId('agy-route');
+const agyReload = byId('agy-reload');
 const activeModelSource = byId('active-model-source');
 const activeModelToggle = byId('active-model-toggle');
 const modelPicker = byId('model-picker');
@@ -1058,16 +1060,20 @@ async function refreshActiveModel() {
       (!state.controlsChecked || Date.now() - state.controlsChecked >= 60000);
     const path = '/api/sessions/' + encodeURIComponent(id) + '/model' + (controls ? '?controls=1' : '');
     const headers = startupLocal && selected.harness === 'claude' ? { 'X-SuperA-Local': '1' } : {};
-    const { model, source, effort, display, fast, efforts, launchLabel, configuredLabel } =
+    const { model, source, effort, display, fast, efforts, launchLabel, configuredLabel, quota, picker } =
       await request(path, { signal: pending.signal, headers }, 6000);
     if (state.pending !== pending || state !== activeModelState) return;
     const next = typeof model === 'string' ? model.trim() : '';
+    state.quota = quota || null;
+    state.picker = picker === true;
     state.launchLabel = validModelValue(launchLabel) ? launchLabel.split(' · ')[0] : null;
     state.configuredLabel = validModelValue(configuredLabel) ? configuredLabel.split(' · ')[0] : null;
     if (!validModelValue(next) || /^(unknown|none|no-model|synthetic)$/i.test(next)) return;
     const nextEffort = validModelValue(effort) ? effort : null;
     if (selected?.harness === 'claude') {
       state.display = validModelValue(display?.id) && validModelValue(display.label) ? display : null;
+    } else if (selected?.harness === 'antigravity' && display?.id === next && validModelValue(display.label)) {
+      state.display = display;
     } else if (selected?.harness === 'antigravity' && state.display &&
         agyModelMatches(state.display, { model: next, effort: nextEffort || state.display.defaultEffort })) {
       if (nextEffort && state.display.variants?.has(nextEffort)) state.display = state.display.variants.get(nextEffort);
@@ -1113,9 +1119,38 @@ function modelPickerKind() {
   return selected.harness === 'shell' ? '' : 'browse';
 }
 
+function renderAgyRoute() {
+  const state = activeModelState;
+  agyRoute.hidden = selected?.harness !== 'antigravity' || !state || state.id !== selected.id || !!launchTarget;
+  if (agyRoute.hidden) return;
+  const magpie = state.model?.startsWith('magpie/');
+  const channel = state.display?.channel || (magpie ? state.display?.source?.name || 'Magpie' : '原生');
+  const name = state.model ? modelLabel(state) : '选择模型';
+  const quota = state.quota;
+  agyRoute.disabled = Boolean(modelAction);
+  agyRoute.setAttribute('aria-expanded', String(modelPicker.open && modelPickerView?.trigger === agyRoute));
+  agyRoute.dataset.quota = String(Boolean(quota));
+  ui(byId('agy-route-name'), name);
+  ui(byId('agy-route-channel'), quota ? (magpie ? channel + ' · 额度提示' : '额度提示') : state.model ? channel : '切换');
+  ui(agyRoute, [name, state.model && channel, quota && '终端曾提示个人额度用尽',
+    quota?.reset, '切换会话模型'].filter(Boolean).join(' · '), 'title');
+}
+
+agyRoute.addEventListener('click', () => {
+  if (selected?.harness === 'antigravity' && !modelAction && modelPickerKind() === 'native') {
+    openModelPicker('native', 'antigravity', 'home', agyRoute);
+  }
+});
+agyReload.addEventListener('click', () => {
+  const view = modelPickerView;
+  if (!view?.reloadId || !modelPickerOwns(view) || modelAction) return;
+  void applySessionModel(view, { model: view.reloadId, reload: true }, agyReload);
+});
+
 function renderModelTrigger() {
   renderSessionTool();
   syncLaunchTarget();
+  renderAgyRoute();
   if (!launchTarget) paintSessionModel();
   const kind = launchTarget ? (readableCatalogs.has(launchTarget.harness) ? 'launch' : '') : modelPickerKind();
   modelField.hidden = !kind && Boolean(launchTarget || !activeModelState);
@@ -1643,6 +1678,9 @@ function catalogOption(view, choice, index, favorites, recent) {
       view.route.choose(targetId);
       return closeModelPicker();
     }
+    if (current && view.harness === 'antigravity' && targetId?.startsWith('magpie/')) {
+      return void applySessionModel(view, { model: targetId, prepareReload: true }, quickSearch);
+    }
     if (current) return closeModelPicker();
     if (view.harness === 'pi') return void openNativeModelPicker(view, targetId);
     void applySessionModel(view, { model: targetId }, quickSearch);
@@ -2070,6 +2108,13 @@ async function readModelCatalog(view) {
     const catalog = normalizeCatalog(view.harness, data ?? {});
     if (view.harness === 'antigravity' && (native || launching)) agyEffortCatalog(catalog);
     else if (view.harness !== 'codex') agyEffortCatalog(catalog);
+    if (native && view.harness === 'antigravity' && !foreign && activeModelState?.picker) {
+      view.quotaNotice = '请先在终端按 Esc 退出 /model，再从顶栏切换。';
+    } else if (native && view.harness === 'antigravity' && !foreign && activeModelState?.quota) {
+      const quota = activeModelState.quota;
+      view.quotaNotice = '终端提示个人额度用尽' + (quota.reset ? '（' + quota.reset + '）' : '') +
+        '。当前选项仅表示所选线路，切换不会重发消息。';
+    }
     view.provider = validModelValue(data?.provider) ? data.provider : null;
     view.models = [...catalog.values()];
     if (launching) syncLaunchCatalog(view, catalog, data);
@@ -2143,7 +2188,7 @@ async function readModelCatalog(view) {
   } finally {
     if (view.read === pending) view.read = null;
     if (modelPickerOwns(view)) {
-      setModelPickerStatus(errorMessage, Boolean(errorMessage));
+      setModelPickerStatus(errorMessage || view.quotaNotice || '', Boolean(errorMessage));
       renderModelPicker(view);
       if (document.activeElement === document.body || document.activeElement === modelPicker) {
         const focusTarget = view.page === 'full' ? modelPickerSearch
@@ -2162,7 +2207,7 @@ function openRoutePicker(route) {
   });
 }
 
-function openModelPicker(kind, directory = selected.harness, page = 'home') {
+function openModelPicker(kind, directory = selected.harness, page = 'home', anchor) {
   modelPickerView?.read?.abort();
   const state = activeModelState;
   const view = {
@@ -2170,7 +2215,7 @@ function openModelPicker(kind, directory = selected.harness, page = 'home') {
     directory, entries: [], origin: '', catalogs: modelPickerView?.catalogs ?? new Map(),
     compareAgyRoutes: directory === 'antigravity' && kind !== 'browse', alternatives: [],
     read: null, model: pickerModelId(state), recent: state?.recent ?? false, effort: state?.effort ?? null,
-    page, filter: 'all', trigger: page === 'effort' ? modelEffort : page === 'speed' ? modelFast : activeModelToggle,
+    page, filter: 'all', trigger: anchor || (page === 'effort' ? modelEffort : page === 'speed' ? modelFast : activeModelToggle),
     tab: 'available', provider: null, models: [], catalogReady: false,
     choice: null, chosenEffort: null, defaultModel: null, defaultEffort: null,
   };
@@ -2181,6 +2226,7 @@ function openModelPicker(kind, directory = selected.harness, page = 'home') {
 function showModelPicker(view) {
   const { kind, page, route } = view;
   modelPickerView = view;
+  agyReload.hidden = true;
   modelPicker.dataset.routing = String(Boolean(route));
   modelPicker.dataset.launch = String(kind === 'launch');
   ui(byId('model-picker-title'), route?.label || (kind === 'launch' ? '新建会话' : '会话模型'));
@@ -2209,6 +2255,17 @@ function showModelPicker(view) {
   if (page === 'home' && !matchMedia('(pointer: coarse)').matches) quickSearch.focus({ preventScroll: true });
 }
 
+function offerAgyReload(view, id, cwd) {
+  if (!modelPickerOwns(view)) return;
+  if (!cwd) return setModelPickerStatus('请在本机 SuperA 确认重新加载。', true);
+  view.reloadId = id;
+  view.reloadCwd = cwd;
+  const name = view.models.find(option => option.id === id)?.label || 'Magpie';
+  setModelPickerStatus('将退出空闲的 Antigravity 进程，用 ' + name + ' 在 ' + cwd + ' 恢复原对话。不会重发消息。');
+  agyReload.hidden = false;
+  placeModelPicker();
+}
+
 async function applySessionModel(view, body, trigger) {
   if (view.route || view.kind === 'launch' || view.kind === 'browse' || view.harness !== selected?.harness) return;
   const claude = view.harness === 'claude';
@@ -2220,16 +2277,32 @@ async function applySessionModel(view, body, trigger) {
   modelAction = action;
   state.pending?.abort();
   state.pending = null;
-  setModelPickerStatus('正在切换模型…');
+  agyReload.hidden = true;
+  view.reloadId = null;
+  setModelPickerStatus(body.reload ? '正在恢复原会话…' : '正在切换模型…');
   renderModelPicker(view);
   renderModelTrigger();
   let confirmed = false;
   try {
     const path = claude ? '/claude-models' : agy ? '/antigravity-models' : '/model';
-    const payload = claude || agy ? { model: body.model, revision: view.catalogRevision } : body;
+    const payload = claude || agy ? { model: body.model, revision: view.catalogRevision,
+      ...(agy && body.reload && { reload: true, cwd: view.reloadCwd }),
+      ...(agy && body.prepareReload && { prepareReload: true }) } : body;
     const result = await request('/api/sessions/' + encodeURIComponent(view.id) + path, {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
-    }, 15000);
+      method: 'PATCH', headers: { 'Content-Type': 'application/json',
+        ...(agy && startupLocal && { 'X-SuperA-Local': '1' }) }, body: JSON.stringify(payload),
+    }, body.reload ? 70000 : 15000);
+    if (agy && result.needsReload) return offerAgyReload(view, body.model, result.cwd);
+    if (agy && result.session) {
+      if (modelPickerOwns(view)) closeModelPicker(false);
+      await refreshSessions();
+      const restored = sessions.find(s => sameRecipient(s, result.session));
+      if (restored && selected?.id === view.id && !restored.archived && !routeBusy) {
+        openSession(restored, findSessionRow(restored.id), { animate: false });
+        if (!result.confirmed) showRouteFeedback('已恢复原对话，尚未确认目标线路。请核对终端模型。', 'error');
+      }
+      return;
+    }
     if (!validModelValue(result?.model) || result.source !== 'current' || ((claude || agy) && result.model !== body.model)) {
       throw new Error('未能确认会话模型已切换。');
     }
@@ -2238,6 +2311,7 @@ async function applySessionModel(view, body, trigger) {
     if (isCurrentModelView(view) && activeModelState === state) {
       if (state.model !== result.model) resetModelControls(state);
       state.model = result.model;
+      state.quota = null;
       state.display = view.models.find(option => option.id === result.model);
       state.effort = agy ? state.display?.defaultEffort ?? null
         : validModelValue(result.effort) ? result.effort : null;
