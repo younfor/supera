@@ -12,8 +12,8 @@ export function agyTrustChoice(screen) {
   return null;
 }
 
-const modelFooterWithEffort = /^(?:\? for shortcuts)? {2,}(auto · )?([\p{L}\p{N}][\p{L}\p{N} _.,()·/+:&-]{0,95}?) · (none|low|medium|high|xhigh|max)$/iu;
-const modelFooterPlain = /^(?:\? for shortcuts)? {2,}(auto · )?([\p{L}\p{N}][\p{L}\p{N} _.,()·/+:&-]{1,95})$/iu;
+const modelFooterWithEffort = /^(?:\? for shortcuts +| {2,})(auto · )?([\p{L}\p{N}][\p{L}\p{N} _.,()·/+:&-]{0,95}?) · (none|low|medium|high|xhigh|max)$/iu;
+const modelFooterPlain = /^(?:\? for shortcuts +| {2,})(auto · )?([\p{L}\p{N}][\p{L}\p{N} _.,()·/+:&-]{1,95})$/iu;
 
 function matchModelFooter(footer) {
   const withEffort = modelFooterWithEffort.exec(footer);
@@ -26,7 +26,10 @@ function matchModelFooter(footer) {
   if (paren) return [plain[0], plain[1], paren[1], paren[2]];
   const colon = /^(.+?):(none|low|medium|high|xhigh|max)$/i.exec(model);
   if (colon) return [plain[0], plain[1], model, colon[2]];
+  const dashEffort = /^([a-z0-9][a-z0-9_.:/+-]*)-(none|low|medium|high|xhigh|max)$/i.exec(model);
+  if (dashEffort && /[\d-]/.test(dashEffort[1])) return [plain[0], plain[1], model, dashEffort[2]];
   const hasModelShape = model.includes(' · ') || model.includes('/') ||
+    /^[a-z0-9]+(?:[._-][a-z0-9]+){2,}$/i.test(model) ||
     (Boolean(plain[1]) && /[\d\s/·:-]/.test(model));
   return hasModelShape ? [plain[0], plain[1], model, undefined] : null;
 }
@@ -48,7 +51,7 @@ export function agyFooter(screen, allowTrust = false, composing = false, working
   }
   const trust = allowTrust && rows.at(-2)?.trim() === '↑/↓ Navigate · enter Confirm' &&
     rows.some(line => line.trim() === 'Do you trust the contents of this project?');
-  if (!working && !trust && !composing && !footer.startsWith('? for shortcuts  ')) return null;
+  if (!working && !trust && !composing && !footer.startsWith('? for shortcuts ')) return null;
   return matchModelFooter(footer);
 }
 
@@ -166,7 +169,11 @@ export function agyQueueHint(terminal, screen, imageOnly = false) {
 export function matchesAgyPrompt(terminal, screen, count = 0, text = '') {
   const working = terminal.status?.state === 'working';
   const queued = working && agyQueueHint(terminal, screen, true);
-  const footer = agyFooter(screen, false, Boolean(text || working), working) || (queued ? [] : null);
+  // Antigravity CLI 1.6+ can render an exact bare "? for shortcuts" footer on a
+  // fresh idle session (e.g. before model metadata arrives or with certain --model flags).
+  const bareShortcuts = !working && !text && screen?.how === 'screen' && screen.complete === true &&
+    typeof screen.text === 'string' && screen.text.trimEnd().split('\n').at(-1)?.trimEnd() === '? for shortcuts';
+  const footer = agyFooter(screen, false, Boolean(text || working), working) || ((queued || bareShortcuts) ? [] : null);
   const frame = footer && editorFrame(terminal, screen);
   if (!frame) return false;
   const { rows, top, media, attached } = frame;

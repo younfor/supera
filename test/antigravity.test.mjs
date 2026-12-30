@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { coreEnvironment, createSuperA, deliverNative } from '../server.mjs';
 import { HerdrClient } from '../src/native/herdr.mjs';
-import { agyCatalog, chooseAgyModel, matchesAgyPrompt, parseAgyModels, readAgyModel } from '../src/native/antigravity.mjs';
+import { agyCatalog, chooseAgyModel, matchesAgyPrompt, parseAgyModels, readAgyModel, resolveLocalAgyAdapter } from '../src/native/antigravity.mjs';
 import { agyModelCommand, agyModelMatches, agyQueueHint, agyTrustChoice, agyVisiblePrompt } from '../public/antigravity-prompt.mjs';
 import { createChatImages } from '../src/native/chat-images.mjs';
 import { terminalTurns } from '../src/native/terminal-history.mjs';
@@ -1013,4 +1013,148 @@ test('Antigravity waits through incomplete frames, width redraws, and ignores to
   assert.equal((await fDraft.send('这里不太好')).delivery, 'draft');
   assert.equal(draftReads, 1);
   assert.deepEqual(fDraft.writes, []);
+});
+
+test('fresh Antigravity image sends wait through startup sign-in spinner and bare footer, and abort safely on timeout or active turns', async () => {
+  const bareFooter = { how: 'screen', complete: true, text: [rule, '>', rule, '? for shortcuts', ''].join('\n') };
+  const signIn = { how: 'screen', complete: true, text: ' Welcome to the Antigravity CLI.\n ⣷  Signing in...\n' };
+  let poll = 0;
+  const writes = [];
+  const base = { ...terminal, turn: 0, status: { app: 'antigravity', state: 'idle' } };
+  const sendFresh = (readFn, currentFn, startupTimeout = 3000) => {
+    const client = {
+      async connect() {},
+      async request(method) {
+        if (method === 'terminal.read') return readFn();
+        if (method === 'terminal.get') return currentFn();
+        throw Error(method);
+      },
+      async attach(address, { verify }) {
+        const cur = currentFn();
+        if (address !== base.address || !verify(cur)) throw Error('verify failed');
+        return { send(bytes) { writes.push(bytes.toString()); } };
+      },
+      close() {},
+    };
+    return deliverNative(base, '看看截图', async () => { throw Error('unexpected query'); }, new Set(), {
+      files: ['/tmp/shot.png'], created: true, available: () => true, newClient: () => client, startupTimeout,
+    });
+  };
+  const result = await sendFresh(
+    () => {
+      if (writes.length === 1) return imageScreen(1);
+      if (writes.length === 2) return imageScreen(1, '看看截图');
+      if (writes.at(-1) === '\r') return screen();
+      poll++;
+      if (poll === 1) return signIn;
+      if (poll === 2) return bareFooter;
+      return screen();
+    },
+    () => {
+      if (writes.at(-1) === '\r') return { ...base, turn: 1, status: { app: 'antigravity', state: 'working' } };
+      return poll === 1 ? { ...base, status: { app: 'antigravity', state: 'working' } } : base;
+    },
+  );
+  assert.deepEqual(result, { delivery: 'sent' });
+  assert.deepEqual(writes, ['\x1b[200~/tmp/shot.png\x1b[201~', '\x1b[200~看看截图\x1b[201~', '\r']);
+
+  // Staying in working past startupTimeout never writes any bytes.
+  writes.length = 0;
+  const timedOut = await sendFresh(
+    () => signIn,
+    () => ({ ...base, status: { app: 'antigravity', state: 'working' } }),
+    20,
+  );
+  assert.equal(timedOut.delivery, 'draft');
+  assert.equal(timedOut.fillUnknown, undefined);
+  assert.deepEqual(writes, []);
+});
+
+test('resolveLocalAgyAdapter accepts only a user-owned, non-symlink, non-group-writable executable', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'supera-agy-adapter-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  assert.equal(await resolveLocalAgyAdapter(home), null);
+
+  const binDir = join(home, '.local', 'bin');
+  const adapter = join(binDir, 'supera-agy');
+  await mkdir(binDir, { recursive: true });
+  await writeFile(adapter, '#!/bin/sh\nexit 0\n', { mode: 0o600 });
+  assert.equal(await resolveLocalAgyAdapter(home), null);
+
+  await chmod(adapter, 0o770);
+  assert.equal(await resolveLocalAgyAdapter(home), null);
+
+  await chmod(adapter, 0o700);
+  assert.equal(await resolveLocalAgyAdapter(home), adapter);
+
+  const realTarget = join(binDir, 'real-agy');
+  await writeFile(realTarget, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  await rm(adapter);
+  await symlink(realTarget, adapter);
+  assert.equal(await resolveLocalAgyAdapter(home), null);
+});
+
+test('Antigravity recognizes hyphenated model IDs and narrow single-space shortcut footers', () => {
+  for (const [id, effort] of [
+    ['gemini-4-neon-high', 'high'],
+    ['gemini-4-neon-xhigh', 'xhigh'],
+    ['gemini-4-neon-medium', 'medium'],
+    ['gemini-4-neon-low', 'low'],
+  ]) {
+    const view = screen('>', '? for shortcuts     ' + id);
+    assert.deepEqual(readAgyModel(view), { model: id, effort });
+    assert.equal(matchesAgyPrompt(terminal, view), true);
+  }
+  const narrow = { ...terminal, cols: 100 };
+  const narrowRule = '─'.repeat(100);
+  const narrowView = {
+    how: 'screen', complete: true,
+    text: [narrowRule, '>', narrowRule, '? for shortcuts magpie/flux-teamplan/flux-75c37d1e-9811-4f69-899f-f598a9559e86', ''].join('\n'),
+  };
+  assert.deepEqual(readAgyModel(narrowView), { model: 'magpie/flux-teamplan/flux-75c37d1e-9811-4f69-899f-f598a9559e86' });
+  assert.equal(matchesAgyPrompt(narrow, narrowView), true);
+  // Exact bare "? for shortcuts" on a fresh idle prompt is writable, while readAgyModel stays null.
+  const bareIdle = screen('>', '? for shortcuts');
+  assert.equal(readAgyModel(bareIdle), null);
+  assert.equal(matchesAgyPrompt(terminal, bareIdle), true);
+  assert.equal(matchesAgyPrompt(terminal, screen('> unsent', '? for shortcuts')), false);
+  assert.equal(readAgyModel(screen('>', '? for shortcuts login')), null);
+  assert.equal(matchesAgyPrompt(terminal, screen('>', '? for shortcuts login')), false);
+  assert.equal(readAgyModel(screen('>', '? for shortcuts unknown')), null);
+});
+
+test('fresh Antigravity single-line delivery tolerates status_ms ticks, boot turn 1 and initial terminal resize before send', async () => {
+  const base = { ...terminal, turn: 1, status_ms: 100, cols: 100, rows: 30 };
+  const resized = { ...base, status_ms: 250, cols: 150, rows: 49 };
+  const rule100 = '─'.repeat(100);
+  const rule150 = '─'.repeat(150);
+  const view100 = { how: 'screen', complete: true, text: [rule100, '>', rule100, '? for shortcuts', ''].join('\n') };
+  const view150 = { how: 'screen', complete: true, text: [rule150, '>', rule150, footer, ''].join('\n') };
+  let gets = 0, reads = 0;
+  const sends = [];
+  const result = await deliverNative(base, '发到 dev-review 群 https://github.com/example/project/pull/49', async (method, params) => {
+    if (method === 'terminal.read') return ++reads === 1 ? view100 : view150;
+    if (method === 'terminal.get') return ++gets === 1 ? resized : { ...resized, status_ms: 300 };
+    assert.equal(method, 'terminal.send');
+    sends.push(params.text);
+    return { started: true };
+  }, new Set(), { created: true, available: () => true });
+  assert.deepEqual(result, { delivery: 'sent' });
+  assert.equal(reads, 2);
+  assert.deepEqual(sends, ['发到 dev-review 群 https://github.com/example/project/pull/49']);
+
+  // If herdr-core's terminal.send reports started:false on a fresh launch while agy
+  // actually transitions to working/done right after, confirm delivery instead of 502.
+  let confirmGets = 0;
+  const delayed = await deliverNative(base, '你好', async method => {
+    if (method === 'terminal.read') return view100;
+    if (method === 'terminal.get') {
+      confirmGets++;
+      if (confirmGets <= 1) return base;
+      return { ...base, turn: 2, status: { app: 'antigravity', state: 'done', msg: '你好！' } };
+    }
+    assert.equal(method, 'terminal.send');
+    return { started: false, status: 'idle', turn: 1 };
+  }, new Set(), { created: true, available: () => true });
+  assert.deepEqual(delayed, { delivery: 'sent' });
 });

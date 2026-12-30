@@ -159,7 +159,7 @@ export function matchesImagePrompt(t, screen, step) {
 
 // Check the process, current session generation and prompt again at every
 // transition. A partial paste or unconfirmed Enter is never retried.
-export async function submitNativeInput(terminal, plan, { newClient, available, created = false, claudeHook, agyHistory, agyInputReceipt, matchUploads }) {
+export async function submitNativeInput(terminal, plan, { newClient, available, created = false, claudeHook, agyHistory, agyInputReceipt, matchUploads, startupTimeout }) {
   const harness = terminal.labels['supera.harness'];
   const target = { terminal: terminal.address };
   const client = newClient();
@@ -173,22 +173,34 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
     ['idle', 'done', 'working'].includes(t.status.state);
   const writable = t => (queueing || agyBusy) ? t.status?.state === 'working' :
     !t.status?.state || ['idle', 'done'].includes(t.status.state);
-  const unchanged = t => same(t) && t.turn === terminal.turn && foreground(t, harness) && writable(t);
+  const agyBootTurn = t => created && harness === 'antigravity' && (t.turn ?? 0) <= (terminal.turn ?? 0) + 1 &&
+    t.status?.state !== 'done';
+  const sameTurn = (t, expectedTurn = terminal.turn) => t.turn === expectedTurn || (expectedTurn === terminal.turn && agyBootTurn(t));
+  const unchanged = (t, expectedTurn = terminal.turn) => same(t) && sameTurn(t, expectedTurn) && foreground(t, harness) && writable(t);
   let writing = false, submitted = false, agyInput, readyScreen;
   try {
     await client.connect();
     // Core may report a running process well before its first input frame.
-    const startup = Date.now() + (created ? 9000 : 800);
+    // Cold Antigravity launches also wait on auth, model catalog and config.
+    const startup = Date.now() + (startupTimeout ?? (created ? (harness === 'antigravity' ? 25000 : 9000) : 800));
     let ready;
     for (;;) {
       const screen = await read();
       const t = await current();
       if (canDefer(t) && (t.status.state !== 'working' || t.status_ms !== terminal.status_ms)) return agyIdleDraft();
-      if (!same(t) || t.turn !== terminal.turn ||
+      if (!same(t) || !sameTurn(t) ||
           (!created && (t.status_ms !== terminal.status_ms || t.status?.state !== terminal.status?.state))) return draft(changed);
       if (harness === 'antigravity' && agyForeground(t) && agyTrustChoice(screen)) return agyTrustDraft();
       if (t.status?.state === 'blocked') return draft('目标终端在等待确认。原文已保留。');
-      if (!writable(t)) return draft(changed);
+      if (!writable(t)) {
+        // Core can detect Antigravity's startup sign-in spinner as working
+        // before the first turn; wait for idle rather than aborting early.
+        if (created && harness === 'antigravity' && (t.turn ?? 0) <= 1 && t.status?.state === 'working' && Date.now() < startup) {
+          await delay(180);
+          continue;
+        }
+        return draft(changed);
+      }
       const setup = setupPrompt.test(screen?.text || '');
       if (agyBusy && !agyForeground(t)) return draft(changed);
       if (created && harness === 'claude' && setup) return draft(waitForPrompt);
@@ -212,7 +224,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
     }
     // TRAE clears "done" as soon as the next edit appears. Only accept
     // that transition after our paste, still requiring an exact echo.
-    const verify = (t, afterPaste = false) => unchanged(t) && t.rows === ready.rows && t.cols === ready.cols &&
+    const verify = (t, afterPaste = false) => unchanged(t, ready.turn) && t.rows === ready.rows && t.cols === ready.cols &&
       ((t.status_ms === ready.status_ms && t.status?.state === ready.status?.state) ||
        (afterPaste && harness === 'trae' && ready.status?.state === 'done' && t.status?.state === 'idle'));
     const stream = await client.attach(terminal.address, {
@@ -286,7 +298,7 @@ export async function submitNativeInput(terminal, plan, { newClient, available, 
         }
         continue;
       }
-      if (t.status?.state === 'working' || t.turn > terminal.turn) return { delivery: 'sent' };
+      if (t.status?.state === 'working' || t.turn > ready.turn) return { delivery: 'sent' };
       // Pi and TRAE can lack core turn tracking. An exact, verified
       // draft followed by a restored empty prompt is a terminal receipt only.
       if (['pi', 'trae'].includes(harness) && (!t.status?.state || ['idle', 'done'].includes(t.status.state)) &&

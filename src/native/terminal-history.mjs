@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { agySample, agyUsage } from './chat-usage.mjs';
-import { agyForeground } from './antigravity.mjs';
+import { agyForeground, agyTrustChoice } from './antigravity.mjs';
 import { matchesImagePrompt } from './image-submit.mjs';
 import { antigravityRichTurns } from './rich-thread.mjs';
 
@@ -459,8 +459,8 @@ export function createTerminalHistory({ env = process.env, descriptors = openFil
       : await locate(terminal, env, descriptors).catch(() => null);
     const record = source?.path && await readLog(source, terminal, cache, readImage && harness !== 'antigravity').catch(() => null);
     const turns = record?.turns;
-    // New Pi and TRAE launches can have an empty editor before the first log entry.
-    const prompt = !legacy && !turns?.length && ['pi', 'trae'].includes(harness) ? await screen() : null;
+    // New Pi, TRAE and Antigravity launches can have an empty editor before the first log entry.
+    const prompt = !legacy && !turns?.length && ['pi', 'trae', 'antigravity'].includes(harness) ? await screen() : null;
     const current = await recheck();
     if (!current || current.state !== 'live' || current.pid !== terminal.pid || current.cwd !== terminal.cwd ||
         current.address !== terminal.address || current.created_ms !== terminal.created_ms ||
@@ -481,9 +481,11 @@ export function createTerminalHistory({ env = process.env, descriptors = openFil
     const blocked = state === 'blocked' || state === 'waiting';
     if (!turns?.length && !blocked) {
       if (prompt?.complete && prompt.how === 'screen') {
-        if (matchesImagePrompt(current, prompt) && !current.labels['supera.lastDelivered'] &&
+        const freshAgy = harness !== 'antigravity' || (agyForeground(current) && !current.turn && (!state || state === 'idle'));
+        if (freshAgy && matchesImagePrompt(current, prompt) && !current.labels['supera.lastDelivered'] &&
             (!state || ['idle', 'done'].includes(state))) return { ...waiting, status: 'ready', message: '' };
-        if (/Trust folder \(|Review hooks|Proceed with selected|Sign in to use/i.test(prompt.text)) {
+        if ((harness === 'antigravity' && agyForeground(current) && agyTrustChoice(prompt)) ||
+            /Trust folder \(|Review hooks|Proceed with selected|Sign in to use/i.test(prompt.text)) {
           return { ...waiting, status: 'unavailable', message: '请先在终端完成登录或确认。' };
         }
       }
