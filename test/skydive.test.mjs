@@ -57,10 +57,23 @@ test('readSkyDiveStatus and runSkyDiveAction communicate cleanly over Unix contr
     assert.equal(st.toolMode, true);
     assert.equal(st.speakEnabled, true);
 
-    const rCard = await runSkyDiveAction('card', { title: 'SuperA · Architecture', text: '### 结论\n- ok' }, opts);
-    assert.equal(rCard.ok, true);
-    assert.equal(seen.at(-1).op, 'card');
-    assert.equal(seen.at(-1).title, 'SuperA · Architecture');
+    const source = { id: 't7', createdAt: 53, revision: 'a', harness: 'codex', port: 999 };
+    const cliPath = path.join(dir, 'lightfield-cli');
+    fs.writeFileSync(cliPath, `#!/bin/sh
+printf '%s\n' "$@" > "${dir}/args"
+cat > "${dir}/content"
+`, { mode: 0o700 });
+    const cardOpts = { ...opts, port: 1234, install: { cliPath } };
+    const card = { title: 'A <title>', text: '测试 <script> {{answer}}', source };
+    assert.equal((await runSkyDiveAction('card', card, cardOpts)).ok, true);
+    const args = fs.readFileSync(path.join(dir, 'args'), 'utf8').trim().split('\n');
+    assert.deepEqual(JSON.parse(args[1]), { ...source, port: 1234 });
+    assert.equal(args[0], '--supera-source');
+    assert.equal(args[2], 'render');
+    assert.ok(!args.join(' ').includes('测试'));
+    assert.match(fs.readFileSync(path.join(dir, 'content'), 'utf8'), /测试 &lt;script&gt; &#123;&#123;answer/);
+    assert.ok(!seen.some(req => req.op === 'card'));
+    assert.equal((await runSkyDiveAction('card', { ...card, source: null }, cardOpts)).ok, false);
 
     const rNote = await runSkyDiveAction('note', {}, opts);
     assert.equal(rNote.ok, true);
@@ -130,7 +143,7 @@ test('SuperA rail-footer and popover markup wire SkyDive controls', () => {
   const serverSource = fs.readFileSync(new URL('../server.mjs', import.meta.url), 'utf8');
   assert.match(serverSource, /\['\/skydive\.mjs',\s*\['public\/skydive\.mjs'/);
   assert.match(serverSource, /readSkyDiveStatus\(\{ home: homedir\(\) \}\)/);
-  assert.match(serverSource, /runSkyDiveAction\(body\.action, body, \{ home: homedir\(\) \}\)/);
+  assert.match(serverSource, /runSkyDiveAction\(body\.action, body, \{ home: homedir\(\), port: server\.address\(\)\.port \}\)/);
   const clientSource = fs.readFileSync(new URL('../public/skydive.mjs', import.meta.url), 'utf8');
   assert.match(clientSource, /'X-SuperA-Local':\s*'1'/);
 });

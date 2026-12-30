@@ -1967,7 +1967,7 @@ export async function createSuperA({
       const body = await readJson(request, 16384);
       const { ALLOWED_ACTIONS, runSkyDiveAction } = await import('./src/workspace/skydive.mjs');
       if (!ALLOWED_ACTIONS.has(body?.action)) throw new RequestError(400, '不支持的 SkyDive 操作。');
-      const result = await runSkyDiveAction(body.action, body, { home: homedir() });
+      const result = await runSkyDiveAction(body.action, body, { home: homedir(), port: server.address().port });
       return sendJson(response, result.ok ? 200 : 503, result);
     }
     if (request.method === 'POST' && pathname === '/api/startup/codex') {
