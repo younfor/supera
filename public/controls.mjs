@@ -215,6 +215,10 @@ export function modelSource({ harness, provider, subscription, magpie }, model) 
       title: model.label, detail: '', symbol: harness, magpie: model.magpie === true, origin: model.origin,
     };
   }
+  if (harness === 'antigravity' && model.gateway) {
+    return { kind: 'third', name: model.gateway, detail: '', symbol: harness,
+      title: model.label, gateway: model.gateway, magpie: false };
+  }
   const via = magpie === true || model.magpie === true;
   const parts = model.label.split(' · ');
   const channel = parts[1] || '';

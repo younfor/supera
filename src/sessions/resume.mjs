@@ -11,7 +11,9 @@ function standalone(t) {
 }
 
 export function interrupted(t) {
-  return standalone(t) && t.state === 'finished' && t.reason === 'stopped_by_restart';
+  return standalone(t) && t.state === 'finished' && (t.reason === 'stopped_by_restart' ||
+    (t.labels['supera.harness'] === 'antigravity' && t.labels['supera.agyReload'] === String(t.created_ms) &&
+      Boolean(t.labels['supera.agyModel']) && sessionId.test(t.labels['supera.nativeId'])));
 }
 
 const key = t => t.address + '/' + t.created_ms;
@@ -80,6 +82,9 @@ export function createResume({ list, get, label, launch, probe, readScreen, disc
       return !unavailable(id) && interrupted(t) && t.address === id && t.created_ms === createdAt &&
         t.cwd === original.cwd && t.labels['supera.harness'] === harness &&
         t.labels['supera.nativeId'] === original.labels['supera.nativeId'] &&
+        t.labels['supera.agyModel'] === original.labels['supera.agyModel'] &&
+        t.labels['supera.agyGateway'] === original.labels['supera.agyGateway'] &&
+        t.labels['supera.agyCwd'] === original.labels['supera.agyCwd'] &&
         t.labels['supera.transcript'] === original.labels['supera.transcript'];
     }
     if (!valid(original)) reject();
@@ -102,8 +107,13 @@ export function createResume({ list, get, label, launch, probe, readScreen, disc
     const marker = key(original);
     const harness = original.labels['supera.harness'];
     const all = await list();
-    const source = all.find(t => key(t) === marker);
-    if (!valid(source)) reject();
+    const saved = all.find(t => key(t) === marker);
+    if (!valid(saved)) reject();
+    // An in-place shell recovery may have changed the foreground working
+    // directory. Only use the directory confirmed for this exact reload.
+    const source = harness === 'antigravity' && saved.labels['supera.agyReload'] === String(saved.created_ms)
+      ? { ...saved, cwd: saved.labels['supera.agyCwd'] } : saved;
+    if (!source.cwd) reject();
     const replacements = all.filter(t => t.labels['supera.resumeOf'] === marker);
     const candidate = replacements.find(t => t.labels['supera.resumeVerified'] === '1') ||
       replacements.find(t => t.state === 'live');

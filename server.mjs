@@ -1,3 +1,5 @@
+import { agyAdapter, describeRoute, gatewayRejected, launchArgs, needsGateway, pickerRoute, quotaNotice, resumeModel, routeKey, gatewayKey } from './src/native/agy-routing.mjs';
+import { findResumeId } from './src/native/resume-history.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
@@ -398,7 +400,7 @@ function nativeModelShortcut(terminal) {
       (!status || (status.app === 'claude-code' && ['idle', 'done'].includes(status.state)))) return 'alt+p';
   if (harness === 'pi' && ['pi', 'node', 'node.exe'].includes(foreground.name) &&
       (!status || ['idle', 'done'].includes(status.state))) return 'ctrl+l';
-  if (harness === 'antigravity' && agyForeground(terminal) && (agyReadyState(status?.state) || status?.state === 'working')) return 'agy-model';
+  if (harness === 'antigravity' && agyForeground(terminal) && (agyReadyState(status?.state) || ['working', 'error'].includes(status?.state))) return 'agy-model';
   return null;
 }
 
@@ -990,7 +992,7 @@ export async function createSuperA({
     ['claude', 'Claude Code', 'claude'],
     ['pi', 'Pi', 'pi'],
     ['trae', 'TRAE CLI', process.env.SUPERA_TRAE || 'traecli'],
-    ['antigravity', 'Antigravity CLI', process.env.SUPERA_AGY || 'agy'],
+    ['antigravity', 'Antigravity CLI', await agyAdapter(process.env.HOME || homedir(), process.env.SUPERA_AGY)],
     ['shell', 'Shell', process.env.SHELL || '/bin/sh'],
   ].map(async ([id, label, name]) => ({ id, label, executable: await findExecutable(name, path) })));
   const chat = createChat();
@@ -1097,7 +1099,10 @@ export async function createSuperA({
     let agyChoice;
     if (antigravityModel !== undefined) {
       agyChoice = harness === 'antigravity' && (await agyModels()).models.find(option => option.id === antigravityModel);
-      if (!agyChoice) throw new RequestError(400, 'Antigravity 模型不可用，请重新选择。');
+      const expected = resume?.source.labels[gatewayKey];
+      if (!agyChoice || (expected && agyChoice.gateway !== expected)) {
+        throw new RequestError(400, 'Antigravity 模型或原渠道不可用，请重新选择。');
+      }
     }
     const directory = await resolveWorkingDirectory(cwd ?? localCwd);
     if (initialModel !== undefined || initialEffort !== undefined || initialFast !== undefined) {
@@ -1141,7 +1146,11 @@ export async function createSuperA({
       : [choice.executable, ...(hook ? hookArgs(hook) : historyArgs(labels, directory, process.env,
         resume && choice.id === 'pi' ? resume.nativeId : undefined))];
     // Interactive agy accepts display names even when it ignores the corresponding catalog ID.
-    if (agyChoice) argv.push('--model', agyChoice.label);
+    if (agyChoice) {
+      argv.push(...launchArgs(agyChoice));
+      labels[routeKey] = agyChoice.id;
+      if (agyChoice.gateway) labels[gatewayKey] = agyChoice.gateway;
+    }
     if (choice.id === 'codex' && extensions.preferences()['codex-http']) {
       await checkHttpMode(directory);
       if (extensions.preferences()['codex-http']) argv.push('--openai-http');
@@ -1238,7 +1247,7 @@ export async function createSuperA({
     readScreen: terminal => query('terminal.read', { terminal, lines: 0 }, 1000),
     discard: terminal => query('terminal.kill', { terminal }),
     label: (terminal, labels) => query('terminal.label', { terminal, labels }),
-    launch: (source, nativeId) => launch({ harness: source.labels['supera.harness'], cwd: source.cwd },
+    launch: (source, nativeId) => launch({ harness: source.labels['supera.harness'], cwd: source.cwd, antigravityModel: resumeModel(source) },
       { verifyDirectory: true, resume: { source, nativeId } }),
     async probe(terminal) {
       const hook = hookFile(env.XDG_RUNTIME_DIR, terminal.labels);
@@ -1352,6 +1361,7 @@ export async function createSuperA({
     return terminal.state === 'live' && !archiveState(terminal) && !archiving.has(terminal.address);
   }
 
+  let nextAgyPreview = 0;
   async function sessionModel(id, includeControls, local) {
     return withCore(async request => {
       const terminal = await ownedSession(id, request);
@@ -1399,8 +1409,17 @@ export async function createSuperA({
         case 'antigravity': {
           if (!agyForeground(terminal)) break;
           const screen = await request('terminal.read', { terminal: terminal.address, lines: 0 }, 1000).catch(() => null);
-          const current = readAgyModel(screen);
-          if (current) return { ...current, source };
+          const current = readAgyModel(screen) || pickerRoute(screen);
+          const quota = quotaNotice(screen);
+          const authError = terminal.status?.state === 'error' && gatewayRejected(screen);
+          const models = current ? (await agyModels({ cachedOnly: true })).models : [];
+          const display = current && describeRoute(current, models);
+          // Cold starts never wait for a catalog command in the session poll.
+          if (current && !models.length && Date.now() >= nextAgyPreview) {
+            nextAgyPreview = Date.now() + 60000;
+            void agyModels().catch(() => {});
+          }
+          if (current || quota) return { ...(current ? { ...current, source } : { model: null }), display, quota, ...(authError && { authError }) };
           break;
         }
       }
@@ -1420,11 +1439,12 @@ export async function createSuperA({
       throw new RequestError(409, '请等原生终端回到输入界面后再切换模型。');
     }
     const catalog = harness === 'pi' ? { models: await readPiChoices() }
-      : harness === 'antigravity' ? await agyModels({ browse: true })
+      : harness === 'antigravity' ? await agyModels({ browse })
       : browse ? await claudeDirectory(terminal.cwd) : { models: await readClaudeChoices() };
     const { models } = catalog;
     const revision = createHash('sha256').update(JSON.stringify([
       terminal.address, terminal.created_ms, terminal.pid, terminal.cwd, terminal.link?.info.stamp, models,
+      harness === 'antigravity' ? [terminal.foreground?.cwd, terminal.labels['supera.nativeId']] : null,
     ])).digest('hex');
     return { ...catalog, revision };
   }
@@ -1443,9 +1463,10 @@ export async function createSuperA({
         }
         const shortcut = nativeModelShortcut(terminal);
         if (!availableModelSession(terminal) || !shortcut) throw new RequestError(409, '请等原生终端回到输入界面后再切换模型。');
-        let option;
+        let option, choices;
         if (choice) {
           const { models, revision } = await nativeCatalog(terminal, choice.harness);
+          choices = models;
           option = models.find(item => item.id === choice.model);
           if (!option || revision !== choice.revision) throw new RequestError(409, '模型列表已变化，请重新打开。');
         }
@@ -1455,6 +1476,58 @@ export async function createSuperA({
         const target = { terminal: terminal.address };
         const read = () => request('terminal.read', { ...target, lines: 0 }, 1000);
         if (shortcut === 'agy-model') {
+          if (terminal.status?.state === 'error' && !matchesAgyPrompt(terminal, await read())) {
+            throw new RequestError(409, '请先按 Esc 退出终端提示，并确认输入框为空。');
+          }
+          if (needsGateway(terminal, option, choices) || ((choice?.reload || choice?.prepareReload) && option?.gateway)) {
+            const cwd = terminal.foreground.cwd || terminal.cwd;
+            if (!choice.reload) return { needsReload: true, ...(choice.local && { cwd }) };
+            if (!choice.local || id !== terminal.address || terminal.link || terminal.parent ||
+                terminal.labels['supera.parent'] || isTemporary(terminal) || handoff.busy(id) ||
+                (!agyReadyState(terminal.status?.state) && terminal.status?.state !== 'error') || choice.cwd !== cwd ||
+                (await resolveWorkingDirectory(cwd)) !== cwd) {
+              throw new RequestError(409, '请在本机空闲的独立会话里确认当前工作目录后重新加载。');
+            }
+            const nativeId = await findResumeId(terminal).catch(() => null);
+            const liveId = await readTerminalHistory(terminal, () => physicalSession(id, request),
+              { inbox: true }).then(snapshot => snapshot.threadId).catch(() => null);
+            if (!nativeId || nativeId !== liveId || (await listPhysical(request)).some(t => t.address !== id &&
+                t.state === 'live' && t.labels['supera.nativeId'] === nativeId)) {
+              throw new RequestError(409, '无法独占恢复这条对话，已保留原会话。');
+            }
+            const original = await ownedSession(id, request);
+            if (original.pid !== terminal.pid || original.created_ms !== terminal.created_ms ||
+                !availableModelSession(original) || !agyForeground(original) ||
+                (original.foreground.cwd || original.cwd) !== cwd || original.status.state !== terminal.status.state ||
+                original.turn !== terminal.turn || original.labels['supera.nativeId'] !== terminal.labels['supera.nativeId'] ||
+                !matchesAgyPrompt(original, await read())) {
+              throw new RequestError(409, '终端有草稿或状态已变化，未退出会话。');
+            }
+            // Ask agy to close gracefully. Never force input or kill a process.
+            await request('terminal.send', { ...target, text: '/exit', force: false, wait: false,
+              ...(original.status.state === 'idle' && { if: 'idle' }) }, 9000).catch(error => {
+              // The process may exit before the send receipt. Only a confirmed
+              // finished terminal below can authorize recovery. Never resend.
+              if (error.kind !== 'finished') throw error;
+            });
+            const deadline = Date.now() + 6000;
+            while (Date.now() < deadline) {
+              const now = await physicalSession(id, request);
+              if (now.created_ms !== terminal.created_ms || now.cwd !== terminal.cwd) break;
+              if (now.state === 'finished') {
+                await request('terminal.label', { ...target, labels: {
+                  'supera.nativeId': nativeId, [routeKey]: option.id, [gatewayKey]: option.gateway,
+                  'supera.agyCwd': cwd, 'supera.agyReload': String(now.created_ms),
+                } });
+                const next = await recovery.resume(id, now.created_ms);
+                const snapshot = await request('terminal.read', { terminal: next.address, lines: 0 }, 1000).catch(() => null);
+                return { session: sessionView(next), confirmed: readAgyModel(snapshot)?.model === option.id };
+              }
+              if (now.pid !== original.pid || now.status?.state === 'working') break;
+              await delay(150);
+            }
+            throw new RequestError(409, '未确认原进程退出，已停止切换。请检查终端。');
+          }
           const outcome = await chooseAgyModel({
             terminal, option, read,
             send: params => request('terminal.send', { ...target, ...params }, 9000).catch(error => {
@@ -1466,7 +1539,14 @@ export async function createSuperA({
             }),
             keys: sequence => request('terminal.keys', { ...target, keys: sequence }, 3000),
           });
-          if (outcome.status === 'switched') return { model: outcome.model, source: 'current' };
+          if (outcome.status === 'switched') {
+            const now = await ownedSession(id, request);
+            if (now.pid !== terminal.pid || now.created_ms !== terminal.created_ms || now.address !== terminal.address) {
+              throw new RequestError(409, '会话已变化，未保存模型。');
+            }
+            await request('terminal.label', { ...target, labels: { [routeKey]: option.id, [gatewayKey]: option.gateway || '' } });
+            return { model: outcome.model, source: 'current' };
+          }
           if (outcome.status === 'requested') return { requested: true };
           if (outcome.status === 'invalid') throw new RequestError(400, '模型 ID 无效，请重新打开模型列表。');
           if (outcome.status === 'unavailable') throw new RequestError(409, '请等 Antigravity 回到输入界面后再切换模型。');
@@ -2206,8 +2286,11 @@ export async function createSuperA({
     }
     if (request.method === 'PATCH' && nativeModels) {
       if (request.headers.origin !== origin) throw new RequestError(403, '请求必须来自 SuperA 页面。');
-      const { model, revision } = await readJson(request, 4096);
-      sendJson(response, 200, await openNativeModelPicker(nativeModels[1].toLowerCase(), { model, revision, harness: nativeModels[2].toLowerCase() }));
+      const { model, revision, reload, cwd, prepareReload } = await readJson(request, 4096);
+      sendJson(response, 200, await openNativeModelPicker(nativeModels[1].toLowerCase(), {
+        model, revision, harness: nativeModels[2].toLowerCase(),
+        reload: reload === true, prepareReload: prepareReload === true, cwd, local: request.headers['x-supera-local'] === '1',
+      }));
       return;
     }
     const modelsRoute = pathname.match(/^\/api\/sessions\/(t[0-9a-z]+)\/models$/i);

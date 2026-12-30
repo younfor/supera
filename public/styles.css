@@ -1184,6 +1184,20 @@ h3.chat-line { font-size: 1em; font-weight: 600; }
   #active-tool:has(#new-task-preference:not([hidden])) #active-harness { display: none; }
   #active-model[data-known="true"] .session-model-source { display: none; }
 }
+#agy-route {
+  display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 45%;
+  padding: 4px 8px; border: 0; border-radius: 7px; font: inherit; font-size: 12px;
+  background: transparent; color: var(--muted); cursor: pointer;
+}
+#agy-route:hover, #agy-route[aria-expanded="true"] { background: var(--hover); }
+#agy-route-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+#agy-route-channel { white-space: nowrap; font-weight: 500; color: var(--accent); }
+#agy-route[data-quota="true"] #agy-route-channel { color: var(--warn); }
+#agy-reload { margin: 6px 8px; color: var(--accent); }
+@container main-area (max-width: 720px) {
+  #agy-route-name { display: none; }
+  #agy-route { gap: 4px; padding-inline: 4px; }
+}
 .session-model-source { flex: none; color: var(--muted); font-size: 11px; }
 .session-model[data-known="false"] { color: var(--muted); }
 .session-model-toggle { position: absolute; inset: 0; display: flex; align-items: center; justify-content: end; color: var(--muted); background: none; border-radius: inherit; border: 0; }
