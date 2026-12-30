@@ -129,3 +129,16 @@ export function installSkyDive(request, currentCard) {
   void refresh();
   return { refresh };
 }
+
+// A link only selects a row in the fresh local inventory. Never route text,
+// create a session, or silently choose the most recent task for a stale link.
+export function cardSession(hash, sessions) {
+  if (!hash.startsWith('#session=')) return undefined;
+  const params = new URLSearchParams(hash.slice(1));
+  const id = params.get('session');
+  const created = params.get('createdAt');
+  if ([...params].length !== 2 || !/^t[0-9a-z]+$/.test(id) || !/^[1-9][0-9]*$/.test(created)) return null;
+  const matches = sessions.filter(s => s.id === id && Number.isSafeInteger(s.createdAt) &&
+    String(s.createdAt) === created && !s.archived && !s.temporary);
+  return matches.length === 1 ? matches[0] : null;
+}
