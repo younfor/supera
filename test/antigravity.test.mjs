@@ -1014,3 +1014,30 @@ test('Antigravity waits through incomplete frames, width redraws, and ignores to
   assert.equal(draftReads, 1);
   assert.deepEqual(fDraft.writes, []);
 });
+
+test('Antigravity recognizes 1.6.6 image(s) attachment banners and delivers image captions', async () => {
+  const imageCountBanner = (count, size = '57 KB', text = '') => {
+    const view = text ? agyTextFrame(['> ' + text]) : screen();
+    view.text = '  ▸ 📎 ' + count + ' image(s) (' + size + ')  (ctrl+o to expand)\n' + view.text;
+    return view;
+  };
+  assert.equal(matchesAgyPrompt(terminal, imageCountBanner(1), 0), false);
+  assert.equal(matchesAgyPrompt(terminal, imageCountBanner(1), 1), true);
+  assert.equal(matchesAgyPrompt(terminal, imageCountBanner(2, '1.2 MB'), 1), false);
+  assert.equal(matchesAgyPrompt(terminal, imageCountBanner(2, '1.2 MB'), 2), true);
+  assert.equal(matchesAgyPrompt(terminal, imageCountBanner(1, '57 KB', 'fk ［图片 1］又出现了'), 1, 'fk ［图片 1］又出现了'), true);
+
+  const paths = ['/tmp/one.png'];
+  const caption = 'fk ［图片 1］又出现了';
+  const f = agyFollowup('idle', writes => {
+    if (!writes.length) return screen();
+    if (writes.length === 1) return imageCountBanner(1);
+    return imageCountBanner(1, '57 KB', caption);
+  }, (t, writes) => writes.at(-1) === '\r' ? { ...t, status: { ...t.status, state: 'working' } } : t);
+  assert.deepEqual(await f.send(caption, { files: paths }), { delivery: 'sent' });
+  assert.deepEqual(f.writes, [
+    '\x1b[200~/tmp/one.png\x1b[201~',
+    '\x1b[200~' + caption + '\x1b[201~',
+    '\r',
+  ]);
+});
