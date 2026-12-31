@@ -172,7 +172,7 @@ export function matchesAgyPrompt(terminal, screen, count = 0, text = '') {
   const { rows, top, media, attached } = frame;
   if (!text && top !== rows.length - 4) return false;
   if (count) {
-    const match = /^▸ 📎 (\d+) media attached(?: \(file, [^()]+, image\/(?:png|jpeg|webp)\))? +\(ctrl\+o to expand\)$/.exec(media);
+    const match = /^▸ 📎 (\d+) (?:media attached(?: \(file, [^()]+, image\/(?:png|jpeg|webp)\))?|image\(s\)(?: \([^()]+\))?) +\(ctrl\+o to expand\)$/.exec(media);
     if (Number(match?.[1]) !== count) return false;
   } else if (attached) return false;
   if (text) return matchesPastedText(rows.slice(top + 1, -2), text);

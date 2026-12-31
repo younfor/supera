@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -110,4 +110,102 @@ test('dispatch distinguishes rejected launches, lost launch receipts and lost se
     assert.equal(calls.includes('terminal.label'), false);
     assert.equal(calls.includes('server.status'), scenario === 'occupied');
   }
+});
+
+test('direct sends keep matching an existing session after its workspace becomes a symlink', async t => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'supera-symlink-cwd-')));
+  const realDir = join(home, 'github', 'supera');
+  const otherDir = join(home, 'github', 'other');
+  const linkParent = join(home, 'nera');
+  const linkDir = join(linkParent, 'supera');
+  await mkdir(realDir, { recursive: true });
+  await mkdir(otherDir, { recursive: true });
+  await mkdir(linkParent, { recursive: true });
+  await symlink(realDir, linkDir);
+
+  const saved = process.env;
+  process.env = {
+    HOME: home, PATH: home, XDG_CONFIG_HOME: home,
+    SUPERA_HC: process.execPath, SUPERA_DSH: 'missing', SUPERA_ROUTE_ALTERNATES: '',
+  };
+  const env = await coreEnvironment(home);
+  let app;
+  t.after(async () => {
+    process.env = saved;
+    await app?.close();
+    await rm(env.XDG_RUNTIME_DIR, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  });
+  await writeFile(join(home, 'claude'), '', { mode: 0o700 });
+  const terminal = {
+    address: 't49', state: 'live', cwd: linkDir, created_ms: 1798347717269, pid: 42, cols: 80, rows: 30,
+    labels: { 'supera.owner': 'native', 'supera.harness': 'claude', 'supera.title': '学习 PNS' },
+    foreground: { name: 'claude', pid: 42 }, status: { app: 'claude-code', state: 'idle' },
+  };
+  const rule = '─'.repeat(80);
+  const launchedCwds = [];
+  const sentTexts = [];
+  const terminals = new Map([['t49', terminal]]);
+  t.mock.method(HerdrClient.prototype, 'connect', async () => {});
+  t.mock.method(HerdrClient.prototype, 'request', async (method, params) => {
+    if (method === 'terminal.list') return { terminals: [...terminals.values()] };
+    if (method === 'terminal.get') return terminals.get(params.terminal);
+    if (method === 'terminal.read') {
+      return { how: 'screen', complete: true, text: [rule, '❯', rule, '? for shortcuts'].join('\n') };
+    }
+    if (method === 'terminal.send') {
+      sentTexts.push(params.text);
+      return { started: true };
+    }
+    if (method === 'terminal.run') {
+      launchedCwds.push(params.cwd);
+      const created = {
+        ...terminal, address: 't50', cwd: params.cwd, created_ms: 1798347719999,
+        labels: { ...terminal.labels, ...params.labels },
+      };
+      terminals.set('t50', created);
+      return created;
+    }
+    if (method === 'terminal.label') return terminals.get(params.terminal);
+    throw new Error('Unexpected herdr-core call: ' + method);
+  });
+  app = await createSuperA({ port: 0, home, defaultCwd: home });
+  async function post(path, body) {
+    const res = await fetch(app.url + '/api/route/' + path, {
+      method: 'POST', headers: { Origin: app.url, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    return { status: res.status, ...await res.json() };
+  }
+
+  const target = { id: 't49', harness: 'claude', createdAt: terminal.created_ms, cwd: linkDir };
+  const byLink = await post('plan', { text: '这里写的卡点太难懂了', inbox: true, skipCategory: true, ...directRoute(target) });
+  assert.equal(byLink.status, 200, JSON.stringify(byLink));
+  assert.equal(byLink.action, 'continue');
+  assert.equal(byLink.sessionId, 't49');
+  const delivered = await post('dispatch', { routeId: byLink.routeId });
+  assert.equal(delivered.status, 200, JSON.stringify(delivered));
+  assert.equal(delivered.delivery, 'sent');
+  assert.deepEqual(sentTexts, ['这里写的卡点太难懂了']);
+
+  // Sending the canonical realpath also matches the existing symlinked session.
+  const byReal = await post('plan', {
+    text: '继续', inbox: true, skipCategory: true, ...directRoute({ ...target, cwd: realDir }),
+  });
+  assert.equal(byReal.status, 200, JSON.stringify(byReal));
+  assert.equal(byReal.sessionId, 't49');
+
+  // An unrelated directory still fails the workspace check with 409.
+  const wrongDir = await post('plan', {
+    text: '继续', inbox: true, skipCategory: true, ...directRoute({ ...target, cwd: otherDir }),
+  });
+  assert.equal(wrongDir.status, 409);
+
+  // New sessions still canonicalize symlinked directories to their realpath.
+  const fresh = await post('plan', {
+    text: '新任务', inbox: true, skipCategory: true, createOnly: true, defaultHarness: 'claude', cwd: linkDir,
+  });
+  assert.equal(fresh.status, 200, JSON.stringify(fresh));
+  const created = await post('dispatch', { routeId: fresh.routeId });
+  assert.equal(created.status, 200, JSON.stringify(created));
+  assert.deepEqual(launchedCwds, [realDir]);
 });

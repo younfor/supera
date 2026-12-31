@@ -2175,7 +2175,18 @@ export async function createSuperA({
         if (!response.writableFinished) controller.abort();
       });
       if (pathname === '/api/route/plan' && body.cwd !== undefined) {
-        body.cwd = await resolveWorkingDirectory(body.cwd);
+        const resolved = await resolveWorkingDirectory(body.cwd);
+        // Existing sessions created before a workspace was moved behind a symlink
+        // still report their original terminal.cwd. Preserve that recorded path
+        // when both resolve to the same directory so direct sends still match.
+        if (body.currentOnly && typeof body.currentSessionId === 'string' && /^t[0-9a-z]+$/i.test(body.currentSessionId)) {
+          const existing = await ownedSession(body.currentSessionId).catch(() => null);
+          body.cwd = existing?.address === body.currentSessionId && existing.cwd &&
+            (existing.cwd === body.cwd || await resolveWorkingDirectory(existing.cwd).catch(() => null) === resolved)
+            ? existing.cwd : resolved;
+        } else {
+          body.cwd = resolved;
+        }
       }
       const result = await routing.plan(body, controller.signal);
       if (!response.destroyed) sendJson(response, 200, result);
